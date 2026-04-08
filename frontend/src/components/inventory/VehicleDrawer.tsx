@@ -1,0 +1,857 @@
+"use client";
+
+import { useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+import { useForm, Controller, useFieldArray, type UseFormRegisterReturn } from "react-hook-form";
+import { zodResolver } from "@hookform/resolvers/zod";
+import {
+  X, Upload, Zap, Info, Loader2, Plus, Trash2, Layers, DollarSign, ChevronDown, Check,
+} from "lucide-react";
+import Image from "next/image";
+import { cn } from "@/lib/utils";
+import { vehicleFormSchema, type VehicleFormValues } from "@/lib/schemas/vehicle";
+import { VEHICLE_CATEGORIES, VEHICLE_TYPES, VEHICLE_STATUSES } from "@/types/vehicle";
+import type { Vehicle, VehicleType } from "@/types/vehicle";
+import {
+  useCreateVehicle,
+  useUpdateVehicle,
+  useUploadVehicleImage,
+  useBrands,
+} from "@/lib/hooks/useVehicles";
+
+interface VehicleDrawerProps {
+  open: boolean;
+  onClose: () => void;
+  vehicle?: Vehicle | null;
+  vehicleTypes?: VehicleType[];
+}
+
+const EMPTY_SKU = {
+  color: "",
+  stock: undefined as unknown as number,
+};
+
+export function VehicleDrawer({
+  open,
+  onClose,
+  vehicle,
+  vehicleTypes = VEHICLE_TYPES,
+}: VehicleDrawerProps) {
+  const isEdit = !!vehicle;
+  const coverInputRef = useRef<HTMLInputElement>(null);
+  const [coverPreview, setCoverPreview] = useState<string | null>(null);
+  // 首次打开后才渲染表单内容，避免 SSR/Hydration 时 <select> 默认值不一致
+  const [hasOpened, setHasOpened] = useState(false);
+  useEffect(() => { if (open) setHasOpened(true); }, [open]);
+
+  const createMutation = useCreateVehicle();
+  const updateMutation = useUpdateVehicle();
+  const uploadMutation = useUploadVehicleImage();
+
+  const {
+    register,
+    handleSubmit,
+    reset,
+    control,
+    setValue,
+    watch,
+    formState: { errors, isSubmitting },
+  } = useForm<VehicleFormValues>({
+    resolver: zodResolver(vehicleFormSchema),
+  });
+
+  const { fields, append, remove } = useFieldArray({
+    control,
+    name: "skus",
+  });
+
+  // 打开时重置表单
+  useEffect(() => {
+    if (!open) return;
+
+    if (vehicle) {
+      reset({
+        brand: vehicle.brand,
+        model_name: vehicle.model_name,
+        vehicle_category: vehicle.vehicle_category,
+        vehicle_type: vehicle.vehicle_type ?? undefined,
+        motor_power: vehicle.motor_power ?? (undefined as unknown as number),
+        battery_spec: vehicle.battery_spec ?? "",
+        cost_price: vehicle.cost_price ?? "",
+        sale_price: vehicle.sale_price ?? "",
+        wholesale_price: vehicle.wholesale_price ?? "",
+        image_url: vehicle.image_url ?? "",
+        status: vehicle.status,
+        skus: vehicle.skus.map((s) => ({
+          color: s.color ?? "",
+          stock: s.stock,
+        })),
+      });
+      setCoverPreview(vehicle.image_url ?? null);
+    } else {
+      reset({
+        brand: "",
+        model_name: "",
+        vehicle_category: undefined,
+        vehicle_type: undefined,
+        motor_power: undefined as unknown as number,
+        battery_spec: "",
+        cost_price: "",
+        sale_price: "",
+        wholesale_price: "",
+        image_url: "",
+        status: "在售",
+        skus: [{ ...EMPTY_SKU }],
+      });
+      setCoverPreview(null);
+      if (coverInputRef.current) coverInputRef.current.value = "";
+    }
+  }, [open, vehicle, reset]);
+
+  // 上传车型主封面
+  async function handleCoverChange(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setCoverPreview(URL.createObjectURL(file));
+    const url = await uploadMutation.mutateAsync(file);
+    setValue("image_url", url);
+  }
+
+  async function onSubmit(data: VehicleFormValues) {
+    if (isEdit && vehicle) {
+      await updateMutation.mutateAsync({ id: vehicle.id, data });
+    } else {
+      await createMutation.mutateAsync(data);
+    }
+    onClose();
+  }
+
+  const isLoading =
+    isSubmitting ||
+    createMutation.isPending ||
+    updateMutation.isPending ||
+    uploadMutation.isPending;
+
+  const watchedCover = watch("image_url");
+  const watchedCategory = watch("vehicle_category");
+
+  return (
+    <>
+      {/* 遮罩：淡入淡出 */}
+      <div
+        onClick={onClose}
+        className={cn(
+          "fixed inset-0 bg-black/40 z-40 backdrop-blur-sm transition-opacity duration-300",
+          open ? "opacity-100 pointer-events-auto" : "opacity-0 pointer-events-none"
+        )}
+      />
+
+      {/* 抽屉：从右侧滑入 */}
+      <aside
+        className={cn(
+          "fixed right-0 top-0 h-full w-[520px] bg-white shadow-2xl z-50 flex flex-col",
+          "transition-transform duration-300 ease-out",
+          open ? "translate-x-0" : "translate-x-full"
+        )}
+      >
+        {/* 仅在客户端首次打开后渲染表单，避免 SSR hydration 不一致 */}
+        {hasOpened && <>
+        {/* 头部 */}
+        <header className="flex items-center justify-between px-6 py-4 border-b border-gray-100 flex-shrink-0">
+          <h2 className="text-base font-semibold text-gray-900">
+            {isEdit ? "修改车型信息" : "添加新车型"}
+          </h2>
+          <button
+            onClick={onClose}
+            className="w-8 h-8 rounded-full hover:bg-gray-100 flex items-center justify-center text-gray-400"
+          >
+            <X size={16} />
+          </button>
+        </header>
+
+        {/* 表单区 */}
+        <form
+          id="vehicle-form"
+          onSubmit={handleSubmit(onSubmit)}
+          className="flex-1 overflow-y-auto px-6 py-5 space-y-6"
+        >
+          {/* ── 基本信息 ── */}
+          <Section icon={<Info size={14} />} title="基本信息">
+            <div className="grid grid-cols-2 gap-4">
+              <Field label="品牌" error={errors.brand?.message}>
+                {isEdit ? (
+                  <input
+                    {...register("brand")}
+                    readOnly
+                    className={inputCls(false, true)}
+                  />
+                ) : (
+                  <Controller
+                    name="brand"
+                    control={control}
+                    render={({ field }) => (
+                      <BrandCombobox
+                        value={field.value ?? ""}
+                        onChange={field.onChange}
+                        hasError={!!errors.brand}
+                      />
+                    )}
+                  />
+                )}
+              </Field>
+              <Field label="车型名称" error={errors.model_name?.message}>
+                <input
+                  {...register("model_name")}
+                  readOnly={isEdit}
+                  className={inputCls(!!errors.model_name, isEdit)}
+                />
+              </Field>
+            </div>
+
+            {/* 第二行：大类（按钮切换）+ 商品状态 */}
+            <div className="grid grid-cols-2 gap-4">
+              <Field label="车辆大类" error={errors.vehicle_category?.message}>
+                <Controller
+                  name="vehicle_category"
+                  control={control}
+                  render={({ field }) => (
+                    <CategoryToggle
+                      value={field.value ?? null}
+                      onChange={(v) => {
+                        field.onChange(v);
+                        if (v === "两轮车") {
+                          // @ts-expect-error setValue typed
+                          setValue("vehicle_type", null);
+                        }
+                      }}
+                      hasError={!!errors.vehicle_category}
+                    />
+                  )}
+                />
+              </Field>
+              <Field label="商品状态" error={errors.status?.message}>
+                <Controller
+                  name="status"
+                  control={control}
+                  render={({ field }) => (
+                    <PortalSelect
+                      value={field.value ?? ""}
+                      onChange={field.onChange}
+                      options={VEHICLE_STATUSES}
+                      hasError={!!errors.status}
+                    />
+                  )}
+                />
+              </Field>
+            </div>
+
+            {/* 第三行：三轮车子类型（仅三轮车显示） */}
+            {watchedCategory === "三轮车" && (
+              <Field label="车型分类" error={errors.vehicle_type?.message}>
+                <Controller
+                  name="vehicle_type"
+                  control={control}
+                  render={({ field }) => (
+                    <PortalSelect
+                      value={field.value ?? ""}
+                      onChange={field.onChange}
+                      options={vehicleTypes}
+                      placeholder="请选择车型分类"
+                      hasError={!!errors.vehicle_type}
+                    />
+                  )}
+                />
+              </Field>
+            )}
+          </Section>
+
+          {/* ── 技术规格 ── */}
+          <Section icon={<Zap size={14} />} title="技术规格">
+            <div className="grid grid-cols-2 gap-4">
+              <Field label="电机功率" error={errors.motor_power?.message}>
+                <div className="relative">
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    {...register("motor_power")}
+                    className={cn(inputCls(!!errors.motor_power), "pr-10")}
+                  />
+                  <span className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 text-xs">kW</span>
+                </div>
+              </Field>
+              <Field label="电池规格" error={errors.battery_spec?.message}>
+                <input
+                  {...register("battery_spec")}
+                  className={inputCls(!!errors.battery_spec)}
+                />
+              </Field>
+            </div>
+          </Section>
+
+          {/* ── 价格设置（车型级别） ── */}
+          <Section icon={<DollarSign size={14} />} title="价格设置">
+            <p className="text-xs text-gray-400 -mt-1">同一款车型各颜色共享价格</p>
+            <div className="grid grid-cols-3 gap-3">
+              <Field label="进价" error={errors.cost_price?.message}>
+                <PriceInput
+                  registration={register("cost_price")}
+                  hasError={!!errors.cost_price}
+                />
+              </Field>
+              <Field label="售价" error={errors.sale_price?.message}>
+                <PriceInput
+                  registration={register("sale_price")}
+                  hasError={!!errors.sale_price}
+                  highlight
+                />
+              </Field>
+              <Field label="批发价" error={errors.wholesale_price?.message}>
+                <PriceInput
+                  registration={register("wholesale_price")}
+                  hasError={!!errors.wholesale_price}
+                />
+              </Field>
+            </div>
+          </Section>
+
+          {/* ── 车型主封面 ── */}
+          <Section icon={<Upload size={14} />} title="车型主封面">
+            <ImageUploader
+              preview={coverPreview || watchedCover || null}
+              inputRef={coverInputRef}
+              onChange={handleCoverChange}
+              uploading={uploadMutation.isPending}
+            />
+          </Section>
+
+          {/* ── SKU 颜色款式列表 ── */}
+          <Section icon={<Layers size={14} />} title="颜色款式">
+            {typeof errors.skus?.root?.message === "string" && (
+              <p className="text-xs text-red-500 -mt-1">{errors.skus.root.message}</p>
+            )}
+
+            <div className="space-y-3">
+              {fields.map((field, index) => (
+                <SkuRow
+                  key={field.id}
+                  index={index}
+                  register={register}
+                  errors={errors}
+                  onRemove={fields.length > 1 ? () => remove(index) : undefined}
+                />
+              ))}
+            </div>
+
+            <button
+              type="button"
+              onClick={() => append({ ...EMPTY_SKU })}
+              className="flex items-center gap-1.5 text-xs text-blue-600 hover:text-blue-700 font-medium mt-1"
+            >
+              <Plus size={13} />
+              添加颜色款式
+            </button>
+          </Section>
+        </form>
+
+        {/* 底部 */}
+        <footer className="px-6 py-4 border-t border-gray-100 flex gap-3 flex-shrink-0">
+          <button
+            type="button"
+            onClick={onClose}
+            className="flex-1 py-2.5 text-sm text-gray-700 border border-gray-200 rounded-lg hover:bg-gray-50 transition-colors font-medium"
+          >
+            取消
+          </button>
+          <button
+            type="submit"
+            form="vehicle-form"
+            disabled={isLoading}
+            className={cn(
+              "flex-1 py-2.5 text-sm text-white bg-blue-600 rounded-lg font-medium transition-colors",
+              isLoading ? "opacity-60 cursor-not-allowed" : "hover:bg-blue-700"
+            )}
+          >
+            {isLoading ? (
+              <span className="flex items-center justify-center gap-2">
+                <Loader2 size={14} className="animate-spin" />
+                保存中...
+              </span>
+            ) : "保存"}
+          </button>
+        </footer>
+        </>}
+      </aside>
+    </>
+  );
+}
+
+/* ─── SKU 颜色款式行 ─── */
+
+interface SkuRowProps {
+  index: number;
+  register: ReturnType<typeof useForm<VehicleFormValues>>["register"];
+  errors: ReturnType<typeof useForm<VehicleFormValues>>["formState"]["errors"];
+  onRemove?: () => void;
+}
+
+function SkuRow({ index, register, errors, onRemove }: SkuRowProps) {
+  const skuErrors = errors.skus?.[index];
+
+  return (
+    <div className="border border-gray-100 rounded-xl p-4 bg-gray-50/50">
+      <div className="flex items-center justify-between mb-3">
+        <span className="text-xs font-medium text-gray-500">款式 {index + 1}</span>
+        {onRemove && (
+          <button
+            type="button"
+            onClick={onRemove}
+            className="text-red-400 hover:text-red-600 transition-colors"
+          >
+            <Trash2 size={13} />
+          </button>
+        )}
+      </div>
+
+      <div className="grid grid-cols-2 gap-3">
+        <Field label="颜色" error={skuErrors?.color?.message}>
+          <input
+            {...register(`skus.${index}.color`)}
+            className={inputCls(!!skuErrors?.color)}
+          />
+        </Field>
+        <Field label="当前库存">
+          <input
+            type="text"
+            readOnly
+            tabIndex={-1}
+            {...register(`skus.${index}.stock`, { valueAsNumber: true })}
+            className={cn(
+              inputCls(false, true),
+              "bg-gray-100 text-gray-500 cursor-not-allowed"
+            )}
+          />
+          <p className="text-xs text-gray-400 mt-1">
+            库存由入库、出库或盘点流程维护，商品管理中仅展示当前数量
+          </p>
+        </Field>
+      </div>
+    </div>
+  );
+}
+
+/* ─── ImageUploader（主封面） ─── */
+
+function ImageUploader({
+  preview,
+  inputRef,
+  onChange,
+  uploading,
+}: {
+  preview: string | null;
+  inputRef: React.RefObject<HTMLInputElement | null>;
+  onChange: (e: React.ChangeEvent<HTMLInputElement>) => void;
+  uploading: boolean;
+}) {
+  return (
+    <>
+      <input ref={inputRef} type="file" accept="image/*" className="hidden" onChange={onChange} />
+      <div
+        onClick={() => inputRef.current?.click()}
+        className={cn(
+          "relative border-2 border-dashed border-gray-200 rounded-xl overflow-hidden cursor-pointer bg-gradient-to-br from-slate-100 via-white to-slate-100",
+          "hover:border-blue-400 transition-colors",
+          preview ? "h-48" : "h-32"
+        )}
+      >
+        {preview ? (
+          <>
+            <Image
+              src={preview}
+              alt=""
+              fill
+              aria-hidden="true"
+              className="object-cover scale-110 blur-xl opacity-20"
+              unoptimized
+            />
+            <Image
+              src={preview}
+              alt="封面"
+              fill
+              className="object-contain p-3"
+              unoptimized
+            />
+          </>
+        ) : (
+          <div className="h-full flex flex-col items-center justify-center text-gray-400 gap-2">
+            {uploading ? <Loader2 size={22} className="animate-spin" /> : <Upload size={22} />}
+            <span className="text-xs">{uploading ? "上传中..." : "点击或拖拽图片到此区域"}</span>
+          </div>
+        )}
+      </div>
+    </>
+  );
+}
+
+/* ─── 工具组件 ─── */
+
+function Section({ icon, title, children }: { icon: React.ReactNode; title: string; children: React.ReactNode }) {
+  return (
+    <div>
+      <div className="flex items-center gap-1.5 mb-3">
+        <span className="text-blue-600">{icon}</span>
+        <h3 className="text-sm font-semibold text-gray-700">{title}</h3>
+      </div>
+      <div className="space-y-3">{children}</div>
+    </div>
+  );
+}
+
+function Field({ label, error, children }: { label: string; error?: string; children: React.ReactNode }) {
+  return (
+    <div>
+      <label className="block text-xs text-gray-500 mb-1.5">{label}</label>
+      {children}
+      {error && <p className="text-xs text-red-500 mt-1">{error}</p>}
+    </div>
+  );
+}
+
+function PriceInput({
+  registration,
+  hasError,
+  highlight = false,
+}: {
+  registration: UseFormRegisterReturn;
+  hasError: boolean;
+  highlight?: boolean;
+}) {
+  return (
+    <div className="relative">
+      <span className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 text-sm select-none">¥</span>
+      <input
+        type="text"
+        inputMode="decimal"
+        {...registration}
+        className={cn(
+          "w-full pl-7 pr-3 py-2 text-sm border rounded-lg transition-colors",
+          "focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-400",
+          "[appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none",
+          hasError ? "border-red-300 bg-red-50" : "border-gray-200 bg-white",
+          highlight && "text-blue-600 font-medium"
+        )}
+      />
+    </div>
+  );
+}
+
+function inputCls(hasError: boolean, readOnly = false) {
+  return cn(
+    "w-full px-3 py-2 text-sm border rounded-lg transition-colors",
+    "focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-400",
+    hasError ? "border-red-300 bg-red-50" : "border-gray-200",
+    readOnly ? "bg-gray-50 text-gray-500 cursor-default" : "bg-white"
+  );
+}
+
+function selectCls(hasError: boolean) {
+  return cn(
+    "w-full px-3 py-2 text-sm border rounded-lg appearance-none bg-white transition-colors",
+    "focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-400",
+    hasError ? "border-red-300" : "border-gray-200"
+  );
+}
+
+/* ─── Portal 下拉选择（用于 transform 容器内，避免原生 select 定位偏移） ─── */
+
+interface PortalSelectProps {
+  value: string;
+  onChange: (v: string) => void;
+  options: string[];
+  placeholder?: string;
+  hasError?: boolean;
+}
+
+function PortalSelect({
+  value,
+  onChange,
+  options,
+  placeholder = "请选择",
+  hasError = false,
+}: PortalSelectProps) {
+  const [open, setOpen] = useState(false);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const panelRef = useRef<HTMLDivElement>(null);
+  const [panelStyle, setPanelStyle] = useState<React.CSSProperties>({});
+
+  function updatePosition() {
+    if (!triggerRef.current) return;
+    const rect = triggerRef.current.getBoundingClientRect();
+    setPanelStyle({
+      position: "fixed",
+      top: rect.bottom + 4,
+      left: rect.left,
+      width: rect.width,
+      zIndex: 9999,
+    });
+  }
+
+  function handleToggle() {
+    if (open) { setOpen(false); return; }
+    updatePosition();
+    setOpen(true);
+  }
+
+  useEffect(() => {
+    if (!open) return;
+    function onMouseDown(e: MouseEvent) {
+      if (
+        triggerRef.current?.contains(e.target as Node) ||
+        panelRef.current?.contains(e.target as Node)
+      ) return;
+      setOpen(false);
+    }
+    document.addEventListener("mousedown", onMouseDown);
+    return () => document.removeEventListener("mousedown", onMouseDown);
+  }, [open]);
+
+  useEffect(() => {
+    if (!open) return;
+    window.addEventListener("scroll", updatePosition, true);
+    window.addEventListener("resize", updatePosition);
+    return () => {
+      window.removeEventListener("scroll", updatePosition, true);
+      window.removeEventListener("resize", updatePosition);
+    };
+  }, [open]);
+
+  const label = value || placeholder;
+
+  return (
+    <>
+      <button
+        ref={triggerRef}
+        type="button"
+        onClick={handleToggle}
+        className={cn(
+          "w-full flex items-center justify-between h-9 px-3 text-sm border rounded-lg bg-white transition-colors",
+          "focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-400",
+          open ? "border-blue-400 ring-2 ring-blue-500/20" : hasError ? "border-red-300 bg-red-50" : "border-gray-200 hover:border-gray-300"
+        )}
+      >
+        <span className={value ? "text-gray-800" : "text-gray-400"}>{label}</span>
+        <ChevronDown
+          size={13}
+          className={cn(
+            "text-gray-400 flex-shrink-0 ml-1 transition-transform duration-150",
+            open && "rotate-180"
+          )}
+        />
+      </button>
+
+      {open && createPortal(
+        <div
+          ref={panelRef}
+          style={panelStyle}
+          className="bg-white border border-gray-200 rounded-lg shadow-lg py-1 overflow-hidden"
+        >
+          {options.map((opt) => (
+            <button
+              key={opt}
+              type="button"
+              onMouseDown={() => { onChange(opt); setOpen(false); }}
+              className={cn(
+                "flex items-center justify-between w-full px-3 py-2 text-sm text-left transition-colors",
+                opt === value ? "text-blue-600 bg-blue-50 font-medium" : "text-gray-700 hover:bg-gray-50"
+              )}
+            >
+              {opt}
+              {opt === value && <Check size={13} className="flex-shrink-0 ml-1 text-blue-500" />}
+            </button>
+          ))}
+        </div>,
+        document.body
+      )}
+    </>
+  );
+}
+
+/* ─── 车辆大类切换按钮 ─── */
+
+function CategoryToggle({
+  value,
+  onChange,
+  hasError,
+}: {
+  value: string | null;
+  onChange: (v: string) => void;
+  hasError: boolean;
+}) {
+  const options = [
+    { key: "三轮车" },
+    { key: "两轮车" },
+  ];
+
+  return (
+    <div
+      className={cn(
+        "flex h-9 rounded-lg border overflow-hidden",
+        hasError ? "border-red-300" : "border-gray-200"
+      )}
+    >
+      {options.map((opt, i) => {
+        const active = value === opt.key;
+        return (
+          <button
+            key={opt.key}
+            type="button"
+            onClick={() => onChange(opt.key)}
+            className={cn(
+                "flex-1 flex items-center justify-center text-sm font-medium transition-all duration-150 select-none",
+                i === 0 && "border-r border-gray-200",
+                active
+                  ? "bg-blue-600 text-white border-blue-600"
+                  : "bg-white text-gray-500 hover:bg-gray-50"
+              )}
+            >
+              {opt.key}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+/* ─── 品牌 Combobox（可输入 + 可选择已有品牌） ─── */
+
+function BrandCombobox({
+  value,
+  onChange,
+  hasError,
+}: {
+  value: string;
+  onChange: (v: string) => void;
+  hasError: boolean;
+}) {
+  const { data: allBrands = [] } = useBrands();
+  const [open, setOpen] = useState(false);
+  const inputRef = useRef<HTMLInputElement>(null);
+  const panelRef = useRef<HTMLDivElement>(null);
+  const [panelStyle, setPanelStyle] = useState<React.CSSProperties>({});
+
+  // 过滤：输入为空时展示全部，否则展示匹配项（不区分大小写）
+  const filtered = allBrands.filter((b) =>
+    value.trim() === "" || b.toLowerCase().includes(value.trim().toLowerCase())
+  );
+
+  function updatePosition() {
+    if (!inputRef.current) return;
+    const rect = inputRef.current.getBoundingClientRect();
+    setPanelStyle({
+      position: "fixed",
+      top: rect.bottom + 4,
+      left: rect.left,
+      width: rect.width,
+      zIndex: 9999,
+    });
+  }
+
+  function handleFocus() {
+    updatePosition();
+    setOpen(true);
+  }
+
+  function handleSelect(brand: string) {
+    onChange(brand);
+    setOpen(false);
+    inputRef.current?.blur();
+  }
+
+  // 失焦时：若输入内容和已有品牌大小写不同但实质相同，自动修正为规范写法
+  function handleBlur() {
+    const match = allBrands.find(
+      (b) => b.toLowerCase() === value.trim().toLowerCase()
+    );
+    if (match && match !== value) onChange(match);
+    // 延迟关闭，让点击下拉项的 mousedown 先触发
+    setTimeout(() => setOpen(false), 150);
+  }
+
+  // 点击外部关闭
+  useEffect(() => {
+    if (!open) return;
+    function onMouseDown(e: MouseEvent) {
+      if (
+        inputRef.current?.contains(e.target as Node) ||
+        panelRef.current?.contains(e.target as Node)
+      )
+        return;
+      setOpen(false);
+    }
+    document.addEventListener("mousedown", onMouseDown);
+    return () => document.removeEventListener("mousedown", onMouseDown);
+  }, [open]);
+
+  // 滚动/缩放同步面板位置
+  useEffect(() => {
+    if (!open) return;
+    window.addEventListener("scroll", updatePosition, true);
+    window.addEventListener("resize", updatePosition);
+    return () => {
+      window.removeEventListener("scroll", updatePosition, true);
+      window.removeEventListener("resize", updatePosition);
+    };
+  }, [open]);
+
+  return (
+    <div className="relative">
+      <input
+        ref={inputRef}
+        type="text"
+        value={value}
+        onChange={(e) => { onChange(e.target.value); if (!open) { updatePosition(); setOpen(true); } }}
+        onFocus={handleFocus}
+        onBlur={handleBlur}
+        placeholder="输入或选择品牌"
+        className={cn(
+          "w-full px-3 py-2 pr-8 text-sm border rounded-lg transition-colors bg-white",
+          "focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-400",
+          hasError ? "border-red-300 bg-red-50" : "border-gray-200"
+        )}
+      />
+      {/* 下拉箭头图标 */}
+      <ChevronDown
+        size={13}
+        className={cn(
+          "absolute right-2.5 top-1/2 -translate-y-1/2 text-gray-400 pointer-events-none transition-transform duration-150",
+          open && "rotate-180"
+        )}
+      />
+
+      {/* 下拉面板：用 Portal 渲染到 body，绕过 <aside> transform 的 containing block 限制 */}
+      {open && filtered.length > 0 && createPortal(
+        <div
+          ref={panelRef}
+          style={panelStyle}
+          className="bg-white border border-gray-200 rounded-lg shadow-lg py-1 overflow-hidden"
+        >
+          {filtered.map((brand) => (
+            <button
+              key={brand}
+              type="button"
+              onMouseDown={() => handleSelect(brand)}
+              className={cn(
+                "flex items-center w-full px-3 py-2 text-sm text-left transition-colors",
+                brand === value
+                  ? "text-blue-600 bg-blue-50 font-medium"
+                  : "text-gray-700 hover:bg-gray-50"
+              )}
+            >
+              {brand}
+            </button>
+          ))}
+        </div>,
+        document.body
+      )}
+    </div>
+  );
+}

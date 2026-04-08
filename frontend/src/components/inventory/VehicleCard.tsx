@@ -1,0 +1,153 @@
+"use client";
+
+import Image from "next/image";
+import { MoreVertical, Edit, Trash2 } from "lucide-react";
+import { useState, useRef, useEffect } from "react";
+import type { Vehicle } from "@/types/vehicle";
+import {
+  getTotalStock,
+  getSalePrice,
+  getStockBadgeStyle,
+  getDisplayImage,
+} from "@/types/vehicle";
+import { formatPrice } from "@/lib/utils";
+
+interface VehicleCardProps {
+  vehicle: Vehicle;
+  onEdit: (vehicle: Vehicle) => void;
+  onDelete: (vehicle: Vehicle) => void;
+}
+
+export function VehicleCard({ vehicle, onEdit, onDelete }: VehicleCardProps) {
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [imageFailed, setImageFailed] = useState(false);
+  const menuRef = useRef<HTMLDivElement>(null);
+
+  const totalStock = getTotalStock(vehicle);
+  const salePrice = getSalePrice(vehicle);
+  const displayImage = getDisplayImage(vehicle);
+  const skuCount = vehicle.skus.length;
+
+  useEffect(() => {
+    setImageFailed(false);
+  }, [displayImage]);
+
+  useEffect(() => {
+    function handleClickOutside(e: MouseEvent) {
+      if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
+        setMenuOpen(false);
+      }
+    }
+    document.addEventListener("mousedown", handleClickOutside);
+    return () => document.removeEventListener("mousedown", handleClickOutside);
+  }, []);
+
+  return (
+    <div className="bg-white rounded-xl border border-gray-100 overflow-hidden hover:shadow-md transition-shadow group">
+      {/* 图片区域 */}
+      <div className="relative h-32 overflow-hidden bg-gradient-to-br from-slate-100 via-white to-slate-100">
+        {displayImage && !imageFailed ? (
+          <>
+            <Image
+              src={displayImage}
+              alt=""
+              fill
+              aria-hidden="true"
+              className="object-cover scale-110 blur-xl opacity-20"
+              unoptimized
+            />
+            <Image
+              src={displayImage}
+              alt={vehicle.model_name}
+              fill
+              className="object-contain p-2 group-hover:scale-[1.03] transition-transform duration-300"
+              onError={() => setImageFailed(true)}
+              unoptimized
+            />
+          </>
+        ) : (
+          <div className="w-full h-full flex items-center justify-center text-gray-200">
+            <svg width="32" height="32" viewBox="0 0 24 24" fill="currentColor">
+              <path d="M21 15a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2h3l2-3h4l2 3h3a2 2 0 0 1 2 2z" />
+            </svg>
+          </div>
+        )}
+
+        {/* 三点菜单 */}
+        <div ref={menuRef} className="absolute top-2 right-2">
+          <button
+            onClick={() => setMenuOpen(!menuOpen)}
+            className="w-7 h-7 rounded-full bg-black/30 backdrop-blur-sm flex items-center justify-center text-white hover:bg-black/50 transition-colors"
+          >
+            <MoreVertical size={14} />
+          </button>
+          {menuOpen && (
+            <div className="absolute right-0 top-8 bg-white rounded-lg shadow-lg border border-gray-100 py-1 w-32 z-10">
+              <button
+                onClick={() => { setMenuOpen(false); onEdit(vehicle); }}
+                className="flex items-center gap-2 w-full px-3 py-2 text-sm text-gray-700 hover:bg-gray-50"
+              >
+                <Edit size={13} />
+                修改信息
+              </button>
+              <button
+                onClick={() => { setMenuOpen(false); onDelete(vehicle); }}
+                className="flex items-center gap-2 w-full px-3 py-2 text-sm text-red-600 hover:bg-red-50"
+              >
+                <Trash2 size={13} />
+                删除车型
+              </button>
+            </div>
+          )}
+        </div>
+
+        {/* SKU 数量角标 */}
+        {skuCount > 1 && (
+          <div className="absolute top-2 left-2 bg-black/40 backdrop-blur-sm text-white text-[10px] px-2 py-0.5 rounded-full">
+            {skuCount} 款
+          </div>
+        )}
+
+        {/* 停售角标 */}
+        {vehicle.status === "停售" && (
+          <div className="absolute bottom-2 left-2 bg-gray-500 text-white text-[10px] px-2 py-0.5 rounded-full">
+            停售
+          </div>
+        )}
+      </div>
+
+      {/* 信息区域 */}
+      <div className="p-3">
+        <h3 className="font-semibold text-gray-900 text-sm leading-5 mb-2 truncate">
+          {vehicle.model_name}
+        </h3>
+
+        <div className="space-y-1 text-xs">
+          <div className="flex justify-between">
+            <span className="text-gray-400">品牌</span>
+            <span className="text-gray-700">{vehicle.brand}</span>
+          </div>
+          <div className="flex justify-between">
+            <span className="text-gray-400">电池</span>
+            <span className="text-gray-700">{vehicle.battery_spec ?? "—"}</span>
+          </div>
+          <div className="flex justify-between">
+            <span className="text-gray-400">库存</span>
+            <span className={getStockBadgeStyle(totalStock)}>{totalStock}</span>
+          </div>
+        </div>
+
+        {/* 价格 */}
+        <div className="mt-2 pt-2 border-t border-gray-50 flex items-baseline gap-1">
+          {salePrice !== null ? (
+            <span className="text-blue-600 font-bold text-sm">
+              {formatPrice(salePrice)} ¥
+            </span>
+          ) : (
+            <span className="text-gray-400 text-xs">暂无定价</span>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
