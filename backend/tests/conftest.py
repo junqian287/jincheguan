@@ -1,0 +1,58 @@
+import pytest
+import pytest_asyncio
+import uuid
+from httpx import ASGITransport, AsyncClient
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+
+from app.core.database import Base, get_db
+from app.core.security import create_access_token, get_password_hash
+from app.main import app
+from app.models.user import User
+
+TEST_DB_URL = "sqlite+aiosqlite:///:memory:"
+
+
+@pytest_asyncio.fixture(scope="module")
+async def db_engine():
+    engine = create_async_engine(TEST_DB_URL, echo=False)
+    async with engine.begin() as conn:
+        await conn.run_sync(Base.metadata.create_all)
+    yield engine
+    await engine.dispose()
+
+
+@pytest_asyncio.fixture
+async def db_session(db_engine):
+    session_factory = async_sessionmaker(db_engine, expire_on_commit=False)
+    async with session_factory() as session:
+        default_user_id = uuid.UUID("4d7db27f-1fcb-4a7e-99a8-6a67e3e4c100")
+        existing = await session.get(User, default_user_id)
+        if existing is None:
+            session.add(
+                User(
+                    id=default_user_id,
+                    username="admin",
+                    password_hash=get_password_hash("admin123"),
+                    real_name="陈学文",
+                    role="超级管理员",
+                    status="启用",
+                )
+            )
+            await session.commit()
+        yield session
+
+
+@pytest_asyncio.fixture
+async def unauth_client(db_session: AsyncSession):
+    app.dependency_overrides[get_db] = lambda: db_session
+    async with AsyncClient(
+        transport=ASGITransport(app=app), base_url="http://test"
+    ) as http_client:
+        yield http_client
+    app.dependency_overrides.clear()
+
+
+@pytest_asyncio.fixture
+async def client(unauth_client: AsyncClient):
+    unauth_client.headers["Authorization"] = f"Bearer {create_access_token('4d7db27f-1fcb-4a7e-99a8-6a67e3e4c100')}"
+    yield unauth_client

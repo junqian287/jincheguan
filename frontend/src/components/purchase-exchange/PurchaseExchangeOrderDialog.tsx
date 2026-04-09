@@ -1,0 +1,435 @@
+"use client";
+
+import { useEffect, useMemo, useState } from "react";
+import { AlertCircle, Loader2, Plus, Save, Trash2, X } from "lucide-react";
+import { PortalDropdown, type PortalDropdownOption as DropdownOption } from "@/components/ui/PortalDropdown";
+import { cn, formatPrice } from "@/lib/utils";
+import type {
+  PurchaseExchangeMeta,
+  PurchaseExchangeOrderDetail,
+  PurchaseExchangeOrderItemInput,
+  PurchaseExchangeProductOption,
+} from "@/types/purchase-exchange";
+
+interface DraftRow {
+  tempId: string;
+  from_sku_id: string;
+  to_sku_id: string;
+  quantity: string;
+  difference_amount: string;
+}
+
+interface FormState {
+  exchange_date: string;
+  supplier_name: string;
+  handler_name: string;
+  warehouse_name: string;
+  remark: string;
+  items: DraftRow[];
+}
+
+export interface PurchaseExchangeDialogPayload {
+  exchange_at?: string;
+  supplier_name?: string;
+  handler_name?: string;
+  warehouse_name?: string;
+  remark?: string;
+  items: PurchaseExchangeOrderItemInput[];
+}
+
+interface PurchaseExchangeOrderDialogProps {
+  open: boolean;
+  mode: "create" | "edit" | "view";
+  order: PurchaseExchangeOrderDetail | null;
+  meta: PurchaseExchangeMeta | undefined;
+  busy: boolean;
+  onClose: () => void;
+  onSaveDraft: (payload: PurchaseExchangeDialogPayload) => Promise<void>;
+  onConfirm: (payload: PurchaseExchangeDialogPayload) => Promise<void>;
+}
+
+const DEFAULT_HANDLER = "陈学文";
+
+function makeRow(overrides?: Partial<DraftRow>): DraftRow {
+  return {
+    tempId: Math.random().toString(36).slice(2, 10),
+    from_sku_id: "",
+    to_sku_id: "",
+    quantity: "",
+    difference_amount: "",
+    ...overrides,
+  };
+}
+
+function todayString() {
+  return new Date().toISOString().slice(0, 10);
+}
+
+function toExchangeIso(value: string) {
+  const now = new Date();
+  const date = new Date(`${value}T00:00:00`);
+  date.setHours(now.getHours(), now.getMinutes(), now.getSeconds(), now.getMilliseconds());
+  return date.toISOString();
+}
+
+function parseQuantity(value: string) {
+  const num = Number(value);
+  return Number.isInteger(num) && num > 0 ? num : null;
+}
+
+function parseMoney(value: string) {
+  if (!value.trim()) return 0;
+  const num = Number(value);
+  return Number.isFinite(num) ? num : 0;
+}
+
+function rowHasContent(row: DraftRow) {
+  return Boolean(row.from_sku_id || row.to_sku_id || row.quantity || row.difference_amount);
+}
+
+function mapDefaultForm(meta: PurchaseExchangeMeta | undefined): FormState {
+  return {
+    exchange_date: todayString(),
+    supplier_name: "",
+    handler_name: meta?.handlers[0] ?? DEFAULT_HANDLER,
+    warehouse_name: meta?.warehouses[0] ?? "主仓库",
+    remark: "",
+    items: [makeRow()],
+  };
+}
+
+function mapOrderToForm(order: PurchaseExchangeOrderDetail | null, meta: PurchaseExchangeMeta | undefined): FormState {
+  if (!order) return mapDefaultForm(meta);
+  return {
+    exchange_date: order.exchange_at.slice(0, 10),
+    supplier_name: order.supplier_name ?? "",
+    handler_name: order.handler_name ?? meta?.handlers[0] ?? DEFAULT_HANDLER,
+    warehouse_name: order.warehouse_name || meta?.warehouses[0] || "主仓库",
+    remark: order.remark ?? "",
+    items:
+      order.items.length > 0
+        ? order.items.map((item) =>
+            makeRow({
+              from_sku_id: item.from_sku_id,
+              to_sku_id: item.to_sku_id,
+              quantity: String(item.quantity),
+              difference_amount: item.difference_amount,
+            })
+          )
+        : [makeRow()],
+  };
+}
+
+export function PurchaseExchangeOrderDialog({
+  open,
+  mode,
+  order,
+  meta,
+  busy,
+  onClose,
+  onSaveDraft,
+  onConfirm,
+}: PurchaseExchangeOrderDialogProps) {
+  const readonly = mode === "view";
+  const [form, setForm] = useState<FormState>(() => mapOrderToForm(order, meta));
+  const [validationError, setValidationError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    setForm(mapOrderToForm(order, meta));
+    setValidationError(null);
+  }, [open, order, meta]);
+
+  const productOptions = meta?.product_options ?? [];
+  const dropdownOptions: DropdownOption[] = useMemo(
+    () => productOptions.map((item) => ({ value: item.sku_id, label: item.label })),
+    [productOptions]
+  );
+  const productMap = useMemo(
+    () => Object.fromEntries(productOptions.map((item) => [item.sku_id, item])),
+    [productOptions]
+  ) as Record<string, PurchaseExchangeProductOption>;
+
+  if (!open) return null;
+
+  function updateForm<K extends keyof FormState>(key: K, value: FormState[K]) {
+    setForm((prev) => ({ ...prev, [key]: value }));
+  }
+
+  function updateRow(tempId: string, updater: (row: DraftRow) => DraftRow) {
+    setForm((prev) => ({
+      ...prev,
+      items: prev.items.map((row) => (row.tempId === tempId ? updater(row) : row)),
+    }));
+  }
+
+  function addRow() {
+    setForm((prev) => ({ ...prev, items: [...prev.items, makeRow()] }));
+  }
+
+  function removeRow(tempId: string) {
+    setForm((prev) => {
+      const nextRows = prev.items.filter((row) => row.tempId !== tempId);
+      return { ...prev, items: nextRows.length > 0 ? nextRows : [makeRow()] };
+    });
+  }
+
+  function buildPayload(): PurchaseExchangeDialogPayload {
+    const errors: string[] = [];
+    const items = form.items.filter(rowHasContent).map((row, index) => {
+      if (!row.from_sku_id) errors.push(`第 ${index + 1} 行未选择换出商品`);
+      if (!row.to_sku_id) errors.push(`第 ${index + 1} 行未选择换入商品`);
+      if (row.from_sku_id && row.to_sku_id && row.from_sku_id === row.to_sku_id) {
+        errors.push(`第 ${index + 1} 行换出和换入商品不能相同`);
+      }
+      const quantity = parseQuantity(row.quantity);
+      if (!quantity) errors.push(`第 ${index + 1} 行请填写数量`);
+      return {
+        from_sku_id: row.from_sku_id,
+        to_sku_id: row.to_sku_id,
+        quantity: quantity ?? 0,
+        difference_amount: parseMoney(row.difference_amount),
+      };
+    });
+
+    if (!form.exchange_date) errors.push("请选择换货日期");
+    if (!form.supplier_name.trim()) errors.push("请填写供应商");
+    if (!form.handler_name.trim()) errors.push("请填写经办人");
+    if (items.length === 0) errors.push("请至少添加一条换货明细");
+    if (errors.length > 0) throw new Error(errors[0]);
+
+    return {
+      exchange_at: toExchangeIso(form.exchange_date),
+      supplier_name: form.supplier_name.trim() || undefined,
+      handler_name: form.handler_name.trim() || undefined,
+      warehouse_name: form.warehouse_name.trim() || undefined,
+      remark: form.remark.trim() || undefined,
+      items,
+    };
+  }
+
+  async function handleSaveDraft() {
+    try {
+      setValidationError(null);
+      await onSaveDraft(buildPayload());
+      onClose();
+    } catch (error) {
+      setValidationError(error instanceof Error ? error.message : "保存草稿失败");
+    }
+  }
+
+  async function handleConfirm() {
+    try {
+      setValidationError(null);
+      await onConfirm(buildPayload());
+      onClose();
+    } catch (error) {
+      setValidationError(error instanceof Error ? error.message : "确认换货失败");
+    }
+  }
+
+  const summary = form.items.reduce(
+    (acc, row) => {
+      const quantity = parseQuantity(row.quantity) ?? 0;
+      const amount = parseMoney(row.difference_amount);
+      if (row.from_sku_id && row.to_sku_id && quantity > 0) {
+        acc.items += 1;
+        acc.quantity += quantity;
+        acc.amount += amount;
+      }
+      return acc;
+    },
+    { items: 0, quantity: 0, amount: 0 }
+  );
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center px-4 py-4">
+      <div className="absolute inset-0 bg-black/40 backdrop-blur-sm" onClick={onClose} />
+      <div className="relative flex h-[88vh] w-full max-w-[1180px] flex-col overflow-hidden rounded-2xl bg-white shadow-2xl">
+        <div className="flex items-center justify-between border-b border-gray-100 px-6 py-4">
+          <div>
+            <h3 className="text-xl font-semibold text-gray-900">
+              {mode === "create" ? "新建采购换货单" : mode === "edit" ? "编辑采购换货单" : "采购换货单详情"}
+            </h3>
+          </div>
+          <button onClick={onClose} className="flex h-9 w-9 items-center justify-center rounded-full text-gray-400 hover:bg-gray-100 hover:text-gray-600">
+            <X size={18} />
+          </button>
+        </div>
+
+        <div className="flex-1 overflow-auto px-6 py-4">
+          <div className="space-y-2">
+            <section className="rounded-xl border border-gray-100 bg-gray-50/70 px-4 py-3">
+              <div className="grid grid-cols-1 gap-2 md:grid-cols-[150px_240px_180px_auto] md:items-end">
+                <InlineField label="换货日期">
+                  <input type="date" value={form.exchange_date} onChange={(e) => updateForm("exchange_date", e.target.value)} className={compactInputClassName()} disabled={readonly} />
+                </InlineField>
+                <InlineField label="供应商">
+                  <PortalDropdown
+                    value={form.supplier_name}
+                    onChange={(value) => updateForm("supplier_name", value)}
+                    options={(meta?.suppliers ?? []).map((supplier) => ({ value: supplier, label: supplier }))}
+                    placeholder="选择供应商"
+                    className={compactInputClassName()}
+                    disabled={readonly}
+                  />
+                </InlineField>
+                <InlineField label="经办人">
+                  <input list="purchase-exchange-handlers" value={form.handler_name} onChange={(e) => updateForm("handler_name", e.target.value)} className={compactInputClassName()} disabled={readonly} />
+                  <datalist id="purchase-exchange-handlers">
+                    {meta?.handlers.map((handler) => (
+                      <option key={handler} value={handler} />
+                    ))}
+                  </datalist>
+                </InlineField>
+                <div className="flex flex-wrap items-center gap-2 text-xs text-gray-500 md:justify-end">
+                  <span className="rounded-full bg-white px-3 py-1 ring-1 ring-gray-200">
+                    仓库：<span className="font-medium text-gray-900">{form.warehouse_name || "主仓库"}</span>
+                  </span>
+                </div>
+              </div>
+            </section>
+
+            <section className="flex min-h-[520px] flex-col overflow-hidden rounded-2xl border border-gray-100 bg-white">
+              <div className="flex items-center justify-between border-b border-gray-100 px-5 py-3">
+                <h4 className="text-base font-semibold text-gray-900">换货明细</h4>
+                <button onClick={addRow} disabled={readonly} className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-blue-200 bg-blue-50 px-3 text-sm font-medium text-blue-700 hover:bg-blue-100 disabled:opacity-50">
+                  <Plus size={14} />
+                  添加明细
+                </button>
+              </div>
+              <div className="flex-1 overflow-x-auto overflow-y-auto">
+                <table className="w-full min-w-[920px] table-fixed text-sm">
+                  <thead>
+                    <tr className="bg-gray-50 text-xs text-gray-500">
+                      <th className="w-[28%] px-4 py-3 text-left font-medium">换出商品</th>
+                      <th className="w-[28%] px-4 py-3 text-left font-medium">换入商品</th>
+                      <th className="w-[10%] px-4 py-3 text-center font-medium">数量</th>
+                      <th className="w-[16%] px-4 py-3 text-center font-medium">补退差额</th>
+                      <th className="w-[12%] px-4 py-3 text-center font-medium">库存参考</th>
+                      <th className="w-[6%] px-4 py-3 text-center font-medium">操作</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {form.items.map((row) => {
+                      const fromProduct = productMap[row.from_sku_id];
+                      const toProduct = productMap[row.to_sku_id];
+                      return (
+                        <tr key={row.tempId} className="border-t border-gray-100">
+                          <td className="px-4 py-4 align-top">
+                            <PortalDropdown
+                              value={row.from_sku_id}
+                              onChange={(value) => updateRow(row.tempId, (current) => ({ ...current, from_sku_id: value }))}
+                              options={dropdownOptions}
+                              placeholder="选择换出商品"
+                              className="w-full"
+                              disabled={readonly}
+                            />
+                          </td>
+                          <td className="px-4 py-4 align-top">
+                            <PortalDropdown
+                              value={row.to_sku_id}
+                              onChange={(value) => updateRow(row.tempId, (current) => ({ ...current, to_sku_id: value }))}
+                              options={dropdownOptions}
+                              placeholder="选择换入商品"
+                              className="w-full"
+                              disabled={readonly}
+                            />
+                          </td>
+                          <td className="px-4 py-4 align-top">
+                            <input
+                              type="text"
+                              inputMode="numeric"
+                              value={row.quantity}
+                              onChange={(e) => updateRow(row.tempId, (current) => ({ ...current, quantity: e.target.value.replace(/\D/g, "") }))}
+                              className={cn(inputClassName(), "text-center")}
+                              readOnly={readonly}
+                            />
+                          </td>
+                          <td className="px-4 py-4 align-top">
+                            <div className="relative">
+                              <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-sm font-medium text-gray-500">¥</span>
+                              <input
+                                type="text"
+                                inputMode="decimal"
+                                value={row.difference_amount}
+                                onChange={(e) => updateRow(row.tempId, (current) => ({ ...current, difference_amount: e.target.value.replace(/[^\d.-]/g, "") }))}
+                                className={cn(inputClassName(), "pl-8 text-center")}
+                                readOnly={readonly}
+                              />
+                            </div>
+                          </td>
+                          <td className="px-4 py-4 text-center align-top text-xs text-gray-500">
+                            <div>换出：{fromProduct ? `${fromProduct.current_stock} 台` : "—"}</div>
+                            <div className="mt-1">换入：{toProduct ? `${toProduct.current_stock} 台` : "—"}</div>
+                          </td>
+                          <td className="px-4 py-4 text-center align-top">
+                            <button onClick={() => removeRow(row.tempId)} disabled={readonly} className="inline-flex h-9 w-9 items-center justify-center rounded-lg text-red-500 hover:bg-red-50 disabled:opacity-40">
+                              <Trash2 size={16} />
+                            </button>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            </section>
+          </div>
+        </div>
+
+        <div className="border-t border-gray-100 bg-white px-6 py-4">
+          {validationError ? (
+            <div className="mb-4 flex items-start gap-2 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-600">
+              <AlertCircle size={16} className="mt-0.5 flex-shrink-0" />
+              <span>{validationError}</span>
+            </div>
+          ) : null}
+          <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
+            <div className="rounded-2xl bg-gray-50 px-4 py-3 text-sm text-gray-600">
+              <div className="flex flex-wrap items-center gap-5">
+                <span>明细数：<strong className="text-gray-900">{summary.items}</strong></span>
+                <span>总数量：<strong className="text-gray-900">{summary.quantity}</strong></span>
+                <span>补退差额：<strong className="text-gray-900">¥{formatPrice(summary.amount)}</strong></span>
+              </div>
+            </div>
+            <div className="flex flex-wrap justify-end gap-3">
+              <button onClick={onClose} className="h-11 rounded-xl border border-gray-200 px-5 text-sm font-medium text-gray-700 hover:bg-gray-50">
+                {readonly ? "关闭" : "取消"}
+              </button>
+              {readonly ? null : (
+                <>
+                  <button onClick={() => void handleSaveDraft()} disabled={busy} className="inline-flex h-11 items-center gap-2 rounded-xl border border-blue-200 bg-blue-50 px-5 text-sm font-medium text-blue-700 hover:bg-blue-100 disabled:opacity-60">
+                    {busy ? <Loader2 size={15} className="animate-spin" /> : <Save size={15} />}
+                    保存草稿
+                  </button>
+                  <button onClick={() => void handleConfirm()} disabled={busy} className="inline-flex h-11 items-center gap-2 rounded-xl bg-blue-600 px-5 text-sm font-medium text-white hover:bg-blue-700 disabled:opacity-60">
+                    {busy ? <Loader2 size={15} className="animate-spin" /> : null}
+                    完成换货
+                  </button>
+                </>
+              )}
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function InlineField({ label, children }: { label: string; children: React.ReactNode }) {
+  return (
+    <label className="flex flex-col gap-1">
+      <span className="text-[11px] font-medium text-gray-500">{label}</span>
+      {children}
+    </label>
+  );
+}
+
+function inputClassName() {
+  return "h-11 w-full rounded-xl border border-gray-200 bg-white px-3 text-sm text-gray-900 outline-none transition-colors placeholder:text-gray-400 focus:border-blue-400 focus:ring-2 focus:ring-blue-500/20";
+}
+
+function compactInputClassName() {
+  return "h-9 w-full rounded-lg border border-gray-200 bg-white px-3 text-sm text-gray-900 outline-none transition-colors placeholder:text-gray-400 focus:border-blue-400 focus:ring-2 focus:ring-blue-500/20";
+}

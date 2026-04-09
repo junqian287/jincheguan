@@ -20,6 +20,12 @@ class StockInOrder(Base):
     id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
     )
+    owner_user_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("users.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
     order_no: Mapped[str] = mapped_column(String(30), nullable=False, unique=True, index=True)
     status: Mapped[str] = mapped_column(
         String(20), nullable=False, default="草稿", server_default="草稿", index=True
@@ -145,3 +151,45 @@ class StockMovement(Base):
     )
 
     order: Mapped["StockInOrder"] = relationship("StockInOrder", back_populates="movements")
+
+
+class VehicleUnit(Base):
+    __tablename__ = "vehicle_units"
+    __table_args__ = (
+        CheckConstraint(
+            "status IN ('in_stock', 'out_stock', 'voided')",
+            name="ck_vehicle_units_status",
+        ),
+    )
+
+    frame_number: Mapped[str] = mapped_column(String(30), primary_key=True)
+    vehicle_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False, index=True)
+    sku_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False, index=True)
+    order_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("stock_in_orders.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    order_no: Mapped[str] = mapped_column(String(30), nullable=False, index=True)
+    vehicle_name: Mapped[str] = mapped_column(String(100), nullable=False)
+    sku_color: Mapped[str | None] = mapped_column(String(50), nullable=True)
+    supplier_name: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    handler_name: Mapped[str | None] = mapped_column(String(50), nullable=True)
+    warehouse_name: Mapped[str] = mapped_column(String(50), nullable=False)
+    inbound_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, index=True)
+    status: Mapped[str] = mapped_column(
+        String(20), nullable=False, default="in_stock", server_default="in_stock", index=True
+    )
+    outbound_order_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
+    outbound_order_no: Mapped[str | None] = mapped_column(String(30), nullable=True)
+    outbound_type: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    customer_name: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    outbound_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    voided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now(), onupdate=func.now()
+    )

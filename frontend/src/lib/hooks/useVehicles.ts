@@ -5,11 +5,11 @@ import { toast } from "sonner";
 import type { VehicleFilters, VehicleTypeOrderItem } from "@/types/vehicle";
 import type { VehicleFormValues } from "@/lib/schemas/vehicle";
 import {
-  adjustStock,
   createVehicle,
   deleteVehicle,
   fetchBrands,
   fetchStockStats,
+  fetchVehicleUnits,
   fetchVehicleTypeOrders,
   fetchVehicles,
   uploadVehicleImage,
@@ -21,6 +21,7 @@ export const VEHICLES_KEY = "vehicles";
 export const BRANDS_KEY = "brands";
 export const VEHICLE_TYPE_ORDERS_KEY = "vehicleTypeOrders";
 export const STOCK_STATS_KEY = "stockStats";
+export const VEHICLE_UNITS_KEY = "vehicleUnits";
 
 export function useBrands() {
   return useQuery({
@@ -92,17 +93,11 @@ export function useStockStats() {
   });
 }
 
-export function useAdjustStock() {
-  const qc = useQueryClient();
-  return useMutation({
-    mutationFn: ({ skuId, delta }: { skuId: string; delta: number }) =>
-      adjustStock(skuId, delta),
-    onSuccess: () => {
-      qc.invalidateQueries({ queryKey: [VEHICLES_KEY] });
-      qc.invalidateQueries({ queryKey: [STOCK_STATS_KEY] });
-      toast.success("库存已调整");
-    },
-    onError: (err: Error) => toast.error(err.message),
+export function useVehicleUnits(vehicleId: string | null, enabled = true) {
+  return useQuery({
+    queryKey: [VEHICLE_UNITS_KEY, vehicleId],
+    queryFn: () => fetchVehicleUnits(vehicleId as string),
+    enabled: enabled && Boolean(vehicleId),
   });
 }
 

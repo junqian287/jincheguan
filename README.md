@@ -1,4 +1,4 @@
-# EV Precision ERP — 电动车进销存管理系统
+# Bikeflow — 电动车门店经营系统
 
 ## 快速启动
 

@@ -2,11 +2,12 @@
 
 import { useEffect, useRef, useState } from "react";
 import {
-  Package, Boxes, AlertTriangle, XCircle, Info,
+  Package, Boxes, AlertTriangle, XCircle,
   Search, RotateCcw, ChevronLeft, ChevronRight, ChevronDown, Check,
 } from "lucide-react";
 import Image from "next/image";
 import { cn } from "@/lib/utils";
+import { VehicleUnitsModal } from "./VehicleUnitsModal";
 import {
   useVehicles,
   useStockStats,
@@ -41,6 +42,7 @@ export default function StockPage() {
   const [filters, setFilters] = useState<VehicleFilters>(DEFAULT_FILTERS);
   const [searchInput, setSearchInput] = useState("");
   const [page, setPage] = useState(0);
+  const [selectedVehicle, setSelectedVehicle] = useState<Vehicle | null>(null);
 
   const { data: brandsData = [] } = useBrands();
   const { data: stats } = useStockStats();
@@ -104,19 +106,6 @@ export default function StockPage() {
 
       <div className="flex-1 overflow-auto">
         <div className="px-8 py-5 space-y-5">
-          <div className="bg-amber-50 border border-amber-200 rounded-xl px-4 py-3 flex items-start gap-3">
-            <div className="w-8 h-8 rounded-lg bg-amber-100 text-amber-700 flex items-center justify-center flex-shrink-0">
-              <Info size={16} />
-            </div>
-            <div className="min-w-0">
-              <p className="text-sm font-medium text-amber-900">当前页面先作为库存查看入口</p>
-              <p className="text-xs text-amber-800 mt-1 leading-5">
-                商品管理和库存查看页都不再作为正式加库存入口。后续库存增加请通过入库管理处理，
-                库存减少请通过出库或销售流程处理，盘点差异再走库存调整。
-              </p>
-            </div>
-          </div>
-
           {/* ── 统计卡片 ── */}
           <div className="grid grid-cols-4 gap-4">
             {statCards.map((card) => (
@@ -205,7 +194,6 @@ export default function StockPage() {
                     <th className="text-left py-3 px-4 font-medium text-gray-500 text-xs">分类</th>
                     <th className="text-left py-3 px-4 font-medium text-gray-500 text-xs">电池规格</th>
                     <th className="text-center py-3 px-4 font-medium text-gray-500 text-xs">当前库存</th>
-                    <th className="text-center py-3 px-4 font-medium text-gray-500 text-xs">预警值</th>
                     <th className="text-center py-3 px-4 font-medium text-gray-500 text-xs">状态</th>
                     <th className="text-right py-3 px-4 font-medium text-gray-500 text-xs">售价</th>
                     <th className="text-center py-3 px-4 font-medium text-gray-500 text-xs">最后更新</th>
@@ -214,13 +202,13 @@ export default function StockPage() {
                 <tbody>
                   {isLoading ? (
                     <tr>
-                      <td colSpan={10} className="py-20 text-center text-gray-400">
+                      <td colSpan={9} className="py-20 text-center text-gray-400">
                         <div className="w-6 h-6 border-2 border-blue-600 border-t-transparent rounded-full animate-spin inline-block" />
                       </td>
                     </tr>
                   ) : pagedVehicles.length === 0 ? (
                     <tr>
-                      <td colSpan={10} className="py-20 text-center text-gray-400 text-sm">
+                      <td colSpan={9} className="py-20 text-center text-gray-400 text-sm">
                         暂无匹配数据
                       </td>
                     </tr>
@@ -229,6 +217,7 @@ export default function StockPage() {
                       <StockRow
                         key={v.id}
                         vehicle={v}
+                        onOpenUnits={setSelectedVehicle}
                       />
                     ))
                   )}
@@ -279,7 +268,11 @@ export default function StockPage() {
           </div>
         </div>
       </div>
-
+      <VehicleUnitsModal
+        vehicle={selectedVehicle}
+        open={Boolean(selectedVehicle)}
+        onClose={() => setSelectedVehicle(null)}
+      />
     </div>
   );
 }
@@ -288,8 +281,10 @@ export default function StockPage() {
 
 function StockRow({
   vehicle,
+  onOpenUnits,
 }: {
   vehicle: Vehicle;
+  onOpenUnits: (vehicle: Vehicle) => void;
 }) {
   const totalStock = getTotalStock(vehicle);
   const salePrice = getSalePrice(vehicle);
@@ -306,7 +301,10 @@ function StockRow({
   };
 
   return (
-    <tr className="border-b border-gray-50 hover:bg-gray-50/50 transition-colors">
+    <tr
+      className="cursor-pointer border-b border-gray-50 transition-colors hover:bg-blue-50/40"
+      onClick={() => onOpenUnits(vehicle)}
+    >
       {/* 图片 */}
       <td className="py-3 px-4">
         <div className="w-12 h-12 rounded-lg bg-gray-100 overflow-hidden relative flex-shrink-0">
@@ -320,8 +318,8 @@ function StockRow({
         </div>
       </td>
       {/* 名称 */}
-      <td className="py-3 px-4 font-medium text-gray-900 max-w-[160px] truncate">
-        {vehicle.model_name}
+      <td className="py-3 px-4 max-w-[180px]">
+        <div className="truncate font-medium text-gray-900">{vehicle.model_name}</div>
       </td>
       {/* 品牌 */}
       <td className="py-3 px-4 text-gray-600">{vehicle.brand}</td>
@@ -344,8 +342,6 @@ function StockRow({
           {totalStock}
         </span>
       </td>
-      {/* 预警值 */}
-      <td className="py-3 px-4 text-center text-gray-500">{vehicle.stock_warning}</td>
       {/* 状态 */}
       <td className="py-3 px-4 text-center">
         <span

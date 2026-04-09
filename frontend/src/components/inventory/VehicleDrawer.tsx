@@ -28,8 +28,47 @@ interface VehicleDrawerProps {
 
 const EMPTY_SKU = {
   color: "",
-  stock: undefined as unknown as number,
 };
+
+function normalizeColor(value: string | null | undefined) {
+  return (value ?? "").trim();
+}
+
+function normalizeSkuList(
+  skus: Array<{ color?: string | null }>
+) {
+  return skus
+    .map((sku) => ({
+      color: normalizeColor(sku.color),
+    }))
+    .filter((sku) => sku.color);
+}
+
+function isSameSkuColors(
+  left: Array<{ color?: string | null }>,
+  right: Array<{ color?: string | null }>
+) {
+  const normalizedLeft = normalizeSkuList(left);
+  const normalizedRight = normalizeSkuList(right);
+
+  if (normalizedLeft.length !== normalizedRight.length) return false;
+
+  return normalizedLeft.every((sku, index) => sku.color === normalizedRight[index]?.color);
+}
+
+function parseBatchColors(value: string) {
+  const seen = new Set<string>();
+  return value
+    .split(/[\n,，、/]+/)
+    .map(normalizeColor)
+    .filter((color) => {
+      if (!color) return false;
+      const key = color.toLocaleLowerCase();
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
+}
 
 export function VehicleDrawer({
   open,
@@ -40,6 +79,7 @@ export function VehicleDrawer({
   const isEdit = !!vehicle;
   const coverInputRef = useRef<HTMLInputElement>(null);
   const [coverPreview, setCoverPreview] = useState<string | null>(null);
+  const [colorInput, setColorInput] = useState("");
   // 首次打开后才渲染表单内容，避免 SSR/Hydration 时 <select> 默认值不一致
   const [hasOpened, setHasOpened] = useState(false);
   useEffect(() => { if (open) setHasOpened(true); }, [open]);
@@ -60,7 +100,7 @@ export function VehicleDrawer({
     resolver: zodResolver(vehicleFormSchema),
   });
 
-  const { fields, append, remove } = useFieldArray({
+  const { fields, append, remove, replace } = useFieldArray({
     control,
     name: "skus",
   });
@@ -84,10 +124,10 @@ export function VehicleDrawer({
         status: vehicle.status,
         skus: vehicle.skus.map((s) => ({
           color: s.color ?? "",
-          stock: s.stock,
         })),
       });
       setCoverPreview(vehicle.image_url ?? null);
+      setColorInput("");
     } else {
       reset({
         brand: "",
@@ -101,9 +141,10 @@ export function VehicleDrawer({
         wholesale_price: "",
         image_url: "",
         status: "在售",
-        skus: [{ ...EMPTY_SKU }],
+        skus: [],
       });
       setCoverPreview(null);
+      setColorInput("");
       if (coverInputRef.current) coverInputRef.current.value = "";
     }
   }, [open, vehicle, reset]);
@@ -118,10 +159,24 @@ export function VehicleDrawer({
   }
 
   async function onSubmit(data: VehicleFormValues) {
+    const cleanedSkus = normalizeSkuList(data.skus);
+
     if (isEdit && vehicle) {
-      await updateMutation.mutateAsync({ id: vehicle.id, data });
+      const nextData: Partial<VehicleFormValues> = {
+        ...data,
+        skus: cleanedSkus,
+      };
+
+      if (isSameSkuColors(cleanedSkus, vehicle.skus)) {
+        delete nextData.skus;
+      }
+
+      await updateMutation.mutateAsync({ id: vehicle.id, data: nextData });
     } else {
-      await createMutation.mutateAsync(data);
+      await createMutation.mutateAsync({
+        ...data,
+        skus: cleanedSkus,
+      });
     }
     onClose();
   }
@@ -134,6 +189,38 @@ export function VehicleDrawer({
 
   const watchedCover = watch("image_url");
   const watchedCategory = watch("vehicle_category");
+  const watchedSkus = watch("skus") ?? [];
+  const usedColorKeys = new Set(
+    watchedSkus
+      .map((sku) => normalizeColor(sku?.color))
+      .filter(Boolean)
+      .map((color) => color.toLocaleLowerCase())
+  );
+
+  function appendColorRows(colors: string[]) {
+    if (colors.length === 0) return;
+    const nextRows = colors.map((color) => ({ ...EMPTY_SKU, color }));
+    const hasOnlyEmptyRows = watchedSkus.every((sku) => !normalizeColor(sku?.color));
+    if (fields.length === 0 || hasOnlyEmptyRows) {
+      replace(nextRows);
+      return;
+    }
+    append(nextRows);
+  }
+
+  function handleAddColors(rawValue: string) {
+    const parsedColors = parseBatchColors(rawValue);
+    const nextColors = parsedColors.filter(
+      (color) => !usedColorKeys.has(color.toLocaleLowerCase())
+    );
+    appendColorRows(nextColors);
+    setColorInput("");
+  }
+  function handleColorInputKeyDown(e: React.KeyboardEvent<HTMLInputElement>) {
+    if (e.key !== "Enter") return;
+    e.preventDefault();
+    handleAddColors(colorInput);
+  }
 
   return (
     <>
@@ -220,7 +307,6 @@ export function VehicleDrawer({
                       onChange={(v) => {
                         field.onChange(v);
                         if (v === "两轮车") {
-                          // @ts-expect-error setValue typed
                           setValue("vehicle_type", null);
                         }
                       }}
@@ -329,27 +415,60 @@ export function VehicleDrawer({
             {typeof errors.skus?.root?.message === "string" && (
               <p className="text-xs text-red-500 -mt-1">{errors.skus.root.message}</p>
             )}
+            <p className="text-xs text-gray-500 -mt-1">
+              这里只维护颜色款式，不维护库存数量。库存只能通过入库管理和出库管理变更。
+            </p>
 
-            <div className="space-y-3">
-              {fields.map((field, index) => (
-                <SkuRow
-                  key={field.id}
-                  index={index}
-                  register={register}
-                  errors={errors}
-                  onRemove={fields.length > 1 ? () => remove(index) : undefined}
+            <div className="rounded-xl border border-gray-100 bg-gray-50/70 p-4 space-y-3">
+              <div className="space-y-1">
+                <p className="text-sm font-medium text-gray-700">颜色配置</p>
+                <p className="text-xs text-gray-500">
+                  在一个地方连续添加颜色即可，支持回车添加，也支持用逗号、顿号、斜杠或换行一次输入多个颜色。
+                </p>
+              </div>
+
+              <div className="flex gap-2">
+                <input
+                  value={colorInput}
+                  onChange={(e) => setColorInput(e.target.value)}
+                  onKeyDown={handleColorInputKeyDown}
+                  list="vehicle-common-colors"
+                  placeholder="输入颜色，例如：白色 或 白色，黑色，灰色"
+                  className="flex-1 w-full px-3 py-2 text-sm border rounded-lg border-gray-200 bg-white focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-400"
                 />
-              ))}
-            </div>
+                <button
+                  type="button"
+                  onClick={() => handleAddColors(colorInput)}
+                  disabled={!colorInput.trim()}
+                  className={cn(
+                    "px-4 py-2 text-sm rounded-lg font-medium transition-colors",
+                    colorInput.trim()
+                      ? "bg-blue-600 text-white hover:bg-blue-700"
+                      : "bg-gray-100 text-gray-400 cursor-not-allowed"
+                  )}
+                >
+                  添加
+                </button>
+              </div>
 
-            <button
-              type="button"
-              onClick={() => append({ ...EMPTY_SKU })}
-              className="flex items-center gap-1.5 text-xs text-blue-600 hover:text-blue-700 font-medium mt-1"
-            >
-              <Plus size={13} />
-              添加颜色款式
-            </button>
+              <div className="rounded-xl border border-dashed border-gray-200 bg-white px-3 py-3 min-h-16">
+                {fields.length > 0 && watchedSkus.some((sku) => normalizeColor(sku?.color)) ? (
+                  <div className="flex flex-wrap gap-2">
+                    {fields.map((field, index) => (
+                      <ColorTag
+                        key={field.id}
+                        index={index}
+                        errors={errors}
+                        colorValue={watchedSkus[index]?.color ?? ""}
+                        onRemove={fields.length > 1 ? () => remove(index) : undefined}
+                      />
+                    ))}
+                  </div>
+                ) : (
+                  <p className="text-sm text-gray-400">暂未添加颜色，先从上方输入颜色后点击添加。</p>
+                )}
+              </div>
+            </div>
           </Section>
         </form>
 
@@ -387,54 +506,42 @@ export function VehicleDrawer({
 
 /* ─── SKU 颜色款式行 ─── */
 
-interface SkuRowProps {
+interface ColorTagProps {
   index: number;
-  register: ReturnType<typeof useForm<VehicleFormValues>>["register"];
   errors: ReturnType<typeof useForm<VehicleFormValues>>["formState"]["errors"];
+  colorValue: string;
   onRemove?: () => void;
 }
 
-function SkuRow({ index, register, errors, onRemove }: SkuRowProps) {
+function ColorTag({ index, errors, colorValue, onRemove }: ColorTagProps) {
   const skuErrors = errors.skus?.[index];
+  const normalizedColor = normalizeColor(colorValue);
 
   return (
-    <div className="border border-gray-100 rounded-xl p-4 bg-gray-50/50">
-      <div className="flex items-center justify-between mb-3">
-        <span className="text-xs font-medium text-gray-500">款式 {index + 1}</span>
+    <div className="inline-flex flex-col gap-1">
+      <div
+        className={cn(
+          "inline-flex items-center gap-2 rounded-full border px-3 py-2 bg-gray-50",
+          skuErrors?.color ? "border-red-300 bg-red-50" : "border-gray-200"
+        )}
+      >
+        <span className="text-sm text-gray-700 whitespace-nowrap">
+          {normalizedColor || `颜色${index + 1}`}
+        </span>
         {onRemove && (
           <button
             type="button"
             onClick={onRemove}
             className="text-red-400 hover:text-red-600 transition-colors"
+            aria-label={`删除颜色 ${normalizedColor || index + 1}`}
           >
             <Trash2 size={13} />
           </button>
         )}
       </div>
-
-      <div className="grid grid-cols-2 gap-3">
-        <Field label="颜色" error={skuErrors?.color?.message}>
-          <input
-            {...register(`skus.${index}.color`)}
-            className={inputCls(!!skuErrors?.color)}
-          />
-        </Field>
-        <Field label="当前库存">
-          <input
-            type="text"
-            readOnly
-            tabIndex={-1}
-            {...register(`skus.${index}.stock`, { valueAsNumber: true })}
-            className={cn(
-              inputCls(false, true),
-              "bg-gray-100 text-gray-500 cursor-not-allowed"
-            )}
-          />
-          <p className="text-xs text-gray-400 mt-1">
-            库存由入库、出库或盘点流程维护，商品管理中仅展示当前数量
-          </p>
-        </Field>
-      </div>
+      {skuErrors?.color?.message && (
+        <p className="text-xs text-red-500 px-1">{skuErrors.color.message}</p>
+      )}
     </div>
   );
 }

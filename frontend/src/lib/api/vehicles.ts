@@ -4,6 +4,7 @@ import type {
   Vehicle,
   VehicleTypeOrderItem,
   StockStats,
+  VehicleUnits,
 } from "@/types/vehicle";
 import type { VehicleFormValues } from "@/lib/schemas/vehicle";
 import { apiClient } from "./client";
@@ -40,8 +41,7 @@ function buildPayload(data: VehicleFormValues) {
     sale_price: parseNum(data.sale_price),
     wholesale_price: parseNum(data.wholesale_price),
     skus: data.skus.map((sku) => ({
-      color: sku.color ?? "",
-      stock: sku.stock ?? 0,
+      color: sku.color?.trim() ?? "",
     })),
   };
 }
@@ -88,14 +88,8 @@ export async function fetchStockStats(): Promise<StockStats> {
   return res.data;
 }
 
-export async function adjustStock(
-  skuId: string,
-  delta: number
-): Promise<Vehicle> {
-  const res = await apiClient.post<Vehicle>(`${BASE}/adjust-stock`, {
-    sku_id: skuId,
-    delta,
-  });
+export async function fetchVehicleUnits(vehicleId: string): Promise<VehicleUnits> {
+  const res = await apiClient.get<VehicleUnits>(`${BASE}/${vehicleId}/units`);
   return res.data;
 }
 

@@ -77,24 +77,25 @@ export function VehicleCard({ vehicle, onEdit, onDelete }: VehicleCardProps) {
         <div ref={menuRef} className="absolute top-2 right-2">
           <button
             onClick={() => setMenuOpen(!menuOpen)}
-            className="w-7 h-7 rounded-full bg-black/30 backdrop-blur-sm flex items-center justify-center text-white hover:bg-black/50 transition-colors"
+            className="flex h-8 w-8 items-center justify-center rounded-full border border-white/80 bg-white/90 text-slate-600 shadow-[0_8px_24px_rgba(15,23,42,0.12)] backdrop-blur-md transition-all duration-200 hover:scale-[1.03] hover:bg-white hover:text-slate-900"
+            aria-label="打开车型菜单"
           >
-            <MoreVertical size={14} />
+            <MoreVertical size={16} strokeWidth={2.2} />
           </button>
           {menuOpen && (
-            <div className="absolute right-0 top-8 bg-white rounded-lg shadow-lg border border-gray-100 py-1 w-32 z-10">
+            <div className="absolute right-0 top-10 z-10 w-36 overflow-hidden rounded-xl border border-slate-200/80 bg-white/95 py-1.5 shadow-[0_18px_40px_rgba(15,23,42,0.16)] backdrop-blur-md">
               <button
                 onClick={() => { setMenuOpen(false); onEdit(vehicle); }}
-                className="flex items-center gap-2 w-full px-3 py-2 text-sm text-gray-700 hover:bg-gray-50"
+                className="flex w-full items-center gap-2.5 px-3.5 py-2.5 text-sm font-medium text-slate-700 transition-colors hover:bg-slate-50"
               >
-                <Edit size={13} />
+                <Edit size={14} />
                 修改信息
               </button>
               <button
                 onClick={() => { setMenuOpen(false); onDelete(vehicle); }}
-                className="flex items-center gap-2 w-full px-3 py-2 text-sm text-red-600 hover:bg-red-50"
+                className="flex w-full items-center gap-2.5 px-3.5 py-2.5 text-sm font-medium text-red-600 transition-colors hover:bg-red-50"
               >
-                <Trash2 size={13} />
+                <Trash2 size={14} />
                 删除车型
               </button>
             </div>

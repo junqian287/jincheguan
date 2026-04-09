@@ -1,9 +1,12 @@
 import { z } from "zod";
 
-// SKU 只有颜色和库存
+function normalizeColor(value: string) {
+  return value.trim();
+}
+
+// SKU 只维护颜色，不在车型层维护库存
 export const skuFormSchema = z.object({
-  color: z.string().max(50).optional().or(z.literal("")),
-  stock: z.number().int().min(0).optional().nullable(),
+  color: z.string().max(50).transform(normalizeColor),
 });
 
 export type SKUFormValues = z.infer<typeof skuFormSchema>;
@@ -39,6 +42,46 @@ export const vehicleFormSchema = z
         path: ["vehicle_type"],
       });
     }
+
+    const colorIndexMap = new Map<string, number[]>();
+    let hasNonEmptyColor = false;
+
+    data.skus.forEach((sku, index) => {
+      const normalizedColor = normalizeColor(sku.color);
+      if (!normalizedColor) {
+        if (data.skus.length > 1) {
+          ctx.addIssue({
+            code: z.ZodIssueCode.custom,
+            message: "已添加多条颜色款式时，颜色不能为空",
+            path: ["skus", index, "color"],
+          });
+        }
+        return;
+      }
+
+      hasNonEmptyColor = true;
+      const key = normalizedColor.toLocaleLowerCase();
+      colorIndexMap.set(key, [...(colorIndexMap.get(key) ?? []), index]);
+    });
+
+    if (!hasNonEmptyColor) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: "请至少填写一个颜色",
+        path: ["skus", 0, "color"],
+      });
+    }
+
+    colorIndexMap.forEach((indexes, color) => {
+      if (indexes.length < 2) return;
+      indexes.forEach((index) => {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: `颜色“${data.skus[index]?.color || color}”重复，请检查`,
+          path: ["skus", index, "color"],
+        });
+      });
+    });
   });
 
 export type VehicleFormValues = z.infer<typeof vehicleFormSchema>;

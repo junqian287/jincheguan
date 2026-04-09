@@ -20,9 +20,11 @@ class Settings(BaseSettings):
 
     # 安全
     SECRET_KEY: str = "change_me_in_production"
+    JWT_ALGORITHM: str = "HS256"
+    ACCESS_TOKEN_EXPIRE_MINUTES: int = 60 * 24 * 7
 
     # 应用
-    PROJECT_NAME: str = "EV Precision ERP"
+    PROJECT_NAME: str = "Bikeflow"
     API_V1_PREFIX: str = "/api/v1"
     CORS_ORIGINS: list[str] = ["http://localhost:3000"]
 

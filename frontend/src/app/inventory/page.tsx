@@ -104,14 +104,8 @@ export default function InventoryPage() {
   return (
     <div className="flex flex-col h-full bg-gray-50">
       {/* ── 顶部工具栏 ── */}
-      <header className="bg-white border-b border-gray-100 px-8 py-4 flex items-center justify-between gap-4 flex-shrink-0">
-        <div className="min-w-0">
-          <h1 className="text-lg font-semibold text-gray-900">商品管理</h1>
-          <p className="text-sm text-gray-500 mt-1">
-            管理车型、品牌与库存状态
-          </p>
-        </div>
-
+      <header className="flex h-14 flex-shrink-0 items-center justify-between gap-4 border-b border-gray-100 bg-white px-8">
+        <h1 className="text-sm font-semibold text-gray-900">车型管理</h1>
         <div className="flex items-center gap-2 flex-shrink-0">
           <button
             onClick={() => setOrderDialogOpen(true)}

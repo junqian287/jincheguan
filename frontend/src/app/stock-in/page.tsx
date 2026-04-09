@@ -1,6 +1,7 @@
 "use client";
 
-import { useState } from "react";
+import Link from "next/link";
+import { useMemo, useState } from "react";
 import {
   ArchiveX,
   Boxes,
@@ -13,6 +14,7 @@ import {
   Trash2,
 } from "lucide-react";
 import { StockInOrderDialog, type DialogPayload } from "@/components/stock-in/StockInOrderDialog";
+import { PortalDropdown } from "@/components/ui/PortalDropdown";
 import {
   useConfirmExistingStockInOrder,
   useConfirmNewStockInOrder,
@@ -28,7 +30,13 @@ import {
 import { useVehicles } from "@/lib/hooks/useVehicles";
 import { cn, formatPrice } from "@/lib/utils";
 import type { Vehicle } from "@/types/vehicle";
-import type { StockInOrderDetail, StockInOrderSummary, StockInOrderStatus } from "@/types/stock-in";
+import type {
+  StockInMeta,
+  StockInOrderDetail,
+  StockInOrderSummary,
+  StockInOrderStatus,
+  StockInProductOption,
+} from "@/types/stock-in";
 
 const PAGE_SIZE = 10;
 
@@ -58,29 +66,28 @@ function getStatusStyle(status: StockInOrderStatus) {
   return "bg-gray-100 text-gray-600 border-gray-200";
 }
 
-function buildProductOptionsFromVehicles(vehicles: Vehicle[]) {
+function buildProductOptionsFromVehicles(vehicles: Vehicle[]): StockInProductOption[] {
   return vehicles.flatMap((vehicle) => {
     if (vehicle.skus.length === 0) {
-      return [
-        {
-          sku_id: `missing-sku:${vehicle.id}`,
-          vehicle_id: vehicle.id,
-          label: vehicle.model_name,
-          brand: vehicle.brand,
-          model_name: vehicle.model_name,
-          vehicle_category: vehicle.vehicle_category,
-          vehicle_type: vehicle.vehicle_type,
-          battery_spec: vehicle.battery_spec,
-          color: null,
-          current_stock: 0,
-          default_unit_cost: vehicle.cost_price,
-          available: false,
-          unavailable_reason: "该车型未配置 SKU",
-        },
-      ];
+      const missingSkuOption: StockInProductOption = {
+        sku_id: `missing-sku:${vehicle.id}`,
+        vehicle_id: vehicle.id,
+        label: vehicle.model_name,
+        brand: vehicle.brand,
+        model_name: vehicle.model_name,
+        vehicle_category: vehicle.vehicle_category,
+        vehicle_type: vehicle.vehicle_type,
+        battery_spec: vehicle.battery_spec,
+        color: null,
+        current_stock: 0,
+        default_unit_cost: vehicle.cost_price,
+        available: false,
+        unavailable_reason: "该车型未配置 SKU",
+      };
+      return [missingSkuOption];
     }
 
-    return vehicle.skus.map((sku) => ({
+    return vehicle.skus.map<StockInProductOption>((sku) => ({
       sku_id: sku.id,
       vehicle_id: vehicle.id,
       label: sku.color ? `${vehicle.model_name} · ${sku.color}` : vehicle.model_name,
@@ -141,13 +148,19 @@ export default function StockInPage() {
   const total = listData?.total ?? 0;
   const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
   const rows = listData?.items ?? [];
-  const productOptions = buildProductOptionsFromVehicles(vehiclesData?.items ?? []);
-  const dialogMeta = {
-    suppliers: meta?.suppliers ?? [],
-    handlers: meta?.handlers ?? [],
-    warehouses: meta?.warehouses?.length ? meta.warehouses : ["主仓库"],
-    product_options: productOptions.length > 0 ? productOptions : meta?.product_options ?? [],
-  };
+  const productOptions = useMemo(
+    () => buildProductOptionsFromVehicles(vehiclesData?.items ?? []),
+    [vehiclesData?.items]
+  );
+  const dialogMeta = useMemo(
+    (): StockInMeta => ({
+      suppliers: meta?.suppliers ?? [],
+      handlers: meta?.handlers ?? [],
+      warehouses: meta?.warehouses?.length ? meta.warehouses : ["主仓库"],
+      product_options: productOptions.length > 0 ? productOptions : meta?.product_options ?? [],
+    }),
+    [meta, productOptions]
+  );
   const dialogOrder =
     dialog.open && dialog.orderId
       ? detailQuery.data ?? (dialogSeed?.id === dialog.orderId ? dialogSeed : null)
@@ -256,29 +269,24 @@ export default function StockInPage() {
 
   return (
     <div className="flex h-full flex-col bg-gray-50">
-      <header className="border-b border-gray-100 bg-white px-8 py-4">
-        <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
-          <div>
-            <h1 className="text-lg font-semibold text-gray-900">入库管理</h1>
-            <p className="mt-1 text-sm text-gray-500">草稿不改库存，确认入库才会正式增加 SKU 库存。</p>
-          </div>
-          <div className="flex flex-wrap gap-2">
-            <button
-              onClick={exportCurrentPage}
-              disabled={rows.length === 0}
-              className="inline-flex h-10 items-center gap-2 rounded-lg border border-gray-200 bg-white px-4 text-sm font-medium text-gray-600 hover:bg-gray-50 disabled:opacity-50"
-            >
-              <FileDown size={15} />
-              导出当前页
-            </button>
-            <button
-              onClick={handleOpenCreate}
-              className="inline-flex h-10 items-center gap-2 rounded-lg bg-blue-600 px-4 text-sm font-medium text-white hover:bg-blue-700"
-            >
-              <Plus size={15} />
-              新建入库单
-            </button>
-          </div>
+      <header className="flex h-14 flex-shrink-0 items-center justify-between border-b border-gray-100 bg-white px-8">
+        <h1 className="text-sm font-semibold text-gray-900">入库</h1>
+        <div className="flex flex-wrap gap-2">
+          <button
+            onClick={exportCurrentPage}
+            disabled={rows.length === 0}
+            className="inline-flex h-10 items-center gap-2 rounded-lg border border-gray-200 bg-white px-4 text-sm font-medium text-gray-600 hover:bg-gray-50 disabled:opacity-50"
+          >
+            <FileDown size={15} />
+            导出当前页
+          </button>
+          <button
+            onClick={handleOpenCreate}
+            className="inline-flex h-10 items-center gap-2 rounded-lg bg-blue-600 px-4 text-sm font-medium text-white hover:bg-blue-700"
+          >
+            <Plus size={15} />
+            新建入库单
+          </button>
         </div>
       </header>
 
@@ -314,31 +322,26 @@ export default function StockInPage() {
           <section className="rounded-2xl border border-gray-100 bg-white p-5 shadow-sm shadow-gray-100/60">
             <div className="flex flex-wrap items-end gap-3">
               <FilterField label="状态">
-                <select
+                <PortalDropdown
                   value={filters.status}
-                  onChange={(e) => updateFilters({ status: e.target.value })}
+                  onChange={(value) => updateFilters({ status: value })}
+                  options={["全部", "草稿", "已入库", "已作废"].map((item) => ({
+                    value: item,
+                    label: item,
+                  }))}
                   className={filterClassName}
-                >
-                  {["全部", "草稿", "已入库", "已作废"].map((item) => (
-                    <option key={item} value={item}>
-                      {item}
-                    </option>
-                  ))}
-                </select>
+                />
               </FilterField>
               <FilterField label="供应商">
-                <select
+                <PortalDropdown
                   value={filters.supplier_name}
-                  onChange={(e) => updateFilters({ supplier_name: e.target.value })}
+                  onChange={(value) => updateFilters({ supplier_name: value })}
+                  options={["全部", ...(meta?.suppliers ?? [])].map((item) => ({
+                    value: item,
+                    label: item,
+                  }))}
                   className={filterClassName}
-                >
-                  <option value="全部">全部</option>
-                  {meta?.suppliers.map((supplier) => (
-                    <option key={supplier} value={supplier}>
-                      {supplier}
-                    </option>
-                  ))}
-                </select>
+                />
               </FilterField>
               <FilterField label="开始日期">
                 <input
@@ -595,6 +598,26 @@ function StatCard({
       <p className="text-xs text-gray-400">{label}</p>
       <p className="mt-1 text-2xl font-bold text-gray-900">{value}</p>
     </div>
+  );
+}
+
+function QuickLinkCard({
+  href,
+  title,
+  description,
+}: {
+  href: string;
+  title: string;
+  description: string;
+}) {
+  return (
+    <Link
+      href={href}
+      className="rounded-2xl border border-gray-100 bg-white px-5 py-4 shadow-sm shadow-gray-100/60 transition hover:border-blue-200 hover:bg-blue-50/30"
+    >
+      <div className="text-sm font-semibold text-gray-900">{title}</div>
+      <div className="mt-2 text-xs leading-5 text-gray-500">{description}</div>
+    </Link>
   );
 }
 

@@ -18,7 +18,6 @@ LOW_STOCK_THRESHOLD = 10
 
 class SKUBase(BaseModel):
     color: str | None = Field(None, max_length=50, description="颜色")
-    stock: int = Field(0, ge=0, description="库存数量")
     image_url: str | None = Field(None, description="SKU 图片（覆盖车型主图）")
 
 
@@ -31,6 +30,7 @@ class SKUOut(SKUBase):
 
     id: uuid.UUID
     vehicle_id: uuid.UUID
+    stock: int = Field(0, ge=0, description="库存数量")
     created_at: datetime
     updated_at: datetime
 
@@ -128,6 +128,30 @@ class StockStatsOut(BaseModel):
     out_of_stock_models: int
 
 
-class StockAdjustRequest(BaseModel):
+class VehicleUnitRecordOut(BaseModel):
+    frame_number: str
     sku_id: uuid.UUID
-    delta: int = Field(..., description="正数入库，负数出库")
+    sku_color: str | None = None
+    order_id: uuid.UUID
+    order_no: str
+    inbound_at: datetime
+    supplier_name: str | None = None
+    handler_name: str | None = None
+    warehouse_name: str | None = None
+    status: str = "in_stock"
+    outbound_order_id: uuid.UUID | None = None
+    outbound_order_no: str | None = None
+    outbound_type: str | None = None
+    customer_name: str | None = None
+    outbound_at: datetime | None = None
+
+
+class VehicleUnitsOut(BaseModel):
+    vehicle_id: uuid.UUID
+    vehicle_name: str
+    tracked_count: int
+    untracked_count: int
+    current_stock: int
+    stock_consistency_status: str = "ok"
+    stock_consistency_note: str | None = None
+    items: list[VehicleUnitRecordOut]

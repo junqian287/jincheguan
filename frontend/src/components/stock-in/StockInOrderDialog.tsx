@@ -81,7 +81,10 @@ function toInputDate(value: string | null | undefined) {
 }
 
 function toInboundIso(value: string) {
-  return new Date(`${value}T09:00:00`).toISOString();
+  const now = new Date();
+  const date = new Date(`${value}T00:00:00`);
+  date.setHours(now.getHours(), now.getMinutes(), now.getSeconds(), now.getMilliseconds());
+  return date.toISOString();
 }
 
 function parseMoney(value: string) {
@@ -92,9 +95,30 @@ function parseMoney(value: string) {
 
 function parseFrameNumbers(value: string) {
   return value
-    .split(/[\n,，\s]+/)
+    .split(/[\s,，]+/)
     .map((item) => item.trim())
     .filter(Boolean);
+}
+
+function getExpectedFrameNumberLength(vehicleCategory: string | null | undefined) {
+  if (vehicleCategory === "三轮车") return 17;
+  if (vehicleCategory === "两轮车") return 15;
+  return null;
+}
+
+function normalizeFrameNumbersInput(value: string) {
+  return value
+    .toUpperCase()
+    .replace(/\s+/g, ",")
+    .replace(/[^A-Z0-9,，]/g, "")
+    .replace(/，+/g, ",")
+    .replace(/,+/g, ",")
+    .replace(/^,|,$/g, "");
+}
+
+function parseQuantity(value: string) {
+  const num = Number(value);
+  return Number.isInteger(num) && num > 0 ? num : null;
 }
 
 function rowHasContent(row: DraftRow) {
@@ -106,6 +130,14 @@ function rowHasContent(row: DraftRow) {
       row.unit_cost ||
       row.frame_numbers_text.trim()
   );
+}
+
+function getRowQuantity(row: DraftRow, fallbackQuantity = 0) {
+  const manualQuantity = parseQuantity(row.quantity);
+  if (manualQuantity) return manualQuantity;
+  const frameCount = parseFrameNumbers(row.frame_numbers_text).length;
+  if (frameCount > 0) return frameCount;
+  return fallbackQuantity;
 }
 
 function mapOrderToForm(order: StockInOrderDetail | null, meta: StockInMeta | undefined): FormState {
@@ -135,7 +167,7 @@ function mapOrderToForm(order: StockInOrderDetail | null, meta: StockInMeta | un
               sku_id: item.sku_id,
               quantity: String(item.quantity),
               unit_cost: item.unit_cost,
-              frame_numbers_text: item.frame_numbers.join("\n"),
+              frame_numbers_text: item.frame_numbers.join(","),
             })
           )
         : [makeRow()],
@@ -339,17 +371,32 @@ export function StockInOrderDialog({
       if (!row.sku_id) {
         errors.push(`第 ${index + 1} 行商品选择不完整`);
       }
-      const quantity = Number(row.quantity);
-      if (!Number.isInteger(quantity) || quantity <= 0) {
-        errors.push(`第 ${index + 1} 行数量必须是大于 0 的整数`);
-      }
       const unitCost = parseMoney(row.unit_cost);
       const frameNumbers = parseFrameNumbers(row.frame_numbers_text);
+      const quantity = parseQuantity(row.quantity) ?? frameNumbers.length;
+      const expectedFrameNumberLength = getExpectedFrameNumberLength(vehicle?.vehicle_category);
+      if (!Number.isInteger(quantity) || quantity <= 0) {
+        errors.push(`第 ${index + 1} 行请填写入库数量`);
+      }
       if (row.unit_cost.trim() && (unitCost === undefined || unitCost < 0)) {
         errors.push(`第 ${index + 1} 行进价格式不正确`);
       }
-      if (frameNumbers.length > 0 && frameNumbers.length !== quantity) {
+      if (requireComplete && frameNumbers.length === 0) {
+        errors.push(`第 ${index + 1} 行确认入库前必须录入车架号`);
+      }
+      if (!requireComplete && frameNumbers.length > quantity) {
+        errors.push(`第 ${index + 1} 行车架号数量不能超过入库数量`);
+      }
+      if (requireComplete && frameNumbers.length !== quantity) {
         errors.push(`第 ${index + 1} 行车架号数量需与入库数量一致`);
+      }
+      if (expectedFrameNumberLength) {
+        const invalidFrameNo = frameNumbers.find((frameNumber) => frameNumber.length !== expectedFrameNumberLength);
+        if (invalidFrameNo) {
+          errors.push(
+            `第 ${index + 1} 行车架号长度不正确：${vehicle?.vehicle_category ?? "该车型"}必须为 ${expectedFrameNumberLength} 位`
+          );
+        }
       }
       return {
         sku_id: row.sku_id,
@@ -410,7 +457,7 @@ export function StockInOrderDialog({
 
   const summary = form.items.reduce(
     (acc, row) => {
-      const quantity = Number(row.quantity);
+      const quantity = getRowQuantity(row);
       const unitCost = parseMoney(row.unit_cost) ?? 0;
       if (row.sku_id && Number.isInteger(quantity) && quantity > 0) {
         acc.vehicleTypes += 1;
@@ -466,19 +513,17 @@ export function StockInOrderDialog({
                       />
                     </InlineField>
                     <InlineField label="供应商">
-                      <input
-                        list="stock-in-suppliers"
+                      <PortalDropdown
                         value={form.supplier_name}
+                        onChange={(value) => updateForm("supplier_name", value)}
+                        options={(meta?.suppliers ?? []).map((supplier) => ({
+                          value: supplier,
+                          label: supplier,
+                        }))}
                         disabled={readOnly}
-                        onChange={(e) => updateForm("supplier_name", e.target.value)}
-                        placeholder="输入或选择供应商"
+                        placeholder="选择供应商"
                         className={compactInputClassName(readOnly)}
                       />
-                      <datalist id="stock-in-suppliers">
-                        {meta?.suppliers.map((supplier) => (
-                          <option key={supplier} value={supplier} />
-                        ))}
-                      </datalist>
                     </InlineField>
                     <InlineField label="经办人">
                       <input
@@ -525,7 +570,7 @@ export function StockInOrderDialog({
                     </div>
                     {unavailableProductCount > 0 && (
                       <p className="mt-1 text-xs text-amber-600">
-                        有 {unavailableProductCount} 个商品未配置 SKU，仅展示不可选；请先到商品管理补齐颜色/款式。
+                        有 {unavailableProductCount} 个车型未配置 SKU，仅展示不可选；请先到车型管理补齐颜色/款式。
                       </p>
                     )}
                   </div>
@@ -548,7 +593,7 @@ export function StockInOrderDialog({
                         <th className="w-[10%] px-4 py-3 text-center font-medium">颜色</th>
                         <th className="w-[18%] px-4 py-3 text-left font-medium">车架号</th>
                         <th className="w-[10%] px-4 py-3 text-center font-medium">当前库存（台）</th>
-                        <th className="w-[10%] px-4 py-3 text-center font-medium">数量（台）</th>
+                        <th className="w-[10%] px-4 py-3 text-center font-medium">数量</th>
                         <th className="w-[11%] px-4 py-3 text-center font-medium">进价（元）</th>
                         <th className="w-[12%] px-4 py-3 text-center font-medium">小计（元）</th>
                         {!readOnly && <th className="w-[6%] px-4 py-3 text-center font-medium">操作</th>}
@@ -559,7 +604,7 @@ export function StockInOrderDialog({
                         const product = findProduct(products, row.sku_id);
                         const vehicle = vehicleOptions.find((item) => item.vehicle_id === row.vehicle_id);
                         const sourceItem = order?.items[index];
-                        const quantity = Number(row.quantity);
+                        const quantity = getRowQuantity(row, sourceItem?.quantity ?? 0);
                         const unitCost = parseMoney(row.unit_cost) ?? 0;
                         const lineTotal = Number.isInteger(quantity) && quantity > 0 ? quantity * unitCost : 0;
                         const category = vehicle
@@ -638,11 +683,17 @@ export function StockInOrderDialog({
                                     onChange={(e) =>
                                       updateRow(row.tempId, (current) => ({
                                         ...current,
-                                        frame_numbers_text: e.target.value,
+                                        frame_numbers_text: normalizeFrameNumbersInput(e.target.value),
                                       }))
                                     }
                                     className={inputClassName(readOnly)}
-                                    placeholder="多个车架号用逗号、空格或换行分隔"
+                                    placeholder={
+                                      vehicle?.vehicle_category === "三轮车"
+                                        ? "多个 17 位车架号用逗号分隔"
+                                        : vehicle?.vehicle_category === "两轮车"
+                                          ? "多个 15 位车架号用逗号分隔"
+                                          : "多个车架号用逗号分隔"
+                                    }
                                   />
                                 </div>
                               )}
@@ -656,22 +707,28 @@ export function StockInOrderDialog({
                             </td>
                             <td className="px-4 py-4 align-top">
                               <div className="flex min-h-11 items-center justify-center">
-                                <input
-                                  type="text"
-                                  inputMode="numeric"
-                                  disabled={readOnly}
-                                  value={row.quantity}
-                                  onChange={(e) =>
-                                    updateRow(row.tempId, (current) => ({
-                                      ...current,
-                                      quantity: e.target.value.replace(/\D/g, ""),
-                                    }))
-                                  }
-                                  className={cn(
-                                    inputClassName(readOnly),
-                                    "w-full max-w-[120px] text-center font-medium"
-                                  )}
-                                />
+                                {readOnly ? (
+                                  <div className="inline-flex min-w-16 items-center justify-center rounded-full bg-blue-50 px-3 py-1.5 text-sm font-semibold text-blue-700">
+                                    {quantity > 0 ? `${quantity} 台` : "—"}
+                                  </div>
+                                ) : (
+                                  <input
+                                    type="text"
+                                    inputMode="numeric"
+                                    value={row.quantity}
+                                    onChange={(e) =>
+                                      updateRow(row.tempId, (current) => ({
+                                        ...current,
+                                        quantity: e.target.value.replace(/\D/g, ""),
+                                      }))
+                                    }
+                                    className={cn(
+                                      inputClassName(readOnly),
+                                      "w-full max-w-[120px] text-center font-medium"
+                                    )}
+                                    placeholder={parseFrameNumbers(row.frame_numbers_text).length > 0 ? String(parseFrameNumbers(row.frame_numbers_text).length) : "数量"}
+                                  />
+                                )}
                               </div>
                             </td>
                             <td className="px-4 py-4 align-top">

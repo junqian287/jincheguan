@@ -1,0 +1,74 @@
+"use client";
+
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { toast } from "sonner";
+import {
+  createCounterparty,
+  deleteCounterparty,
+  fetchCounterparties,
+  updateCounterparty,
+} from "@/lib/api/counterparties";
+import type { CounterpartyFilters, CounterpartyPayload } from "@/types/counterparty";
+import { PURCHASE_EXCHANGE_META_KEY } from "@/lib/hooks/usePurchaseExchangeOrders";
+import { PURCHASE_RETURN_META_KEY } from "@/lib/hooks/usePurchaseReturnOrders";
+import { SALES_RETURN_META_KEY } from "@/lib/hooks/useSalesReturnOrders";
+import { STOCK_IN_META_KEY } from "@/lib/hooks/useStockInOrders";
+import { STOCK_OUT_META_KEY } from "@/lib/hooks/useStockOutOrders";
+
+export const COUNTERPARTIES_KEY = "counterparties";
+
+export function useCounterparties(filters: Partial<CounterpartyFilters>) {
+  return useQuery({
+    queryKey: [COUNTERPARTIES_KEY, filters],
+    queryFn: () => fetchCounterparties(filters),
+  });
+}
+
+function useInvalidateCounterpartyQueries() {
+  const qc = useQueryClient();
+  return () => {
+    qc.invalidateQueries({ queryKey: [COUNTERPARTIES_KEY] });
+    qc.invalidateQueries({ queryKey: [STOCK_IN_META_KEY] });
+    qc.invalidateQueries({ queryKey: [STOCK_OUT_META_KEY] });
+    qc.invalidateQueries({ queryKey: [SALES_RETURN_META_KEY] });
+    qc.invalidateQueries({ queryKey: [PURCHASE_RETURN_META_KEY] });
+    qc.invalidateQueries({ queryKey: [PURCHASE_EXCHANGE_META_KEY] });
+  };
+}
+
+export function useCreateCounterparty() {
+  const invalidate = useInvalidateCounterpartyQueries();
+  return useMutation({
+    mutationFn: (payload: CounterpartyPayload) => createCounterparty(payload),
+    onSuccess: () => {
+      invalidate();
+      toast.success("往来对象已新增");
+    },
+    onError: (err: Error) => toast.error(err.message),
+  });
+}
+
+export function useUpdateCounterparty() {
+  const invalidate = useInvalidateCounterpartyQueries();
+  return useMutation({
+    mutationFn: ({ id, payload }: { id: string; payload: Partial<CounterpartyPayload> }) =>
+      updateCounterparty(id, payload),
+    onSuccess: () => {
+      invalidate();
+      toast.success("往来对象已更新");
+    },
+    onError: (err: Error) => toast.error(err.message),
+  });
+}
+
+export function useDeleteCounterparty() {
+  const invalidate = useInvalidateCounterpartyQueries();
+  return useMutation({
+    mutationFn: deleteCounterparty,
+    onSuccess: () => {
+      invalidate();
+      toast.success("往来对象已删除");
+    },
+    onError: (err: Error) => toast.error(err.message),
+  });
+}

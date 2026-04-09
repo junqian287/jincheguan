@@ -63,6 +63,12 @@ class Vehicle(Base):
     id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
     )
+    owner_user_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("users.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
     brand: Mapped[str] = mapped_column(String(50), nullable=False, index=True)
     model_name: Mapped[str] = mapped_column(String(100), nullable=False)
     vehicle_category: Mapped[str] = mapped_column(
@@ -109,6 +115,11 @@ class Vehicle(Base):
 class VehicleTypeOrder(Base):
     __tablename__ = "vehicle_type_orders"
 
+    owner_user_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("users.id", ondelete="CASCADE"),
+        primary_key=True,
+    )
     key: Mapped[str] = mapped_column(String(20), primary_key=True)
     label: Mapped[str] = mapped_column(String(20), nullable=False)
     sort_order: Mapped[int] = mapped_column(Integer, nullable=False, index=True)

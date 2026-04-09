@@ -1,0 +1,123 @@
+import uuid
+from datetime import date, datetime, time, timezone
+from typing import Annotated
+
+from fastapi import APIRouter, Body, Depends, Query
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.database import get_db
+from app.schemas.stock_out import (
+    StockOutMetaOut,
+    StockOutOrderDetailOut,
+    StockOutOrderListResponse,
+    StockOutOrderUpsert,
+    StockOutStatsOut,
+)
+from app.services.stock_out_service import StockOutService
+from app.services.auth_service import CurrentUserDep
+
+router = APIRouter(prefix="/stock-out-orders", tags=["stock-out-orders"])
+
+DbDep = Annotated[AsyncSession, Depends(get_db)]
+
+
+def get_service(db: DbDep, current_user: CurrentUserDep) -> StockOutService:
+    return StockOutService(db, current_user)
+
+
+ServiceDep = Annotated[StockOutService, Depends(get_service)]
+
+
+def _to_start_datetime(value: date | None) -> datetime | None:
+    if not value:
+        return None
+    return datetime.combine(value, time.min, tzinfo=timezone.utc)
+
+
+def _to_end_datetime(value: date | None) -> datetime | None:
+    if not value:
+        return None
+    return datetime.combine(value, time.max, tzinfo=timezone.utc)
+
+
+@router.get("", response_model=StockOutOrderListResponse)
+async def list_stock_out_orders(
+    service: ServiceDep,
+    status: str | None = Query(None),
+    outbound_type: str | None = Query(None),
+    customer_name: str | None = Query(None),
+    search: str | None = Query(None),
+    start_date: date | None = Query(None),
+    end_date: date | None = Query(None),
+    skip: int = Query(0, ge=0),
+    limit: int = Query(100, ge=1, le=200),
+) -> StockOutOrderListResponse:
+    return await service.list_orders(
+        status=status,
+        outbound_type=outbound_type,
+        customer_name=customer_name,
+        search=search,
+        start_date=_to_start_datetime(start_date),
+        end_date=_to_end_datetime(end_date),
+        skip=skip,
+        limit=limit,
+    )
+
+
+@router.get("/stats", response_model=StockOutStatsOut)
+async def get_stock_out_stats(service: ServiceDep) -> StockOutStatsOut:
+    return await service.get_stats()
+
+
+@router.get("/meta", response_model=StockOutMetaOut)
+async def get_stock_out_meta(service: ServiceDep) -> StockOutMetaOut:
+    return await service.get_meta()
+
+
+@router.post("", response_model=StockOutOrderDetailOut, status_code=201)
+async def create_stock_out_draft(
+    data: StockOutOrderUpsert, service: ServiceDep
+) -> StockOutOrderDetailOut:
+    return await service.create_draft(data)
+
+
+@router.post("/confirm", response_model=StockOutOrderDetailOut, status_code=201)
+async def confirm_new_stock_out_order(
+    data: StockOutOrderUpsert, service: ServiceDep
+) -> StockOutOrderDetailOut:
+    return await service.confirm_new(data)
+
+
+@router.get("/{order_id}", response_model=StockOutOrderDetailOut)
+async def get_stock_out_order(
+    order_id: uuid.UUID, service: ServiceDep
+) -> StockOutOrderDetailOut:
+    return await service.get_order(order_id)
+
+
+@router.put("/{order_id}", response_model=StockOutOrderDetailOut)
+async def update_stock_out_draft(
+    order_id: uuid.UUID, data: StockOutOrderUpsert, service: ServiceDep
+) -> StockOutOrderDetailOut:
+    return await service.update_draft(order_id, data)
+
+
+@router.post("/{order_id}/confirm", response_model=StockOutOrderDetailOut)
+async def confirm_existing_stock_out_order(
+    order_id: uuid.UUID,
+    service: ServiceDep,
+    data: StockOutOrderUpsert | None = Body(default=None),
+) -> StockOutOrderDetailOut:
+    return await service.confirm_existing(order_id, data)
+
+
+@router.post("/{order_id}/void", response_model=StockOutOrderDetailOut)
+async def void_stock_out_order(
+    order_id: uuid.UUID, service: ServiceDep
+) -> StockOutOrderDetailOut:
+    return await service.void_order(order_id)
+
+
+@router.delete("/{order_id}", status_code=204)
+async def delete_stock_out_draft(order_id: uuid.UUID, service: ServiceDep) -> None:
+    await service.delete_draft(order_id)

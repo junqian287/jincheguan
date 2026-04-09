@@ -1,13 +1,17 @@
 import uuid
 from datetime import datetime, timezone
 from decimal import Decimal
+import re
 
-from sqlalchemy import distinct, or_, select
+from sqlalchemy import delete, distinct, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
+from sqlalchemy.orm.attributes import set_committed_value
 
 from app.core.exceptions import BadRequestError, NotFoundError
-from app.models.stock_in import StockInOrder, StockInOrderItem, StockMovement
+from app.models.counterparty import Counterparty
+from app.models.stock_in import StockInOrder, StockInOrderItem, StockMovement, VehicleUnit
+from app.models.user import User
 from app.models.vehicle import Vehicle, VehicleSKU
 from app.schemas.stock_in import (
     StockInMetaOut,
@@ -22,8 +26,9 @@ from app.schemas.stock_in import (
 
 
 class StockInService:
-    def __init__(self, db: AsyncSession) -> None:
+    def __init__(self, db: AsyncSession, current_user: User) -> None:
         self.db = db
+        self.current_user = current_user
 
     async def list_orders(
         self,
@@ -38,6 +43,7 @@ class StockInService:
         stmt = (
             select(StockInOrder)
             .options(selectinload(StockInOrder.items))
+            .where(StockInOrder.owner_user_id == self.current_user.id)
             .order_by(StockInOrder.inbound_at.desc(), StockInOrder.created_at.desc())
         )
 
@@ -72,7 +78,7 @@ class StockInService:
         return StockInOrderDetailOut.model_validate(order)
 
     async def create_draft(self, data: StockInOrderUpsert) -> StockInOrderDetailOut:
-        order = StockInOrder(order_no=await self._generate_order_no())
+        order = StockInOrder(order_no=await self._generate_order_no(), owner_user_id=self.current_user.id)
         self.db.add(order)
         await self.db.flush()
         await self._apply_upsert(order, data, require_complete=False)
@@ -90,7 +96,7 @@ class StockInService:
         return StockInOrderDetailOut.model_validate(await self._get_order_or_404(order.id))
 
     async def confirm_new(self, data: StockInOrderUpsert) -> StockInOrderDetailOut:
-        order = StockInOrder(order_no=await self._generate_order_no())
+        order = StockInOrder(order_no=await self._generate_order_no(), owner_user_id=self.current_user.id)
         self.db.add(order)
         await self.db.flush()
         await self._apply_upsert(order, data, require_complete=True)
@@ -131,10 +137,20 @@ class StockInService:
             return StockInOrderDetailOut.model_validate(await self._get_order_or_404(order.id))
 
         sku_map = await self._load_current_skus([item.sku_id for item in order.items])
+        units_by_sku = await self._load_units_for_order(order.id)
         for item in order.items:
             sku = sku_map.get(item.sku_id)
             if sku is None:
                 raise BadRequestError("存在已失效的 SKU，无法作废该入库单")
+            order_units = units_by_sku.get(item.sku_id, [])
+            if len(order_units) != item.quantity:
+                raise BadRequestError(
+                    f"{item.vehicle_name}{f' · {item.sku_color}' if item.sku_color else ''} 存在已出库或缺失的车辆，不能作废原入库单"
+                )
+            if any(unit.status != "in_stock" for unit in order_units):
+                raise BadRequestError(
+                    f"{item.vehicle_name}{f' · {item.sku_color}' if item.sku_color else ''} 存在已出库车辆，不能作废原入库单"
+                )
             if sku.stock < item.quantity:
                 raise BadRequestError(
                     f"{item.vehicle_name}{f' · {item.sku_color}' if item.sku_color else ''} 当前库存不足，无法回滚作废"
@@ -163,13 +179,22 @@ class StockInService:
                 )
             )
 
+        for units in units_by_sku.values():
+            for unit in units:
+                unit.status = "voided"
+                unit.voided_at = datetime.now(timezone.utc)
+
         order.status = "已作废"
         order.voided_at = datetime.now(timezone.utc)
         await self.db.flush()
         return StockInOrderDetailOut.model_validate(await self._get_order_or_404(order.id))
 
     async def get_stats(self) -> StockInStatsOut:
-        result = await self.db.execute(select(StockInOrder).options(selectinload(StockInOrder.items)))
+        result = await self.db.execute(
+            select(StockInOrder)
+            .where(StockInOrder.owner_user_id == self.current_user.id)
+            .options(selectinload(StockInOrder.items))
+        )
         orders = list(result.scalars().all())
         now = datetime.now(timezone.utc)
         today = now.date()
@@ -203,17 +228,23 @@ class StockInService:
 
     async def get_meta(self) -> StockInMetaOut:
         supplier_result = await self.db.execute(
-            select(distinct(StockInOrder.supplier_name))
-            .where(StockInOrder.supplier_name.is_not(None))
-            .order_by(StockInOrder.supplier_name)
+            select(Counterparty)
+            .where(Counterparty.owner_user_id == self.current_user.id, Counterparty.status == "启用")
+            .order_by(Counterparty.name)
         )
         handler_result = await self.db.execute(
             select(distinct(StockInOrder.handler_name))
-            .where(StockInOrder.handler_name.is_not(None))
+            .where(
+                StockInOrder.owner_user_id == self.current_user.id,
+                StockInOrder.handler_name.is_not(None),
+            )
             .order_by(StockInOrder.handler_name)
         )
         vehicle_result = await self.db.execute(
-            select(Vehicle).options(selectinload(Vehicle.skus)).order_by(Vehicle.brand, Vehicle.model_name)
+            select(Vehicle)
+            .where(Vehicle.owner_user_id == self.current_user.id)
+            .options(selectinload(Vehicle.skus))
+            .order_by(Vehicle.brand, Vehicle.model_name)
         )
         vehicles = list(vehicle_result.scalars().all())
 
@@ -239,8 +270,14 @@ class StockInService:
                     )
                 )
 
+        suppliers = {
+            row.name
+            for row in supplier_result.scalars().all()
+            if "供应商" in (row.roles or [])
+        }
+
         return StockInMetaOut(
-            suppliers=[row for row in supplier_result.scalars().all() if row],
+            suppliers=sorted(suppliers),
             handlers=[row for row in handler_result.scalars().all() if row],
             warehouses=["主仓库"],
             product_options=product_options,
@@ -255,22 +292,32 @@ class StockInService:
         order.handler_name = self._normalize_optional_text(data.handler_name)
         order.warehouse_name = data.warehouse_name or order.warehouse_name or "主仓库"
         order.remark = self._normalize_optional_text(data.remark)
-        await self._replace_items(order, data.items)
+        await self._replace_items(order, data.items, require_complete=require_complete)
         self._refresh_order_totals(order)
         if require_complete:
             self._ensure_confirmable(order)
 
     async def _replace_items(
-        self, order: StockInOrder, items: list[StockInOrderItemInput]
+        self,
+        order: StockInOrder,
+        items: list[StockInOrderItemInput],
+        require_complete: bool,
     ) -> None:
-        order.items.clear()
-        await self.db.flush()
+        if order.id is not None:
+            await self.db.execute(
+                delete(StockInOrderItem).where(StockInOrderItem.order_id == order.id)
+            )
+            await self.db.flush()
+
+        # Avoid async lazy-loading on a fresh order relationship.
+        set_committed_value(order, "items", [])
 
         if not items:
             return
 
         sku_ids = [item.sku_id for item in items]
         product_map = await self._load_product_snapshot_map(sku_ids)
+        seen_frame_numbers: set[str] = set()
         for index, item in enumerate(items):
             product = product_map.get(item.sku_id)
             if product is None:
@@ -282,10 +329,31 @@ class StockInService:
             unit_cost = Decimal(str(unit_cost or 0))
             line_total = unit_cost * item.quantity
             frame_numbers = self._normalize_frame_numbers(item.frame_numbers)
-            if frame_numbers and len(frame_numbers) != item.quantity:
+            if require_complete and not frame_numbers:
+                raise BadRequestError(
+                    f"{product['vehicle_name']} 必须录入车架号后才能确认入库"
+                )
+            if frame_numbers:
+                self._validate_frame_numbers(
+                    frame_numbers=frame_numbers,
+                    vehicle_name=product["vehicle_name"],
+                    vehicle_category=product["vehicle_category"],
+                )
+            if require_complete and len(frame_numbers) != item.quantity:
                 raise BadRequestError(
                     f"{product['vehicle_name']} 的车架号数量需与入库数量一致"
                 )
+            if not require_complete and len(frame_numbers) > item.quantity:
+                raise BadRequestError(
+                    f"{product['vehicle_name']} 的车架号数量不能超过入库数量"
+                )
+            duplicate_in_payload = next(
+                (frame_number for frame_number in frame_numbers if frame_number in seen_frame_numbers),
+                None,
+            )
+            if duplicate_in_payload:
+                raise BadRequestError(f"车架号重复：{duplicate_in_payload}")
+            seen_frame_numbers.update(frame_numbers)
 
             order.items.append(
                 StockInOrderItem(
@@ -306,6 +374,11 @@ class StockInService:
                 )
             )
 
+        await self._ensure_frame_numbers_unique(
+            frame_numbers=seen_frame_numbers,
+            exclude_order_id=order.id,
+        )
+
     def _refresh_order_totals(self, order: StockInOrder) -> None:
         order.total_vehicle_types = len({item.vehicle_id for item in order.items})
         order.total_quantity = sum(item.quantity for item in order.items)
@@ -324,6 +397,7 @@ class StockInService:
 
     async def _confirm_order(self, order: StockInOrder) -> None:
         self._ensure_confirmable(order)
+        await self._validate_order_frame_numbers(order)
         sku_map = await self._load_current_skus([item.sku_id for item in order.items])
         for item in order.items:
             sku = sku_map.get(item.sku_id)
@@ -353,6 +427,7 @@ class StockInService:
                 )
             )
 
+        await self._upsert_vehicle_units(order)
         order.status = "已入库"
         order.confirmed_at = datetime.now(timezone.utc)
         order.voided_at = None
@@ -361,7 +436,7 @@ class StockInService:
         result = await self.db.execute(
             select(VehicleSKU, Vehicle)
             .join(Vehicle, Vehicle.id == VehicleSKU.vehicle_id)
-            .where(VehicleSKU.id.in_(sku_ids))
+            .where(VehicleSKU.id.in_(sku_ids), Vehicle.owner_user_id == self.current_user.id)
         )
         rows = result.all()
         return {
@@ -379,15 +454,30 @@ class StockInService:
         }
 
     async def _load_current_skus(self, sku_ids: list[uuid.UUID]) -> dict[uuid.UUID, VehicleSKU]:
-        result = await self.db.execute(select(VehicleSKU).where(VehicleSKU.id.in_(sku_ids)))
+        result = await self.db.execute(
+            select(VehicleSKU)
+            .join(Vehicle, Vehicle.id == VehicleSKU.vehicle_id)
+            .where(VehicleSKU.id.in_(sku_ids), Vehicle.owner_user_id == self.current_user.id)
+        )
         rows = list(result.scalars().all())
         return {row.id: row for row in rows}
+
+    async def _load_units_for_order(self, order_id: uuid.UUID) -> dict[uuid.UUID, list[VehicleUnit]]:
+        result = await self.db.execute(
+            select(VehicleUnit)
+            .where(VehicleUnit.order_id == order_id)
+            .order_by(VehicleUnit.frame_number.asc())
+        )
+        grouped: dict[uuid.UUID, list[VehicleUnit]] = {}
+        for row in result.scalars().all():
+            grouped.setdefault(row.sku_id, []).append(row)
+        return grouped
 
     async def _get_order_or_404(self, order_id: uuid.UUID) -> StockInOrder:
         result = await self.db.execute(
             select(StockInOrder)
             .options(selectinload(StockInOrder.items), selectinload(StockInOrder.movements))
-            .where(StockInOrder.id == order_id)
+            .where(StockInOrder.id == order_id, StockInOrder.owner_user_id == self.current_user.id)
         )
         order = result.scalar_one_or_none()
         if not order:
@@ -422,7 +512,7 @@ class StockInService:
         normalized: list[str] = []
         seen: set[str] = set()
         for value in values:
-            stripped = value.strip()
+            stripped = value.strip().upper()
             if not stripped:
                 continue
             if stripped in seen:
@@ -430,6 +520,116 @@ class StockInService:
             seen.add(stripped)
             normalized.append(stripped)
         return normalized
+
+    @staticmethod
+    def _validate_frame_numbers(
+        frame_numbers: list[str],
+        vehicle_name: str,
+        vehicle_category: str,
+    ) -> None:
+        if not frame_numbers:
+            return
+
+        expected_length = 17 if vehicle_category == "三轮车" else 15 if vehicle_category == "两轮车" else None
+        for frame_number in frame_numbers:
+            if re.fullmatch(r"[A-Z0-9]+", frame_number) is None:
+                raise BadRequestError(f"{vehicle_name} 的车架号只能包含英文字母和数字")
+            if expected_length is not None and len(frame_number) != expected_length:
+                raise BadRequestError(
+                    f"{vehicle_name} 的车架号长度不正确：{vehicle_category}必须为 {expected_length} 位"
+                )
+
+    async def _ensure_frame_numbers_unique(
+        self,
+        frame_numbers: set[str],
+        exclude_order_id: uuid.UUID | None = None,
+    ) -> None:
+        if not frame_numbers:
+            return
+
+        stmt = select(VehicleUnit).where(VehicleUnit.frame_number.in_(frame_numbers))
+        if exclude_order_id is not None:
+            stmt = stmt.where(VehicleUnit.order_id != exclude_order_id)
+
+        result = await self.db.execute(stmt)
+        rows = list(result.scalars().all())
+        for row in rows:
+            raise BadRequestError(f"车架号已存在：{row.frame_number}")
+
+    async def _validate_order_frame_numbers(self, order: StockInOrder) -> None:
+        frame_numbers_seen: set[str] = set()
+        for item in order.items:
+            if not item.frame_numbers:
+                raise BadRequestError(f"{item.vehicle_name} 确认入库前必须录入车架号")
+            self._validate_frame_numbers(
+                frame_numbers=item.frame_numbers,
+                vehicle_name=item.vehicle_name,
+                vehicle_category=item.vehicle_category,
+            )
+            if len(item.frame_numbers) != item.quantity:
+                raise BadRequestError(f"{item.vehicle_name} 的车架号数量需与入库数量一致")
+            duplicate = next(
+                (frame_number for frame_number in item.frame_numbers if frame_number in frame_numbers_seen),
+                None,
+            )
+            if duplicate:
+                raise BadRequestError(f"车架号重复：{duplicate}")
+            frame_numbers_seen.update(item.frame_numbers)
+
+        await self._ensure_frame_numbers_unique(
+            frame_numbers=frame_numbers_seen,
+            exclude_order_id=order.id,
+        )
+
+    async def _upsert_vehicle_units(self, order: StockInOrder) -> None:
+        frame_numbers = {
+            frame_number
+            for item in order.items
+            for frame_number in item.frame_numbers
+        }
+        if not frame_numbers:
+            return
+
+        result = await self.db.execute(
+            select(VehicleUnit).where(VehicleUnit.frame_number.in_(frame_numbers))
+        )
+        existing_units = {unit.frame_number: unit for unit in result.scalars().all()}
+
+        for item in order.items:
+            for frame_number in item.frame_numbers:
+                existing = existing_units.get(frame_number)
+                if existing is None:
+                    self.db.add(
+                        VehicleUnit(
+                            frame_number=frame_number,
+                            vehicle_id=item.vehicle_id,
+                            sku_id=item.sku_id,
+                            order_id=order.id,
+                            order_no=order.order_no,
+                            vehicle_name=item.vehicle_name,
+                            sku_color=item.sku_color,
+                            supplier_name=order.supplier_name,
+                            handler_name=order.handler_name,
+                            warehouse_name=order.warehouse_name,
+                            inbound_at=order.inbound_at,
+                            status="in_stock",
+                            voided_at=None,
+                        )
+                    )
+                    continue
+
+                existing.vehicle_id = item.vehicle_id
+                existing.sku_id = item.sku_id
+                existing.order_id = order.id
+                existing.order_no = order.order_no
+                existing.vehicle_name = item.vehicle_name
+                existing.sku_color = item.sku_color
+                existing.supplier_name = order.supplier_name
+                existing.handler_name = order.handler_name
+                existing.warehouse_name = order.warehouse_name
+                existing.inbound_at = order.inbound_at
+                existing.status = "in_stock"
+                existing.voided_at = None
 
     @staticmethod
     def _as_utc(value: datetime) -> datetime:

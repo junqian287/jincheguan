@@ -6,24 +6,25 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_db
 from app.schemas.vehicle import (
-    StockAdjustRequest,
     StockStatsOut,
     VehicleCreate,
     VehicleListResponse,
     VehicleOut,
+    VehicleUnitsOut,
     VehicleTypeOrderItem,
     VehicleTypeOrderUpdateItem,
     VehicleUpdate,
 )
 from app.services.vehicle_service import StockFilter, StatusFilter, VehicleService
+from app.services.auth_service import CurrentUserDep
 
 router = APIRouter(prefix="/vehicles", tags=["vehicles"])
 
 DbDep = Annotated[AsyncSession, Depends(get_db)]
 
 
-def get_service(db: DbDep) -> VehicleService:
-    return VehicleService(db)
+def get_service(db: DbDep, current_user: CurrentUserDep) -> VehicleService:
+    return VehicleService(db, current_user)
 
 
 ServiceDep = Annotated[VehicleService, Depends(get_service)]
@@ -58,14 +59,6 @@ async def get_stock_stats(service: ServiceDep) -> StockStatsOut:
     return await service.get_stock_stats()
 
 
-@router.post("/adjust-stock", response_model=VehicleOut)
-async def adjust_stock(data: StockAdjustRequest, service: ServiceDep) -> VehicleOut:
-    try:
-        return await service.adjust_stock(data.sku_id, data.delta)
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
-
-
 @router.get("/brands", response_model=list[str])
 async def list_brands(service: ServiceDep) -> list[str]:
     return await service.list_brands()
@@ -74,6 +67,11 @@ async def list_brands(service: ServiceDep) -> list[str]:
 @router.get("/type-orders", response_model=list[VehicleTypeOrderItem])
 async def list_vehicle_type_orders(service: ServiceDep) -> list[VehicleTypeOrderItem]:
     return await service.list_vehicle_type_orders()
+
+
+@router.get("/{vehicle_id}/units", response_model=VehicleUnitsOut)
+async def get_vehicle_units(vehicle_id: uuid.UUID, service: ServiceDep) -> VehicleUnitsOut:
+    return await service.get_vehicle_units(vehicle_id)
 
 
 @router.put("/type-orders", response_model=list[VehicleTypeOrderItem])

@@ -1,12 +1,12 @@
 import type { Metadata } from "next";
 import "./globals.css";
+import { AppShell } from "@/components/layout/AppShell";
 import { Providers } from "@/components/layout/Providers";
-import { Sidebar } from "@/components/layout/Sidebar";
 import { Toaster } from "sonner";
 
 export const metadata: Metadata = {
-  title: "EV Precision ERP",
-  description: "电动车企业进销存管理系统",
+  title: "Bikeflow",
+  description: "Bikeflow 电动车门店经营系统",
 };
 
 export default function RootLayout({
@@ -18,10 +18,7 @@ export default function RootLayout({
     <html lang="zh-CN">
       <body suppressHydrationWarning>
         <Providers>
-          <div className="flex h-screen bg-gray-50">
-            <Sidebar />
-            <main className="flex-1 overflow-auto">{children}</main>
-          </div>
+          <AppShell>{children}</AppShell>
           <Toaster richColors position="top-right" />
         </Providers>
       </body>

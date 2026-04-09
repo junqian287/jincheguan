@@ -14,14 +14,15 @@ from app.schemas.stock_in import (
     StockInStatsOut,
 )
 from app.services.stock_in_service import StockInService
+from app.services.auth_service import CurrentUserDep
 
 router = APIRouter(prefix="/stock-in-orders", tags=["stock-in-orders"])
 
 DbDep = Annotated[AsyncSession, Depends(get_db)]
 
 
-def get_service(db: DbDep) -> StockInService:
-    return StockInService(db)
+def get_service(db: DbDep, current_user: CurrentUserDep) -> StockInService:
+    return StockInService(db, current_user)
 
 
 ServiceDep = Annotated[StockInService, Depends(get_service)]

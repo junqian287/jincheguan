@@ -1,0 +1,89 @@
+import { apiClient } from "./client";
+import type {
+  PurchaseExchangeFilters,
+  PurchaseExchangeMeta,
+  PurchaseExchangeOrderDetail,
+  PurchaseExchangeOrderItemInput,
+  PurchaseExchangeOrderListResponse,
+  PurchaseExchangeStats,
+} from "@/types/purchase-exchange";
+
+const BASE = "/api/v1/purchase-exchange-orders";
+
+export interface PurchaseExchangeUpsertPayload {
+  exchange_at?: string;
+  supplier_name?: string;
+  handler_name?: string;
+  warehouse_name?: string;
+  remark?: string;
+  items: PurchaseExchangeOrderItemInput[];
+}
+
+export async function fetchPurchaseExchangeOrders(
+  filters: Partial<PurchaseExchangeFilters>
+): Promise<PurchaseExchangeOrderListResponse> {
+  const params: Record<string, string | number> = {};
+  if (filters.status && filters.status !== "全部") params.status = filters.status;
+  if (filters.supplier_name && filters.supplier_name !== "全部") params.supplier_name = filters.supplier_name;
+  if (filters.search?.trim()) params.search = filters.search.trim();
+  if (filters.start_date) params.start_date = filters.start_date;
+  if (filters.end_date) params.end_date = filters.end_date;
+  if (typeof filters.skip === "number") params.skip = filters.skip;
+  if (typeof filters.limit === "number") params.limit = filters.limit;
+  const res = await apiClient.get<PurchaseExchangeOrderListResponse>(BASE, { params });
+  return res.data;
+}
+
+export async function fetchPurchaseExchangeStats(): Promise<PurchaseExchangeStats> {
+  const res = await apiClient.get<PurchaseExchangeStats>(`${BASE}/stats`);
+  return res.data;
+}
+
+export async function fetchPurchaseExchangeMeta(): Promise<PurchaseExchangeMeta> {
+  const res = await apiClient.get<PurchaseExchangeMeta>(`${BASE}/meta`);
+  return res.data;
+}
+
+export async function getPurchaseExchangeOrder(id: string): Promise<PurchaseExchangeOrderDetail> {
+  const res = await apiClient.get<PurchaseExchangeOrderDetail>(`${BASE}/${id}`);
+  return res.data;
+}
+
+export async function createPurchaseExchangeDraft(
+  payload: PurchaseExchangeUpsertPayload
+): Promise<PurchaseExchangeOrderDetail> {
+  const res = await apiClient.post<PurchaseExchangeOrderDetail>(BASE, payload);
+  return res.data;
+}
+
+export async function updatePurchaseExchangeDraft(
+  id: string,
+  payload: PurchaseExchangeUpsertPayload
+): Promise<PurchaseExchangeOrderDetail> {
+  const res = await apiClient.put<PurchaseExchangeOrderDetail>(`${BASE}/${id}`, payload);
+  return res.data;
+}
+
+export async function confirmNewPurchaseExchangeOrder(
+  payload: PurchaseExchangeUpsertPayload
+): Promise<PurchaseExchangeOrderDetail> {
+  const res = await apiClient.post<PurchaseExchangeOrderDetail>(`${BASE}/confirm`, payload);
+  return res.data;
+}
+
+export async function confirmExistingPurchaseExchangeOrder(
+  id: string,
+  payload: PurchaseExchangeUpsertPayload
+): Promise<PurchaseExchangeOrderDetail> {
+  const res = await apiClient.post<PurchaseExchangeOrderDetail>(`${BASE}/${id}/confirm`, payload);
+  return res.data;
+}
+
+export async function voidPurchaseExchangeOrder(id: string): Promise<PurchaseExchangeOrderDetail> {
+  const res = await apiClient.post<PurchaseExchangeOrderDetail>(`${BASE}/${id}/void`);
+  return res.data;
+}
+
+export async function deletePurchaseExchangeDraft(id: string): Promise<void> {
+  await apiClient.delete(`${BASE}/${id}`);
+}

@@ -91,6 +91,29 @@ export interface StockStats {
   out_of_stock_models: number;
 }
 
+export interface VehicleUnitRecord {
+  frame_number: string;
+  sku_id: string;
+  sku_color: string | null;
+  order_id: string;
+  order_no: string;
+  inbound_at: string;
+  supplier_name: string | null;
+  handler_name: string | null;
+  warehouse_name: string | null;
+}
+
+export interface VehicleUnits {
+  vehicle_id: string;
+  vehicle_name: string;
+  tracked_count: number;
+  untracked_count: number;
+  current_stock: number;
+  stock_consistency_status: string;
+  stock_consistency_note: string | null;
+  items: VehicleUnitRecord[];
+}
+
 /** 卡片展示图：优先使用车型主图，没有则取第一个有图的 SKU */
 export function getDisplayImage(vehicle: Vehicle): string | null {
   if (vehicle.image_url) return vehicle.image_url;

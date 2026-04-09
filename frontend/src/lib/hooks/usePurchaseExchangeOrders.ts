@@ -1,0 +1,138 @@
+"use client";
+
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { toast } from "sonner";
+import {
+  confirmExistingPurchaseExchangeOrder,
+  confirmNewPurchaseExchangeOrder,
+  createPurchaseExchangeDraft,
+  deletePurchaseExchangeDraft,
+  fetchPurchaseExchangeMeta,
+  fetchPurchaseExchangeOrders,
+  fetchPurchaseExchangeStats,
+  getPurchaseExchangeOrder,
+  updatePurchaseExchangeDraft,
+  voidPurchaseExchangeOrder,
+  type PurchaseExchangeUpsertPayload,
+} from "@/lib/api/purchase-exchange";
+import type { PurchaseExchangeFilters } from "@/types/purchase-exchange";
+
+export const PURCHASE_EXCHANGE_ORDERS_KEY = "purchaseExchangeOrders";
+export const PURCHASE_EXCHANGE_STATS_KEY = "purchaseExchangeStats";
+export const PURCHASE_EXCHANGE_META_KEY = "purchaseExchangeMeta";
+export const PURCHASE_EXCHANGE_DETAIL_KEY = "purchaseExchangeDetail";
+
+export function usePurchaseExchangeOrders(filters: Partial<PurchaseExchangeFilters>) {
+  return useQuery({
+    queryKey: [PURCHASE_EXCHANGE_ORDERS_KEY, filters],
+    queryFn: () => fetchPurchaseExchangeOrders(filters),
+  });
+}
+
+export function usePurchaseExchangeStats() {
+  return useQuery({
+    queryKey: [PURCHASE_EXCHANGE_STATS_KEY],
+    queryFn: fetchPurchaseExchangeStats,
+    staleTime: 15_000,
+  });
+}
+
+export function usePurchaseExchangeMeta() {
+  return useQuery({
+    queryKey: [PURCHASE_EXCHANGE_META_KEY],
+    queryFn: fetchPurchaseExchangeMeta,
+    staleTime: 30_000,
+  });
+}
+
+export function usePurchaseExchangeOrder(id: string | null) {
+  return useQuery({
+    queryKey: [PURCHASE_EXCHANGE_DETAIL_KEY, id],
+    queryFn: () => getPurchaseExchangeOrder(id as string),
+    enabled: Boolean(id),
+  });
+}
+
+function useInvalidatePurchaseExchangeQueries() {
+  const qc = useQueryClient();
+  return () => {
+    qc.invalidateQueries({ queryKey: [PURCHASE_EXCHANGE_ORDERS_KEY] });
+    qc.invalidateQueries({ queryKey: [PURCHASE_EXCHANGE_STATS_KEY] });
+    qc.invalidateQueries({ queryKey: [PURCHASE_EXCHANGE_META_KEY] });
+    qc.invalidateQueries({ queryKey: [PURCHASE_EXCHANGE_DETAIL_KEY] });
+  };
+}
+
+export function useCreatePurchaseExchangeDraft() {
+  const invalidate = useInvalidatePurchaseExchangeQueries();
+  return useMutation({
+    mutationFn: (payload: PurchaseExchangeUpsertPayload) => createPurchaseExchangeDraft(payload),
+    onSuccess: () => {
+      invalidate();
+      toast.success("采购换货草稿已保存");
+    },
+    onError: (err: Error) => toast.error(err.message),
+  });
+}
+
+export function useUpdatePurchaseExchangeDraft() {
+  const invalidate = useInvalidatePurchaseExchangeQueries();
+  return useMutation({
+    mutationFn: ({ id, payload }: { id: string; payload: PurchaseExchangeUpsertPayload }) =>
+      updatePurchaseExchangeDraft(id, payload),
+    onSuccess: () => {
+      invalidate();
+      toast.success("采购换货草稿已更新");
+    },
+    onError: (err: Error) => toast.error(err.message),
+  });
+}
+
+export function useConfirmNewPurchaseExchangeOrder() {
+  const invalidate = useInvalidatePurchaseExchangeQueries();
+  return useMutation({
+    mutationFn: (payload: PurchaseExchangeUpsertPayload) => confirmNewPurchaseExchangeOrder(payload),
+    onSuccess: () => {
+      invalidate();
+      toast.success("采购换货已完成");
+    },
+    onError: (err: Error) => toast.error(err.message),
+  });
+}
+
+export function useConfirmExistingPurchaseExchangeOrder() {
+  const invalidate = useInvalidatePurchaseExchangeQueries();
+  return useMutation({
+    mutationFn: ({ id, payload }: { id: string; payload: PurchaseExchangeUpsertPayload }) =>
+      confirmExistingPurchaseExchangeOrder(id, payload),
+    onSuccess: () => {
+      invalidate();
+      toast.success("采购换货已完成");
+    },
+    onError: (err: Error) => toast.error(err.message),
+  });
+}
+
+export function useVoidPurchaseExchangeOrder() {
+  const invalidate = useInvalidatePurchaseExchangeQueries();
+  return useMutation({
+    mutationFn: voidPurchaseExchangeOrder,
+    onSuccess: () => {
+      invalidate();
+      toast.success("采购换货单已作废");
+    },
+    onError: (err: Error) => toast.error(err.message),
+  });
+}
+
+export function useDeletePurchaseExchangeDraft() {
+  const invalidate = useInvalidatePurchaseExchangeQueries();
+  return useMutation({
+    mutationFn: deletePurchaseExchangeDraft,
+    onSuccess: () => {
+      invalidate();
+      toast.success("采购换货草稿已删除");
+    },
+    onError: (err: Error) => toast.error(err.message),
+  });
+}
