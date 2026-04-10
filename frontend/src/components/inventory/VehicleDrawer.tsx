@@ -17,6 +17,7 @@ import {
   useUpdateVehicle,
   useUploadVehicleImage,
   useBrands,
+  useVehicleColorSuggestions,
 } from "@/lib/hooks/useVehicles";
 
 interface VehicleDrawerProps {
@@ -59,7 +60,7 @@ function isSameSkuColors(
 function parseBatchColors(value: string) {
   const seen = new Set<string>();
   return value
-    .split(/[\n,，、/]+/)
+    .split(/[，,]+/)
     .map(normalizeColor)
     .filter((color) => {
       if (!color) return false;
@@ -68,6 +69,32 @@ function parseBatchColors(value: string) {
       seen.add(key);
       return true;
     });
+}
+
+function isLikelyColorName(value: string) {
+  const normalized = normalizeColor(value);
+  if (!normalized) return false;
+  if (!/^[\u4e00-\u9fa5]+$/.test(normalized)) return false;
+  return [
+    "红",
+    "橙",
+    "黄",
+    "绿",
+    "青",
+    "蓝",
+    "紫",
+    "黑",
+    "白",
+    "灰",
+    "银",
+    "金",
+    "粉",
+    "棕",
+    "褐",
+    "咖",
+    "米",
+    "卡其",
+  ].some((keyword) => normalized.includes(keyword));
 }
 
 export function VehicleDrawer({
@@ -80,6 +107,7 @@ export function VehicleDrawer({
   const coverInputRef = useRef<HTMLInputElement>(null);
   const [coverPreview, setCoverPreview] = useState<string | null>(null);
   const [colorInput, setColorInput] = useState("");
+  const [colorInputError, setColorInputError] = useState<string | null>(null);
   // 首次打开后才渲染表单内容，避免 SSR/Hydration 时 <select> 默认值不一致
   const [hasOpened, setHasOpened] = useState(false);
   useEffect(() => { if (open) setHasOpened(true); }, [open]);
@@ -128,6 +156,7 @@ export function VehicleDrawer({
       });
       setCoverPreview(vehicle.image_url ?? null);
       setColorInput("");
+      setColorInputError(null);
     } else {
       reset({
         brand: "",
@@ -145,17 +174,32 @@ export function VehicleDrawer({
       });
       setCoverPreview(null);
       setColorInput("");
+      setColorInputError(null);
       if (coverInputRef.current) coverInputRef.current.value = "";
     }
   }, [open, vehicle, reset]);
 
   // 上传车型主封面
   async function handleCoverChange(e: React.ChangeEvent<HTMLInputElement>) {
+    if (uploadMutation.isPending) return;
+
     const file = e.target.files?.[0];
     if (!file) return;
-    setCoverPreview(URL.createObjectURL(file));
-    const url = await uploadMutation.mutateAsync(file);
-    setValue("image_url", url);
+    const previewUrl = URL.createObjectURL(file);
+    const previousImageUrl = watch("image_url") || vehicle?.image_url || null;
+
+    setCoverPreview(previewUrl);
+
+    try {
+      const url = await uploadMutation.mutateAsync(file);
+      setValue("image_url", url);
+      setCoverPreview(url);
+    } catch {
+      setCoverPreview(previousImageUrl);
+      if (coverInputRef.current) coverInputRef.current.value = "";
+    } finally {
+      URL.revokeObjectURL(previewUrl);
+    }
   }
 
   async function onSubmit(data: VehicleFormValues) {
@@ -188,13 +232,41 @@ export function VehicleDrawer({
     uploadMutation.isPending;
 
   const watchedCover = watch("image_url");
+  const watchedBrand = watch("brand");
   const watchedCategory = watch("vehicle_category");
+  const watchedVehicleType = watch("vehicle_type");
   const watchedSkus = watch("skus") ?? [];
   const usedColorKeys = new Set(
     watchedSkus
       .map((sku) => normalizeColor(sku?.color))
       .filter(Boolean)
       .map((color) => color.toLocaleLowerCase())
+  );
+  const shouldLoadSuggestedColors = Boolean(
+    normalizeColor(watchedBrand) &&
+    watchedCategory &&
+    (watchedCategory === "两轮车" || watchedVehicleType)
+  );
+  const { data: suggestedColorVehicles } = useVehicleColorSuggestions(
+    {
+      brand: normalizeColor(watchedBrand) || undefined,
+      vehicle_category: watchedCategory || undefined,
+      vehicle_type:
+        watchedCategory === "三轮车" ? watchedVehicleType ?? undefined : undefined,
+      status: "全部",
+      stock_status: "全部",
+      search: "",
+    },
+    shouldLoadSuggestedColors
+  );
+
+  const suggestedColors = Array.from(
+    new Set(
+      (suggestedColorVehicles?.items ?? [])
+        .filter((item) => item.id !== vehicle?.id)
+        .flatMap((item) => item.skus.map((sku) => normalizeColor(sku.color)))
+        .filter((color): color is string => Boolean(color))
+    )
   );
 
   function appendColorRows(colors: string[]) {
@@ -210,12 +282,30 @@ export function VehicleDrawer({
 
   function handleAddColors(rawValue: string) {
     const parsedColors = parseBatchColors(rawValue);
+    if (parsedColors.length === 0) {
+      setColorInputError("请输入颜色名称");
+      return;
+    }
+
+    const invalidColors = parsedColors.filter((color) => !isLikelyColorName(color));
+    if (invalidColors.length > 0) {
+      setColorInputError(`“${invalidColors[0]}”不是有效的颜色名称，请重新输入`);
+      return;
+    }
+
     const nextColors = parsedColors.filter(
       (color) => !usedColorKeys.has(color.toLocaleLowerCase())
     );
+    setColorInputError(null);
     appendColorRows(nextColors);
     setColorInput("");
   }
+
+  function handleAddSuggestedColor(color: string) {
+    setColorInputError(null);
+    appendColorRows([color]);
+  }
+
   function handleColorInputKeyDown(e: React.KeyboardEvent<HTMLInputElement>) {
     if (e.key !== "Enter") return;
     e.preventDefault();
@@ -266,31 +356,22 @@ export function VehicleDrawer({
           <Section icon={<Info size={14} />} title="基本信息">
             <div className="grid grid-cols-2 gap-4">
               <Field label="品牌" error={errors.brand?.message}>
-                {isEdit ? (
-                  <input
-                    {...register("brand")}
-                    readOnly
-                    className={inputCls(false, true)}
-                  />
-                ) : (
-                  <Controller
-                    name="brand"
-                    control={control}
-                    render={({ field }) => (
-                      <BrandCombobox
-                        value={field.value ?? ""}
-                        onChange={field.onChange}
-                        hasError={!!errors.brand}
-                      />
-                    )}
-                  />
-                )}
+                <Controller
+                  name="brand"
+                  control={control}
+                  render={({ field }) => (
+                    <BrandCombobox
+                      value={field.value ?? ""}
+                      onChange={field.onChange}
+                      hasError={!!errors.brand}
+                    />
+                  )}
+                />
               </Field>
               <Field label="车型名称" error={errors.model_name?.message}>
                 <input
                   {...register("model_name")}
-                  readOnly={isEdit}
-                  className={inputCls(!!errors.model_name, isEdit)}
+                  className={inputCls(!!errors.model_name)}
                 />
               </Field>
             </div>
@@ -423,18 +504,24 @@ export function VehicleDrawer({
               <div className="space-y-1">
                 <p className="text-sm font-medium text-gray-700">颜色配置</p>
                 <p className="text-xs text-gray-500">
-                  在一个地方连续添加颜色即可，支持回车添加，也支持用逗号、顿号、斜杠或换行一次输入多个颜色。
+                  请输入中文颜色名称，支持回车添加，也支持用逗号一次输入多个颜色。
                 </p>
               </div>
 
               <div className="flex gap-2">
                 <input
                   value={colorInput}
-                  onChange={(e) => setColorInput(e.target.value)}
+                  onChange={(e) => {
+                    setColorInput(e.target.value);
+                    if (colorInputError) setColorInputError(null);
+                  }}
                   onKeyDown={handleColorInputKeyDown}
                   list="vehicle-common-colors"
-                  placeholder="输入颜色，例如：白色 或 白色，黑色，灰色"
-                  className="flex-1 w-full px-3 py-2 text-sm border rounded-lg border-gray-200 bg-white focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-400"
+                  placeholder="输入颜色，例如：白色 或 冰沙绿，冰川蓝，炫酷灰"
+                  className={cn(
+                    "flex-1 w-full px-3 py-2 text-sm border rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-400",
+                    colorInputError ? "border-red-300 bg-red-50" : "border-gray-200"
+                  )}
                 />
                 <button
                   type="button"
@@ -451,6 +538,39 @@ export function VehicleDrawer({
                 </button>
               </div>
 
+              {colorInputError && (
+                <p className="text-xs text-red-500 -mt-1">{colorInputError}</p>
+              )}
+
+              {shouldLoadSuggestedColors && suggestedColors.length > 0 && (
+                <div className="rounded-xl border border-gray-200 bg-white px-3 py-3 space-y-2">
+                  <div className="flex items-center justify-between gap-3">
+                    <p className="text-sm font-medium text-gray-700">已有颜色</p>
+                    <p className="text-xs text-gray-400">
+                      同品牌、同车辆大类{watchedCategory === "三轮车" && watchedVehicleType ? "、同车型分类" : ""}
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    {suggestedColors.map((color) => (
+                      <button
+                        key={color}
+                        type="button"
+                        onClick={() => handleAddSuggestedColor(color)}
+                        disabled={usedColorKeys.has(color.toLocaleLowerCase())}
+                        className={cn(
+                          "rounded-full border px-3 py-1.5 text-sm font-medium transition-colors",
+                          usedColorKeys.has(color.toLocaleLowerCase())
+                            ? "cursor-default border-gray-200 bg-gray-100 text-gray-400"
+                            : "border-blue-200 bg-blue-50 text-blue-700 hover:border-blue-300 hover:bg-blue-100"
+                        )}
+                      >
+                        {color}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+
               <div className="rounded-xl border border-dashed border-gray-200 bg-white px-3 py-3 min-h-16">
                 {fields.length > 0 && watchedSkus.some((sku) => normalizeColor(sku?.color)) ? (
                   <div className="flex flex-wrap gap-2">
@@ -460,7 +580,7 @@ export function VehicleDrawer({
                         index={index}
                         errors={errors}
                         colorValue={watchedSkus[index]?.color ?? ""}
-                        onRemove={fields.length > 1 ? () => remove(index) : undefined}
+                        onRemove={() => remove(index)}
                       />
                     ))}
                   </div>
@@ -559,14 +679,29 @@ function ImageUploader({
   onChange: (e: React.ChangeEvent<HTMLInputElement>) => void;
   uploading: boolean;
 }) {
+  function handlePickerOpen() {
+    if (!inputRef.current || uploading) return;
+    // Reset the input so selecting the same file still fires onChange.
+    inputRef.current.value = "";
+    inputRef.current.click();
+  }
+
   return (
     <>
-      <input ref={inputRef} type="file" accept="image/*" className="hidden" onChange={onChange} />
+      <input
+        ref={inputRef}
+        type="file"
+        accept="image/*"
+        className="hidden"
+        onChange={onChange}
+        disabled={uploading}
+      />
       <div
-        onClick={() => inputRef.current?.click()}
+        onClick={handlePickerOpen}
         className={cn(
           "relative border-2 border-dashed border-gray-200 rounded-xl overflow-hidden cursor-pointer bg-gradient-to-br from-slate-100 via-white to-slate-100",
           "hover:border-blue-400 transition-colors",
+          uploading && "pointer-events-none opacity-90",
           preview ? "h-48" : "h-32"
         )}
       >
@@ -587,6 +722,12 @@ function ImageUploader({
               className="object-contain p-3"
               unoptimized
             />
+            {uploading && (
+              <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-white/70 backdrop-blur-sm text-gray-700">
+                <Loader2 size={22} className="animate-spin" />
+                <span className="text-xs">上传中...</span>
+              </div>
+            )}
           </>
         ) : (
           <div className="h-full flex flex-col items-center justify-center text-gray-400 gap-2">
@@ -841,14 +982,15 @@ function BrandCombobox({
 }) {
   const { data: allBrands = [] } = useBrands();
   const [open, setOpen] = useState(false);
+  const [isFiltering, setIsFiltering] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
   const [panelStyle, setPanelStyle] = useState<React.CSSProperties>({});
 
-  // 过滤：输入为空时展示全部，否则展示匹配项（不区分大小写）
-  const filtered = allBrands.filter((b) =>
-    value.trim() === "" || b.toLowerCase().includes(value.trim().toLowerCase())
-  );
+  const normalizedValue = value.trim().toLowerCase();
+  const filtered = isFiltering
+    ? allBrands.filter((brand) => brand.toLowerCase().includes(normalizedValue))
+    : allBrands;
 
   function updatePosition() {
     if (!inputRef.current) return;
@@ -864,11 +1006,13 @@ function BrandCombobox({
 
   function handleFocus() {
     updatePosition();
+    setIsFiltering(false);
     setOpen(true);
   }
 
   function handleSelect(brand: string) {
     onChange(brand);
+    setIsFiltering(false);
     setOpen(false);
     inputRef.current?.blur();
   }
@@ -879,6 +1023,7 @@ function BrandCombobox({
       (b) => b.toLowerCase() === value.trim().toLowerCase()
     );
     if (match && match !== value) onChange(match);
+    setIsFiltering(false);
     // 延迟关闭，让点击下拉项的 mousedown 先触发
     setTimeout(() => setOpen(false), 150);
   }
@@ -915,7 +1060,14 @@ function BrandCombobox({
         ref={inputRef}
         type="text"
         value={value}
-        onChange={(e) => { onChange(e.target.value); if (!open) { updatePosition(); setOpen(true); } }}
+        onChange={(e) => {
+          setIsFiltering(true);
+          onChange(e.target.value);
+          if (!open) {
+            updatePosition();
+            setOpen(true);
+          }
+        }}
         onFocus={handleFocus}
         onBlur={handleBlur}
         placeholder="输入或选择品牌"

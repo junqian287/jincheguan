@@ -34,6 +34,7 @@ export function Sidebar() {
     .filter(Boolean);
   const [openGroupKey, setOpenGroupKey] = useState<string | null>(null);
   const [popupTop, setPopupTop] = useState(0);
+  const [popupConnectorTop, setPopupConnectorTop] = useState(0);
 
   function getGroupActive(group: (typeof navItems)[number]) {
     if (!("children" in group)) return false;
@@ -43,7 +44,11 @@ export function Sidebar() {
   function updatePopupTop(groupKey: string) {
     const trigger = triggerRefs.current[groupKey];
     if (!trigger) return;
-    setPopupTop(Math.max(trigger.offsetTop - 10, 12));
+    const nextPopupTop = Math.max(trigger.offsetTop - 10, 12);
+    setPopupTop(nextPopupTop);
+    setPopupConnectorTop(
+      Math.max(trigger.offsetTop + trigger.offsetHeight / 2 - nextPopupTop - 18, 18)
+    );
   }
 
   function clearCloseTimer() {
@@ -168,7 +173,10 @@ export function Sidebar() {
           style={{ top: popupTop }}
         >
           <div className="relative ml-4 w-[280px] rounded-[24px] border border-gray-100 bg-white p-4 shadow-[0_18px_48px_rgba(15,23,42,0.18)]">
-            <div className="absolute left-[-8px] top-12 h-4 w-4 rotate-45 border-b border-l border-gray-100 bg-white" />
+            <div
+              className="absolute left-[-8px] h-4 w-4 rotate-45 border-b border-l border-gray-100 bg-white"
+              style={{ top: popupConnectorTop + 10 }}
+            />
             <div className="space-y-1">
               {openGroup.children.map(({ href, label, icon: Icon }) => {
                 const active = pathname === href || pathname.startsWith(`${href}/`);

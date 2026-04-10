@@ -1,9 +1,9 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   Package, Boxes, AlertTriangle, XCircle,
-  Search, RotateCcw, ChevronLeft, ChevronRight, ChevronDown, Check,
+  Search, RotateCcw, ChevronLeft, ChevronRight, ChevronDown, Check, CircleAlert,
 } from "lucide-react";
 import Image from "next/image";
 import { cn } from "@/lib/utils";
@@ -29,6 +29,68 @@ import {
 import { formatPrice } from "@/lib/utils";
 
 const PAGE_SIZE = 15;
+const PRIORITY_BRAND = "金彭";
+const CATEGORY_ORDER = ["三轮车", "两轮车"];
+
+function getVehicleTypeSortOrder(vehicle: Vehicle) {
+  if (vehicle.vehicle_category !== "三轮车") return -1;
+  if (!vehicle.vehicle_type) return VEHICLE_TYPES.length;
+  const index = VEHICLE_TYPES.indexOf(vehicle.vehicle_type);
+  return index === -1 ? VEHICLE_TYPES.length : index;
+}
+
+function StockStatusHelp() {
+  const [open, setOpen] = useState(false);
+  const wrapperRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    function handleMouseDown(event: MouseEvent) {
+      if (wrapperRef.current?.contains(event.target as Node)) return;
+      setOpen(false);
+    }
+    document.addEventListener("mousedown", handleMouseDown);
+    return () => document.removeEventListener("mousedown", handleMouseDown);
+  }, [open]);
+
+  return (
+    <div ref={wrapperRef} className="relative inline-flex">
+      <button
+        type="button"
+        aria-label="查看库存状态说明"
+        onClick={() => setOpen((value) => !value)}
+        className={cn(
+          "inline-flex h-4 w-4 items-center justify-center rounded-full border transition-colors",
+          open
+            ? "border-blue-300 bg-blue-50 text-blue-600"
+            : "border-gray-300 bg-white text-gray-400 hover:border-blue-300 hover:text-blue-600"
+        )}
+      >
+        <CircleAlert size={11} strokeWidth={2.1} />
+      </button>
+
+      {open && (
+        <div className="absolute left-1/2 top-6 z-20 w-64 -translate-x-1/2 rounded-xl border border-gray-200 bg-white p-3 text-left shadow-xl">
+          <p className="text-sm font-semibold text-gray-900">库存状态说明</p>
+          <div className="mt-2 space-y-2 text-xs text-gray-600">
+            <div className="rounded-lg bg-gray-50 px-3 py-2">
+              <span className="font-medium text-red-600">缺货</span>
+              <span>：当前库存 = 0</span>
+            </div>
+            <div className="rounded-lg bg-gray-50 px-3 py-2">
+              <span className="font-medium text-amber-600">低库存</span>
+              <span>：0 &lt; 当前库存 ≤ 3</span>
+            </div>
+            <div className="rounded-lg bg-gray-50 px-3 py-2">
+              <span className="font-medium text-green-600">库存正常</span>
+              <span>：当前库存 &gt; 3</span>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
 
 const DEFAULT_FILTERS: VehicleFilters = {
   status: "全部",
@@ -54,10 +116,50 @@ export default function StockPage() {
 
   const { data, isLoading } = useVehicles(queryFilters);
   const vehicles = data?.items ?? [];
+  const sortedVehicles = useMemo(() => {
+    const brandOrder = new Map<string, number>();
+    let nextBrandIndex = 1;
 
-  const totalFiltered = vehicles.length;
+    vehicles.forEach((vehicle) => {
+      if (brandOrder.has(vehicle.brand)) return;
+      if (vehicle.brand === PRIORITY_BRAND) {
+        brandOrder.set(vehicle.brand, 0);
+        return;
+      }
+      brandOrder.set(vehicle.brand, nextBrandIndex);
+      nextBrandIndex += 1;
+    });
+
+    return [...vehicles].sort((left, right) => {
+      const leftBrandOrder = brandOrder.get(left.brand) ?? Number.MAX_SAFE_INTEGER;
+      const rightBrandOrder = brandOrder.get(right.brand) ?? Number.MAX_SAFE_INTEGER;
+      if (leftBrandOrder !== rightBrandOrder) {
+        return leftBrandOrder - rightBrandOrder;
+      }
+
+      if (left.brand !== right.brand) {
+        return left.brand.localeCompare(right.brand, "zh-CN");
+      }
+
+      const leftCategoryOrder = CATEGORY_ORDER.indexOf(left.vehicle_category);
+      const rightCategoryOrder = CATEGORY_ORDER.indexOf(right.vehicle_category);
+      if (leftCategoryOrder !== rightCategoryOrder) {
+        return leftCategoryOrder - rightCategoryOrder;
+      }
+
+      const leftTypeOrder = getVehicleTypeSortOrder(left);
+      const rightTypeOrder = getVehicleTypeSortOrder(right);
+      if (leftTypeOrder !== rightTypeOrder) {
+        return leftTypeOrder - rightTypeOrder;
+      }
+
+      return left.model_name.localeCompare(right.model_name, "zh-CN");
+    });
+  }, [vehicles]);
+
+  const totalFiltered = sortedVehicles.length;
   const totalPages = Math.max(1, Math.ceil(totalFiltered / PAGE_SIZE));
-  const pagedVehicles = vehicles.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE);
+  const pagedVehicles = sortedVehicles.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE);
 
   function handleReset() {
     setFilters(DEFAULT_FILTERS);
@@ -194,7 +296,12 @@ export default function StockPage() {
                     <th className="text-left py-3 px-4 font-medium text-gray-500 text-xs">分类</th>
                     <th className="text-left py-3 px-4 font-medium text-gray-500 text-xs">电池规格</th>
                     <th className="text-center py-3 px-4 font-medium text-gray-500 text-xs">当前库存</th>
-                    <th className="text-center py-3 px-4 font-medium text-gray-500 text-xs">状态</th>
+                    <th className="text-center py-3 px-4 font-medium text-gray-500 text-xs">
+                      <div className="inline-flex items-center justify-center gap-1.5">
+                        <span>状态</span>
+                        <StockStatusHelp />
+                      </div>
+                    </th>
                     <th className="text-right py-3 px-4 font-medium text-gray-500 text-xs">售价</th>
                     <th className="text-center py-3 px-4 font-medium text-gray-500 text-xs">最后更新</th>
                   </tr>

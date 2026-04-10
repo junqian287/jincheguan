@@ -1,13 +1,15 @@
 "use client";
 
-import { useEffect, useState } from "react";
-import { AlertCircle, Loader2, Plus, Save, Trash2, X } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { AlertCircle, FileImage, FileText, Loader2, Plus, Save, Trash2, Upload, X } from "lucide-react";
 import {
   PortalDropdown,
   type PortalDropdownOption as DropdownOption,
 } from "@/components/ui/PortalDropdown";
 import { cn, formatPrice } from "@/lib/utils";
+import { getPresignedUrl, uploadImageToS3 } from "@/lib/api/vehicles";
 import type {
+  StockInAttachment,
   StockInMeta,
   StockInOrderDetail,
   StockInOrderItemInput,
@@ -33,6 +35,7 @@ interface FormState {
   handler_name: string;
   warehouse_name: string;
   remark: string;
+  attachments: StockInAttachment[];
   items: DraftRow[];
 }
 
@@ -53,10 +56,12 @@ export interface DialogPayload {
   handler_name?: string;
   warehouse_name?: string;
   remark?: string;
+  attachments?: StockInAttachment[];
   items: StockInOrderItemInput[];
 }
 
 const DEFAULT_HANDLER = "陈学文";
+const INITIAL_REMARK_HEIGHT = 112;
 
 function makeRow(overrides?: Partial<DraftRow>): DraftRow {
   return {
@@ -93,6 +98,10 @@ function parseMoney(value: string) {
   return Number.isFinite(num) ? num : undefined;
 }
 
+function normalizeRemarkText(value: unknown) {
+  return typeof value === "string" ? value : "";
+}
+
 function parseFrameNumbers(value: string) {
   return value
     .split(/[\s,，]+/)
@@ -109,11 +118,37 @@ function getExpectedFrameNumberLength(vehicleCategory: string | null | undefined
 function normalizeFrameNumbersInput(value: string) {
   return value
     .toUpperCase()
-    .replace(/\s+/g, ",")
-    .replace(/[^A-Z0-9,，]/g, "")
-    .replace(/，+/g, ",")
-    .replace(/,+/g, ",")
-    .replace(/^,|,$/g, "");
+    .replace(/\r/g, "")
+    .replace(/[ \t]+/g, ",")
+    .replace(/[^A-Z0-9,\n，]/g, "");
+}
+
+function formatFrameNumbersForEditor(value: string) {
+  return parseFrameNumbers(value).join("\n");
+}
+
+function getFrameNumberStats(value: string, expectedLength: number | null) {
+  const frameNumbers = parseFrameNumbers(value);
+  const seen = new Set<string>();
+  const duplicates = new Set<string>();
+
+  frameNumbers.forEach((frameNumber) => {
+    if (seen.has(frameNumber)) {
+      duplicates.add(frameNumber);
+      return;
+    }
+    seen.add(frameNumber);
+  });
+
+  const invalidLengthCount = expectedLength
+    ? frameNumbers.filter((frameNumber) => frameNumber.length !== expectedLength).length
+    : 0;
+
+  return {
+    count: frameNumbers.length,
+    duplicates,
+    invalidLengthCount,
+  };
 }
 
 function parseQuantity(value: string) {
@@ -148,6 +183,7 @@ function mapOrderToForm(order: StockInOrderDetail | null, meta: StockInMeta | un
       handler_name: meta?.handlers[0] ?? DEFAULT_HANDLER,
       warehouse_name: meta?.warehouses[0] ?? "主仓库",
       remark: "",
+      attachments: [],
       items: [makeRow()],
     };
   }
@@ -157,7 +193,8 @@ function mapOrderToForm(order: StockInOrderDetail | null, meta: StockInMeta | un
     supplier_name: order.supplier_name ?? "",
     handler_name: order.handler_name ?? meta?.handlers[0] ?? DEFAULT_HANDLER,
     warehouse_name: order.warehouse_name || meta?.warehouses[0] || "主仓库",
-    remark: order.remark ?? "",
+    remark: normalizeRemarkText(order.remark),
+    attachments: order.attachments ?? [],
     items:
       order.items.length > 0
         ? order.items.map((item) =>
@@ -180,7 +217,8 @@ function getFingerprint(form: FormState) {
     supplier_name: form.supplier_name.trim(),
     handler_name: form.handler_name.trim(),
     warehouse_name: form.warehouse_name.trim(),
-    remark: form.remark.trim(),
+    remark: normalizeRemarkText(form.remark).trim(),
+    attachments: form.attachments,
     items: form.items.map((row) => ({
       vehicle_id: row.vehicle_id,
       selected_color: row.selected_color,
@@ -265,6 +303,11 @@ export function StockInOrderDialog({
   );
   const [validationError, setValidationError] = useState<string | null>(null);
   const [closePromptOpen, setClosePromptOpen] = useState(false);
+  const [attachmentsUploading, setAttachmentsUploading] = useState(false);
+  const [attachmentsDragActive, setAttachmentsDragActive] = useState(false);
+  const [frameEditorRowId, setFrameEditorRowId] = useState<string | null>(null);
+  const attachmentInputRef = useRef<HTMLInputElement>(null);
+  const remarkTextareaRef = useRef<HTMLTextAreaElement>(null);
 
   useEffect(() => {
     if (!open) return;
@@ -274,6 +317,13 @@ export function StockInOrderDialog({
     setValidationError(null);
     setClosePromptOpen(false);
   }, [open, order, meta]);
+
+  useEffect(() => {
+    const textarea = remarkTextareaRef.current;
+    if (!textarea) return;
+    textarea.style.height = "auto";
+    textarea.style.height = `${Math.max(textarea.scrollHeight, INITIAL_REMARK_HEIGHT)}px`;
+  }, [form.remark, open]);
 
   if (!open) return null;
 
@@ -341,6 +391,21 @@ export function StockInOrderDialog({
       const nextRows = prev.items.filter((row) => row.tempId !== tempId);
       return { ...prev, items: nextRows.length > 0 ? nextRows : [makeRow()] };
     });
+  }
+
+  function removeAttachment(objectKey: string) {
+    setForm((prev) => ({
+      ...prev,
+      attachments: prev.attachments.filter((item) => item.object_key !== objectKey),
+    }));
+  }
+
+  function openFrameEditor(tempId: string) {
+    updateRow(tempId, (row) => ({
+      ...row,
+      frame_numbers_text: formatFrameNumbersForEditor(row.frame_numbers_text),
+    }));
+    setFrameEditorRowId(tempId);
   }
 
   function buildPayload(requireComplete: boolean): DialogPayload {
@@ -419,9 +484,70 @@ export function StockInOrderDialog({
       supplier_name: form.supplier_name.trim() || undefined,
       handler_name: form.handler_name.trim() || undefined,
       warehouse_name: form.warehouse_name.trim() || undefined,
-      remark: form.remark.trim() || undefined,
+      remark: normalizeRemarkText(form.remark).trim() || undefined,
+      attachments: form.attachments,
       items,
     };
+  }
+
+  async function uploadAttachments(files: File[]) {
+    if (files.length === 0) return;
+
+    try {
+      setAttachmentsUploading(true);
+      setValidationError(null);
+
+      const uploadedAttachments: StockInAttachment[] = [];
+      for (const file of files) {
+        const { upload_url, object_key, public_url } = await getPresignedUrl(
+          file.name,
+          file.type || "application/octet-stream"
+        );
+        await uploadImageToS3(upload_url, file);
+        uploadedAttachments.push({
+          object_key,
+          public_url,
+          file_name: file.name,
+          content_type: file.type || "application/octet-stream",
+          file_size: file.size,
+        });
+      }
+
+      setForm((prev) => ({
+        ...prev,
+        attachments: [...prev.attachments, ...uploadedAttachments],
+      }));
+    } catch (error) {
+      setValidationError(error instanceof Error ? error.message : "附件上传失败");
+    } finally {
+      setAttachmentsUploading(false);
+      setAttachmentsDragActive(false);
+      if (attachmentInputRef.current) {
+        attachmentInputRef.current.value = "";
+      }
+    }
+  }
+
+  async function handleAttachmentSelect(e: React.ChangeEvent<HTMLInputElement>) {
+    await uploadAttachments(Array.from(e.target.files ?? []));
+  }
+
+  function handleAttachmentDragOver(e: React.DragEvent<HTMLDivElement>) {
+    if (readOnly || attachmentsUploading) return;
+    e.preventDefault();
+    setAttachmentsDragActive(true);
+  }
+
+  function handleAttachmentDragLeave(e: React.DragEvent<HTMLDivElement>) {
+    if (readOnly) return;
+    if (e.currentTarget.contains(e.relatedTarget as Node | null)) return;
+    setAttachmentsDragActive(false);
+  }
+
+  async function handleAttachmentDrop(e: React.DragEvent<HTMLDivElement>) {
+    if (readOnly || attachmentsUploading) return;
+    e.preventDefault();
+    await uploadAttachments(Array.from(e.dataTransfer.files ?? []));
   }
 
   async function handleSaveDraft(closeAfter = false) {
@@ -468,6 +594,16 @@ export function StockInOrderDialog({
     },
     { vehicleTypes: 0, quantity: 0, amount: 0 }
   );
+  const frameEditorRow = frameEditorRowId
+    ? form.items.find((item) => item.tempId === frameEditorRowId) ?? null
+    : null;
+  const frameEditorVehicle = frameEditorRow
+    ? vehicleOptions.find((item) => item.vehicle_id === frameEditorRow.vehicle_id) ?? null
+    : null;
+  const frameEditorExpectedLength = getExpectedFrameNumberLength(frameEditorVehicle?.vehicle_category);
+  const frameEditorStats = frameEditorRow
+    ? getFrameNumberStats(frameEditorRow.frame_numbers_text, frameEditorExpectedLength)
+    : null;
 
   return (
     <>
@@ -547,18 +683,6 @@ export function StockInOrderDialog({
                     </div>
                   </div>
                 </div>
-                <div className="mt-2">
-                  <InlineField label="备注">
-                    <input
-                      type="text"
-                      value={form.remark}
-                      disabled={readOnly}
-                      onChange={(e) => updateForm("remark", e.target.value)}
-                      placeholder="补充说明，可选"
-                      className={compactInputClassName(readOnly)}
-                    />
-                  </InlineField>
-                </div>
               </section>
 
               <section className="flex min-h-[520px] flex-col overflow-hidden rounded-2xl border border-gray-100 bg-white">
@@ -589,14 +713,13 @@ export function StockInOrderDialog({
                   <table className="w-full min-w-[980px] table-fixed text-sm">
                     <thead>
                       <tr className="bg-gray-50 text-xs text-gray-500">
-                        <th className="w-[27%] px-5 py-3 text-left font-medium">商品信息</th>
+                        <th className="w-[30%] px-5 py-3 text-left font-medium">商品信息</th>
                         <th className="w-[10%] px-4 py-3 text-center font-medium">颜色</th>
-                        <th className="w-[18%] px-4 py-3 text-left font-medium">车架号</th>
-                        <th className="w-[10%] px-4 py-3 text-center font-medium">当前库存（台）</th>
+                        <th className="w-[22%] px-4 py-3 text-left font-medium">车架号</th>
                         <th className="w-[10%] px-4 py-3 text-center font-medium">数量</th>
-                        <th className="w-[11%] px-4 py-3 text-center font-medium">进价（元）</th>
+                        <th className="w-[12%] px-4 py-3 text-center font-medium">进价（元）</th>
                         <th className="w-[12%] px-4 py-3 text-center font-medium">小计（元）</th>
-                        {!readOnly && <th className="w-[6%] px-4 py-3 text-center font-medium">操作</th>}
+                        {!readOnly && <th className="w-[4%] px-4 py-3 text-center font-medium">操作</th>}
                       </tr>
                     </thead>
                     <tbody>
@@ -616,14 +739,16 @@ export function StockInOrderDialog({
                         const batterySpec = vehicle?.battery_spec ?? sourceItem?.battery_spec ?? "—";
                         const colorOptions = vehicle?.skus.filter((item) => item.available !== false && item.color) ?? [];
                         const colorValue = product?.color ?? row.selected_color ?? "";
-                        const currentStock = product ? product.current_stock : "—";
+                        const expectedFrameNumberLength = getExpectedFrameNumberLength(vehicle?.vehicle_category);
+                        const frameNumbers = parseFrameNumbers(row.frame_numbers_text);
+                        const frameNumberStats = getFrameNumberStats(row.frame_numbers_text, expectedFrameNumberLength);
                         const colorSelectOptions: DropdownOption[] = colorOptions.map((item) => ({
                           value: item.color ?? "",
                           label: item.color ?? "",
                         }));
                         return (
                           <tr key={row.tempId} className="border-t border-gray-100 hover:bg-gray-50/40">
-                            <td className="px-5 py-4">
+                            <td className="px-5 py-4 align-top">
                               {readOnly ? (
                                 <div className="space-y-2">
                                   <div className="font-medium text-gray-900">{vehicle?.label ?? sourceItem?.vehicle_name ?? "—"}</div>
@@ -634,8 +759,8 @@ export function StockInOrderDialog({
                                   </div>
                                 </div>
                               ) : (
-                                <div className="space-y-3">
-                                  <div className="flex min-h-11 items-center justify-start">
+                                <div className="grid min-h-[108px] grid-rows-[56px_40px] gap-3">
+                                  <div className="flex items-start justify-start">
                                     <PortalDropdown
                                       value={row.vehicle_id}
                                       onChange={(value) => handleSelectVehicle(row.tempId, value)}
@@ -644,7 +769,7 @@ export function StockInOrderDialog({
                                       className="w-full max-w-[320px]"
                                     />
                                   </div>
-                                  <div className="flex min-h-6 flex-wrap gap-2 pt-1 text-xs text-gray-500">
+                                  <div className="flex flex-wrap content-start gap-2 text-xs text-gray-500">
                                     <span className="rounded-full bg-gray-100 px-2.5 py-1">品牌 · {productBrand}</span>
                                     <span className="rounded-full bg-gray-100 px-2.5 py-1">{category}</span>
                                     <span className="rounded-full bg-gray-100 px-2.5 py-1">电池 · {batterySpec}</span>
@@ -658,15 +783,18 @@ export function StockInOrderDialog({
                                   {sourceItem?.sku_color ?? "—"}
                                 </div>
                               ) : (
-                                <div className="flex min-h-11 items-center justify-center">
-                                  <PortalDropdown
-                                    value={colorValue}
-                                    onChange={(value) => handleSelectColor(row.tempId, value)}
-                                    options={colorSelectOptions}
-                                    placeholder={colorOptions.length > 0 ? "选择颜色" : "无颜色"}
-                                    className="w-full max-w-[140px]"
-                                    disabled={!vehicle || colorOptions.length === 0}
-                                  />
+                                <div className="grid min-h-[108px] grid-rows-[56px_40px] gap-3">
+                                  <div className="flex items-start justify-center">
+                                    <PortalDropdown
+                                      value={colorValue}
+                                      onChange={(value) => handleSelectColor(row.tempId, value)}
+                                      options={colorSelectOptions}
+                                      placeholder={colorOptions.length > 0 ? "选择颜色" : "无颜色"}
+                                      className="w-full max-w-[140px]"
+                                      disabled={!vehicle || colorOptions.length === 0}
+                                    />
+                                  </div>
+                                  <div />
                                 </div>
                               )}
                             </td>
@@ -676,105 +804,128 @@ export function StockInOrderDialog({
                                   {sourceItem?.frame_numbers?.length ? sourceItem.frame_numbers.join("，") : "未录入"}
                                 </div>
                               ) : (
-                                <div className="flex min-h-11 items-center">
-                                  <input
-                                    type="text"
-                                    value={row.frame_numbers_text}
-                                    onChange={(e) =>
-                                      updateRow(row.tempId, (current) => ({
-                                        ...current,
-                                        frame_numbers_text: normalizeFrameNumbersInput(e.target.value),
-                                      }))
-                                    }
-                                    className={inputClassName(readOnly)}
-                                    placeholder={
-                                      vehicle?.vehicle_category === "三轮车"
-                                        ? "多个 17 位车架号用逗号分隔"
-                                        : vehicle?.vehicle_category === "两轮车"
-                                          ? "多个 15 位车架号用逗号分隔"
-                                          : "多个车架号用逗号分隔"
-                                    }
-                                  />
+                                <div className="grid min-h-[108px] grid-rows-[56px_40px] gap-3">
+                                  <div className="flex items-start">
+                                    <button
+                                      type="button"
+                                      onClick={() => openFrameEditor(row.tempId)}
+                                      className="w-full rounded-xl border border-gray-200 bg-white px-3 py-3 text-left transition-colors hover:border-blue-300 hover:bg-blue-50"
+                                    >
+                                      <div className="flex items-center justify-between gap-3">
+                                        <div className="min-w-0">
+                                          <div className="text-sm text-gray-400">
+                                            {frameNumbers.length > 0
+                                              ? `${frameNumbers[0]}${frameNumbers.length > 1 ? ` 等 ${frameNumbers.length} 台` : ""}`
+                                              : expectedFrameNumberLength
+                                                ? `支持批量录入，每台 ${expectedFrameNumberLength} 位`
+                                                : "支持一行一个或逗号分隔"}
+                                          </div>
+                                        </div>
+                                        <span className="shrink-0 rounded-full bg-blue-50 px-3 py-1 text-xs font-medium text-blue-700">
+                                          查看/编辑
+                                        </span>
+                                      </div>
+                                    </button>
+                                  </div>
+                                  <div className="flex items-start">
+                                    {frameNumbers.length > 0 && (
+                                      <div className="flex flex-wrap gap-2 text-xs text-gray-500">
+                                        <span className="rounded-full bg-gray-100 px-2.5 py-1">
+                                          已录入 {frameNumbers.length} 台
+                                        </span>
+                                        {frameNumberStats.duplicates.size > 0 && (
+                                          <span className="rounded-full bg-red-50 px-2.5 py-1 text-red-600">
+                                            有重复车架号
+                                          </span>
+                                        )}
+                                      </div>
+                                    )}
+                                  </div>
                                 </div>
                               )}
                             </td>
-                            <td className="px-4 py-4 text-center align-top">
-                              <div className="flex min-h-11 items-center justify-center">
-                                <div className="inline-flex min-w-16 items-center justify-center rounded-full bg-slate-100 px-3 py-1.5 text-sm font-medium text-slate-700">
-                                  {currentStock}{currentStock !== "—" ? " 台" : ""}
+                            <td className="px-4 py-4 align-top">
+                              <div className="grid min-h-[108px] grid-rows-[56px_40px] gap-3">
+                                <div className="flex items-start justify-center">
+                                  {readOnly ? (
+                                    <div className="inline-flex min-w-16 items-center justify-center rounded-full bg-blue-50 px-3 py-1.5 text-sm font-semibold text-blue-700">
+                                      {quantity > 0 ? `${quantity} 台` : "—"}
+                                    </div>
+                                  ) : (
+                                    <input
+                                      type="text"
+                                      inputMode="numeric"
+                                      value={row.quantity}
+                                      onChange={(e) =>
+                                        updateRow(row.tempId, (current) => ({
+                                          ...current,
+                                          quantity: e.target.value.replace(/\D/g, ""),
+                                        }))
+                                      }
+                                      className={cn(
+                                        inputClassName(readOnly),
+                                        "w-full max-w-[120px] text-center font-medium"
+                                      )}
+                                      placeholder={frameNumbers.length > 0 ? String(frameNumbers.length) : "数量"}
+                                    />
+                                  )}
                                 </div>
+                                <div />
                               </div>
                             </td>
                             <td className="px-4 py-4 align-top">
-                              <div className="flex min-h-11 items-center justify-center">
-                                {readOnly ? (
-                                  <div className="inline-flex min-w-16 items-center justify-center rounded-full bg-blue-50 px-3 py-1.5 text-sm font-semibold text-blue-700">
-                                    {quantity > 0 ? `${quantity} 台` : "—"}
+                              <div className="grid min-h-[108px] grid-rows-[56px_40px] gap-3">
+                                <div className="flex items-start justify-center">
+                                  <div className="relative w-full max-w-[140px]">
+                                    <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-sm font-medium text-gray-500">
+                                      ¥
+                                    </span>
+                                    <input
+                                      type="text"
+                                      inputMode="decimal"
+                                      disabled={readOnly}
+                                      value={row.unit_cost}
+                                      onChange={(e) =>
+                                        updateRow(row.tempId, (current) => ({
+                                          ...current,
+                                          unit_cost: e.target.value.replace(/[^\d.]/g, ""),
+                                        }))
+                                      }
+                                      className={cn(
+                                        inputClassName(readOnly),
+                                        "w-full pl-8 pr-3 text-center font-medium"
+                                      )}
+                                    />
                                   </div>
-                                ) : (
-                                  <input
-                                    type="text"
-                                    inputMode="numeric"
-                                    value={row.quantity}
-                                    onChange={(e) =>
-                                      updateRow(row.tempId, (current) => ({
-                                        ...current,
-                                        quantity: e.target.value.replace(/\D/g, ""),
-                                      }))
-                                    }
-                                    className={cn(
-                                      inputClassName(readOnly),
-                                      "w-full max-w-[120px] text-center font-medium"
-                                    )}
-                                    placeholder={parseFrameNumbers(row.frame_numbers_text).length > 0 ? String(parseFrameNumbers(row.frame_numbers_text).length) : "数量"}
-                                  />
-                                )}
-                              </div>
-                            </td>
-                            <td className="px-4 py-4 align-top">
-                              <div className="flex min-h-11 items-center justify-center">
-                                <div className="relative w-full max-w-[140px]">
-                                  <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-sm font-medium text-gray-500">
-                                    ¥
-                                  </span>
-                                  <input
-                                    type="text"
-                                    inputMode="decimal"
-                                    disabled={readOnly}
-                                    value={row.unit_cost}
-                                    onChange={(e) =>
-                                      updateRow(row.tempId, (current) => ({
-                                        ...current,
-                                        unit_cost: e.target.value.replace(/[^\d.]/g, ""),
-                                      }))
-                                    }
-                                    className={cn(
-                                      inputClassName(readOnly),
-                                      "w-full pl-8 pr-3 text-center font-medium"
-                                    )}
-                                  />
                                 </div>
+                                <div />
                               </div>
                             </td>
                             <td className="px-4 py-4 text-center align-top">
-                              <div className="flex min-h-11 items-center justify-center">
-                                <div>
-                                  <div className="text-lg font-semibold text-gray-900">¥{formatPrice(lineTotal)}</div>
-                                  <div className="mt-1 text-xs text-gray-400">
-                                    {quantity > 0 ? `${quantity}台 × ${formatPrice(unitCost)}元` : "待计算"}
+                              <div className="grid min-h-[108px] grid-rows-[56px_40px] gap-3">
+                                <div className="flex items-start justify-center">
+                                  <div>
+                                    <div className="text-lg font-semibold text-gray-900">¥{formatPrice(lineTotal)}</div>
+                                    <div className="mt-1 text-xs text-gray-400">
+                                      {quantity > 0 ? `${quantity}台 × ${formatPrice(unitCost)}元` : "待计算"}
+                                    </div>
                                   </div>
                                 </div>
+                                <div />
                               </div>
                             </td>
                             {!readOnly && (
                               <td className="px-4 py-4 text-center align-top">
-                                <div className="flex min-h-11 items-center justify-center">
-                                  <button
-                                    onClick={() => removeRow(row.tempId)}
-                                    className="inline-flex h-9 w-9 items-center justify-center rounded-lg text-red-500 hover:bg-red-50"
-                                  >
-                                    <Trash2 size={16} />
-                                  </button>
+                                <div className="grid min-h-[108px] grid-rows-[56px_40px] gap-3">
+                                  <div className="flex items-start justify-center">
+                                    <button
+                                      onClick={() => removeRow(row.tempId)}
+                                      className="inline-flex h-9 w-9 items-center justify-center rounded-lg text-red-500 hover:bg-red-50"
+                                    >
+                                      <Trash2 size={16} />
+                                    </button>
+                                  </div>
+                                  <div />
                                 </div>
                               </td>
                             )}
@@ -783,6 +934,127 @@ export function StockInOrderDialog({
                       })}
                     </tbody>
                   </table>
+                </div>
+              </section>
+
+              <section className="rounded-2xl border border-gray-100 bg-white px-5 py-4">
+                <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_360px]">
+                  <div className="flex flex-col gap-3">
+                    <div className="flex min-h-10 items-center gap-2">
+                      <div className="h-8 w-1 rounded-full bg-blue-600" />
+                      <h4 className="text-base font-semibold text-gray-900">备注</h4>
+                    </div>
+                    <div className="relative">
+                      <textarea
+                        ref={remarkTextareaRef}
+                        value={normalizeRemarkText(form.remark)}
+                        disabled={readOnly}
+                        onChange={(e) => updateForm("remark", e.target.value.slice(0, 500))}
+                        placeholder="补充说明，可选"
+                        rows={4}
+                        maxLength={500}
+                        className={cn(
+                          "w-full min-h-[112px] resize-y rounded-xl border border-gray-200 bg-white px-3 py-3 pb-8 text-sm text-gray-900 outline-none transition-colors placeholder:text-gray-400 focus:border-blue-400 focus:ring-2 focus:ring-blue-500/20",
+                          readOnly && "cursor-default bg-gray-50 text-gray-500 focus:border-gray-200 focus:ring-0"
+                        )}
+                      />
+                      <div className="pointer-events-none absolute bottom-3 right-3 text-xs text-gray-400">
+                        {normalizeRemarkText(form.remark).length}/500
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="flex flex-col gap-3">
+                    <div className="flex min-h-10 items-center justify-between gap-3">
+                      <div className="flex items-center gap-2">
+                        <div className="h-8 w-1 rounded-full bg-blue-600" />
+                        <h4 className="text-base font-semibold text-gray-900">附件</h4>
+                      </div>
+                      <input
+                        ref={attachmentInputRef}
+                        type="file"
+                        multiple
+                        className="hidden"
+                        onChange={handleAttachmentSelect}
+                      />
+                    </div>
+
+                    <div
+                      className={cn(
+                        "rounded-xl border border-dashed border-gray-200 bg-gray-50/60 p-3",
+                        attachmentsDragActive && "border-blue-400 bg-blue-50",
+                        form.attachments.length === 0 && !readOnly && "cursor-pointer transition-colors hover:border-blue-300 hover:bg-blue-50/60",
+                        form.attachments.length === 0 && "flex min-h-[112px] items-center justify-center"
+                      )}
+                      onDragOver={handleAttachmentDragOver}
+                      onDragLeave={handleAttachmentDragLeave}
+                      onDrop={handleAttachmentDrop}
+                      onClick={() => {
+                        if (readOnly || attachmentsUploading) return;
+                        attachmentInputRef.current?.click();
+                      }}
+                    >
+                      {form.attachments.length === 0 ? (
+                        <div className="flex max-w-[240px] flex-col items-center text-center">
+                          <div className="mb-3 flex h-10 w-10 items-center justify-center rounded-full bg-white text-blue-600 shadow-sm ring-1 ring-gray-200">
+                            {attachmentsUploading ? (
+                              <Loader2 size={18} className="animate-spin" />
+                            ) : (
+                              <Upload size={18} />
+                            )}
+                          </div>
+                          <p className="text-sm font-medium text-gray-700">
+                            {readOnly ? "暂无附件" : attachmentsUploading ? "上传中..." : "上传附件"}
+                          </p>
+                          <p className="mt-1 text-xs leading-5 text-gray-400">
+                            {readOnly ? "当前入库单还没有上传附件" : "支持点击或拖放上传图片、文档、音频、视频等常见文件格式"}
+                          </p>
+                        </div>
+                      ) : (
+                        <div className="space-y-2">
+                          {form.attachments.map((attachment) => {
+                            const isImage = (attachment.content_type ?? "").startsWith("image/");
+                            return (
+                              <div
+                                key={attachment.object_key}
+                                className="flex items-center justify-between gap-3 rounded-xl border border-gray-200 bg-white px-3 py-2"
+                              >
+                                <div className="min-w-0 flex items-center gap-2">
+                                  {isImage ? (
+                                    <FileImage size={16} className="text-blue-600" />
+                                  ) : (
+                                    <FileText size={16} className="text-gray-500" />
+                                  )}
+                                  <div className="min-w-0">
+                                    <a
+                                      href={attachment.public_url}
+                                      target="_blank"
+                                      rel="noreferrer"
+                                      className="block truncate text-sm font-medium text-gray-800 hover:text-blue-600 hover:underline"
+                                    >
+                                      {attachment.file_name}
+                                    </a>
+                                    <p className="text-xs text-gray-400">
+                                      {attachment.file_size ? `${Math.max(1, Math.round(attachment.file_size / 1024))} KB` : "附件"}
+                                    </p>
+                                  </div>
+                                </div>
+                                {!readOnly && (
+                                  <button
+                                    type="button"
+                                    onClick={() => removeAttachment(attachment.object_key)}
+                                    className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-red-500 hover:bg-red-50"
+                                  >
+                                    <Trash2 size={14} />
+                                  </button>
+                                )}
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+                  </div>
                 </div>
               </section>
             </div>
@@ -868,6 +1140,99 @@ export function StockInOrderDialog({
                 className="h-11 rounded-xl border border-red-200 text-sm font-medium text-red-600 hover:bg-red-50"
               >
                 不保存并关闭
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {frameEditorRow && !readOnly && (
+        <div className="fixed inset-0 z-[70] flex items-center justify-center px-4">
+          <div className="absolute inset-0 bg-black/45" onClick={() => setFrameEditorRowId(null)} />
+          <div className="relative w-full max-w-3xl rounded-2xl bg-white p-6 shadow-2xl">
+            <div className="flex items-start justify-between gap-4">
+              <div>
+                <h4 className="text-xl font-semibold text-gray-900">批量录入车架号</h4>
+                <p className="mt-1 text-sm text-gray-500">
+                  支持一行一个，也支持粘贴逗号分隔内容，系统会自动识别。
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setFrameEditorRowId(null)}
+                className="flex h-9 w-9 items-center justify-center rounded-full text-gray-400 hover:bg-gray-100 hover:text-gray-600"
+              >
+                <X size={18} />
+              </button>
+            </div>
+
+            <div className="mt-5 grid gap-5 lg:grid-cols-[minmax(0,1fr)_240px]">
+              <div className="space-y-3">
+                <textarea
+                  value={frameEditorRow.frame_numbers_text}
+                  onChange={(e) =>
+                    updateRow(frameEditorRow.tempId, (current) => {
+                      const normalizedText = normalizeFrameNumbersInput(e.target.value);
+                      const count = parseFrameNumbers(normalizedText).length;
+                      return {
+                        ...current,
+                        frame_numbers_text: normalizedText,
+                        quantity: count > 0 ? String(count) : "",
+                      };
+                    })
+                  }
+                  rows={12}
+                  placeholder={
+                    frameEditorExpectedLength
+                      ? `每行一个车架号，或粘贴逗号分隔内容（每台 ${frameEditorExpectedLength} 位）`
+                      : "每行一个车架号，或粘贴逗号分隔内容"
+                  }
+                  className="w-full resize-y rounded-xl border border-gray-200 bg-white px-3 py-3 font-mono text-sm text-gray-900 outline-none transition-colors placeholder:font-sans placeholder:text-gray-400 focus:border-blue-400 focus:ring-2 focus:ring-blue-500/20"
+                />
+                <p className="text-xs text-gray-400">
+                  当前会自动同步数量输入框；若数量与车架号数不一致，保存时会提示。
+                </p>
+              </div>
+
+              <div className="space-y-3">
+                <div className="rounded-2xl border border-gray-100 bg-gray-50 p-4">
+                  <div className="space-y-3 text-sm">
+                    <div className="flex items-center justify-between">
+                      <span className="text-gray-500">已录入</span>
+                      <span className="font-semibold text-gray-900">{frameEditorStats?.count ?? 0} 个</span>
+                    </div>
+                    <div className="flex items-center justify-between">
+                      <span className="text-gray-500">重复车架号</span>
+                      <span className={cn("font-semibold", (frameEditorStats?.duplicates.size ?? 0) > 0 ? "text-red-600" : "text-gray-900")}>
+                        {frameEditorStats?.duplicates.size ?? 0} 个
+                      </span>
+                    </div>
+                    {frameEditorExpectedLength && (
+                      <div className="flex items-center justify-between">
+                        <span className="text-gray-500">长度错误</span>
+                        <span className={cn("font-semibold", (frameEditorStats?.invalidLengthCount ?? 0) > 0 ? "text-red-600" : "text-gray-900")}>
+                          {frameEditorStats?.invalidLengthCount ?? 0} 个
+                        </span>
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                {(frameEditorStats?.duplicates.size ?? 0) > 0 && (
+                  <div className="rounded-xl border border-red-200 bg-red-50 px-3 py-3 text-xs text-red-600">
+                    重复车架号：{Array.from(frameEditorStats?.duplicates ?? []).join("，")}
+                  </div>
+                )}
+              </div>
+            </div>
+
+            <div className="mt-6 flex justify-end">
+              <button
+                type="button"
+                onClick={() => setFrameEditorRowId(null)}
+                className="h-11 rounded-xl bg-blue-600 px-5 text-sm font-medium text-white hover:bg-blue-700"
+              >
+                完成
               </button>
             </div>
           </div>

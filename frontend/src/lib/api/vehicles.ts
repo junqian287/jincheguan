@@ -7,7 +7,7 @@ import type {
   VehicleUnits,
 } from "@/types/vehicle";
 import type { VehicleFormValues } from "@/lib/schemas/vehicle";
-import { apiClient } from "./client";
+import { apiClient, buildAuthHeaders } from "./client";
 
 const BASE = "/api/v1/vehicles";
 
@@ -114,6 +114,7 @@ export async function uploadVehicleImage(
     {
       method: "POST",
       body: formData,
+      headers: buildAuthHeaders(),
     }
   );
 

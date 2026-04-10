@@ -39,6 +39,9 @@ class StockInOrder(Base):
         String(50), nullable=False, default="主仓库", server_default="主仓库"
     )
     remark: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    attachments: Mapped[list[dict[str, str | int | None]]] = mapped_column(
+        JSON, nullable=False, default=list, server_default="[]"
+    )
 
     total_vehicle_types: Mapped[int] = mapped_column(
         Integer, nullable=False, default=0, server_default="0"

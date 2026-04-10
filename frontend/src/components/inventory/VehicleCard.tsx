@@ -26,7 +26,6 @@ export function VehicleCard({ vehicle, onEdit, onDelete }: VehicleCardProps) {
   const totalStock = getTotalStock(vehicle);
   const salePrice = getSalePrice(vehicle);
   const displayImage = getDisplayImage(vehicle);
-  const skuCount = vehicle.skus.length;
 
   useEffect(() => {
     setImageFailed(false);
@@ -74,7 +73,14 @@ export function VehicleCard({ vehicle, onEdit, onDelete }: VehicleCardProps) {
         )}
 
         {/* 三点菜单 */}
-        <div ref={menuRef} className="absolute top-2 right-2">
+        <div
+          ref={menuRef}
+          className={`absolute top-2 right-2 transition-all duration-200 ${
+            menuOpen
+              ? "opacity-100 pointer-events-auto"
+              : "opacity-0 pointer-events-none group-hover:opacity-100 group-hover:pointer-events-auto"
+          }`}
+        >
           <button
             onClick={() => setMenuOpen(!menuOpen)}
             className="flex h-8 w-8 items-center justify-center rounded-full border border-white/80 bg-white/90 text-slate-600 shadow-[0_8px_24px_rgba(15,23,42,0.12)] backdrop-blur-md transition-all duration-200 hover:scale-[1.03] hover:bg-white hover:text-slate-900"
@@ -101,13 +107,6 @@ export function VehicleCard({ vehicle, onEdit, onDelete }: VehicleCardProps) {
             </div>
           )}
         </div>
-
-        {/* SKU 数量角标 */}
-        {skuCount > 1 && (
-          <div className="absolute top-2 left-2 bg-black/40 backdrop-blur-sm text-white text-[10px] px-2 py-0.5 rounded-full">
-            {skuCount} 款
-          </div>
-        )}
 
         {/* 停售角标 */}
         {vehicle.status === "停售" && (

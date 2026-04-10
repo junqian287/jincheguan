@@ -22,6 +22,7 @@ export const BRANDS_KEY = "brands";
 export const VEHICLE_TYPE_ORDERS_KEY = "vehicleTypeOrders";
 export const STOCK_STATS_KEY = "stockStats";
 export const VEHICLE_UNITS_KEY = "vehicleUnits";
+export const VEHICLE_COLOR_SUGGESTIONS_KEY = "vehicleColorSuggestions";
 
 export function useBrands() {
   return useQuery({
@@ -35,6 +36,18 @@ export function useVehicles(filters: Partial<VehicleFilters>) {
   return useQuery({
     queryKey: [VEHICLES_KEY, filters],
     queryFn: () => fetchVehicles(filters),
+  });
+}
+
+export function useVehicleColorSuggestions(
+  filters: Partial<VehicleFilters>,
+  enabled = true
+) {
+  return useQuery({
+    queryKey: [VEHICLE_COLOR_SUGGESTIONS_KEY, filters],
+    queryFn: () => fetchVehicles(filters),
+    enabled,
+    staleTime: 30_000,
   });
 }
 

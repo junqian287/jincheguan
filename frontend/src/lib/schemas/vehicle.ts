@@ -4,9 +4,41 @@ function normalizeColor(value: string) {
   return value.trim();
 }
 
+const COLOR_KEYWORDS = [
+  "红",
+  "橙",
+  "黄",
+  "绿",
+  "青",
+  "蓝",
+  "紫",
+  "黑",
+  "白",
+  "灰",
+  "银",
+  "金",
+  "粉",
+  "棕",
+  "褐",
+  "咖",
+  "米",
+  "卡其",
+];
+
+function isValidColorName(value: string) {
+  const normalized = normalizeColor(value);
+  if (!normalized) return false;
+  if (!/^[\u4e00-\u9fa5]+$/.test(normalized)) return false;
+  return COLOR_KEYWORDS.some((keyword) => normalized.includes(keyword));
+}
+
 // SKU 只维护颜色，不在车型层维护库存
 export const skuFormSchema = z.object({
-  color: z.string().max(50).transform(normalizeColor),
+  color: z
+    .string()
+    .max(50)
+    .transform(normalizeColor)
+    .refine(isValidColorName, "请输入中文颜色名称，例如白色、冰沙绿、冰川蓝"),
 });
 
 export type SKUFormValues = z.infer<typeof skuFormSchema>;

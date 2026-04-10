@@ -324,6 +324,11 @@ export function StockOutOrderDialog({
       return;
     }
 
+    if (kind === "confirm" && !form.customer_name.trim()) {
+      setValidationError("确认出库前必须填写客户");
+      return;
+    }
+
     const payload: DialogPayload = {
       outbound_type: form.outbound_type,
       outbound_at: toOutboundIso(form.outbound_date),
@@ -334,12 +339,16 @@ export function StockOutOrderDialog({
       items,
     };
 
-    setValidationError(null);
-    if (kind === "draft") {
-      await onSaveDraft(payload);
-      return;
+    try {
+      setValidationError(null);
+      if (kind === "draft") {
+        await onSaveDraft(payload);
+        return;
+      }
+      await onConfirm(payload);
+    } catch (error) {
+      setValidationError(error instanceof Error ? error.message : "提交失败");
     }
-    await onConfirm(payload);
   }
 
   return (

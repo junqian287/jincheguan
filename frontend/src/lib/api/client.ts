@@ -22,6 +22,50 @@ export function setStoredToken(token: string | null) {
   window.localStorage.removeItem(TOKEN_KEY);
 }
 
+export function buildAuthHeaders(headers?: HeadersInit): Headers {
+  const nextHeaders = new Headers(headers);
+  const token = getStoredToken();
+  if (token) {
+    nextHeaders.set("Authorization", `Bearer ${token}`);
+  }
+  return nextHeaders;
+}
+
+function normalizeErrorDetail(detail: unknown): string | null {
+  if (!detail) return null;
+  if (typeof detail === "string") return detail;
+
+  if (Array.isArray(detail)) {
+    const messages = detail
+      .map((item) => {
+        if (typeof item === "string") return item;
+        if (item && typeof item === "object") {
+          const record = item as Record<string, unknown>;
+          const message = typeof record.msg === "string" ? record.msg : null;
+          const loc = Array.isArray(record.loc)
+            ? record.loc.filter((part) => typeof part === "string" || typeof part === "number").join(".")
+            : null;
+          if (message && loc) {
+            return `${loc}: ${message}`;
+          }
+          return message;
+        }
+        return null;
+      })
+      .filter((item): item is string => Boolean(item));
+
+    return messages.length > 0 ? messages.join("；") : null;
+  }
+
+  if (typeof detail === "object") {
+    const record = detail as Record<string, unknown>;
+    if (typeof record.message === "string") return record.message;
+    if (typeof record.error === "string") return record.error;
+  }
+
+  return null;
+}
+
 apiClient.interceptors.request.use((config) => {
   const token = getStoredToken();
   if (token) {
@@ -38,7 +82,9 @@ apiClient.interceptors.response.use(
       window.dispatchEvent(new Event("auth:logout"));
     }
     const message =
-      err.response?.data?.detail ?? err.message ?? "请求失败，请稍后重试";
+      normalizeErrorDetail(err.response?.data?.detail) ??
+      err.message ??
+      "请求失败，请稍后重试";
     return Promise.reject(new Error(message));
   }
 );

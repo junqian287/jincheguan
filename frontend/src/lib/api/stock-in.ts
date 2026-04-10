@@ -1,5 +1,6 @@
 import { apiClient } from "./client";
 import type {
+  StockInAttachment,
   StockInFilters,
   StockInMeta,
   StockInOrderDetail,
@@ -16,6 +17,7 @@ export interface StockInUpsertPayload {
   handler_name?: string;
   warehouse_name?: string;
   remark?: string;
+  attachments?: StockInAttachment[];
   items: StockInOrderItemInput[];
 }
 

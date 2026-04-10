@@ -292,6 +292,7 @@ class StockInService:
         order.handler_name = self._normalize_optional_text(data.handler_name)
         order.warehouse_name = data.warehouse_name or order.warehouse_name or "主仓库"
         order.remark = self._normalize_optional_text(data.remark)
+        order.attachments = [attachment.model_dump() for attachment in data.attachments]
         await self._replace_items(order, data.items, require_complete=require_complete)
         self._refresh_order_totals(order)
         if require_complete:
