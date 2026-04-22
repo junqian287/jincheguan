@@ -1,34 +1,36 @@
-import axios from "axios";
-
-const TOKEN_KEY = "ev_erp_access_token";
+import axios, { type AxiosRequestConfig } from "axios";
 
 export const apiClient = axios.create({
   baseURL: process.env.NEXT_PUBLIC_API_BASE_URL ?? "http://localhost:8000",
   headers: { "Content-Type": "application/json" },
   timeout: 15000,
+  withCredentials: true,
 });
 
-export function getStoredToken(): string | null {
-  if (typeof window === "undefined") return null;
-  return window.localStorage.getItem(TOKEN_KEY);
+function createIdempotencyKey(scope: string): string {
+  const normalizedScope = scope.trim().replace(/[^a-zA-Z0-9:-]+/g, "-") || "mutation";
+  const randomPart =
+    typeof globalThis !== "undefined" && typeof globalThis.crypto?.randomUUID === "function"
+      ? globalThis.crypto.randomUUID()
+      : `${Date.now()}-${Math.random().toString(16).slice(2)}`;
+  return `${normalizedScope}-${randomPart}`;
 }
 
-export function setStoredToken(token: string | null) {
-  if (typeof window === "undefined") return;
-  if (token) {
-    window.localStorage.setItem(TOKEN_KEY, token);
-    return;
-  }
-  window.localStorage.removeItem(TOKEN_KEY);
+export function withIdempotency(
+  scope: string,
+  config: AxiosRequestConfig = {}
+): AxiosRequestConfig {
+  return {
+    ...config,
+    headers: {
+      ...(config.headers as Record<string, string> | undefined),
+      "Idempotency-Key": createIdempotencyKey(scope),
+    },
+  };
 }
 
 export function buildAuthHeaders(headers?: HeadersInit): Headers {
-  const nextHeaders = new Headers(headers);
-  const token = getStoredToken();
-  if (token) {
-    nextHeaders.set("Authorization", `Bearer ${token}`);
-  }
-  return nextHeaders;
+  return new Headers(headers);
 }
 
 function normalizeErrorDetail(detail: unknown): string | null {
@@ -66,19 +68,29 @@ function normalizeErrorDetail(detail: unknown): string | null {
   return null;
 }
 
-apiClient.interceptors.request.use((config) => {
-  const token = getStoredToken();
-  if (token) {
-    config.headers.Authorization = `Bearer ${token}`;
+let isClearingServerSession = false;
+
+async function clearServerSession() {
+  if (typeof window === "undefined" || isClearingServerSession) return;
+  isClearingServerSession = true;
+  try {
+    const logoutUrl = new URL(
+      "/api/v1/auth/logout",
+      apiClient.defaults.baseURL ?? window.location.origin
+    ).toString();
+    await fetch(logoutUrl, { method: "POST", credentials: "include" });
+  } catch {
+    // ignore cleanup failure and still force local logout
+  } finally {
+    isClearingServerSession = false;
   }
-  return config;
-});
+}
 
 apiClient.interceptors.response.use(
   (res) => res,
   (err) => {
     if (err.response?.status === 401 && typeof window !== "undefined") {
-      setStoredToken(null);
+      void clearServerSession();
       window.dispatchEvent(new Event("auth:logout"));
     }
     const message =

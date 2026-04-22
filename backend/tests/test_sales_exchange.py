@@ -1,11 +1,73 @@
 import pytest
 
-from .test_stock_out import confirm_stock_in, create_vehicle_with_sku
+from .test_stock_out import confirm_stock_in, create_account, create_vehicle_with_sku
+
+
+@pytest.mark.asyncio
+async def test_sales_exchange_meta_uses_lazy_target_options(client):
+    source_vehicle = await create_vehicle_with_sku(client)
+    replacement_vehicle = await client.post(
+        "/api/v1/vehicles",
+        json={
+            "brand": "宗申",
+            "model_name": "T1",
+            "vehicle_category": "三轮车",
+            "vehicle_type": "三开",
+            "battery_spec": "72V45Ah",
+            "cost_price": 3800,
+            "sale_price": 4599,
+            "wholesale_price": 4180,
+            "status": "在售",
+            "skus": [{"color": "红色"}],
+        },
+    )
+    assert replacement_vehicle.status_code == 201
+
+    source_sku_id = source_vehicle["skus"][0]["id"]
+    replacement_sku_id = replacement_vehicle.json()["skus"][0]["id"]
+    await confirm_stock_in(client, source_sku_id, ["L6TSXL00000000001"])
+    await confirm_stock_in(client, replacement_sku_id, ["L6TSXL00000000002"])
+
+    meta_res = await client.get("/api/v1/sales-exchange-orders/meta")
+    assert meta_res.status_code == 200
+    assert meta_res.json()["product_options"] == []
+
+    vehicle_res = await client.get("/api/v1/sales-exchange-orders/target-vehicle-options")
+    assert vehicle_res.status_code == 200
+    assert any(item["vehicle_id"] == replacement_vehicle.json()["id"] for item in vehicle_res.json())
+
+    product_res = await client.get(
+        "/api/v1/sales-exchange-orders/target-product-options",
+        params={"vehicle_id": replacement_vehicle.json()["id"]},
+    )
+    assert product_res.status_code == 200
+    product_options = product_res.json()
+    assert len(product_options) == 1
+    option = product_options[0]
+    assert option["sku_id"] == replacement_sku_id
+    assert option["vehicle_id"] == replacement_vehicle.json()["id"]
+    assert option["label"] == "T1 · 红色"
+    assert option["brand"] == "宗申"
+    assert option["model_name"] == "T1"
+    assert option["color"] == "红色"
+    assert option["current_stock"] == 1
+    assert option["available_frame_numbers"] == []
+
+    frame_res = await client.get(
+        "/api/v1/sales-exchange-orders/target-frame-options",
+        params={"sku_id": replacement_sku_id},
+    )
+    assert frame_res.status_code == 200
+    assert frame_res.json() == {
+        "sku_id": replacement_sku_id,
+        "available_frame_numbers": ["L6TSXL00000000002"],
+    }
 
 
 @pytest.mark.asyncio
 async def test_confirm_sales_exchange_updates_inventory_and_special_status(client):
     source_vehicle = await create_vehicle_with_sku(client)
+    account = await create_account(client, name="销售换货测试账户-确认")
     replacement_vehicle = await client.post(
         "/api/v1/vehicles",
         json={
@@ -36,6 +98,7 @@ async def test_confirm_sales_exchange_updates_inventory_and_special_status(clien
             "outbound_type": "零售",
             "outbound_at": "2026-04-12T09:30:00Z",
             "customer_name": "王亿",
+            "account_id": account["id"],
             "handler_name": "陈学文",
             "items": [{"sku_id": source_sku_id, "quantity": 1, "unit_price": 4399, "frame_numbers": sold_frame}],
         },
@@ -80,6 +143,7 @@ async def test_confirm_sales_exchange_updates_inventory_and_special_status(clien
 @pytest.mark.asyncio
 async def test_sales_exchange_rejects_frames_from_other_source_order(client):
     vehicle = await create_vehicle_with_sku(client)
+    account = await create_account(client, name="销售换货测试账户-跨单")
     replacement_vehicle = await client.post(
         "/api/v1/vehicles",
         json={
@@ -110,6 +174,7 @@ async def test_sales_exchange_rejects_frames_from_other_source_order(client):
             "outbound_type": "零售",
             "outbound_at": "2026-04-12T12:00:00Z",
             "customer_name": "王亿",
+            "account_id": account["id"],
             "handler_name": "陈学文",
             "items": [{"sku_id": source_sku_id, "quantity": 1, "unit_price": 4399, "frame_numbers": first_frames}],
         },
@@ -123,6 +188,7 @@ async def test_sales_exchange_rejects_frames_from_other_source_order(client):
             "outbound_type": "零售",
             "outbound_at": "2026-04-12T12:05:00Z",
             "customer_name": "王亿",
+            "account_id": account["id"],
             "handler_name": "陈学文",
             "items": [{"sku_id": source_sku_id, "quantity": 1, "unit_price": 4399, "frame_numbers": second_frames}],
         },
@@ -151,3 +217,44 @@ async def test_sales_exchange_rejects_frames_from_other_source_order(client):
     )
     assert confirm_res.status_code == 400
     assert "不属于所选销售出库单" in confirm_res.json()["detail"]
+
+
+@pytest.mark.asyncio
+async def test_sales_exchange_list_can_be_filtered_by_business_type(client):
+    retail_res = await client.post(
+        "/api/v1/sales-exchange-orders",
+        json={
+            "business_type": "零售",
+            "exchange_at": "2026-04-12T12:35:00Z",
+            "customer_name": "零售客户",
+            "handler_name": "陈学文",
+            "items": [],
+        },
+    )
+    assert retail_res.status_code == 201
+
+    wholesale_res = await client.post(
+        "/api/v1/sales-exchange-orders",
+        json={
+            "business_type": "批发",
+            "exchange_at": "2026-04-12T12:40:00Z",
+            "customer_name": "渠道客户",
+            "handler_name": "陈学文",
+            "items": [],
+        },
+    )
+    assert wholesale_res.status_code == 201
+
+    retail_list_res = await client.get(
+        "/api/v1/sales-exchange-orders",
+        params={"business_type": "零售"},
+    )
+    assert retail_list_res.status_code == 200
+    assert [item["order_no"] for item in retail_list_res.json()["items"]] == [retail_res.json()["order_no"]]
+
+    wholesale_list_res = await client.get(
+        "/api/v1/sales-exchange-orders",
+        params={"business_type": "批发"},
+    )
+    assert wholesale_list_res.status_code == 200
+    assert [item["order_no"] for item in wholesale_list_res.json()["items"]] == [wholesale_res.json()["order_no"]]

@@ -11,6 +11,18 @@ export interface SalesExchangeProductOption {
   available_frame_numbers: string[];
 }
 
+export interface SalesExchangeVehicleOption {
+  vehicle_id: string;
+  label: string;
+  brand: string;
+  model_name: string;
+}
+
+export interface SalesExchangeFrameOptions {
+  sku_id: string;
+  available_frame_numbers: string[];
+}
+
 export interface SalesExchangeOrderItemInput {
   from_sku_id: string;
   to_sku_id: string;
@@ -44,6 +56,7 @@ export interface SalesExchangeOrderSummary {
   id: string;
   order_no: string;
   status: SalesExchangeOrderStatus;
+  business_type: "零售" | "批发";
   exchange_at: string;
   source_stock_out_order_id: string | null;
   source_stock_out_order_no: string | null;

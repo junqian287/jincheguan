@@ -1,7 +1,11 @@
 import {
+  LayoutDashboard,
+  Battery,
+  Boxes,
   Package,
   Warehouse,
   PackagePlus,
+  ShoppingBag,
   PackageMinus,
   FileText,
   RefreshCcw,
@@ -11,15 +15,18 @@ import {
   Undo2,
   Users,
   Settings,
+  Wrench,
 } from "lucide-react";
 
 export const NAV_ITEM_MAP = {
-  inventory: { href: "/inventory", label: "车型管理", icon: Package },
+  dashboard: { href: "/dashboard", label: "Dashboard", icon: LayoutDashboard },
+  inventory: { href: "/inventory", label: "商品信息", icon: Package },
   counterparties: { href: "/counterparties", label: "往来对象管理", icon: Users },
-  stock: { href: "/stock", label: "库存管理", icon: Warehouse },
+  stock: { href: "/stock", label: "库存", icon: Warehouse },
   "stock-in": { href: "/stock-in", label: "采购", icon: PackagePlus },
   finance: { href: "/finance", label: "经营收支", icon: Wallet },
-  accounts: { href: "/accounts", label: "账号管理", icon: Shield },
+  accounts: { href: "/accounts", label: "资金账户", icon: Wallet },
+  "system-users": { href: "/system-users", label: "系统账号", icon: Shield },
   settings: { href: "/settings", label: "设置", icon: Settings },
 } as const;
 
@@ -31,6 +38,39 @@ export const SALES_GROUP = {
     { href: "/stock-out", label: "出库", icon: PackageMinus },
     { href: "/sales-return", label: "退货", icon: Undo2 },
     { href: "/sales-exchange", label: "换货", icon: RefreshCcw },
+    { href: "/sales-documents", label: "单据", icon: FileText },
+  ],
+} as const;
+
+export const WHOLESALE_GROUP = {
+  key: "wholesale",
+  label: "批发",
+  icon: ShoppingBag,
+  children: [
+    { href: "/wholesale-out", label: "出库", icon: PackageMinus },
+    { href: "/wholesale-return", label: "退货", icon: Undo2 },
+    { href: "/wholesale-exchange", label: "换货", icon: RefreshCcw },
+  ],
+} as const;
+
+export const INVENTORY_GROUP = {
+  key: "inventory",
+  label: "商品信息",
+  icon: Package,
+  children: [
+    { href: "/inventory/vehicles", label: "整车", icon: Package },
+    { href: "/inventory/accessories", label: "配件", icon: Wrench },
+    { href: "/inventory/batteries", label: "电瓶", icon: Battery },
+  ],
+} as const;
+
+export const STOCK_GROUP = {
+  key: "stock",
+  label: "库存",
+  icon: Warehouse,
+  children: [
+    { href: "/stock", label: "库存查看", icon: Boxes },
+    { href: "/stock/warehouses", label: "存货仓库", icon: Warehouse },
   ],
 } as const;
 
@@ -39,6 +79,7 @@ export const PURCHASE_GROUP = {
   label: "采购",
   icon: PackagePlus,
   children: [
+    { href: "/purchase-order", label: "下单", icon: ShoppingBag },
     { href: "/stock-in", label: "入库", icon: PackagePlus },
     { href: "/purchase-return", label: "退货", icon: Undo2 },
     { href: "/purchase-exchange", label: "换货", icon: RefreshCcw },
@@ -47,17 +88,23 @@ export const PURCHASE_GROUP = {
 } as const;
 
 export const NAV_GROUP_BY_KEY = {
+  inventory: INVENTORY_GROUP,
+  stock: STOCK_GROUP,
   "stock-in": PURCHASE_GROUP,
   "stock-out": SALES_GROUP,
+  wholesale: WHOLESALE_GROUP,
 } as const;
 
 export const DEFAULT_NAV_KEYS = [
+  "dashboard",
   "inventory",
   "counterparties",
   "stock",
   "stock-in",
   "stock-out",
+  "wholesale",
   "finance",
   "accounts",
+  "system-users",
   "settings",
 ] as const;

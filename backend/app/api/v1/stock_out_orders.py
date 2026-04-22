@@ -1,44 +1,36 @@
 import uuid
-from datetime import date, datetime, time, timezone
+from datetime import date
 from typing import Annotated
 
 from fastapi import APIRouter, Body, Depends, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.api.v1._date_range import to_business_day_end, to_business_day_start
+from app.api.v1._idempotency import IdempotencyKeyDep
 from app.core.database import get_db
 from app.schemas.stock_out import (
+    StockOutFrameOptionsOut,
     StockOutMetaOut,
+    StockOutProductOption,
+    StockOutVehicleOption,
     StockOutOrderDetailOut,
     StockOutOrderListResponse,
     StockOutOrderUpsert,
     StockOutStatsOut,
 )
 from app.services.stock_out_service import StockOutService
-from app.services.auth_service import CurrentUserDep
+from app.services.auth_service import ManageSalesDep
 
 router = APIRouter(prefix="/stock-out-orders", tags=["stock-out-orders"])
 
 DbDep = Annotated[AsyncSession, Depends(get_db)]
 
 
-def get_service(db: DbDep, current_user: CurrentUserDep) -> StockOutService:
+def get_service(db: DbDep, current_user: ManageSalesDep) -> StockOutService:
     return StockOutService(db, current_user)
 
 
 ServiceDep = Annotated[StockOutService, Depends(get_service)]
-
-
-def _to_start_datetime(value: date | None) -> datetime | None:
-    if not value:
-        return None
-    return datetime.combine(value, time.min, tzinfo=timezone.utc)
-
-
-def _to_end_datetime(value: date | None) -> datetime | None:
-    if not value:
-        return None
-    return datetime.combine(value, time.max, tzinfo=timezone.utc)
-
 
 @router.get("", response_model=StockOutOrderListResponse)
 async def list_stock_out_orders(
@@ -57,21 +49,52 @@ async def list_stock_out_orders(
         outbound_type=outbound_type,
         customer_name=customer_name,
         search=search,
-        start_date=_to_start_datetime(start_date),
-        end_date=_to_end_datetime(end_date),
+        start_date=to_business_day_start(start_date),
+        end_date=to_business_day_end(end_date),
         skip=skip,
         limit=limit,
     )
 
 
 @router.get("/stats", response_model=StockOutStatsOut)
-async def get_stock_out_stats(service: ServiceDep) -> StockOutStatsOut:
-    return await service.get_stats()
+async def get_stock_out_stats(
+    service: ServiceDep,
+    business_type: str | None = Query(None),
+) -> StockOutStatsOut:
+    return await service.get_stats(business_type=business_type)
 
 
 @router.get("/meta", response_model=StockOutMetaOut)
-async def get_stock_out_meta(service: ServiceDep) -> StockOutMetaOut:
-    return await service.get_meta()
+async def get_stock_out_meta(
+    service: ServiceDep,
+    business_type: str | None = Query(None),
+) -> StockOutMetaOut:
+    return await service.get_meta(business_type=business_type)
+
+
+@router.get("/vehicle-options", response_model=list[StockOutVehicleOption])
+async def list_stock_out_vehicle_options(
+    service: ServiceDep,
+    search: str | None = Query(None),
+    limit: int = Query(80, ge=1, le=120),
+) -> list[StockOutVehicleOption]:
+    return await service.list_vehicle_options(search=search, limit=limit)
+
+
+@router.get("/product-options", response_model=list[StockOutProductOption])
+async def list_stock_out_product_options(
+    service: ServiceDep,
+    vehicle_id: uuid.UUID = Query(...),
+) -> list[StockOutProductOption]:
+    return await service.list_product_options(vehicle_id)
+
+
+@router.get("/frame-options", response_model=StockOutFrameOptionsOut)
+async def get_stock_out_frame_options(
+    service: ServiceDep,
+    sku_id: uuid.UUID = Query(...),
+) -> StockOutFrameOptionsOut:
+    return await service.get_frame_options(sku_id)
 
 
 @router.post("", response_model=StockOutOrderDetailOut, status_code=201)
@@ -83,9 +106,11 @@ async def create_stock_out_draft(
 
 @router.post("/confirm", response_model=StockOutOrderDetailOut, status_code=201)
 async def confirm_new_stock_out_order(
-    data: StockOutOrderUpsert, service: ServiceDep
+    data: StockOutOrderUpsert,
+    service: ServiceDep,
+    idempotency_key: IdempotencyKeyDep = None,
 ) -> StockOutOrderDetailOut:
-    return await service.confirm_new(data)
+    return await service.confirm_new(data, idempotency_key=idempotency_key)
 
 
 @router.get("/{order_id}", response_model=StockOutOrderDetailOut)
@@ -106,9 +131,10 @@ async def update_stock_out_draft(
 async def confirm_existing_stock_out_order(
     order_id: uuid.UUID,
     service: ServiceDep,
+    idempotency_key: IdempotencyKeyDep = None,
     data: StockOutOrderUpsert | None = Body(default=None),
 ) -> StockOutOrderDetailOut:
-    return await service.confirm_existing(order_id, data)
+    return await service.confirm_existing(order_id, data, idempotency_key=idempotency_key)
 
 
 @router.post("/{order_id}/void", response_model=StockOutOrderDetailOut)

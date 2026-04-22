@@ -41,6 +41,10 @@ class StockOutOrder(Base):
         DateTime(timezone=True), nullable=False, server_default=func.now(), index=True
     )
     customer_name: Mapped[str | None] = mapped_column(String(100), nullable=True, index=True)
+    account_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("accounts.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    account_name: Mapped[str | None] = mapped_column(String(50), nullable=True, index=True)
     handler_name: Mapped[str | None] = mapped_column(String(50), nullable=True)
     warehouse_name: Mapped[str] = mapped_column(
         String(50), nullable=False, default="主仓库", server_default="主仓库"
@@ -56,6 +60,8 @@ class StockOutOrder(Base):
     total_amount: Mapped[float] = mapped_column(
         Numeric(12, 2), nullable=False, default=0, server_default="0"
     )
+    manual_total_amount: Mapped[float | None] = mapped_column(Numeric(12, 2), nullable=True)
+    received_amount: Mapped[float | None] = mapped_column(Numeric(12, 2), nullable=True)
 
     confirmed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     voided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

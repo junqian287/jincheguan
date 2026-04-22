@@ -74,6 +74,53 @@ async def test_create_vehicle(client: AsyncClient):
     assert data["model_name"] == "福悦1"
     assert data["brand"] == "金彭"
     assert data["skus"][0]["stock"] == 0
+    assert data["product_type"] == "整车"
+
+
+@pytest.mark.asyncio
+async def test_create_battery_product(client: AsyncClient):
+    payload = {
+        "product_type": "电池",
+        "brand": "天能",
+        "battery_spec": "48V32Ah",
+        "sale_price": 699,
+        "status": "在售",
+    }
+    res = await client.post("/api/v1/vehicles", json=payload)
+    assert res.status_code == 201
+    data = res.json()
+    assert data["product_type"] == "电池"
+    assert data["model_name"] == "48V32Ah"
+    assert data["battery_spec"] == "48V32Ah"
+    assert data["skus"] == [
+        {
+            "id": data["skus"][0]["id"],
+            "vehicle_id": data["id"],
+            "color": None,
+            "stock": 0,
+            "image_url": None,
+            "created_at": data["skus"][0]["created_at"],
+            "updated_at": data["skus"][0]["updated_at"],
+        }
+    ]
+
+
+@pytest.mark.asyncio
+async def test_create_accessory_product(client: AsyncClient):
+    payload = {
+        "product_type": "配件",
+        "brand": "金彭",
+        "model_name": "前保险杠",
+        "compatible_model": "福悦1",
+        "sale_price": 180,
+        "status": "在售",
+    }
+    res = await client.post("/api/v1/vehicles", json=payload)
+    assert res.status_code == 201
+    data = res.json()
+    assert data["product_type"] == "配件"
+    assert data["model_name"] == "前保险杠"
+    assert data["compatible_model"] == "福悦1"
 
 
 @pytest.mark.asyncio
@@ -91,6 +138,74 @@ async def test_filter_by_brand(client: AsyncClient):
     assert res.status_code == 200
     for item in res.json()["items"]:
         assert item["brand"] == "金彭"
+        assert item["product_type"] == "整车"
+
+
+@pytest.mark.asyncio
+async def test_list_products_can_include_all_product_types(client: AsyncClient):
+    await client.post(
+        "/api/v1/vehicles",
+        json={
+            "brand": "宗申",
+            "model_name": "畅行版",
+            "vehicle_category": "两轮车",
+            "battery_spec": "60V20Ah",
+            "status": "在售",
+            "skus": [{"color": "星空灰"}],
+        },
+    )
+    await client.post(
+        "/api/v1/vehicles",
+        json={
+            "product_type": "电池",
+            "brand": "超威",
+            "battery_spec": "72V32Ah",
+            "status": "在售",
+        },
+    )
+    await client.post(
+        "/api/v1/vehicles",
+        json={
+            "product_type": "配件",
+            "brand": "宗申",
+            "model_name": "后视镜",
+            "compatible_model": "畅行版",
+            "status": "在售",
+        },
+    )
+
+    res = await client.get("/api/v1/vehicles", params={"product_type": "全部"})
+    assert res.status_code == 200
+    product_types = {item["product_type"] for item in res.json()["items"]}
+    assert {"整车", "电池", "配件"} <= product_types
+
+
+@pytest.mark.asyncio
+async def test_vehicle_stats_aggregate_in_sql(client: AsyncClient):
+    before_res = await client.get("/api/v1/vehicles/stats")
+    assert before_res.status_code == 200
+    before = before_res.json()
+
+    create_res = await client.post(
+        "/api/v1/vehicles",
+        json={
+            "brand": "金彭",
+            "model_name": "统计专用车型",
+            "vehicle_category": "三轮车",
+            "vehicle_type": "三开",
+            "battery_spec": "60V20Ah",
+            "sale_price": 3999,
+            "status": "在售",
+            "skus": [{"color": "统计灰"}],
+        },
+    )
+    assert create_res.status_code == 201
+
+    after_res = await client.get("/api/v1/vehicles/stats")
+    assert after_res.status_code == 200
+    after = after_res.json()
+    assert after["total_models"] == before["total_models"] + 1
+    assert after["out_of_stock_models"] == before["out_of_stock_models"] + 1
 
 
 @pytest.mark.asyncio
@@ -129,7 +244,7 @@ async def test_vehicle_type_orders_are_isolated_per_user(client: AsyncClient):
             "username": "vehicle_type_user",
             "real_name": "车型分类测试用户",
             "password": "test123456",
-            "role": "用户",
+            "role": "仓管",
             "status": "启用",
         },
     )

@@ -3,9 +3,10 @@
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { ChevronRight } from "lucide-react";
+import { ChevronRight, X } from "lucide-react";
 import { useAuth } from "@/components/layout/AuthProvider";
 import { useNavigationItems } from "@/lib/hooks/useNavigation";
+import { canAccessNavKey, canAccessPath } from "@/lib/permissions";
 import {
   DEFAULT_NAV_KEYS,
   NAV_GROUP_BY_KEY,
@@ -13,25 +14,34 @@ import {
 } from "@/components/layout/navigationConfig";
 import { cn } from "@/lib/utils";
 
-export function Sidebar() {
+export function Sidebar({
+  mobile = false,
+  onNavigate,
+  onClose,
+}: {
+  mobile?: boolean;
+  onNavigate?: () => void;
+  onClose?: () => void;
+}) {
   const pathname = usePathname();
   const { user } = useAuth();
   const { data: navigationItems } = useNavigationItems();
   const triggerRefs = useRef<Record<string, HTMLButtonElement | null>>({});
   const closeTimerRef = useRef<number | null>(null);
   const orderedKeys = navigationItems?.map((item) => item.key) ?? DEFAULT_NAV_KEYS;
-  const visibleKeys = orderedKeys
-    .filter((key) => !(key === "accounts" && user?.role !== "超级管理员"))
+  const visibleKeys = ["dashboard", ...orderedKeys.filter((key) => key !== "dashboard")]
+    .filter((key) => canAccessNavKey(user, key))
     .filter(Boolean);
   const navItems = visibleKeys
     .map((key) => {
       const groupedItem = NAV_GROUP_BY_KEY[key as keyof typeof NAV_GROUP_BY_KEY];
       if (groupedItem) {
-        return groupedItem;
+        const children = groupedItem.children.filter((child) => canAccessPath(user, child.href));
+        return children.length > 0 ? { ...groupedItem, children } : null;
       }
       return NAV_ITEM_MAP[key as keyof typeof NAV_ITEM_MAP];
     })
-    .filter(Boolean);
+    .filter((item): item is NonNullable<typeof item> => item !== null);
   const [openGroupKey, setOpenGroupKey] = useState<string | null>(null);
   const [popupTop, setPopupTop] = useState(0);
   const [popupConnectorTop, setPopupConnectorTop] = useState(0);
@@ -92,6 +102,16 @@ export function Sidebar() {
   }, [openGroupKey]);
 
   useEffect(() => {
+    if (!mobile) return;
+    const activeGroup = navItems.find(
+      (item) =>
+        "children" in item &&
+        item.children.some((child) => pathname === child.href || pathname.startsWith(`${child.href}/`))
+    );
+    setOpenGroupKey(activeGroup && "children" in activeGroup ? activeGroup.key : null);
+  }, [mobile, navItems, pathname]);
+
+  useEffect(() => {
     const handleResize = () => {
       if (openGroupKey) {
         updatePopupTop(openGroupKey);
@@ -108,18 +128,79 @@ export function Sidebar() {
   const openGroup = navItems.find((item) => "children" in item && item.key === openGroupKey);
 
   return (
-    <aside className="relative z-20 w-[200px] border-r border-gray-100 bg-white flex flex-col overflow-visible">
+    <aside
+      className={cn(
+        "relative z-20 flex h-full flex-col border-r border-gray-100 bg-white",
+        mobile ? "w-[280px] max-w-[85vw] shadow-2xl" : "w-[200px] overflow-visible"
+      )}
+    >
       {/* Logo */}
-      <div className="h-16 flex items-center px-5 border-b border-gray-100">
+      <div className="flex h-16 items-center justify-between border-b border-gray-100 px-5">
         <div className="text-sm font-semibold text-gray-900">Bikeflow</div>
+        {mobile ? (
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="关闭导航菜单"
+            className="rounded-full p-2 text-gray-400 transition hover:bg-gray-100 hover:text-gray-700"
+          >
+            <X size={18} />
+          </button>
+        ) : null}
       </div>
 
       {/* Nav */}
-      <nav className="flex-1 py-4 px-3 space-y-0.5">
+      <nav className="flex-1 space-y-0.5 overflow-y-auto px-3 py-4">
         {navItems.map((item) => {
           if ("children" in item) {
             const Icon = item.icon;
             const active = getGroupActive(item);
+            const expanded = openGroupKey === item.key;
+
+            if (mobile) {
+              return (
+                <div key={item.key}>
+                  <button
+                    type="button"
+                    onClick={() => setOpenGroupKey((prev) => (prev === item.key ? null : item.key))}
+                    className={cn(
+                      "flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-sm transition-colors",
+                      active
+                        ? "bg-blue-50 text-blue-600 font-medium"
+                        : "text-gray-600 hover:bg-gray-50 hover:text-gray-900"
+                    )}
+                  >
+                    <Icon size={18} />
+                    <span className="flex-1 text-left">{item.label}</span>
+                    <ChevronRight size={16} className={cn("transition-transform", expanded ? "rotate-90" : "")} />
+                  </button>
+                  {expanded ? (
+                    <div className="ml-9 mt-1 space-y-1 border-l border-gray-100 pl-3">
+                      {item.children.map(({ href, label, icon: ChildIcon }) => {
+                        const childActive = pathname === href || pathname.startsWith(`${href}/`);
+                        return (
+                          <Link
+                            key={href}
+                            href={href}
+                            onClick={onNavigate}
+                            className={cn(
+                              "flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm transition-colors",
+                              childActive
+                                ? "bg-blue-50 text-blue-600 font-medium"
+                                : "text-gray-700 hover:bg-gray-50 hover:text-gray-900"
+                            )}
+                          >
+                            <ChildIcon size={16} />
+                            <span className="min-w-0 flex-1">{label}</span>
+                          </Link>
+                        );
+                      })}
+                    </div>
+                  ) : null}
+                </div>
+              );
+            }
+
             return (
               <button
                 key={item.key}
@@ -150,6 +231,7 @@ export function Sidebar() {
             <Link
               key={item.href}
               href={item.href}
+              onClick={onNavigate}
               onMouseEnter={closeGroupPopupImmediately}
               className={cn(
                 "flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm transition-colors",
@@ -165,7 +247,7 @@ export function Sidebar() {
         })}
       </nav>
 
-      {openGroup && "children" in openGroup ? (
+      {!mobile && openGroup && "children" in openGroup ? (
         <div
           onMouseEnter={() => openGroupPopup(openGroup.key)}
           onMouseLeave={scheduleCloseGroupPopupFast}
@@ -184,6 +266,7 @@ export function Sidebar() {
                   <Link
                     key={href}
                     href={href}
+                    onClick={onNavigate}
                     className={cn(
                       "flex items-center gap-3 rounded-2xl px-3 py-3 text-sm transition-colors",
                       active
@@ -220,7 +303,9 @@ export function Sidebar() {
           </div>
           <div>
             <div className="text-xs font-medium text-gray-900">{user?.real_name ?? "未登录"}</div>
-            <div className="text-[10px] text-gray-500">{user?.role ?? ""}</div>
+            <div className="text-[10px] text-gray-500">
+              {user?.company_name ? `${user.company_name} · ${user.role}` : user?.role ?? ""}
+            </div>
           </div>
         </Link>
       </div>

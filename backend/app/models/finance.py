@@ -1,7 +1,7 @@
 import uuid
 from datetime import datetime
 
-from sqlalchemy import CheckConstraint, DateTime, ForeignKey, Numeric, String, func
+from sqlalchemy import JSON, CheckConstraint, DateTime, ForeignKey, Numeric, String, func
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -14,7 +14,7 @@ class FinancialRecord(Base):
         CheckConstraint("entry_type IN ('收入', '支出')", name="ck_financial_records_entry_type"),
         CheckConstraint("status IN ('已结清', '未结清')", name="ck_financial_records_status"),
         CheckConstraint(
-            "related_order_type IN ('无', '入库单', '出库单')",
+            "related_order_type IN ('无', '入库单', '出库单', '采购下单')",
             name="ck_financial_records_related_order_type",
         ),
     )
@@ -30,6 +30,7 @@ class FinancialRecord(Base):
     entry_type: Mapped[str] = mapped_column(String(20), nullable=False, index=True)
     category: Mapped[str] = mapped_column(String(50), nullable=False, index=True)
     amount: Mapped[float] = mapped_column(Numeric(12, 2), nullable=False)
+    reference_amount: Mapped[float | None] = mapped_column(Numeric(12, 2), nullable=True)
     occurred_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now(), index=True
     )
@@ -37,6 +38,10 @@ class FinancialRecord(Base):
     counterparty_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True), ForeignKey("counterparties.id", ondelete="SET NULL"), nullable=True, index=True
     )
+    account_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("accounts.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    account_name: Mapped[str | None] = mapped_column(String(50), nullable=True, index=True)
     counterparty_name: Mapped[str | None] = mapped_column(String(100), nullable=True, index=True)
     handler_name: Mapped[str | None] = mapped_column(String(50), nullable=True)
     payment_method: Mapped[str | None] = mapped_column(String(30), nullable=True)
@@ -51,6 +56,9 @@ class FinancialRecord(Base):
     related_order_no: Mapped[str | None] = mapped_column(String(30), nullable=True, index=True)
 
     remark: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    attachments: Mapped[list[dict[str, str | int | None]]] = mapped_column(
+        JSON, nullable=False, default=list, server_default="[]"
+    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
     )

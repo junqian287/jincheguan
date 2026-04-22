@@ -18,6 +18,13 @@ class PurchaseExchangeProductOption(BaseModel):
     current_stock: int
 
 
+class PurchaseExchangeVehicleOption(BaseModel):
+    vehicle_id: uuid.UUID
+    label: str
+    brand: str
+    model_name: str
+
+
 class PurchaseExchangeOrderItemInput(BaseModel):
     from_sku_id: uuid.UUID
     to_sku_id: uuid.UUID
@@ -30,7 +37,7 @@ class PurchaseExchangeOrderUpsert(BaseModel):
     exchange_at: datetime | None = None
     supplier_name: str | None = Field(None, max_length=100)
     handler_name: str | None = Field(None, max_length=50)
-    warehouse_name: str | None = Field("主仓库", max_length=50)
+    warehouse_name: str | None = Field(None, max_length=50)
     remark: str | None = Field(None, max_length=500)
     items: list[PurchaseExchangeOrderItemInput] = Field(default_factory=list)
 

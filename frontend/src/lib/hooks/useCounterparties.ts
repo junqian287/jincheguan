@@ -10,6 +10,7 @@ import {
 } from "@/lib/api/counterparties";
 import type { CounterpartyFilters, CounterpartyPayload } from "@/types/counterparty";
 import { PURCHASE_EXCHANGE_META_KEY } from "@/lib/hooks/usePurchaseExchangeOrders";
+import { PURCHASE_ORDER_META_KEY } from "@/lib/hooks/usePurchaseOrders";
 import { PURCHASE_RETURN_META_KEY } from "@/lib/hooks/usePurchaseReturnOrders";
 import { SALES_RETURN_META_KEY } from "@/lib/hooks/useSalesReturnOrders";
 import { STOCK_IN_META_KEY } from "@/lib/hooks/useStockInOrders";
@@ -33,6 +34,7 @@ function useInvalidateCounterpartyQueries() {
     qc.invalidateQueries({ queryKey: [SALES_RETURN_META_KEY] });
     qc.invalidateQueries({ queryKey: [PURCHASE_RETURN_META_KEY] });
     qc.invalidateQueries({ queryKey: [PURCHASE_EXCHANGE_META_KEY] });
+    qc.invalidateQueries({ queryKey: [PURCHASE_ORDER_META_KEY] });
   };
 }
 

@@ -45,7 +45,7 @@ async def test_navigation_items_are_isolated_per_user(client: AsyncClient):
             "username": "nav_user",
             "real_name": "导航测试用户",
             "password": "test123456",
-            "role": "用户",
+            "role": "销售",
             "status": "启用",
         },
     )

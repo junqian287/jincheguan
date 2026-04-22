@@ -4,6 +4,41 @@ from .test_stock_in import create_vehicle_with_sku
 
 
 @pytest.mark.asyncio
+async def test_purchase_return_meta_uses_lazy_vehicle_and_product_options(client):
+    vehicle = await create_vehicle_with_sku(client)
+    sku_id = vehicle["skus"][0]["id"]
+
+    meta_res = await client.get("/api/v1/purchase-return-orders/meta")
+    assert meta_res.status_code == 200
+    assert meta_res.json()["product_options"] == []
+
+    vehicle_res = await client.get("/api/v1/purchase-return-orders/vehicle-options")
+    assert vehicle_res.status_code == 200
+    vehicle_options = vehicle_res.json()
+    assert any(item["vehicle_id"] == vehicle["id"] for item in vehicle_options)
+
+    product_res = await client.get(
+        "/api/v1/purchase-return-orders/product-options",
+        params={"vehicle_id": vehicle["id"]},
+    )
+    assert product_res.status_code == 200
+    product_options = product_res.json()
+    assert len(product_options) == 1
+    option = product_options[0]
+    assert option["sku_id"] == sku_id
+    assert option["vehicle_id"] == vehicle["id"]
+    assert option["label"] == "福悦1 · 白色"
+    assert option["brand"] == "金彭"
+    assert option["model_name"] == "福悦1"
+    assert option["vehicle_category"] == "三轮车"
+    assert option["vehicle_type"] == "三开"
+    assert option["battery_spec"] == "60V20Ah"
+    assert option["color"] == "白色"
+    assert option["current_stock"] == 0
+    assert float(option["default_unit_cost"]) == 3200
+
+
+@pytest.mark.asyncio
 async def test_create_and_list_purchase_return_draft(client):
     vehicle = await create_vehicle_with_sku(client)
     sku_id = vehicle["skus"][0]["id"]

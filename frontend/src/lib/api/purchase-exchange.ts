@@ -1,11 +1,13 @@
-import { apiClient } from "./client";
+import { apiClient, withIdempotency } from "./client";
 import type {
   PurchaseExchangeFilters,
   PurchaseExchangeMeta,
   PurchaseExchangeOrderDetail,
   PurchaseExchangeOrderItemInput,
   PurchaseExchangeOrderListResponse,
+  PurchaseExchangeProductOption,
   PurchaseExchangeStats,
+  PurchaseExchangeVehicleOption,
 } from "@/types/purchase-exchange";
 
 const BASE = "/api/v1/purchase-exchange-orders";
@@ -44,6 +46,25 @@ export async function fetchPurchaseExchangeMeta(): Promise<PurchaseExchangeMeta>
   return res.data;
 }
 
+export async function fetchPurchaseExchangeVehicleOptions(
+  search?: string,
+  limit = 300
+): Promise<PurchaseExchangeVehicleOption[]> {
+  const params: Record<string, string | number> = { limit };
+  if (search?.trim()) params.search = search.trim();
+  const res = await apiClient.get<PurchaseExchangeVehicleOption[]>(`${BASE}/vehicle-options`, { params });
+  return res.data;
+}
+
+export async function fetchPurchaseExchangeProductOptions(
+  vehicleId: string
+): Promise<PurchaseExchangeProductOption[]> {
+  const res = await apiClient.get<PurchaseExchangeProductOption[]>(`${BASE}/product-options`, {
+    params: { vehicle_id: vehicleId },
+  });
+  return res.data;
+}
+
 export async function getPurchaseExchangeOrder(id: string): Promise<PurchaseExchangeOrderDetail> {
   const res = await apiClient.get<PurchaseExchangeOrderDetail>(`${BASE}/${id}`);
   return res.data;
@@ -67,7 +88,11 @@ export async function updatePurchaseExchangeDraft(
 export async function confirmNewPurchaseExchangeOrder(
   payload: PurchaseExchangeUpsertPayload
 ): Promise<PurchaseExchangeOrderDetail> {
-  const res = await apiClient.post<PurchaseExchangeOrderDetail>(`${BASE}/confirm`, payload);
+  const res = await apiClient.post<PurchaseExchangeOrderDetail>(
+    `${BASE}/confirm`,
+    payload,
+    withIdempotency("purchase-exchange-confirm-new")
+  );
   return res.data;
 }
 
@@ -75,7 +100,11 @@ export async function confirmExistingPurchaseExchangeOrder(
   id: string,
   payload: PurchaseExchangeUpsertPayload
 ): Promise<PurchaseExchangeOrderDetail> {
-  const res = await apiClient.post<PurchaseExchangeOrderDetail>(`${BASE}/${id}/confirm`, payload);
+  const res = await apiClient.post<PurchaseExchangeOrderDetail>(
+    `${BASE}/${id}/confirm`,
+    payload,
+    withIdempotency("purchase-exchange-confirm-existing")
+  );
   return res.data;
 }
 

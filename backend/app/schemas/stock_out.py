@@ -10,6 +10,13 @@ StockOutType = Literal["批发", "零售", "其他"]
 StockOutSpecialStatus = Literal["无", "部分退货", "已退货", "部分换货", "已换货", "部分退换", "已退换"]
 
 
+class StockOutAccountOption(BaseModel):
+    id: uuid.UUID
+    name: str
+    account_type: str
+    balance: Decimal
+
+
 class StockOutProductOption(BaseModel):
     sku_id: uuid.UUID
     vehicle_id: uuid.UUID
@@ -28,6 +35,24 @@ class StockOutProductOption(BaseModel):
     unavailable_reason: str | None = None
 
 
+class StockOutVehicleOption(BaseModel):
+    vehicle_id: uuid.UUID
+    label: str
+    brand: str
+    model_name: str
+    vehicle_category: str
+    vehicle_type: str | None = None
+    battery_spec: str | None = None
+    default_unit_price: Decimal | None = None
+    available: bool = True
+    unavailable_reason: str | None = None
+
+
+class StockOutFrameOptionsOut(BaseModel):
+    sku_id: uuid.UUID
+    available_frame_numbers: list[str] = Field(default_factory=list)
+
+
 class StockOutOrderItemInput(BaseModel):
     sku_id: uuid.UUID
     quantity: int = Field(..., gt=0)
@@ -40,9 +65,13 @@ class StockOutOrderUpsert(BaseModel):
     outbound_type: StockOutType = "批发"
     outbound_at: datetime | None = None
     customer_name: str | None = Field(None, max_length=100)
+    account_id: uuid.UUID | None = None
+    account_name: str | None = Field(None, max_length=50)
     handler_name: str | None = Field(None, max_length=50)
-    warehouse_name: str | None = Field("主仓库", max_length=50)
+    warehouse_name: str | None = Field(None, max_length=50)
     remark: str | None = Field(None, max_length=500)
+    total_amount: Decimal | None = Field(None, ge=0)
+    received_amount: Decimal | None = Field(None, ge=0)
     items: list[StockOutOrderItemInput] = Field(default_factory=list)
 
 
@@ -77,12 +106,16 @@ class StockOutOrderSummaryOut(BaseModel):
     outbound_type: StockOutType
     outbound_at: datetime
     customer_name: str | None = None
+    account_id: uuid.UUID | None = None
+    account_name: str | None = None
     handler_name: str | None = None
     warehouse_name: str
     remark: str | None = None
     total_vehicle_types: int
     total_quantity: int
     total_amount: Decimal
+    manual_total_amount: Decimal | None = None
+    received_amount: Decimal | None = None
     confirmed_at: datetime | None = None
     voided_at: datetime | None = None
     created_at: datetime
@@ -99,6 +132,7 @@ class StockOutOrderListResponse(BaseModel):
 
 
 class StockOutMetaOut(BaseModel):
+    accounts: list[StockOutAccountOption]
     customers: list[str]
     handlers: list[str]
     warehouses: list[str]

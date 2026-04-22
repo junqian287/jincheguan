@@ -74,6 +74,133 @@ async def create_vehicle_with_sku(client: AsyncClient):
     return res.json()
 
 
+async def create_battery_product(client: AsyncClient):
+    res = await client.post(
+        "/api/v1/vehicles",
+        json={
+            "product_type": "电池",
+            "brand": "超威",
+            "battery_spec": "48V32Ah",
+            "cost_price": 420,
+            "sale_price": 560,
+            "status": "在售",
+        },
+    )
+    assert res.status_code == 201
+    return res.json()
+
+
+async def create_accessory_product(client: AsyncClient):
+    res = await client.post(
+        "/api/v1/vehicles",
+        json={
+            "product_type": "配件",
+            "brand": "原厂件",
+            "model_name": "前挡风",
+            "compatible_model": "福悦1",
+            "cost_price": 85,
+            "sale_price": 128,
+            "status": "在售",
+        },
+    )
+    assert res.status_code == 201
+    return res.json()
+
+
+async def create_account(client: AsyncClient, name: str = "入库测试收款账户"):
+    res = await client.post(
+        "/api/v1/accounts",
+        json={
+            "name": name,
+            "account_type": "银行卡",
+            "initial_balance": 0,
+            "status": "启用",
+        },
+    )
+    assert res.status_code == 201
+    return res.json()
+
+
+@pytest.mark.asyncio
+async def test_stock_in_meta_uses_lazy_vehicle_and_product_options(client: AsyncClient):
+    vehicle = await create_vehicle_with_sku(client)
+    sku_id = vehicle["skus"][0]["id"]
+
+    meta_res = await client.get("/api/v1/stock-in-orders/meta")
+    assert meta_res.status_code == 200
+    assert meta_res.json()["product_options"] == []
+
+    vehicle_res = await client.get(
+        "/api/v1/stock-in-orders/vehicle-options",
+        params={"search": "福悦"},
+    )
+    assert vehicle_res.status_code == 200
+    vehicle_option = next(item for item in vehicle_res.json() if item["vehicle_id"] == vehicle["id"])
+    assert vehicle_option["label"] == "福悦1"
+    assert vehicle_option["available"] is True
+
+    product_res = await client.get(
+        "/api/v1/stock-in-orders/product-options",
+        params={"vehicle_id": vehicle["id"]},
+    )
+    assert product_res.status_code == 200
+    product_option = next(item for item in product_res.json() if item["sku_id"] == sku_id)
+    assert product_option["label"] == "福悦1 · 白色"
+    assert product_option["default_unit_cost"] == "3200.00"
+
+
+@pytest.mark.asyncio
+async def test_stock_in_vehicle_options_include_battery_and_accessory_products(client: AsyncClient):
+    battery = await create_battery_product(client)
+    accessory = await create_accessory_product(client)
+
+    options_res = await client.get("/api/v1/stock-in-orders/vehicle-options")
+    assert options_res.status_code == 200
+    options = options_res.json()
+
+    battery_option = next(item for item in options if item["vehicle_id"] == battery["id"])
+    assert battery_option["label"] == "48V32Ah"
+    assert battery_option["vehicle_category"] == "电池"
+
+    accessory_option = next(item for item in options if item["vehicle_id"] == accessory["id"])
+    assert accessory_option["label"] == "前挡风"
+    assert accessory_option["vehicle_category"] == "配件"
+
+
+@pytest.mark.asyncio
+async def test_confirm_stock_in_battery_without_frame_numbers_updates_stock(client: AsyncClient):
+    battery = await create_battery_product(client)
+    sku_id = battery["skus"][0]["id"]
+
+    create_res = await client.post(
+        "/api/v1/stock-in-orders/confirm",
+        json={
+            "inbound_at": "2026-04-02T09:00:00Z",
+            "supplier_name": "电池供应商",
+            "handler_name": "陈学文",
+            "items": [
+                {
+                    "sku_id": sku_id,
+                    "quantity": 5,
+                    "unit_cost": 420,
+                    "frame_numbers": [],
+                }
+            ],
+        },
+    )
+    assert create_res.status_code == 201
+    body = create_res.json()
+    assert body["status"] == "已入库"
+    assert body["total_quantity"] == 5
+    assert body["items"][0]["vehicle_category"] == "电池"
+    assert body["items"][0]["frame_numbers"] == []
+
+    vehicles_res = await client.get("/api/v1/vehicles", params={"product_type": "电池"})
+    assert vehicles_res.status_code == 200
+    target_vehicle = next(item for item in vehicles_res.json()["items"] if item["id"] == battery["id"])
+    assert target_vehicle["skus"][0]["stock"] == 5
+
+
 @pytest.mark.asyncio
 async def test_confirm_stock_in_order_updates_stock(client: AsyncClient):
     vehicle = await create_vehicle_with_sku(client)
@@ -104,6 +231,88 @@ async def test_confirm_stock_in_order_updates_stock(client: AsyncClient):
     assert vehicles_res.status_code == 200
     target_vehicle = next(item for item in vehicles_res.json()["items"] if item["id"] == vehicle["id"])
     assert target_vehicle["skus"][0]["stock"] == 10
+
+
+@pytest.mark.asyncio
+async def test_confirm_stock_in_order_is_idempotent_with_same_key(client: AsyncClient):
+    vehicle = await create_vehicle_with_sku(client)
+    sku_id = vehicle["skus"][0]["id"]
+    payload = {
+        "inbound_at": "2026-04-02T09:00:00Z",
+        "supplier_name": "幂等供应商",
+        "handler_name": "陈学文",
+        "items": [
+            {
+                "sku_id": sku_id,
+                "quantity": 2,
+                "unit_cost": 3200,
+                "frame_numbers": ["L6JIDEMP000000001", "L6JIDEMP000000002"],
+            }
+        ],
+    }
+    headers = {"Idempotency-Key": "stock-in-confirm-duplicate"}
+
+    first_res = await client.post("/api/v1/stock-in-orders/confirm", json=payload, headers=headers)
+    second_res = await client.post("/api/v1/stock-in-orders/confirm", json=payload, headers=headers)
+
+    assert first_res.status_code == 201
+    assert second_res.status_code == 201
+    assert first_res.json()["id"] == second_res.json()["id"]
+    assert first_res.json()["order_no"] == second_res.json()["order_no"]
+
+    vehicles_res = await client.get("/api/v1/vehicles")
+    target_vehicle = next(item for item in vehicles_res.json()["items"] if item["id"] == vehicle["id"])
+    assert target_vehicle["skus"][0]["stock"] == 2
+
+    orders_res = await client.get("/api/v1/stock-in-orders", params={"search": first_res.json()["order_no"]})
+    assert orders_res.status_code == 200
+    assert orders_res.json()["total"] == 1
+
+
+@pytest.mark.asyncio
+async def test_confirm_stock_in_rejects_reused_key_with_different_payload(client: AsyncClient):
+    vehicle = await create_vehicle_with_sku(client)
+    sku_id = vehicle["skus"][0]["id"]
+    headers = {"Idempotency-Key": "stock-in-confirm-mismatch"}
+
+    first_res = await client.post(
+        "/api/v1/stock-in-orders/confirm",
+        json={
+            "inbound_at": "2026-04-02T09:00:00Z",
+            "supplier_name": "同键供应商",
+            "handler_name": "陈学文",
+            "items": [
+                {
+                    "sku_id": sku_id,
+                    "quantity": 1,
+                    "unit_cost": 3200,
+                    "frame_numbers": ["L6JIDEMP000000011"],
+                }
+            ],
+        },
+        headers=headers,
+    )
+    assert first_res.status_code == 201
+
+    second_res = await client.post(
+        "/api/v1/stock-in-orders/confirm",
+        json={
+            "inbound_at": "2026-04-02T09:00:00Z",
+            "supplier_name": "同键供应商",
+            "handler_name": "陈学文",
+            "items": [
+                {
+                    "sku_id": sku_id,
+                    "quantity": 2,
+                    "unit_cost": 3200,
+                    "frame_numbers": ["L6JIDEMP000000012", "L6JIDEMP000000013"],
+                }
+            ],
+        },
+        headers=headers,
+    )
+    assert second_res.status_code == 400
+    assert "Idempotency-Key" in second_res.json()["detail"]
 
 
 @pytest.mark.asyncio
@@ -156,6 +365,49 @@ async def test_draft_does_not_change_stock_until_confirmed(client: AsyncClient):
     vehicles_res = await client.get("/api/v1/vehicles")
     target_vehicle = next(item for item in vehicles_res.json()["items"] if item["id"] == vehicle["id"])
     assert target_vehicle["skus"][0]["stock"] == 4
+
+
+@pytest.mark.asyncio
+async def test_confirm_existing_stock_in_order_is_idempotent_with_same_key(client: AsyncClient):
+    vehicle = await create_vehicle_with_sku(client)
+    sku_id = vehicle["skus"][0]["id"]
+    payload = {
+        "inbound_at": "2026-04-02T09:00:00Z",
+        "supplier_name": "草稿幂等供应商",
+        "handler_name": "陈学文",
+        "items": [
+            {
+                "sku_id": sku_id,
+                "quantity": 2,
+                "unit_cost": 3000,
+                "frame_numbers": ["L6JIDEMP000000021", "L6JIDEMP000000022"],
+            }
+        ],
+    }
+
+    draft_res = await client.post("/api/v1/stock-in-orders", json=payload)
+    assert draft_res.status_code == 201
+
+    headers = {"Idempotency-Key": "stock-in-existing-confirm-duplicate"}
+    first_res = await client.post(
+        f"/api/v1/stock-in-orders/{draft_res.json()['id']}/confirm",
+        json=payload,
+        headers=headers,
+    )
+    second_res = await client.post(
+        f"/api/v1/stock-in-orders/{draft_res.json()['id']}/confirm",
+        json=payload,
+        headers=headers,
+    )
+
+    assert first_res.status_code == 200
+    assert second_res.status_code == 200
+    assert first_res.json()["id"] == second_res.json()["id"]
+    assert first_res.json()["status"] == "已入库"
+
+    vehicles_res = await client.get("/api/v1/vehicles")
+    target_vehicle = next(item for item in vehicles_res.json()["items"] if item["id"] == vehicle["id"])
+    assert target_vehicle["skus"][0]["stock"] == 2
 
 
 @pytest.mark.asyncio
@@ -223,6 +475,7 @@ async def test_void_confirmed_order_rolls_back_stock(client: AsyncClient):
 @pytest.mark.asyncio
 async def test_void_stock_in_order_fails_after_vehicle_has_been_sold(client: AsyncClient):
     vehicle = await create_vehicle_with_sku(client)
+    account = await create_account(client)
     sku_id = vehicle["skus"][0]["id"]
     frame_numbers = ["L6J30000000000001", "L6J30000000000002"]
 
@@ -251,6 +504,7 @@ async def test_void_stock_in_order_fails_after_vehicle_has_been_sold(client: Asy
             "outbound_type": "零售",
             "outbound_at": "2026-04-03T11:00:00Z",
             "customer_name": "张三",
+            "account_id": account["id"],
             "handler_name": "陈学文",
             "items": [
                 {

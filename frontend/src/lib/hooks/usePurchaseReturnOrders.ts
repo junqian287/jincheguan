@@ -8,6 +8,7 @@ import {
   createPurchaseReturnDraft,
   deletePurchaseReturnDraft,
   fetchPurchaseReturnMeta,
+  fetchPurchaseReturnVehicleOptions,
   fetchPurchaseReturnOrders,
   fetchPurchaseReturnStats,
   getPurchaseReturnOrder,
@@ -21,6 +22,8 @@ export const PURCHASE_RETURN_ORDERS_KEY = "purchaseReturnOrders";
 export const PURCHASE_RETURN_STATS_KEY = "purchaseReturnStats";
 export const PURCHASE_RETURN_META_KEY = "purchaseReturnMeta";
 export const PURCHASE_RETURN_DETAIL_KEY = "purchaseReturnDetail";
+export const PURCHASE_RETURN_VEHICLE_OPTIONS_KEY = "purchaseReturnVehicleOptions";
+export const PURCHASE_RETURN_PRODUCT_OPTIONS_KEY = "purchaseReturnProductOptions";
 
 export function usePurchaseReturnOrders(filters: Partial<PurchaseReturnFilters>) {
   return useQuery({
@@ -41,6 +44,15 @@ export function usePurchaseReturnMeta() {
   return useQuery({
     queryKey: [PURCHASE_RETURN_META_KEY],
     queryFn: fetchPurchaseReturnMeta,
+    staleTime: 30_000,
+  });
+}
+
+export function usePurchaseReturnVehicleOptions(search: string, enabled = true) {
+  return useQuery({
+    queryKey: [PURCHASE_RETURN_VEHICLE_OPTIONS_KEY, search.trim()],
+    queryFn: () => fetchPurchaseReturnVehicleOptions(search),
+    enabled,
     staleTime: 30_000,
   });
 }
@@ -86,6 +98,8 @@ function useInvalidatePurchaseReturnQueries() {
     qc.invalidateQueries({ queryKey: [PURCHASE_RETURN_STATS_KEY] });
     qc.invalidateQueries({ queryKey: [PURCHASE_RETURN_META_KEY] });
     qc.invalidateQueries({ queryKey: [PURCHASE_RETURN_DETAIL_KEY] });
+    qc.invalidateQueries({ queryKey: [PURCHASE_RETURN_VEHICLE_OPTIONS_KEY] });
+    qc.invalidateQueries({ queryKey: [PURCHASE_RETURN_PRODUCT_OPTIONS_KEY] });
   };
 }
 

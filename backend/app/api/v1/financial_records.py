@@ -1,44 +1,36 @@
 import uuid
-from datetime import date, datetime, time, timezone
+from datetime import date
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_db
+from app.api.v1._date_range import to_business_day_end, to_business_day_start
 from app.schemas.finance import (
+    FinancialAgingOut,
     FinancialMetaOut,
+    FinancialRelatedOrderOption,
     FinancialRecordListResponse,
     FinancialRecordOut,
+    FinancialRecordPaymentInput,
+    FinancialStatementOut,
     FinancialRecordUpsert,
     FinancialStatsOut,
 )
 from app.services.finance_service import FinanceService
-from app.services.auth_service import CurrentUserDep
+from app.services.auth_service import ManageFinanceDep
 
 router = APIRouter(prefix="/financial-records", tags=["financial-records"])
 
 DbDep = Annotated[AsyncSession, Depends(get_db)]
 
 
-def get_service(db: DbDep, current_user: CurrentUserDep) -> FinanceService:
+def get_service(db: DbDep, current_user: ManageFinanceDep) -> FinanceService:
     return FinanceService(db, current_user)
 
 
 ServiceDep = Annotated[FinanceService, Depends(get_service)]
-
-
-def _to_start_datetime(value: date | None) -> datetime | None:
-    if not value:
-        return None
-    return datetime.combine(value, time.min, tzinfo=timezone.utc)
-
-
-def _to_end_datetime(value: date | None) -> datetime | None:
-    if not value:
-        return None
-    return datetime.combine(value, time.max, tzinfo=timezone.utc)
-
 
 @router.get("", response_model=FinancialRecordListResponse)
 async def list_financial_records(
@@ -59,8 +51,8 @@ async def list_financial_records(
         status=status,
         counterparty_name=counterparty_name,
         search=search,
-        start_date=_to_start_datetime(start_date),
-        end_date=_to_end_datetime(end_date),
+        start_date=to_business_day_start(start_date),
+        end_date=to_business_day_end(end_date),
         skip=skip,
         limit=limit,
     )
@@ -74,6 +66,48 @@ async def get_financial_stats(service: ServiceDep) -> FinancialStatsOut:
 @router.get("/meta", response_model=FinancialMetaOut)
 async def get_financial_meta(service: ServiceDep) -> FinancialMetaOut:
     return await service.get_meta()
+
+
+@router.get("/related-order-options", response_model=list[FinancialRelatedOrderOption])
+async def list_financial_related_order_options(
+    service: ServiceDep,
+    related_order_type: str = Query(...),
+    search: str | None = Query(None),
+    limit: int = Query(50, ge=1, le=100),
+) -> list[FinancialRelatedOrderOption]:
+    return await service.list_related_order_options(
+        related_order_type=related_order_type,
+        search=search,
+        limit=limit,
+    )
+
+
+@router.get("/statement", response_model=FinancialStatementOut)
+async def get_financial_statement(
+    service: ServiceDep,
+    counterparty_name: str = Query(...),
+    start_date: date | None = Query(None),
+    end_date: date | None = Query(None),
+) -> FinancialStatementOut:
+    return await service.get_statement(
+        counterparty_name=counterparty_name,
+        start_date=to_business_day_start(start_date),
+        end_date=to_business_day_end(end_date),
+    )
+
+
+@router.get("/aging", response_model=FinancialAgingOut)
+async def get_financial_aging(
+    service: ServiceDep,
+    entry_type: str = Query("全部"),
+    counterparty_name: str | None = Query(None),
+    as_of_date: date | None = Query(None),
+) -> FinancialAgingOut:
+    return await service.get_aging(
+        entry_type=entry_type,
+        counterparty_name=counterparty_name,
+        as_of_date=to_business_day_end(as_of_date),
+    )
 
 
 @router.post("", response_model=FinancialRecordOut, status_code=status.HTTP_201_CREATED)
@@ -95,6 +129,13 @@ async def update_financial_record(
     record_id: uuid.UUID, data: FinancialRecordUpsert, service: ServiceDep
 ) -> FinancialRecordOut:
     return await service.update_record(record_id, data)
+
+
+@router.post("/{record_id}/pay", response_model=FinancialRecordOut)
+async def pay_financial_record(
+    record_id: uuid.UUID, data: FinancialRecordPaymentInput, service: ServiceDep
+) -> FinancialRecordOut:
+    return await service.pay_record(record_id, data)
 
 
 @router.delete("/{record_id}", status_code=status.HTTP_204_NO_CONTENT)

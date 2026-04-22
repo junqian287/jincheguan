@@ -2,7 +2,7 @@ export type StockInOrderStatus = "草稿" | "已入库" | "已作废";
 
 export interface StockInAttachment {
   object_key: string;
-  public_url: string;
+  access_url: string;
   file_name: string;
   content_type: string | null;
   file_size: number | null;
@@ -19,6 +19,19 @@ export interface StockInProductOption {
   battery_spec: string | null;
   color: string | null;
   current_stock: number;
+  default_unit_cost: string | null;
+  available?: boolean;
+  unavailable_reason?: string | null;
+}
+
+export interface StockInVehicleOption {
+  vehicle_id: string;
+  label: string;
+  brand: string;
+  model_name: string;
+  vehicle_category: string;
+  vehicle_type: string | null;
+  battery_spec: string | null;
   default_unit_cost: string | null;
   available?: boolean;
   unavailable_reason?: string | null;

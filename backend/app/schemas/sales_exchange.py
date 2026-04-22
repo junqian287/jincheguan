@@ -6,6 +6,7 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 SalesExchangeOrderStatus = Literal["草稿", "已完成"]
+SalesBusinessType = Literal["零售", "批发"]
 
 
 class SalesExchangeProductOption(BaseModel):
@@ -16,6 +17,18 @@ class SalesExchangeProductOption(BaseModel):
     model_name: str
     color: str | None = None
     current_stock: int
+    available_frame_numbers: list[str] = Field(default_factory=list)
+
+
+class SalesExchangeVehicleOption(BaseModel):
+    vehicle_id: uuid.UUID
+    label: str
+    brand: str
+    model_name: str
+
+
+class SalesExchangeFrameOptionsOut(BaseModel):
+    sku_id: uuid.UUID
     available_frame_numbers: list[str] = Field(default_factory=list)
 
 
@@ -30,12 +43,13 @@ class SalesExchangeOrderItemInput(BaseModel):
 
 
 class SalesExchangeOrderUpsert(BaseModel):
+    business_type: SalesBusinessType | None = None
     exchange_at: datetime | None = None
     source_stock_out_order_id: uuid.UUID | None = None
     source_stock_out_order_no: str | None = Field(None, max_length=30)
     customer_name: str | None = Field(None, max_length=100)
     handler_name: str | None = Field(None, max_length=50)
-    warehouse_name: str | None = Field("主仓库", max_length=50)
+    warehouse_name: str | None = Field(None, max_length=50)
     remark: str | None = Field(None, max_length=500)
     items: list[SalesExchangeOrderItemInput] = Field(default_factory=list)
 
@@ -67,6 +81,7 @@ class SalesExchangeOrderSummaryOut(BaseModel):
     id: uuid.UUID
     order_no: str
     status: SalesExchangeOrderStatus
+    business_type: SalesBusinessType = "零售"
     exchange_at: datetime
     source_stock_out_order_id: uuid.UUID | None = None
     source_stock_out_order_no: str | None = None

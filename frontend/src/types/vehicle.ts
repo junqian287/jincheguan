@@ -1,8 +1,10 @@
+export type ProductType = "整车" | "电池" | "配件";
 export type VehicleCategory = "两轮车" | "三轮车";
 export type VehicleType = "休闲" | "三开" | "半棚" | "全棚";
 export type VehicleStatus = "在售" | "停售";
 export type StockStatus = "全部" | "库存正常" | "低库存" | "缺货";
 
+export const PRODUCT_TYPES: ProductType[] = ["整车", "电池", "配件"];
 export const VEHICLE_CATEGORIES: VehicleCategory[] = ["两轮车", "三轮车"];
 // 统一管理车型分类的展示顺序，列表分组、筛选项、表单选项都复用这里。
 export const VEHICLE_TYPES: VehicleType[] = ["三开", "休闲", "半棚", "全棚"];
@@ -23,9 +25,11 @@ export interface VehicleSKU {
 
 export interface Vehicle {
   id: string;
+  product_type: ProductType;
   brand: string;
   model_name: string;
-  vehicle_category: VehicleCategory;
+  compatible_model: string | null;
+  vehicle_category: VehicleCategory | null;
   vehicle_type: VehicleType | null;
   motor_power: number | null;
   battery_spec: string | null;
@@ -53,11 +57,14 @@ export interface VehicleTypeOrderItem {
 
 export interface VehicleFilters {
   brand?: string;
+  product_type?: string;
   status: string;
   vehicle_category: string;
   vehicle_type: string;
   stock_status: string;
   search: string;
+  skip?: number;
+  limit?: number;
 }
 
 /** 所有 SKU 库存之和 */
@@ -112,6 +119,19 @@ export interface VehicleUnits {
   stock_consistency_status: string;
   stock_consistency_note: string | null;
   items: VehicleUnitRecord[];
+}
+
+export interface VehicleUnitTransferPayload {
+  frame_numbers: string[];
+  target_warehouse_name: string;
+  remark?: string;
+}
+
+export interface VehicleSkuStocktakePayload {
+  sku_id: string;
+  actual_quantity: number;
+  frame_numbers?: string[];
+  remark?: string;
 }
 
 /** 卡片展示图：优先使用车型主图，没有则取第一个有图的 SKU */

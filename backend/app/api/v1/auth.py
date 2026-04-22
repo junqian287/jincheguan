@@ -1,12 +1,12 @@
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, status
+from fastapi import APIRouter, Depends, Response, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_db
-from app.schemas.auth import LoginInput, LoginOut
+from app.schemas.auth import LoginInput, LoginOut, RegisterInput
 from app.schemas.user import PasswordUpdate, ProfileUpdate, UserOut
-from app.services.auth_service import AuthService, CurrentUserDep
+from app.services.auth_service import AuthService, CurrentUserDep, clear_auth_cookie, set_auth_cookie
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 
@@ -21,8 +21,17 @@ ServiceDep = Annotated[AuthService, Depends(get_service)]
 
 
 @router.post("/login", response_model=LoginOut)
-async def login(data: LoginInput, service: ServiceDep) -> LoginOut:
-    return await service.login(data)
+async def login(data: LoginInput, response: Response, service: ServiceDep) -> LoginOut:
+    result = await service.login(data)
+    set_auth_cookie(response, result.access_token)
+    return result
+
+
+@router.post("/register", response_model=LoginOut, status_code=status.HTTP_201_CREATED)
+async def register(data: RegisterInput, response: Response, service: ServiceDep) -> LoginOut:
+    result = await service.register(data)
+    set_auth_cookie(response, result.access_token)
+    return result
 
 
 @router.get("/me", response_model=UserOut)
@@ -49,5 +58,7 @@ async def update_password(
 
 
 @router.post("/logout", status_code=status.HTTP_204_NO_CONTENT)
-async def logout() -> None:
+async def logout(response: Response, current_user: CurrentUserDep, service: ServiceDep) -> None:
+    await service.logout(current_user.id)
+    clear_auth_cookie(response)
     return None

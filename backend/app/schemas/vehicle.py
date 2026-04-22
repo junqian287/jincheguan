@@ -5,6 +5,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
+ProductType = Literal["整车", "电池", "配件"]
 VehicleCategory = Literal["两轮车", "三轮车"]
 VehicleType = Literal["休闲", "三开", "半棚", "全棚"]
 VehicleStatus = Literal["在售", "停售"]
@@ -38,9 +39,11 @@ class SKUOut(SKUBase):
 # ─── Vehicle ─────────────────────────────────────────────────────────────────
 
 class VehicleBase(BaseModel):
+    product_type: ProductType = Field("整车")
     brand: str = Field(..., max_length=50)
-    model_name: str = Field(..., max_length=100)
-    vehicle_category: VehicleCategory = Field("三轮车")
+    model_name: str | None = Field(None, max_length=100)
+    compatible_model: str | None = Field(None, max_length=100)
+    vehicle_category: VehicleCategory | None = None
     vehicle_type: VehicleType | None = Field(None, description="仅三轮车需要填写")
     motor_power: int | None = Field(None, ge=0)
     battery_spec: str | None = Field(None, max_length=50)
@@ -57,8 +60,10 @@ class VehicleCreate(VehicleBase):
 
 
 class VehicleUpdate(BaseModel):
+    product_type: ProductType | None = None
     brand: str | None = Field(None, max_length=50)
     model_name: str | None = Field(None, max_length=100)
+    compatible_model: str | None = Field(None, max_length=100)
     vehicle_category: VehicleCategory | None = None
     vehicle_type: VehicleType | None = None
     motor_power: int | None = Field(None, ge=0)
@@ -76,6 +81,7 @@ class VehicleOut(VehicleBase):
     model_config = ConfigDict(from_attributes=True)
 
     id: uuid.UUID
+    model_name: str
     skus: list[SKUOut] = []
     created_at: datetime
     updated_at: datetime
@@ -100,14 +106,13 @@ class VehicleListResponse(BaseModel):
 
 
 class PresignedUrlResponse(BaseModel):
-    upload_url: str
     object_key: str
-    public_url: str
+    access_url: str
 
 
 class UploadedFileResponse(BaseModel):
     object_key: str
-    public_url: str
+    access_url: str
 
 
 class VehicleTypeOrderItem(BaseModel):
@@ -155,3 +160,16 @@ class VehicleUnitsOut(BaseModel):
     stock_consistency_status: str = "ok"
     stock_consistency_note: str | None = None
     items: list[VehicleUnitRecordOut]
+
+
+class VehicleUnitTransferInput(BaseModel):
+    frame_numbers: list[str] = Field(default_factory=list, min_length=1)
+    target_warehouse_name: str = Field(..., min_length=1, max_length=50)
+    remark: str | None = Field(None, max_length=200)
+
+
+class VehicleSkuStocktakeInput(BaseModel):
+    sku_id: uuid.UUID
+    actual_quantity: int = Field(..., ge=0)
+    frame_numbers: list[str] = Field(default_factory=list)
+    remark: str | None = Field(None, max_length=200)

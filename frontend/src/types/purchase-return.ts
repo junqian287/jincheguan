@@ -14,6 +14,17 @@ export interface PurchaseReturnProductOption {
   default_unit_cost: string | null;
 }
 
+export interface PurchaseReturnVehicleOption {
+  vehicle_id: string;
+  label: string;
+  brand: string;
+  model_name: string;
+  vehicle_category: string;
+  vehicle_type: string | null;
+  battery_spec: string | null;
+  default_unit_cost: string | null;
+}
+
 export interface PurchaseReturnOrderItemInput {
   sku_id: string;
   quantity: number;

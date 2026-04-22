@@ -3,13 +3,12 @@ import uuid
 from datetime import datetime, timezone
 from decimal import Decimal
 
-from sqlalchemy import distinct, or_, select, delete
+from sqlalchemy import and_, case, distinct, func, or_, select, delete
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 from sqlalchemy.orm.attributes import set_committed_value
 
 from app.core.exceptions import BadRequestError, NotFoundError
-from app.models.counterparty import Counterparty
 from app.models.purchase_return import PurchaseReturnOrder, PurchaseReturnOrderItem
 from app.models.user import User
 from app.models.vehicle import Vehicle, VehicleSKU
@@ -22,13 +21,28 @@ from app.schemas.purchase_return import (
     PurchaseReturnOrderUpsert,
     PurchaseReturnProductOption,
     PurchaseReturnStatsOut,
+    PurchaseReturnVehicleOption,
 )
+from app.services._db_utils import (
+    count_rows,
+    lock_owned_skus,
+    lock_vehicle_units_by_frame_numbers,
+    list_counterparty_names_by_roles,
+    next_prefixed_number,
+    paginate_scalars,
+    utc_day_bounds,
+    utc_month_bounds,
+)
+from app.services.warehouse_service import list_enabled_warehouse_names, resolve_warehouse_name
+from app.services.audit_log_service import log_audit_event
+from app.services.idempotency_service import execute_idempotent_request
 
 
 class PurchaseReturnService:
     def __init__(self, db: AsyncSession, current_user: User) -> None:
         self.db = db
         self.current_user = current_user
+        self.owner_user_id = current_user.scope_owner_user_id
 
     async def list_orders(
         self,
@@ -40,33 +54,35 @@ class PurchaseReturnService:
         skip: int = 0,
         limit: int = 100,
     ) -> PurchaseReturnOrderListResponse:
-        stmt = (
+        base_stmt = (
             select(PurchaseReturnOrder)
-            .options(selectinload(PurchaseReturnOrder.items))
-            .where(PurchaseReturnOrder.owner_user_id == self.current_user.id)
+            .where(PurchaseReturnOrder.owner_user_id == self.owner_user_id)
             .order_by(PurchaseReturnOrder.return_at.desc(), PurchaseReturnOrder.created_at.desc())
         )
         if status and status != "全部":
-            stmt = stmt.where(PurchaseReturnOrder.status == status)
+            base_stmt = base_stmt.where(PurchaseReturnOrder.status == status)
         if supplier_name and supplier_name != "全部":
-            stmt = stmt.where(PurchaseReturnOrder.supplier_name == supplier_name)
+            base_stmt = base_stmt.where(PurchaseReturnOrder.supplier_name == supplier_name)
         if search:
             like = f"%{search.strip()}%"
-            stmt = stmt.where(
+            base_stmt = base_stmt.where(
                 or_(
                     PurchaseReturnOrder.order_no.ilike(like),
                     PurchaseReturnOrder.supplier_name.ilike(like),
                 )
             )
         if start_date:
-            stmt = stmt.where(PurchaseReturnOrder.return_at >= start_date)
+            base_stmt = base_stmt.where(PurchaseReturnOrder.return_at >= start_date)
         if end_date:
-            stmt = stmt.where(PurchaseReturnOrder.return_at <= end_date)
+            base_stmt = base_stmt.where(PurchaseReturnOrder.return_at <= end_date)
 
-        result = await self.db.execute(stmt)
-        rows = list(result.scalars().all())
-        total = len(rows)
-        items = rows[skip : skip + limit]
+        total = await count_rows(self.db, base_stmt)
+        items = await paginate_scalars(
+            self.db,
+            base_stmt.options(selectinload(PurchaseReturnOrder.items)),
+            skip=skip,
+            limit=limit,
+        )
         return PurchaseReturnOrderListResponse(
             total=total,
             items=[PurchaseReturnOrderSummaryOut.model_validate(row) for row in items],
@@ -79,58 +95,159 @@ class PurchaseReturnService:
     async def create_draft(self, data: PurchaseReturnOrderUpsert) -> PurchaseReturnOrderDetailOut:
         order = PurchaseReturnOrder(
             order_no=await self._generate_order_no(),
-            owner_user_id=self.current_user.id,
+            owner_user_id=self.owner_user_id,
         )
         self.db.add(order)
         await self.db.flush()
         await self._apply_upsert(order, data)
         await self.db.flush()
-        return PurchaseReturnOrderDetailOut.model_validate(await self._get_order_or_404(order.id))
+        out = PurchaseReturnOrderDetailOut.model_validate(await self._get_order_or_404(order.id))
+        await log_audit_event(
+            self.db,
+            current_user=self.current_user,
+            action="create_draft",
+            resource_type="purchase_return_order",
+            resource_id=order.id,
+            resource_no=order.order_no,
+            resource_name=order.supplier_name,
+            summary=f"创建采购退货草稿 {order.order_no}",
+            detail={"request": data.model_dump(mode="json"), "result": out.model_dump(mode="json")},
+        )
+        return out
 
-    async def confirm_new(self, data: PurchaseReturnOrderUpsert) -> PurchaseReturnOrderDetailOut:
-        order = PurchaseReturnOrder(
-            order_no=await self._generate_order_no(),
-            owner_user_id=self.current_user.id,
+    async def confirm_new(
+        self,
+        data: PurchaseReturnOrderUpsert,
+        *,
+        idempotency_key: str | None = None,
+    ) -> PurchaseReturnOrderDetailOut:
+        async def action() -> PurchaseReturnOrderDetailOut:
+            order = PurchaseReturnOrder(
+                order_no=await self._generate_order_no(),
+                owner_user_id=self.owner_user_id,
+            )
+            self.db.add(order)
+            await self.db.flush()
+            await self._apply_upsert(order, data)
+            await self._confirm_order(order)
+            await self.db.flush()
+            out = PurchaseReturnOrderDetailOut.model_validate(await self._get_order_or_404(order.id))
+            await log_audit_event(
+                self.db,
+                current_user=self.current_user,
+                action="confirm",
+                resource_type="purchase_return_order",
+                resource_id=order.id,
+                resource_no=order.order_no,
+                resource_name=order.supplier_name,
+                summary=f"确认采购退货单 {order.order_no}",
+                detail={"request": data.model_dump(mode="json"), "result": out.model_dump(mode="json")},
+            )
+            return out
+
+        return await execute_idempotent_request(
+            self.db,
+            owner_user_id=self.owner_user_id,
+            operation="purchase-return:confirm-new",
+            idempotency_key=idempotency_key,
+            request_payload=data,
+            execute=action,
+            load_existing=self.get_order,
         )
-        self.db.add(order)
-        await self.db.flush()
-        await self._apply_upsert(order, data)
-        await self._confirm_order(order)
-        await self.db.flush()
-        return PurchaseReturnOrderDetailOut.model_validate(await self._get_order_or_404(order.id))
 
     async def update_draft(
         self, order_id: uuid.UUID, data: PurchaseReturnOrderUpsert
     ) -> PurchaseReturnOrderDetailOut:
-        order = await self._get_order_or_404(order_id)
+        order = await self._get_order_or_404(order_id, for_update=True)
+        before = PurchaseReturnOrderDetailOut.model_validate(order).model_dump(mode="json")
         if order.status != "草稿":
             raise BadRequestError("只有草稿单可以编辑")
         await self._apply_upsert(order, data)
         await self.db.flush()
-        return PurchaseReturnOrderDetailOut.model_validate(await self._get_order_or_404(order.id))
+        out = PurchaseReturnOrderDetailOut.model_validate(await self._get_order_or_404(order.id))
+        await log_audit_event(
+            self.db,
+            current_user=self.current_user,
+            action="update_draft",
+            resource_type="purchase_return_order",
+            resource_id=order.id,
+            resource_no=order.order_no,
+            resource_name=order.supplier_name,
+            summary=f"更新采购退货草稿 {order.order_no}",
+            detail={
+                "changes": data.model_dump(mode="json"),
+                "before": before,
+                "after": out.model_dump(mode="json"),
+            },
+        )
+        return out
 
     async def confirm_existing(
-        self, order_id: uuid.UUID, data: PurchaseReturnOrderUpsert | None = None
+        self,
+        order_id: uuid.UUID,
+        data: PurchaseReturnOrderUpsert | None = None,
+        *,
+        idempotency_key: str | None = None,
     ) -> PurchaseReturnOrderDetailOut:
-        order = await self._get_order_or_404(order_id)
-        if order.status != "草稿":
-            raise BadRequestError("只有草稿单可以确认退货")
-        if data is not None:
-            await self._apply_upsert(order, data)
-        self._ensure_confirmable(order)
-        await self._confirm_order(order)
-        await self.db.flush()
-        return PurchaseReturnOrderDetailOut.model_validate(await self._get_order_or_404(order.id))
+        async def action() -> PurchaseReturnOrderDetailOut:
+            order = await self._get_order_or_404(order_id, for_update=True)
+            before = PurchaseReturnOrderDetailOut.model_validate(order).model_dump(mode="json")
+            if order.status != "草稿":
+                raise BadRequestError("只有草稿单可以确认退货")
+            if data is not None:
+                await self._apply_upsert(order, data)
+            self._ensure_confirmable(order)
+            await self._confirm_order(order)
+            await self.db.flush()
+            out = PurchaseReturnOrderDetailOut.model_validate(await self._get_order_or_404(order.id))
+            await log_audit_event(
+                self.db,
+                current_user=self.current_user,
+                action="confirm",
+                resource_type="purchase_return_order",
+                resource_id=order.id,
+                resource_no=order.order_no,
+                resource_name=order.supplier_name,
+                summary=f"确认采购退货单 {order.order_no}",
+                detail={
+                    "changes": data.model_dump(mode="json") if data is not None else None,
+                    "before": before,
+                    "after": out.model_dump(mode="json"),
+                },
+            )
+            return out
+
+        return await execute_idempotent_request(
+            self.db,
+            owner_user_id=self.owner_user_id,
+            operation=f"purchase-return:confirm-existing:{order_id}",
+            idempotency_key=idempotency_key,
+            request_payload=data,
+            execute=action,
+            load_existing=self.get_order,
+        )
 
     async def delete_draft(self, order_id: uuid.UUID) -> None:
-        order = await self._get_order_or_404(order_id)
+        order = await self._get_order_or_404(order_id, for_update=True)
         if order.status != "草稿":
             raise BadRequestError("只有草稿单可以删除")
+        snapshot = PurchaseReturnOrderDetailOut.model_validate(order).model_dump(mode="json")
+        await log_audit_event(
+            self.db,
+            current_user=self.current_user,
+            action="delete_draft",
+            resource_type="purchase_return_order",
+            resource_id=order.id,
+            resource_no=order.order_no,
+            resource_name=order.supplier_name,
+            summary=f"删除采购退货草稿 {order.order_no}",
+            detail={"before": snapshot},
+        )
         await self.db.delete(order)
         await self.db.flush()
 
     async def void_order(self, order_id: uuid.UUID) -> PurchaseReturnOrderDetailOut:
-        order = await self._get_order_or_404(order_id)
+        order = await self._get_order_or_404(order_id, for_update=True)
         if order.status == "已作废":
             raise BadRequestError("该采购退货单已作废")
 
@@ -138,10 +255,27 @@ class PurchaseReturnService:
             order.status = "已作废"
             order.voided_at = datetime.now(timezone.utc)
             await self.db.flush()
-            return PurchaseReturnOrderDetailOut.model_validate(await self._get_order_or_404(order.id))
+            out = PurchaseReturnOrderDetailOut.model_validate(await self._get_order_or_404(order.id))
+            await log_audit_event(
+                self.db,
+                current_user=self.current_user,
+                action="void",
+                resource_type="purchase_return_order",
+                resource_id=order.id,
+                resource_no=order.order_no,
+                resource_name=order.supplier_name,
+                summary=f"作废采购退货单 {order.order_no}",
+                detail={"result": out.model_dump(mode="json")},
+            )
+            return out
 
-        sku_map = await self._load_current_skus([item.sku_id for item in order.items])
-        units_by_frame = await self._load_units_by_frame_numbers(
+        sku_map = await lock_owned_skus(
+            self.db,
+            owner_user_id=self.owner_user_id,
+            sku_ids=[item.sku_id for item in order.items],
+        )
+        units_by_frame = await lock_vehicle_units_by_frame_numbers(
+            self.db,
             [frame_number for item in order.items for frame_number in item.frame_numbers]
         )
 
@@ -175,101 +309,150 @@ class PurchaseReturnService:
         order.status = "已作废"
         order.voided_at = datetime.now(timezone.utc)
         await self.db.flush()
-        return PurchaseReturnOrderDetailOut.model_validate(await self._get_order_or_404(order.id))
+        out = PurchaseReturnOrderDetailOut.model_validate(await self._get_order_or_404(order.id))
+        await log_audit_event(
+            self.db,
+            current_user=self.current_user,
+            action="void",
+            resource_type="purchase_return_order",
+            resource_id=order.id,
+            resource_no=order.order_no,
+            resource_name=order.supplier_name,
+            summary=f"作废采购退货单 {order.order_no}",
+            detail={"result": out.model_dump(mode="json")},
+        )
+        return out
 
     async def get_stats(self) -> PurchaseReturnStatsOut:
+        today_start, tomorrow_start = utc_day_bounds()
+        month_start, next_month_start = utc_month_bounds()
         result = await self.db.execute(
-            select(PurchaseReturnOrder).where(PurchaseReturnOrder.owner_user_id == self.current_user.id)
+            select(
+                func.coalesce(func.sum(case((PurchaseReturnOrder.status == "草稿", 1), else_=0)), 0),
+                func.coalesce(
+                    func.sum(
+                        case(
+                            (
+                                and_(
+                                    PurchaseReturnOrder.status == "已退货",
+                                    PurchaseReturnOrder.return_at >= today_start,
+                                    PurchaseReturnOrder.return_at < tomorrow_start,
+                                ),
+                                1,
+                            ),
+                            else_=0,
+                        )
+                    ),
+                    0,
+                ),
+                func.coalesce(
+                    func.sum(
+                        case(
+                            (
+                                and_(
+                                    PurchaseReturnOrder.status == "已退货",
+                                    PurchaseReturnOrder.return_at >= month_start,
+                                    PurchaseReturnOrder.return_at < next_month_start,
+                                ),
+                                PurchaseReturnOrder.total_quantity,
+                            ),
+                            else_=0,
+                        )
+                    ),
+                    0,
+                ),
+                func.coalesce(
+                    func.sum(
+                        case(
+                            (
+                                and_(
+                                    PurchaseReturnOrder.status == "已退货",
+                                    PurchaseReturnOrder.return_at >= month_start,
+                                    PurchaseReturnOrder.return_at < next_month_start,
+                                ),
+                                PurchaseReturnOrder.total_amount,
+                            ),
+                            else_=0,
+                        )
+                    ),
+                    0,
+                ),
+            ).where(PurchaseReturnOrder.owner_user_id == self.owner_user_id)
         )
-        orders = list(result.scalars().all())
-        now = datetime.now(timezone.utc)
-        today = now.date()
-        month_start = (now.year, now.month)
-        today_return_count = 0
-        month_return_quantity = 0
-        draft_count = 0
-        month_return_amount = Decimal("0")
-
-        for order in orders:
-            if order.status == "草稿":
-                draft_count += 1
-                continue
-            if order.status != "已退货":
-                continue
-            business_date = self._as_utc(order.return_at).date()
-            if business_date == today:
-                today_return_count += 1
-            if (business_date.year, business_date.month) == month_start:
-                month_return_quantity += order.total_quantity
-                month_return_amount += Decimal(str(order.total_amount))
+        draft_count, today_return_count, month_return_quantity, month_return_amount = result.one()
 
         return PurchaseReturnStatsOut(
-            today_return_count=today_return_count,
-            month_return_quantity=month_return_quantity,
-            draft_count=draft_count,
-            month_return_amount=month_return_amount,
+            today_return_count=int(today_return_count or 0),
+            month_return_quantity=int(month_return_quantity or 0),
+            draft_count=int(draft_count or 0),
+            month_return_amount=Decimal(str(month_return_amount or 0)),
         )
 
     async def get_meta(self) -> PurchaseReturnMetaOut:
-        supplier_result = await self.db.execute(
-            select(Counterparty)
-            .where(Counterparty.owner_user_id == self.current_user.id, Counterparty.status == "启用")
-            .order_by(Counterparty.name)
-        )
         handler_result = await self.db.execute(
             select(distinct(PurchaseReturnOrder.handler_name))
             .where(
-                PurchaseReturnOrder.owner_user_id == self.current_user.id,
+                PurchaseReturnOrder.owner_user_id == self.owner_user_id,
                 PurchaseReturnOrder.handler_name.is_not(None),
             )
             .order_by(PurchaseReturnOrder.handler_name)
         )
-        vehicle_result = await self.db.execute(
-            select(Vehicle)
-            .where(Vehicle.owner_user_id == self.current_user.id)
-            .options(selectinload(Vehicle.skus))
-            .order_by(Vehicle.brand, Vehicle.model_name)
-        )
-        vehicles = list(vehicle_result.scalars().all())
-
-        product_options: list[PurchaseReturnProductOption] = []
-        for vehicle in vehicles:
-            for sku in vehicle.skus:
-                label = vehicle.model_name
-                if sku.color:
-                    label = f"{label} · {sku.color}"
-                product_options.append(
-                    PurchaseReturnProductOption(
-                        sku_id=sku.id,
-                        vehicle_id=vehicle.id,
-                        label=label,
-                        brand=vehicle.brand,
-                        model_name=vehicle.model_name,
-                        vehicle_category=vehicle.vehicle_category,
-                        vehicle_type=vehicle.vehicle_type,
-                        battery_spec=vehicle.battery_spec,
-                        color=sku.color,
-                        current_stock=sku.stock,
-                        default_unit_cost=vehicle.cost_price,
-                    )
-                )
-
-        suppliers = {
-            row.name for row in supplier_result.scalars().all() if "供应商" in (row.roles or [])
-        }
         return PurchaseReturnMetaOut(
-            suppliers=sorted(suppliers),
+            suppliers=await list_counterparty_names_by_roles(
+                self.db,
+                owner_user_id=self.owner_user_id,
+                roles=["供应商"],
+            ),
             handlers=[row for row in handler_result.scalars().all() if row],
-            warehouses=["主仓库"],
-            product_options=product_options,
+            warehouses=await list_enabled_warehouse_names(self.db, owner_user_id=self.owner_user_id),
+            product_options=[],
         )
+
+    async def list_vehicle_options(
+        self,
+        *,
+        search: str | None = None,
+        limit: int = 300,
+    ) -> list[PurchaseReturnVehicleOption]:
+        stmt = (
+            select(Vehicle)
+            .where(
+                Vehicle.owner_user_id == self.owner_user_id,
+                Vehicle.product_type == "整车",
+            )
+            .order_by(Vehicle.brand, Vehicle.model_name)
+            .limit(limit)
+        )
+        if search:
+            like = f"%{search.strip()}%"
+            stmt = stmt.where(
+                or_(
+                    Vehicle.brand.ilike(like),
+                    Vehicle.model_name.ilike(like),
+                    Vehicle.vehicle_category.ilike(like),
+                    Vehicle.vehicle_type.ilike(like),
+                    Vehicle.battery_spec.ilike(like),
+                )
+            )
+
+        result = await self.db.execute(stmt)
+        return [self._build_vehicle_option(vehicle) for vehicle in result.scalars().all()]
+
+    async def list_product_options(self, vehicle_id: uuid.UUID) -> list[PurchaseReturnProductOption]:
+        vehicle = await self._get_vehicle_or_404(vehicle_id)
+        return [self._build_product_option(vehicle, sku) for sku in vehicle.skus]
 
     async def _apply_upsert(self, order: PurchaseReturnOrder, data: PurchaseReturnOrderUpsert) -> None:
         return_at = data.return_at or order.return_at or datetime.now(timezone.utc)
         order.return_at = self._as_utc(return_at)
         order.supplier_name = self._normalize_optional_text(data.supplier_name)
-        order.handler_name = self._normalize_optional_text(data.handler_name)
-        order.warehouse_name = data.warehouse_name or order.warehouse_name or "主仓库"
+        order.handler_name = self.current_user.real_name.strip()
+        order.warehouse_name = await resolve_warehouse_name(
+            self.db,
+            owner_user_id=self.owner_user_id,
+            requested_name=data.warehouse_name,
+            existing_name=order.warehouse_name,
+        )
         order.remark = self._normalize_optional_text(data.remark)
         await self._replace_items(order, data.items)
         self._refresh_order_totals(order)
@@ -331,11 +514,18 @@ class PurchaseReturnService:
             raise BadRequestError("确认退货前至少需要一条明细")
 
     async def _confirm_order(self, order: PurchaseReturnOrder) -> None:
-        from app.models.stock_in import VehicleUnit
-
         self._ensure_confirmable(order)
-        sku_map = await self._load_current_skus([item.sku_id for item in order.items])
-        units_by_sku = await self._load_available_units([item.sku_id for item in order.items])
+        sku_map = await lock_owned_skus(
+            self.db,
+            owner_user_id=self.owner_user_id,
+            sku_ids=[item.sku_id for item in order.items],
+        )
+        frame_numbers = [frame_number for item in order.items for frame_number in item.frame_numbers]
+        available_units_by_frame = await lock_vehicle_units_by_frame_numbers(
+            self.db,
+            frame_numbers,
+            status="in_stock",
+        )
 
         for item in order.items:
             sku = sku_map.get(item.sku_id)
@@ -349,9 +539,13 @@ class PurchaseReturnService:
                 raise BadRequestError(
                     f"{item.vehicle_name}{f' · {item.sku_color}' if item.sku_color else ''} 选择的车架号数量必须与退货数量一致"
                 )
-            available_units_map = {unit.frame_number: unit for unit in units_by_sku.get(item.sku_id, [])}
             missing_frame = next(
-                (frame_number for frame_number in item.frame_numbers if frame_number not in available_units_map),
+                (
+                    frame_number
+                    for frame_number in item.frame_numbers
+                    if frame_number not in available_units_by_frame
+                    or available_units_by_frame[frame_number].sku_id != item.sku_id
+                ),
                 None,
             )
             if missing_frame:
@@ -361,8 +555,7 @@ class PurchaseReturnService:
 
         for item in order.items:
             sku = sku_map[item.sku_id]
-            available_units_map = {unit.frame_number: unit for unit in units_by_sku.get(item.sku_id, [])}
-            units = [available_units_map[frame_number] for frame_number in item.frame_numbers]
+            units = [available_units_by_frame[frame_number] for frame_number in item.frame_numbers]
             sku.stock -= item.quantity
             for unit in units:
                 unit.status = "voided"
@@ -376,7 +569,7 @@ class PurchaseReturnService:
         result = await self.db.execute(
             select(VehicleSKU, Vehicle)
             .join(Vehicle, Vehicle.id == VehicleSKU.vehicle_id)
-            .where(VehicleSKU.id.in_(sku_ids), Vehicle.owner_user_id == self.current_user.id)
+            .where(VehicleSKU.id.in_(sku_ids), Vehicle.owner_user_id == self.owner_user_id)
         )
         return {
             sku.id: {
@@ -396,7 +589,7 @@ class PurchaseReturnService:
         result = await self.db.execute(
             select(VehicleSKU)
             .join(Vehicle, Vehicle.id == VehicleSKU.vehicle_id)
-            .where(VehicleSKU.id.in_(sku_ids), Vehicle.owner_user_id == self.current_user.id)
+            .where(VehicleSKU.id.in_(sku_ids), Vehicle.owner_user_id == self.owner_user_id)
         )
         rows = list(result.scalars().all())
         return {row.id: row for row in rows}
@@ -426,12 +619,28 @@ class PurchaseReturnService:
         rows = list(result.scalars().all())
         return {row.frame_number: row for row in rows}
 
-    async def _get_order_or_404(self, order_id: uuid.UUID) -> PurchaseReturnOrder:
+    async def _get_vehicle_or_404(self, vehicle_id: uuid.UUID) -> Vehicle:
         result = await self.db.execute(
+            select(Vehicle)
+            .where(Vehicle.id == vehicle_id, Vehicle.owner_user_id == self.owner_user_id)
+            .options(selectinload(Vehicle.skus))
+        )
+        vehicle = result.scalar_one_or_none()
+        if vehicle is None:
+            raise NotFoundError("车型")
+        return vehicle
+
+    async def _get_order_or_404(
+        self, order_id: uuid.UUID, *, for_update: bool = False
+    ) -> PurchaseReturnOrder:
+        stmt = (
             select(PurchaseReturnOrder)
             .options(selectinload(PurchaseReturnOrder.items))
-            .where(PurchaseReturnOrder.id == order_id, PurchaseReturnOrder.owner_user_id == self.current_user.id)
+            .where(PurchaseReturnOrder.id == order_id, PurchaseReturnOrder.owner_user_id == self.owner_user_id)
         )
+        if for_update:
+            stmt = stmt.with_for_update()
+        result = await self.db.execute(stmt)
         order = result.scalar_one_or_none()
         if not order:
             raise NotFoundError("采购退货单")
@@ -439,17 +648,11 @@ class PurchaseReturnService:
 
     async def _generate_order_no(self) -> str:
         prefix = f"CGTH{datetime.now(timezone.utc):%Y%m%d}"
-        result = await self.db.execute(
-            select(PurchaseReturnOrder.order_no)
-            .where(PurchaseReturnOrder.order_no.like(f"{prefix}%"))
-            .order_by(PurchaseReturnOrder.order_no.desc())
-            .limit(1)
+        return await next_prefixed_number(
+            self.db,
+            namespace="purchase_return_order",
+            prefix=prefix,
         )
-        latest = result.scalar_one_or_none()
-        if not latest:
-            return f"{prefix}001"
-        serial = int(latest[-3:]) + 1
-        return f"{prefix}{serial:03d}"
 
     @staticmethod
     def _normalize_optional_text(value: str | None) -> str | None:
@@ -475,6 +678,38 @@ class PurchaseReturnService:
             seen.add(stripped)
             normalized.append(stripped)
         return normalized
+
+    @staticmethod
+    def _build_vehicle_option(vehicle: Vehicle) -> PurchaseReturnVehicleOption:
+        return PurchaseReturnVehicleOption(
+            vehicle_id=vehicle.id,
+            label=vehicle.model_name,
+            brand=vehicle.brand,
+            model_name=vehicle.model_name,
+            vehicle_category=vehicle.vehicle_category,
+            vehicle_type=vehicle.vehicle_type,
+            battery_spec=vehicle.battery_spec,
+            default_unit_cost=vehicle.cost_price,
+        )
+
+    @staticmethod
+    def _build_product_option(vehicle: Vehicle, sku: VehicleSKU) -> PurchaseReturnProductOption:
+        label = vehicle.model_name
+        if sku.color:
+            label = f"{label} · {sku.color}"
+        return PurchaseReturnProductOption(
+            sku_id=sku.id,
+            vehicle_id=vehicle.id,
+            label=label,
+            brand=vehicle.brand,
+            model_name=vehicle.model_name,
+            vehicle_category=vehicle.vehicle_category,
+            vehicle_type=vehicle.vehicle_type,
+            battery_spec=vehicle.battery_spec,
+            color=sku.color,
+            current_stock=sku.stock,
+            default_unit_cost=vehicle.cost_price,
+        )
 
     @staticmethod
     def _as_utc(value: datetime) -> datetime:

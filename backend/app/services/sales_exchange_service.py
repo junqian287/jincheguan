@@ -2,19 +2,19 @@ import uuid
 from datetime import datetime, timezone
 from decimal import Decimal
 
-from sqlalchemy import delete, distinct, or_, select
+from sqlalchemy import and_, case, delete, distinct, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 from sqlalchemy.orm.attributes import set_committed_value
 
 from app.core.exceptions import BadRequestError, NotFoundError
-from app.models.counterparty import Counterparty
 from app.models.sales_exchange import SalesExchangeOrder, SalesExchangeOrderItem
 from app.models.stock_in import VehicleUnit
 from app.models.stock_out import StockOutOrder
 from app.models.user import User
 from app.models.vehicle import Vehicle, VehicleSKU
 from app.schemas.sales_exchange import (
+    SalesExchangeFrameOptionsOut,
     SalesExchangeMetaOut,
     SalesExchangeOrderDetailOut,
     SalesExchangeOrderItemInput,
@@ -23,17 +23,51 @@ from app.schemas.sales_exchange import (
     SalesExchangeOrderUpsert,
     SalesExchangeProductOption,
     SalesExchangeStatsOut,
+    SalesExchangeVehicleOption,
 )
+from app.services._db_utils import (
+    count_rows,
+    lock_owned_skus,
+    lock_vehicle_units_by_frame_numbers,
+    list_counterparty_names_by_role_rules,
+    next_prefixed_number,
+    paginate_scalars,
+    utc_day_bounds,
+    utc_month_bounds,
+)
+from app.services.warehouse_service import list_enabled_warehouse_names, resolve_warehouse_name
+from app.services.audit_log_service import log_audit_event
+from app.services.idempotency_service import execute_idempotent_request
+
+
+def _normalize_sales_business_type(business_type: str | None) -> str | None:
+    normalized = (business_type or "").strip()
+    if normalized in {"零售", "批发"}:
+        return normalized
+    return None
+
+
+def _customer_role_rules_for_sales_business_type(
+    business_type: str | None,
+) -> tuple[list[str], list[str]]:
+    normalized = _normalize_sales_business_type(business_type)
+    if normalized == "零售":
+        return ["客户"], ["供应商", "经销商"]
+    if normalized == "批发":
+        return ["经销商"], []
+    return ["客户", "经销商"], []
 
 
 class SalesExchangeService:
     def __init__(self, db: AsyncSession, current_user: User) -> None:
         self.db = db
         self.current_user = current_user
+        self.owner_user_id = current_user.scope_owner_user_id
 
     async def list_orders(
         self,
         status: str | None = None,
+        business_type: str | None = None,
         customer_name: str | None = None,
         search: str | None = None,
         start_date: datetime | None = None,
@@ -41,203 +75,355 @@ class SalesExchangeService:
         skip: int = 0,
         limit: int = 100,
     ) -> SalesExchangeOrderListResponse:
-        stmt = (
+        normalized_business_type = _normalize_sales_business_type(business_type)
+        base_stmt = (
             select(SalesExchangeOrder)
-            .options(selectinload(SalesExchangeOrder.items))
-            .where(SalesExchangeOrder.owner_user_id == self.current_user.id)
+            .where(SalesExchangeOrder.owner_user_id == self.owner_user_id)
             .order_by(SalesExchangeOrder.exchange_at.desc(), SalesExchangeOrder.created_at.desc())
         )
+        if normalized_business_type:
+            base_stmt = base_stmt.where(SalesExchangeOrder.business_type == normalized_business_type)
         if status and status != "全部":
-            stmt = stmt.where(SalesExchangeOrder.status == status)
+            base_stmt = base_stmt.where(SalesExchangeOrder.status == status)
         if customer_name and customer_name != "全部":
-            stmt = stmt.where(SalesExchangeOrder.customer_name == customer_name)
+            base_stmt = base_stmt.where(SalesExchangeOrder.customer_name == customer_name)
         if search:
             like = f"%{search.strip()}%"
-            stmt = stmt.where(
+            base_stmt = base_stmt.where(
                 or_(
                     SalesExchangeOrder.order_no.ilike(like),
                     SalesExchangeOrder.customer_name.ilike(like),
                 )
             )
         if start_date:
-            stmt = stmt.where(SalesExchangeOrder.exchange_at >= start_date)
+            base_stmt = base_stmt.where(SalesExchangeOrder.exchange_at >= start_date)
         if end_date:
-            stmt = stmt.where(SalesExchangeOrder.exchange_at <= end_date)
-        result = await self.db.execute(stmt)
-        rows = list(result.scalars().all())
+            base_stmt = base_stmt.where(SalesExchangeOrder.exchange_at <= end_date)
+        total = await count_rows(self.db, base_stmt)
+        rows = await paginate_scalars(
+            self.db,
+            base_stmt.options(selectinload(SalesExchangeOrder.items)),
+            skip=skip,
+            limit=limit,
+        )
         return SalesExchangeOrderListResponse(
-            total=len(rows),
-            items=[SalesExchangeOrderSummaryOut.model_validate(row) for row in rows[skip : skip + limit]],
+            total=total,
+            items=[SalesExchangeOrderSummaryOut.model_validate(row) for row in rows],
         )
 
     async def get_order(self, order_id: uuid.UUID) -> SalesExchangeOrderDetailOut:
         return SalesExchangeOrderDetailOut.model_validate(await self._get_order_or_404(order_id))
 
     async def create_draft(self, data: SalesExchangeOrderUpsert) -> SalesExchangeOrderDetailOut:
-        order = SalesExchangeOrder(order_no=await self._generate_order_no(), owner_user_id=self.current_user.id)
+        order = SalesExchangeOrder(order_no=await self._generate_order_no(), owner_user_id=self.owner_user_id)
         self.db.add(order)
         await self.db.flush()
         await self._apply_upsert(order, data)
         await self.db.flush()
-        return await self.get_order(order.id)
+        out = await self.get_order(order.id)
+        await log_audit_event(
+            self.db,
+            current_user=self.current_user,
+            action="create_draft",
+            resource_type="sales_exchange_order",
+            resource_id=order.id,
+            resource_no=order.order_no,
+            resource_name=order.customer_name,
+            summary=f"创建销售换货草稿 {order.order_no}",
+            detail={"request": data.model_dump(mode="json"), "result": out.model_dump(mode="json")},
+        )
+        return out
 
     async def update_draft(self, order_id: uuid.UUID, data: SalesExchangeOrderUpsert) -> SalesExchangeOrderDetailOut:
-        order = await self._get_order_or_404(order_id)
+        order = await self._get_order_or_404(order_id, for_update=True)
+        before = SalesExchangeOrderDetailOut.model_validate(order).model_dump(mode="json")
         if order.status != "草稿":
             raise BadRequestError("只有草稿单可以编辑")
         await self._apply_upsert(order, data)
         await self.db.flush()
-        return await self.get_order(order.id)
+        out = await self.get_order(order.id)
+        await log_audit_event(
+            self.db,
+            current_user=self.current_user,
+            action="update_draft",
+            resource_type="sales_exchange_order",
+            resource_id=order.id,
+            resource_no=order.order_no,
+            resource_name=order.customer_name,
+            summary=f"更新销售换货草稿 {order.order_no}",
+            detail={
+                "changes": data.model_dump(mode="json"),
+                "before": before,
+                "after": out.model_dump(mode="json"),
+            },
+        )
+        return out
 
-    async def confirm_new(self, data: SalesExchangeOrderUpsert) -> SalesExchangeOrderDetailOut:
-        order = SalesExchangeOrder(order_no=await self._generate_order_no(), owner_user_id=self.current_user.id)
-        self.db.add(order)
-        await self.db.flush()
-        await self._apply_upsert(order, data)
-        await self._confirm_order(order)
-        await self.db.flush()
-        return await self.get_order(order.id)
+    async def confirm_new(
+        self,
+        data: SalesExchangeOrderUpsert,
+        *,
+        idempotency_key: str | None = None,
+    ) -> SalesExchangeOrderDetailOut:
+        async def action() -> SalesExchangeOrderDetailOut:
+            order = SalesExchangeOrder(order_no=await self._generate_order_no(), owner_user_id=self.owner_user_id)
+            self.db.add(order)
+            await self.db.flush()
+            await self._apply_upsert(order, data)
+            await self._confirm_order(order)
+            await self.db.flush()
+            out = await self.get_order(order.id)
+            await log_audit_event(
+                self.db,
+                current_user=self.current_user,
+                action="confirm",
+                resource_type="sales_exchange_order",
+                resource_id=order.id,
+                resource_no=order.order_no,
+                resource_name=order.customer_name,
+                summary=f"确认销售换货单 {order.order_no}",
+                detail={"request": data.model_dump(mode="json"), "result": out.model_dump(mode="json")},
+            )
+            return out
+
+        return await execute_idempotent_request(
+            self.db,
+            owner_user_id=self.owner_user_id,
+            operation="sales-exchange:confirm-new",
+            idempotency_key=idempotency_key,
+            request_payload=data,
+            execute=action,
+            load_existing=self.get_order,
+        )
 
     async def confirm_existing(
-        self, order_id: uuid.UUID, data: SalesExchangeOrderUpsert | None = None
+        self,
+        order_id: uuid.UUID,
+        data: SalesExchangeOrderUpsert | None = None,
+        *,
+        idempotency_key: str | None = None,
     ) -> SalesExchangeOrderDetailOut:
-        order = await self._get_order_or_404(order_id)
-        if order.status != "草稿":
-            raise BadRequestError("只有草稿单可以确认换货")
-        if data is not None:
-            await self._apply_upsert(order, data)
-        self._ensure_confirmable(order)
-        await self._confirm_order(order)
-        await self.db.flush()
-        return await self.get_order(order.id)
+        async def action() -> SalesExchangeOrderDetailOut:
+            order = await self._get_order_or_404(order_id, for_update=True)
+            before = SalesExchangeOrderDetailOut.model_validate(order).model_dump(mode="json")
+            if order.status != "草稿":
+                raise BadRequestError("只有草稿单可以确认换货")
+            if data is not None:
+                await self._apply_upsert(order, data)
+            self._ensure_confirmable(order)
+            await self._confirm_order(order)
+            await self.db.flush()
+            out = await self.get_order(order.id)
+            await log_audit_event(
+                self.db,
+                current_user=self.current_user,
+                action="confirm",
+                resource_type="sales_exchange_order",
+                resource_id=order.id,
+                resource_no=order.order_no,
+                resource_name=order.customer_name,
+                summary=f"确认销售换货单 {order.order_no}",
+                detail={
+                    "changes": data.model_dump(mode="json") if data is not None else None,
+                    "before": before,
+                    "after": out.model_dump(mode="json"),
+                },
+            )
+            return out
+
+        return await execute_idempotent_request(
+            self.db,
+            owner_user_id=self.owner_user_id,
+            operation=f"sales-exchange:confirm-existing:{order_id}",
+            idempotency_key=idempotency_key,
+            request_payload=data,
+            execute=action,
+            load_existing=self.get_order,
+        )
 
     async def delete_draft(self, order_id: uuid.UUID) -> None:
-        order = await self._get_order_or_404(order_id)
+        order = await self._get_order_or_404(order_id, for_update=True)
         if order.status != "草稿":
             raise BadRequestError("只有草稿单可以删除")
+        snapshot = SalesExchangeOrderDetailOut.model_validate(order).model_dump(mode="json")
+        await log_audit_event(
+            self.db,
+            current_user=self.current_user,
+            action="delete_draft",
+            resource_type="sales_exchange_order",
+            resource_id=order.id,
+            resource_no=order.order_no,
+            resource_name=order.customer_name,
+            summary=f"删除销售换货草稿 {order.order_no}",
+            detail={"before": snapshot},
+        )
         await self.db.delete(order)
         await self.db.flush()
 
-    async def get_stats(self) -> SalesExchangeStatsOut:
-        result = await self.db.execute(
-            select(SalesExchangeOrder).where(SalesExchangeOrder.owner_user_id == self.current_user.id)
-        )
-        orders = list(result.scalars().all())
-        now = datetime.now(timezone.utc)
-        today = now.date()
-        month_start = (now.year, now.month)
-        today_exchange_count = 0
-        month_exchange_quantity = 0
-        draft_count = 0
-        month_difference_amount = Decimal("0")
-        for order in orders:
-            if order.status == "草稿":
-                draft_count += 1
-                continue
-            if order.status != "已完成":
-                continue
-            business_date = self._as_utc(order.exchange_at).date()
-            if business_date == today:
-                today_exchange_count += 1
-            if (business_date.year, business_date.month) == month_start:
-                month_exchange_quantity += order.total_quantity
-                month_difference_amount += Decimal(str(order.total_difference_amount))
+    async def get_stats(self, business_type: str | None = None) -> SalesExchangeStatsOut:
+        today_start, tomorrow_start = utc_day_bounds()
+        month_start, next_month_start = utc_month_bounds()
+        normalized_business_type = _normalize_sales_business_type(business_type)
+        stmt = select(
+            func.coalesce(func.sum(case((SalesExchangeOrder.status == "草稿", 1), else_=0)), 0),
+            func.coalesce(
+                func.sum(
+                    case(
+                        (
+                            and_(
+                                SalesExchangeOrder.status == "已完成",
+                                SalesExchangeOrder.exchange_at >= today_start,
+                                SalesExchangeOrder.exchange_at < tomorrow_start,
+                            ),
+                            1,
+                        ),
+                        else_=0,
+                    )
+                ),
+                0,
+            ),
+            func.coalesce(
+                func.sum(
+                    case(
+                        (
+                            and_(
+                                SalesExchangeOrder.status == "已完成",
+                                SalesExchangeOrder.exchange_at >= month_start,
+                                SalesExchangeOrder.exchange_at < next_month_start,
+                            ),
+                            SalesExchangeOrder.total_quantity,
+                        ),
+                        else_=0,
+                    )
+                ),
+                0,
+            ),
+            func.coalesce(
+                func.sum(
+                    case(
+                        (
+                            and_(
+                                SalesExchangeOrder.status == "已完成",
+                                SalesExchangeOrder.exchange_at >= month_start,
+                                SalesExchangeOrder.exchange_at < next_month_start,
+                            ),
+                            SalesExchangeOrder.total_difference_amount,
+                        ),
+                        else_=0,
+                    )
+                ),
+                0,
+            ),
+        ).where(SalesExchangeOrder.owner_user_id == self.owner_user_id)
+        if normalized_business_type:
+            stmt = stmt.where(SalesExchangeOrder.business_type == normalized_business_type)
+        result = await self.db.execute(stmt)
+        draft_count, today_exchange_count, month_exchange_quantity, month_difference_amount = result.one()
         return SalesExchangeStatsOut(
-            today_exchange_count=today_exchange_count,
-            month_exchange_quantity=month_exchange_quantity,
-            draft_count=draft_count,
-            month_difference_amount=month_difference_amount,
+            today_exchange_count=int(today_exchange_count or 0),
+            month_exchange_quantity=int(month_exchange_quantity or 0),
+            draft_count=int(draft_count or 0),
+            month_difference_amount=Decimal(str(month_difference_amount or 0)),
         )
 
-    async def get_meta(self, customer_name: str | None = None) -> SalesExchangeMetaOut:
-        customer_result = await self.db.execute(
-            select(Counterparty)
-            .where(Counterparty.owner_user_id == self.current_user.id, Counterparty.status == "启用")
-            .order_by(Counterparty.name)
-        )
-        handler_result = await self.db.execute(
+    async def get_meta(self, business_type: str | None = None) -> SalesExchangeMetaOut:
+        normalized_business_type = _normalize_sales_business_type(business_type)
+        handler_stmt = (
             select(distinct(SalesExchangeOrder.handler_name))
             .where(
-                SalesExchangeOrder.owner_user_id == self.current_user.id,
+                SalesExchangeOrder.owner_user_id == self.owner_user_id,
                 SalesExchangeOrder.handler_name.is_not(None),
             )
             .order_by(SalesExchangeOrder.handler_name)
         )
-        vehicle_result = await self.db.execute(
-            select(Vehicle)
-            .where(Vehicle.owner_user_id == self.current_user.id)
-            .options(selectinload(Vehicle.skus))
-            .order_by(Vehicle.brand, Vehicle.model_name)
+        if normalized_business_type:
+            handler_stmt = handler_stmt.where(SalesExchangeOrder.business_type == normalized_business_type)
+        handler_result = await self.db.execute(handler_stmt)
+        include_roles, exclude_roles = _customer_role_rules_for_sales_business_type(
+            normalized_business_type
         )
-        vehicles = list(vehicle_result.scalars().all())
-        available_units = await self._load_all_available_units_by_sku()
-        scoped_customer_name = self._normalize_optional_text(customer_name)
-        scoped_source_skus: set[uuid.UUID] | None = None
-        if scoped_customer_name:
-            scoped_source_skus = await self._load_exchangeable_source_skus(scoped_customer_name)
-        product_options: list[SalesExchangeProductOption] = []
-        for vehicle in vehicles:
-            for sku in vehicle.skus:
-                if scoped_source_skus is not None and sku.id not in scoped_source_skus and sku.stock <= 0:
-                    continue
-                product_options.append(
-                    SalesExchangeProductOption(
-                        sku_id=sku.id,
-                        vehicle_id=vehicle.id,
-                        label=f"{vehicle.model_name}{f' · {sku.color}' if sku.color else ''}",
-                        brand=vehicle.brand,
-                        model_name=vehicle.model_name,
-                        color=sku.color,
-                        current_stock=sku.stock,
-                        available_frame_numbers=[
-                            unit.frame_number for unit in available_units.get(sku.id, [])
-                        ],
-                    )
-                )
-        customers = {
-            row.name
-            for row in customer_result.scalars().all()
-            if "客户" in (row.roles or []) or "经销商" in (row.roles or [])
-        }
         return SalesExchangeMetaOut(
-            customers=sorted(customers),
+            customers=await list_counterparty_names_by_role_rules(
+                self.db,
+                owner_user_id=self.owner_user_id,
+                include_roles=include_roles,
+                exclude_roles=exclude_roles,
+            ),
             handlers=[row for row in handler_result.scalars().all() if row],
-            warehouses=["主仓库"],
-            product_options=product_options,
+            warehouses=await list_enabled_warehouse_names(self.db, owner_user_id=self.owner_user_id),
+            product_options=[],
         )
 
-    async def _load_exchangeable_source_skus(self, customer_name: str) -> set[uuid.UUID]:
-        result = await self.db.execute(
-            select(StockOutOrder)
-            .options(selectinload(StockOutOrder.items))
+    async def list_target_vehicle_options(
+        self,
+        *,
+        search: str | None = None,
+        limit: int = 200,
+    ) -> list[SalesExchangeVehicleOption]:
+        stmt = (
+            select(Vehicle)
             .where(
-                StockOutOrder.owner_user_id == self.current_user.id,
-                StockOutOrder.status == "已出库",
-                StockOutOrder.customer_name == customer_name,
+                Vehicle.owner_user_id == self.owner_user_id,
+                Vehicle.product_type == "整车",
             )
+            .options(selectinload(Vehicle.skus))
+            .order_by(Vehicle.brand, Vehicle.model_name)
+            .limit(limit)
         )
-        return {
-            item.sku_id
-            for order in result.scalars().all()
-            for item in order.items
-            if item.frame_numbers
-        }
+        if search:
+            like = f"%{search.strip()}%"
+            stmt = stmt.where(
+                or_(
+                    Vehicle.brand.ilike(like),
+                    Vehicle.model_name.ilike(like),
+                )
+            )
+        result = await self.db.execute(stmt)
+        vehicles = list(result.scalars().all())
+        return [self._build_target_vehicle_option(vehicle) for vehicle in vehicles]
+
+    async def list_target_product_options(self, vehicle_id: uuid.UUID) -> list[SalesExchangeProductOption]:
+        vehicle = await self._get_vehicle_or_404(vehicle_id)
+        available_counts = await self._load_available_unit_counts([sku.id for sku in vehicle.skus])
+        return [
+            self._build_target_product_option(vehicle, sku, available_count=available_counts.get(sku.id, 0))
+            for sku in vehicle.skus
+        ]
+
+    async def get_target_frame_options(self, sku_id: uuid.UUID) -> SalesExchangeFrameOptionsOut:
+        sku = await self._get_sku_or_404(sku_id)
+        units = await self._load_available_units([sku.id])
+        return SalesExchangeFrameOptionsOut(
+            sku_id=sku.id,
+            available_frame_numbers=[unit.frame_number for unit in units.get(sku.id, [])],
+        )
 
     async def _apply_upsert(self, order: SalesExchangeOrder, data: SalesExchangeOrderUpsert) -> None:
         exchange_at = data.exchange_at or order.exchange_at or datetime.now(timezone.utc)
+        requested_business_type = _normalize_sales_business_type(data.business_type)
+        current_business_type = _normalize_sales_business_type(order.business_type)
         order.exchange_at = self._as_utc(exchange_at)
+        order.business_type = requested_business_type or current_business_type or "零售"
         order.source_stock_out_order_id = data.source_stock_out_order_id
         order.source_stock_out_order_no = self._normalize_optional_text(data.source_stock_out_order_no)
         order.customer_name = self._normalize_optional_text(data.customer_name)
-        order.handler_name = self._normalize_optional_text(data.handler_name)
-        order.warehouse_name = data.warehouse_name or order.warehouse_name or "主仓库"
+        order.handler_name = self.current_user.real_name.strip()
+        order.warehouse_name = await resolve_warehouse_name(
+            self.db,
+            owner_user_id=self.owner_user_id,
+            requested_name=data.warehouse_name,
+            existing_name=order.warehouse_name,
+        )
         order.remark = self._normalize_optional_text(data.remark)
         source_order: StockOutOrder | None = None
         if order.source_stock_out_order_id is not None:
             source_order = await self.db.get(StockOutOrder, order.source_stock_out_order_id)
-            if source_order is None or source_order.owner_user_id != self.current_user.id:
+            if source_order is None or source_order.owner_user_id != self.owner_user_id:
                 raise BadRequestError("关联的销售出库单不存在")
+            if requested_business_type and source_order.outbound_type != requested_business_type:
+                raise BadRequestError(f"所选销售出库单不是{requested_business_type}业务")
             order.source_stock_out_order_no = source_order.order_no
+            order.business_type = source_order.outbound_type
             if source_order.customer_name and order.customer_name and source_order.customer_name != order.customer_name:
                 raise BadRequestError("换货客户必须与销售出库单客户一致")
             order.customer_name = source_order.customer_name or order.customer_name
@@ -313,16 +499,27 @@ class SalesExchangeService:
 
     async def _confirm_order(self, order: SalesExchangeOrder) -> None:
         self._ensure_confirmable(order)
-        from_sku_map = await self._load_current_skus([item.from_sku_id for item in order.items])
-        to_sku_map = await self._load_current_skus([item.to_sku_id for item in order.items])
+        sku_map = await lock_owned_skus(
+            self.db,
+            owner_user_id=self.owner_user_id,
+            sku_ids=[sku_id for item in order.items for sku_id in (item.from_sku_id, item.to_sku_id)],
+        )
         source_frame_numbers = [frame for item in order.items for frame in item.frame_numbers]
-        source_units_by_frame = await self._load_units_by_frame_numbers(source_frame_numbers)
+        source_units_by_frame = await lock_vehicle_units_by_frame_numbers(
+            self.db,
+            source_frame_numbers,
+            status="out_stock",
+        )
         target_frame_numbers = [frame for item in order.items for frame in item.to_frame_numbers]
-        target_units_by_frame = await self._load_units_by_frame_numbers(target_frame_numbers)
+        target_units_by_frame = await lock_vehicle_units_by_frame_numbers(
+            self.db,
+            target_frame_numbers,
+            status="in_stock",
+        )
 
         for item in order.items:
-            from_sku = from_sku_map.get(item.from_sku_id)
-            to_sku = to_sku_map.get(item.to_sku_id)
+            from_sku = sku_map.get(item.from_sku_id)
+            to_sku = sku_map.get(item.to_sku_id)
             if from_sku is None or to_sku is None:
                 raise BadRequestError("存在已失效的 SKU，无法确认换货")
             if len(item.frame_numbers) != item.quantity:
@@ -349,8 +546,8 @@ class SalesExchangeService:
                     raise BadRequestError(f"换出序列号当前不可用：{frame_number}")
 
         for item in order.items:
-            from_sku = from_sku_map[item.from_sku_id]
-            to_sku = to_sku_map[item.to_sku_id]
+            from_sku = sku_map[item.from_sku_id]
+            to_sku = sku_map[item.to_sku_id]
             from_sku.stock += item.quantity
             selected_target_units = [target_units_by_frame[frame] for frame in item.to_frame_numbers]
             to_sku.stock -= item.quantity
@@ -379,7 +576,7 @@ class SalesExchangeService:
         result = await self.db.execute(
             select(VehicleSKU, Vehicle)
             .join(Vehicle, Vehicle.id == VehicleSKU.vehicle_id)
-            .where(VehicleSKU.id.in_(sku_ids), Vehicle.owner_user_id == self.current_user.id)
+            .where(VehicleSKU.id.in_(sku_ids), Vehicle.owner_user_id == self.owner_user_id)
         )
         return {
             sku.id: {
@@ -394,7 +591,7 @@ class SalesExchangeService:
         result = await self.db.execute(
             select(VehicleSKU)
             .join(Vehicle, Vehicle.id == VehicleSKU.vehicle_id)
-            .where(VehicleSKU.id.in_(sku_ids), Vehicle.owner_user_id == self.current_user.id)
+            .where(VehicleSKU.id.in_(sku_ids), Vehicle.owner_user_id == self.owner_user_id)
         )
         rows = list(result.scalars().all())
         return {row.id: row for row in rows}
@@ -421,6 +618,16 @@ class SalesExchangeService:
             grouped.setdefault(row.sku_id, []).append(row)
         return grouped
 
+    async def _load_available_unit_counts(self, sku_ids: list[uuid.UUID]) -> dict[uuid.UUID, int]:
+        if not sku_ids:
+            return {}
+        result = await self.db.execute(
+            select(VehicleUnit.sku_id, func.count(VehicleUnit.frame_number))
+            .where(VehicleUnit.sku_id.in_(sku_ids), VehicleUnit.status == "in_stock")
+            .group_by(VehicleUnit.sku_id)
+        )
+        return {sku_id: int(count) for sku_id, count in result.all()}
+
     async def _load_units_by_frame_numbers(self, frame_numbers: list[str]) -> dict[str, VehicleUnit]:
         if not frame_numbers:
             return {}
@@ -441,29 +648,51 @@ class SalesExchangeService:
             if invalid:
                 raise BadRequestError(f"车架号不属于所选销售出库单：{invalid}")
 
-    async def _get_order_or_404(self, order_id: uuid.UUID) -> SalesExchangeOrder:
-        result = await self.db.execute(
+    async def _get_order_or_404(
+        self, order_id: uuid.UUID, *, for_update: bool = False
+    ) -> SalesExchangeOrder:
+        stmt = (
             select(SalesExchangeOrder)
             .options(selectinload(SalesExchangeOrder.items))
-            .where(SalesExchangeOrder.id == order_id, SalesExchangeOrder.owner_user_id == self.current_user.id)
+            .where(SalesExchangeOrder.id == order_id, SalesExchangeOrder.owner_user_id == self.owner_user_id)
         )
+        if for_update:
+            stmt = stmt.with_for_update()
+        result = await self.db.execute(stmt)
         order = result.scalar_one_or_none()
         if not order:
             raise NotFoundError("销售换货单")
         return order
 
+    async def _get_vehicle_or_404(self, vehicle_id: uuid.UUID) -> Vehicle:
+        result = await self.db.execute(
+            select(Vehicle)
+            .where(Vehicle.id == vehicle_id, Vehicle.owner_user_id == self.owner_user_id)
+            .options(selectinload(Vehicle.skus))
+        )
+        vehicle = result.scalar_one_or_none()
+        if vehicle is None:
+            raise NotFoundError("车型")
+        return vehicle
+
+    async def _get_sku_or_404(self, sku_id: uuid.UUID) -> VehicleSKU:
+        result = await self.db.execute(
+            select(VehicleSKU)
+            .join(Vehicle, Vehicle.id == VehicleSKU.vehicle_id)
+            .where(VehicleSKU.id == sku_id, Vehicle.owner_user_id == self.owner_user_id)
+        )
+        sku = result.scalar_one_or_none()
+        if sku is None:
+            raise NotFoundError("SKU")
+        return sku
+
     async def _generate_order_no(self) -> str:
         prefix = f"XSHH{datetime.now(timezone.utc):%Y%m%d}"
-        result = await self.db.execute(
-            select(SalesExchangeOrder.order_no)
-            .where(SalesExchangeOrder.order_no.like(f"{prefix}%"))
-            .order_by(SalesExchangeOrder.order_no.desc())
-            .limit(1)
+        return await next_prefixed_number(
+            self.db,
+            namespace="sales_exchange_order",
+            prefix=prefix,
         )
-        latest = result.scalar_one_or_none()
-        if not latest:
-            return f"{prefix}001"
-        return f"{prefix}{int(latest[-3:]) + 1:03d}"
 
     @staticmethod
     def _normalize_optional_text(value: str | None) -> str | None:
@@ -487,6 +716,33 @@ class SalesExchangeService:
             seen.add(stripped)
             normalized.append(stripped)
         return normalized
+
+    @staticmethod
+    def _build_target_vehicle_option(vehicle: Vehicle) -> SalesExchangeVehicleOption:
+        return SalesExchangeVehicleOption(
+            vehicle_id=vehicle.id,
+            label=vehicle.model_name,
+            brand=vehicle.brand,
+            model_name=vehicle.model_name,
+        )
+
+    @staticmethod
+    def _build_target_product_option(
+        vehicle: Vehicle,
+        sku: VehicleSKU,
+        *,
+        available_count: int,
+    ) -> SalesExchangeProductOption:
+        return SalesExchangeProductOption(
+            sku_id=sku.id,
+            vehicle_id=vehicle.id,
+            label=f"{vehicle.model_name}{f' · {sku.color}' if sku.color else ''}",
+            brand=vehicle.brand,
+            model_name=vehicle.model_name,
+            color=sku.color,
+            current_stock=available_count,
+            available_frame_numbers=[],
+        )
 
     @staticmethod
     def _as_utc(value: datetime) -> datetime:

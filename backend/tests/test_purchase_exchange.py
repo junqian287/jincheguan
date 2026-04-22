@@ -4,6 +4,36 @@ from .test_stock_in import create_vehicle_with_sku
 
 
 @pytest.mark.asyncio
+async def test_purchase_exchange_meta_uses_lazy_vehicle_and_product_options(client):
+    vehicle = await create_vehicle_with_sku(client)
+    sku_id = vehicle["skus"][0]["id"]
+
+    meta_res = await client.get("/api/v1/purchase-exchange-orders/meta")
+    assert meta_res.status_code == 200
+    assert meta_res.json()["product_options"] == []
+
+    vehicle_res = await client.get("/api/v1/purchase-exchange-orders/vehicle-options")
+    assert vehicle_res.status_code == 200
+    assert any(item["vehicle_id"] == vehicle["id"] for item in vehicle_res.json())
+
+    product_res = await client.get(
+        "/api/v1/purchase-exchange-orders/product-options",
+        params={"vehicle_id": vehicle["id"]},
+    )
+    assert product_res.status_code == 200
+    product_options = product_res.json()
+    assert len(product_options) == 1
+    option = product_options[0]
+    assert option["sku_id"] == sku_id
+    assert option["vehicle_id"] == vehicle["id"]
+    assert option["label"] == "福悦1 · 白色"
+    assert option["brand"] == "金彭"
+    assert option["model_name"] == "福悦1"
+    assert option["color"] == "白色"
+    assert option["current_stock"] == 0
+
+
+@pytest.mark.asyncio
 async def test_create_purchase_exchange_draft(client):
     first_vehicle = await create_vehicle_with_sku(client)
     second_vehicle = await create_vehicle_with_sku(client)

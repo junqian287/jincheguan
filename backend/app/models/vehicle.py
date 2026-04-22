@@ -47,7 +47,11 @@ class Vehicle(Base):
     __tablename__ = "vehicles"
     __table_args__ = (
         CheckConstraint(
-            "vehicle_category IN ('两轮车', '三轮车')",
+            "product_type IN ('整车', '电池', '配件')",
+            name="ck_vehicles_product_type",
+        ),
+        CheckConstraint(
+            "vehicle_category IN ('两轮车', '三轮车') OR vehicle_category IS NULL",
             name="ck_vehicles_vehicle_category",
         ),
         CheckConstraint(
@@ -69,10 +73,14 @@ class Vehicle(Base):
         nullable=False,
         index=True,
     )
+    product_type: Mapped[str] = mapped_column(
+        String(10), nullable=False, default="整车", server_default="整车", index=True
+    )
     brand: Mapped[str] = mapped_column(String(50), nullable=False, index=True)
     model_name: Mapped[str] = mapped_column(String(100), nullable=False)
-    vehicle_category: Mapped[str] = mapped_column(
-        String(10), nullable=False, default="三轮车", server_default="三轮车"
+    compatible_model: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    vehicle_category: Mapped[str | None] = mapped_column(
+        String(10), nullable=True
     )
     vehicle_type: Mapped[str | None] = mapped_column(String(20), nullable=True)
 

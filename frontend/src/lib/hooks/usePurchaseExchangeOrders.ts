@@ -8,6 +8,7 @@ import {
   createPurchaseExchangeDraft,
   deletePurchaseExchangeDraft,
   fetchPurchaseExchangeMeta,
+  fetchPurchaseExchangeVehicleOptions,
   fetchPurchaseExchangeOrders,
   fetchPurchaseExchangeStats,
   getPurchaseExchangeOrder,
@@ -21,6 +22,8 @@ export const PURCHASE_EXCHANGE_ORDERS_KEY = "purchaseExchangeOrders";
 export const PURCHASE_EXCHANGE_STATS_KEY = "purchaseExchangeStats";
 export const PURCHASE_EXCHANGE_META_KEY = "purchaseExchangeMeta";
 export const PURCHASE_EXCHANGE_DETAIL_KEY = "purchaseExchangeDetail";
+export const PURCHASE_EXCHANGE_VEHICLE_OPTIONS_KEY = "purchaseExchangeVehicleOptions";
+export const PURCHASE_EXCHANGE_PRODUCT_OPTIONS_KEY = "purchaseExchangeProductOptions";
 
 export function usePurchaseExchangeOrders(filters: Partial<PurchaseExchangeFilters>) {
   return useQuery({
@@ -45,6 +48,15 @@ export function usePurchaseExchangeMeta() {
   });
 }
 
+export function usePurchaseExchangeVehicleOptions(search: string, enabled = true) {
+  return useQuery({
+    queryKey: [PURCHASE_EXCHANGE_VEHICLE_OPTIONS_KEY, search.trim()],
+    queryFn: () => fetchPurchaseExchangeVehicleOptions(search),
+    enabled,
+    staleTime: 30_000,
+  });
+}
+
 export function usePurchaseExchangeOrder(id: string | null) {
   return useQuery({
     queryKey: [PURCHASE_EXCHANGE_DETAIL_KEY, id],
@@ -60,6 +72,8 @@ function useInvalidatePurchaseExchangeQueries() {
     qc.invalidateQueries({ queryKey: [PURCHASE_EXCHANGE_STATS_KEY] });
     qc.invalidateQueries({ queryKey: [PURCHASE_EXCHANGE_META_KEY] });
     qc.invalidateQueries({ queryKey: [PURCHASE_EXCHANGE_DETAIL_KEY] });
+    qc.invalidateQueries({ queryKey: [PURCHASE_EXCHANGE_VEHICLE_OPTIONS_KEY] });
+    qc.invalidateQueries({ queryKey: [PURCHASE_EXCHANGE_PRODUCT_OPTIONS_KEY] });
   };
 }
 

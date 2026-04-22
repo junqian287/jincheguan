@@ -6,7 +6,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_db
 from app.schemas.user import UserCreate, UserListResponse, UserOut, UserResetPassword, UserUpdate
-from app.services.auth_service import SuperAdminDep
+from app.services.auth_service import ManageUsersDep
 from app.services.user_service import UserService
 
 router = APIRouter(prefix="/users", tags=["users"])
@@ -14,8 +14,8 @@ router = APIRouter(prefix="/users", tags=["users"])
 DbDep = Annotated[AsyncSession, Depends(get_db)]
 
 
-def get_service(db: DbDep) -> UserService:
-    return UserService(db)
+def get_service(db: DbDep, current_user: ManageUsersDep) -> UserService:
+    return UserService(db, current_user)
 
 
 ServiceDep = Annotated[UserService, Depends(get_service)]
@@ -23,17 +23,19 @@ ServiceDep = Annotated[UserService, Depends(get_service)]
 
 @router.get("", response_model=UserListResponse)
 async def list_users(
-    _: SuperAdminDep,
+    _: ManageUsersDep,
     service: ServiceDep,
     search: str | None = Query(None),
+    skip: int = Query(0, ge=0),
+    limit: int = Query(100, ge=1, le=200),
 ) -> UserListResponse:
-    return await service.list_users(search=search)
+    return await service.list_users(search=search, skip=skip, limit=limit)
 
 
 @router.post("", response_model=UserOut, status_code=status.HTTP_201_CREATED)
 async def create_user(
     data: UserCreate,
-    _: SuperAdminDep,
+    _: ManageUsersDep,
     service: ServiceDep,
 ) -> UserOut:
     return await service.create_user(data)
@@ -43,7 +45,7 @@ async def create_user(
 async def update_user(
     user_id: uuid.UUID,
     data: UserUpdate,
-    _: SuperAdminDep,
+    _: ManageUsersDep,
     service: ServiceDep,
 ) -> UserOut:
     return await service.update_user(user_id, data)
@@ -53,7 +55,7 @@ async def update_user(
 async def reset_password(
     user_id: uuid.UUID,
     data: UserResetPassword,
-    _: SuperAdminDep,
+    _: ManageUsersDep,
     service: ServiceDep,
 ) -> None:
     await service.reset_password(user_id, data)

@@ -1,9 +1,9 @@
 import uuid
 from datetime import datetime
 
-from sqlalchemy import JSON, CheckConstraint, DateTime, ForeignKey, String, UniqueConstraint, func
+from sqlalchemy import JSON, CheckConstraint, DateTime, ForeignKey, Index, String, UniqueConstraint, func
 from sqlalchemy.dialects.postgresql import UUID
-from sqlalchemy.orm import Mapped, mapped_column
+from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core.database import Base
 
@@ -47,3 +47,33 @@ class Counterparty(Base):
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now(), onupdate=func.now()
     )
+    role_assignments: Mapped[list["CounterpartyRoleAssignment"]] = relationship(
+        "CounterpartyRoleAssignment",
+        back_populates="counterparty",
+        cascade="all, delete-orphan",
+    )
+
+
+class CounterpartyRoleAssignment(Base):
+    __tablename__ = "counterparty_role_assignments"
+    __table_args__ = (
+        Index("ix_counterparty_role_assignments_owner_role", "owner_user_id", "role"),
+    )
+
+    counterparty_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("counterparties.id", ondelete="CASCADE"),
+        primary_key=True,
+    )
+    owner_user_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("users.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    role: Mapped[str] = mapped_column(String(20), primary_key=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+
+    counterparty: Mapped["Counterparty"] = relationship("Counterparty", back_populates="role_assignments")

@@ -15,6 +15,10 @@ class SalesExchangeOrder(Base):
             "status IN ('草稿', '已完成')",
             name="ck_sales_exchange_orders_status",
         ),
+        CheckConstraint(
+            "business_type IN ('零售', '批发')",
+            name="ck_sales_exchange_orders_business_type",
+        ),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
@@ -30,6 +34,9 @@ class SalesExchangeOrder(Base):
     )
     exchange_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now(), index=True
+    )
+    business_type: Mapped[str] = mapped_column(
+        String(20), nullable=False, default="零售", server_default="零售", index=True
     )
     source_stock_out_order_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True),

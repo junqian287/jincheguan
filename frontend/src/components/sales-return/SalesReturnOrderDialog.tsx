@@ -1,10 +1,14 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { AlertCircle, Loader2, Save, X } from "lucide-react";
+import { AlertCircle, FileDown, Loader2, Printer, Save, X } from "lucide-react";
+import { useAuth } from "@/components/layout/AuthProvider";
+import { PortalDropdown } from "@/components/ui/PortalDropdown";
 import { fetchCounterparties } from "@/lib/api/counterparties";
-import { useSalesReturnMeta } from "@/lib/hooks/useSalesReturnOrders";
+import { matchesCounterpartyForBusiness, type SalesBusinessType } from "@/lib/business";
+import { useSalesReturnReturnableOrders } from "@/lib/hooks/useSalesReturnOrders";
+import { buildWarehouseOptions, pickWarehouseName } from "@/lib/warehouses";
 import { cn, formatPrice } from "@/lib/utils";
 import type {
   SalesReturnMeta,
@@ -34,6 +38,7 @@ interface FormState {
 }
 
 export interface SalesReturnDialogPayload {
+  business_type?: SalesBusinessType;
   return_at?: string;
   source_stock_out_order_id?: string;
   source_stock_out_order_no?: string;
@@ -49,13 +54,18 @@ interface SalesReturnOrderDialogProps {
   mode: "create" | "edit" | "view";
   order: SalesReturnOrderDetail | null;
   meta: SalesReturnMeta | undefined;
+  businessType: SalesBusinessType;
+  moduleLabel: string;
+  customerLabel: string;
   busy: boolean;
   onClose: () => void;
   onSaveDraft: (payload: SalesReturnDialogPayload) => Promise<void>;
   onConfirm: (payload: SalesReturnDialogPayload) => Promise<void>;
+  onPrint?: () => void;
+  onExport?: () => void;
 }
 
-const DEFAULT_HANDLER = "陈学文";
+const DEFAULT_HANDLER = "";
 
 function makeRow(overrides?: Partial<DraftRow>): DraftRow {
   return {
@@ -97,7 +107,7 @@ function mapDefaultForm(meta: SalesReturnMeta | undefined): FormState {
     return_date: todayString(),
     customer_name: "",
     handler_name: meta?.handlers[0] ?? DEFAULT_HANDLER,
-    warehouse_name: meta?.warehouses[0] ?? "主仓库",
+    warehouse_name: pickWarehouseName(undefined, meta?.warehouses),
     remark: "",
     items: [makeRow()],
   };
@@ -109,7 +119,7 @@ function mapOrderToForm(order: SalesReturnOrderDetail | null, meta: SalesReturnM
     return_date: order.return_at.slice(0, 10),
     customer_name: order.customer_name ?? "",
     handler_name: order.handler_name ?? meta?.handlers[0] ?? DEFAULT_HANDLER,
-    warehouse_name: order.warehouse_name || meta?.warehouses[0] || "主仓库",
+    warehouse_name: pickWarehouseName(order.warehouse_name, meta?.warehouses),
     remark: order.remark ?? "",
     items:
       order.items.length > 0
@@ -133,11 +143,18 @@ export function SalesReturnOrderDialog({
   mode,
   order,
   meta,
+  businessType,
+  moduleLabel,
+  customerLabel,
   busy,
   onClose,
   onSaveDraft,
   onConfirm,
+  onPrint,
+  onExport,
 }: SalesReturnOrderDialogProps) {
+  const { user } = useAuth();
+  const currentHandlerName = user?.real_name?.trim() || meta?.handlers[0] || DEFAULT_HANDLER;
   const [form, setForm] = useState<FormState>(() => mapOrderToForm(order, meta));
   const [validationError, setValidationError] = useState<string | null>(null);
   const [customerQuery, setCustomerQuery] = useState("");
@@ -145,6 +162,7 @@ export function SalesReturnOrderDialog({
   const [selectedStockOutOrderId, setSelectedStockOutOrderId] = useState<string | null>(null);
   const readonly = mode === "view";
   const customerBoxRef = useRef<HTMLDivElement>(null);
+  const deferredCustomerQuery = useDeferredValue(customerQuery);
 
   useEffect(() => {
     if (!open) return;
@@ -156,6 +174,11 @@ export function SalesReturnOrderDialog({
   }, [open, order, meta]);
 
   useEffect(() => {
+    if (!open || mode === "view") return;
+    setForm((prev) => ({ ...prev, handler_name: currentHandlerName }));
+  }, [currentHandlerName, mode, open]);
+
+  useEffect(() => {
     if (!open || readonly) return;
     function handleMouseDown(event: MouseEvent) {
       if (customerBoxRef.current?.contains(event.target as Node)) return;
@@ -165,22 +188,25 @@ export function SalesReturnOrderDialog({
     return () => document.removeEventListener("mousedown", handleMouseDown);
   }, [open, readonly]);
 
-  const scopedMetaQuery = useSalesReturnMeta(!readonly && form.customer_name.trim() ? form.customer_name.trim() : undefined);
+  const returnableOrdersQuery = useSalesReturnReturnableOrders(
+    !readonly && form.customer_name.trim() ? form.customer_name.trim() : undefined,
+    businessType
+  );
   const customerOrdersQuery = {
-    isLoading: scopedMetaQuery.isLoading,
-    data: scopedMetaQuery.data?.returnable_orders ?? [],
+    isLoading: returnableOrdersQuery.isLoading,
+    data: returnableOrdersQuery.data ?? [],
   };
   const customerSearchQuery = useQuery({
-    queryKey: ["salesReturnCounterpartySearch", customerQuery],
-    enabled: open && !readonly && customerDropdownOpen && Boolean(customerQuery.trim()),
+    queryKey: ["salesReturnCounterpartySearch", businessType, deferredCustomerQuery],
+    enabled: open && !readonly && customerDropdownOpen && Boolean(deferredCustomerQuery.trim()),
     queryFn: async () => {
       const result = await fetchCounterparties({
         role: "全部",
         status: "启用",
-        search: customerQuery.trim(),
-        limit: 20,
+        search: deferredCustomerQuery.trim(),
+        limit: 200,
       });
-      return result.items.filter((item) => item.roles.includes("客户") || item.roles.includes("经销商"));
+      return result.items.filter((item) => matchesCounterpartyForBusiness(item, businessType));
     },
     staleTime: 10_000,
   });
@@ -266,7 +292,7 @@ export function SalesReturnOrderDialog({
     const errors: string[] = [];
     const cleanedRows = form.items.filter(rowHasContent);
     if (!form.return_date) errors.push("请选择退货日期");
-    if (!form.customer_name.trim()) errors.push("请填写客户");
+    if (!form.customer_name.trim()) errors.push(`请填写${customerLabel}`);
     if (!readonly && !order && !selectedStockOutOrderId) errors.push("请先选择销售出库单");
     if (!form.handler_name.trim()) errors.push("请填写经办人");
     if (cleanedRows.length === 0) errors.push("请至少添加一条商品明细");
@@ -280,7 +306,7 @@ export function SalesReturnOrderDialog({
       const frameNumbers = row.selected_frame_numbers;
       const allowedFrames = new Set(row.available_frame_numbers);
       const invalidFrame = frameNumbers.find((frameNumber) => !allowedFrames.has(frameNumber));
-      if (invalidFrame) errors.push(`第 ${index + 1} 行车架号不属于该客户：${invalidFrame}`);
+      if (invalidFrame) errors.push(`第 ${index + 1} 行车架号不属于该${customerLabel}：${invalidFrame}`);
       return {
         sku_id: row.sku_id,
         quantity,
@@ -292,6 +318,7 @@ export function SalesReturnOrderDialog({
     if (errors.length > 0) throw new Error(errors[0]);
 
     return {
+      business_type: businessType,
       return_at: toReturnIso(form.return_date),
       source_stock_out_order_id: selectedStockOutOrderId ?? order?.source_stock_out_order_id ?? undefined,
       source_stock_out_order_no:
@@ -347,12 +374,36 @@ export function SalesReturnOrderDialog({
         <div className="flex items-center justify-between border-b border-gray-100 px-6 py-4">
           <div>
             <h3 className="text-xl font-semibold text-gray-900">
-              {mode === "create" ? "新建销售退货单" : mode === "edit" ? "编辑销售退货单" : "销售退货单详情"}
+              {mode === "create"
+                ? `新建${moduleLabel}退货单`
+                : mode === "edit"
+                  ? `编辑${moduleLabel}退货单`
+                  : `${moduleLabel}退货单详情`}
             </h3>
           </div>
-          <button onClick={onClose} className="flex h-9 w-9 items-center justify-center rounded-full text-gray-400 hover:bg-gray-100 hover:text-gray-600">
-            <X size={18} />
-          </button>
+          <div className="flex items-center gap-2">
+            {readonly && order ? (
+              <>
+                <button
+                  onClick={onExport}
+                  className="inline-flex items-center gap-2 rounded-xl border border-gray-200 px-3 py-2 text-sm text-gray-700 transition hover:bg-gray-50"
+                >
+                  <FileDown size={15} />
+                  导出明细
+                </button>
+                <button
+                  onClick={onPrint}
+                  className="inline-flex items-center gap-2 rounded-xl border border-gray-200 px-3 py-2 text-sm text-gray-700 transition hover:bg-gray-50"
+                >
+                  <Printer size={15} />
+                  打印 / PDF
+                </button>
+              </>
+            ) : null}
+            <button onClick={onClose} className="flex h-9 w-9 items-center justify-center rounded-full text-gray-400 hover:bg-gray-100 hover:text-gray-600">
+              <X size={18} />
+            </button>
+          </div>
         </div>
 
         <div className="flex-1 overflow-auto px-6 py-4">
@@ -362,7 +413,7 @@ export function SalesReturnOrderDialog({
                 <InlineField label="退货日期">
                   <input type="date" value={form.return_date} onChange={(e) => updateForm("return_date", e.target.value)} className={compactInputClassName()} disabled={readonly} />
                 </InlineField>
-                <InlineField label="客户">
+                <InlineField label={customerLabel}>
                   <div ref={customerBoxRef} className="relative">
                     <input
                       value={customerQuery}
@@ -381,7 +432,7 @@ export function SalesReturnOrderDialog({
                       onFocus={() => setCustomerDropdownOpen(true)}
                       className={compactInputClassName()}
                       disabled={readonly}
-                      placeholder="搜索客户"
+                      placeholder={`搜索${customerLabel}`}
                     />
                     {!readonly && customerDropdownOpen ? (
                       <div className="absolute left-0 right-0 top-[calc(100%+4px)] z-20 overflow-hidden rounded-lg border border-gray-200 bg-white shadow-lg">
@@ -409,32 +460,32 @@ export function SalesReturnOrderDialog({
                             </button>
                           ))
                         ) : (
-                          <div className="px-3 py-2 text-sm text-gray-400">搜不到客户</div>
+                          <div className="px-3 py-2 text-sm text-gray-400">搜不到{customerLabel}</div>
                         )}
                       </div>
                     ) : null}
                   </div>
                 </InlineField>
                 <InlineField label="经办人">
-                  <input list="sales-return-handlers" value={form.handler_name} onChange={(e) => updateForm("handler_name", e.target.value)} className={compactInputClassName()} disabled={readonly} />
-                  <datalist id="sales-return-handlers">
-                    {meta?.handlers.map((handler) => (
-                      <option key={handler} value={handler} />
-                    ))}
-                  </datalist>
+                  <input value={form.handler_name} readOnly className={compactInputClassName()} disabled />
                 </InlineField>
-                <div className="flex flex-wrap items-center gap-2 text-xs text-gray-500 md:justify-end">
-                  <span className="rounded-full bg-white px-3 py-1 ring-1 ring-gray-200">
-                    仓库：<span className="font-medium text-gray-900">{form.warehouse_name || "主仓库"}</span>
-                  </span>
-                </div>
+                <InlineField label="仓库">
+                  <PortalDropdown
+                    value={form.warehouse_name}
+                    onChange={(value) => updateForm("warehouse_name", value)}
+                    options={buildWarehouseOptions(meta?.warehouses, form.warehouse_name)}
+                    placeholder="选择仓库"
+                    className={compactInputClassName()}
+                    disabled={readonly}
+                  />
+                </InlineField>
               </div>
             </section>
 
             {!readonly && form.customer_name.trim() ? (
               <section className="overflow-hidden rounded-2xl border border-gray-100 bg-white">
                 <div className="border-b border-gray-100 px-5 py-3">
-                  <h4 className="text-base font-semibold text-gray-900">客户销售出库单</h4>
+                  <h4 className="text-base font-semibold text-gray-900">可退货出库单</h4>
                 </div>
                 <div className="max-h-56 overflow-auto">
                   {customerOrdersQuery.isLoading ? (
@@ -442,7 +493,7 @@ export function SalesReturnOrderDialog({
                       <Loader2 size={18} className="animate-spin" />
                     </div>
                   ) : customerOrders.length === 0 ? (
-                    <div className="px-5 py-10 text-center text-sm text-gray-400">该客户暂无可退货的销售出库单</div>
+                    <div className="px-5 py-10 text-center text-sm text-gray-400">该{customerLabel}暂无可退货的出库单</div>
                   ) : (
                     <table className="w-full min-w-[720px] text-sm">
                       <thead>
@@ -481,7 +532,7 @@ export function SalesReturnOrderDialog({
                 <h4 className="text-base font-semibold text-gray-900">退货商品明细</h4>
               </div>
               <div className="flex-1 overflow-y-auto px-5 py-4">
-                {!readonly && form.customer_name.trim() && scopedMetaQuery.isLoading ? (
+                {!readonly && form.customer_name.trim() && returnableOrdersQuery.isLoading ? (
                   <div className="py-16 text-center text-gray-400">
                     <Loader2 size={18} className="mx-auto animate-spin" />
                   </div>
@@ -623,15 +674,11 @@ export function SalesReturnOrderDialog({
 
 function InlineField({ label, children }: { label: string; children: React.ReactNode }) {
   return (
-    <label className="flex flex-col gap-1">
+    <div className="flex flex-col gap-1">
       <span className="text-[11px] font-medium text-gray-500">{label}</span>
       {children}
-    </label>
+    </div>
   );
-}
-
-function inputClassName() {
-  return "h-11 w-full rounded-xl border border-gray-200 bg-white px-3 text-sm text-gray-900 outline-none transition-colors placeholder:text-gray-400 focus:border-blue-400 focus:ring-2 focus:ring-blue-500/20";
 }
 
 function compactInputClassName() {

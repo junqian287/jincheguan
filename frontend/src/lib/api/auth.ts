@@ -1,11 +1,21 @@
 import { apiClient } from "./client";
-import type { LoginPayload, LoginResponse } from "@/types/auth";
+import type { LoginPayload, LoginResponse, RegisterPayload } from "@/types/auth";
 import type { PasswordUpdatePayload, ProfileUpdatePayload, User } from "@/types/user";
+import { withIdempotency } from "./client";
 
 const BASE = "/api/v1/auth";
 
 export async function login(payload: LoginPayload): Promise<LoginResponse> {
   const res = await apiClient.post<LoginResponse>(`${BASE}/login`, payload);
+  return res.data;
+}
+
+export async function register(payload: RegisterPayload): Promise<LoginResponse> {
+  const res = await apiClient.post<LoginResponse>(
+    `${BASE}/register`,
+    payload,
+    withIdempotency("auth:register")
+  );
   return res.data;
 }
 

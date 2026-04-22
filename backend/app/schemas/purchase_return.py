@@ -22,6 +22,17 @@ class PurchaseReturnProductOption(BaseModel):
     default_unit_cost: Decimal | None = None
 
 
+class PurchaseReturnVehicleOption(BaseModel):
+    vehicle_id: uuid.UUID
+    label: str
+    brand: str
+    model_name: str
+    vehicle_category: str
+    vehicle_type: str | None = None
+    battery_spec: str | None = None
+    default_unit_cost: Decimal | None = None
+
+
 class PurchaseReturnOrderItemInput(BaseModel):
     sku_id: uuid.UUID
     quantity: int = Field(..., gt=0)
@@ -34,7 +45,7 @@ class PurchaseReturnOrderUpsert(BaseModel):
     return_at: datetime | None = None
     supplier_name: str | None = Field(None, max_length=100)
     handler_name: str | None = Field(None, max_length=50)
-    warehouse_name: str | None = Field("主仓库", max_length=50)
+    warehouse_name: str | None = Field(None, max_length=50)
     remark: str | None = Field(None, max_length=500)
     items: list[PurchaseReturnOrderItemInput] = Field(default_factory=list)
 

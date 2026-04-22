@@ -1,4 +1,4 @@
-import { apiClient } from "./client";
+import { apiClient, withIdempotency } from "./client";
 import type {
   StockInAttachment,
   StockInFilters,
@@ -6,7 +6,9 @@ import type {
   StockInOrderDetail,
   StockInOrderItemInput,
   StockInOrderListResponse,
+  StockInProductOption,
   StockInStats,
+  StockInVehicleOption,
 } from "@/types/stock-in";
 
 const BASE = "/api/v1/stock-in-orders";
@@ -49,6 +51,25 @@ export async function fetchStockInMeta(): Promise<StockInMeta> {
   return res.data;
 }
 
+export async function fetchStockInVehicleOptions(
+  search?: string,
+  limit = 300
+): Promise<StockInVehicleOption[]> {
+  const params: Record<string, string | number> = { limit };
+  if (search?.trim()) params.search = search.trim();
+  const res = await apiClient.get<StockInVehicleOption[]>(`${BASE}/vehicle-options`, { params });
+  return res.data;
+}
+
+export async function fetchStockInProductOptions(
+  vehicleId: string
+): Promise<StockInProductOption[]> {
+  const res = await apiClient.get<StockInProductOption[]>(`${BASE}/product-options`, {
+    params: { vehicle_id: vehicleId },
+  });
+  return res.data;
+}
+
 export async function getStockInOrder(id: string): Promise<StockInOrderDetail> {
   const res = await apiClient.get<StockInOrderDetail>(`${BASE}/${id}`);
   return res.data;
@@ -72,7 +93,11 @@ export async function updateStockInDraft(
 export async function confirmNewStockInOrder(
   payload: StockInUpsertPayload
 ): Promise<StockInOrderDetail> {
-  const res = await apiClient.post<StockInOrderDetail>(`${BASE}/confirm`, payload);
+  const res = await apiClient.post<StockInOrderDetail>(
+    `${BASE}/confirm`,
+    payload,
+    withIdempotency("stock-in-confirm-new")
+  );
   return res.data;
 }
 
@@ -80,7 +105,11 @@ export async function confirmExistingStockInOrder(
   id: string,
   payload: StockInUpsertPayload
 ): Promise<StockInOrderDetail> {
-  const res = await apiClient.post<StockInOrderDetail>(`${BASE}/${id}/confirm`, payload);
+  const res = await apiClient.post<StockInOrderDetail>(
+    `${BASE}/${id}/confirm`,
+    payload,
+    withIdempotency("stock-in-confirm-existing")
+  );
   return res.data;
 }
 

@@ -4,13 +4,20 @@ import { Search, RotateCcw, ChevronDown, Check } from "lucide-react";
 import { useState, useRef, useEffect } from "react";
 import { cn } from "@/lib/utils";
 import type { VehicleFilters, VehicleType } from "@/types/vehicle";
-import { STOCK_STATUSES, VEHICLE_CATEGORIES, VEHICLE_STATUSES, VEHICLE_TYPES } from "@/types/vehicle";
+import {
+  PRODUCT_TYPES,
+  STOCK_STATUSES,
+  VEHICLE_CATEGORIES,
+  VEHICLE_STATUSES,
+  VEHICLE_TYPES,
+} from "@/types/vehicle";
 
 interface FilterBarProps {
   filters: VehicleFilters;
   onChange: (f: Partial<VehicleFilters>) => void;
   onReset: () => void;
   vehicleTypes?: VehicleType[];
+  hideProductTypeFilter?: boolean;
 }
 
 export function FilterBar({
@@ -18,6 +25,7 @@ export function FilterBar({
   onChange,
   onReset,
   vehicleTypes = VEHICLE_TYPES,
+  hideProductTypeFilter = false,
 }: FilterBarProps) {
   return (
     <div className="space-y-3">
@@ -25,6 +33,18 @@ export function FilterBar({
         <p className="text-xs font-medium text-gray-500">更多筛选</p>
       </div>
       <div className="flex items-end gap-3 flex-wrap">
+        {!hideProductTypeFilter && (
+          <CustomSelect
+            label="商品类型"
+            value={filters.product_type ?? "全部"}
+            options={["全部", ...PRODUCT_TYPES]}
+            onChange={(v) => onChange({
+              product_type: v,
+              vehicle_category: v === "整车" ? filters.vehicle_category : "全部",
+              vehicle_type: "全部",
+            })}
+          />
+        )}
         <CustomSelect
           label="库存状态"
           value={filters.stock_status}
@@ -37,17 +57,18 @@ export function FilterBar({
           options={["全部", ...VEHICLE_STATUSES]}
           onChange={(v) => onChange({ status: v })}
         />
-        <CustomSelect
-          label="车辆大类"
-          value={filters.vehicle_category}
-          options={["全部", ...VEHICLE_CATEGORIES]}
-          onChange={(v) => {
-            // 切换大类时清空子类型筛选
-            onChange({ vehicle_category: v, vehicle_type: "全部" });
-          }}
-        />
-        {/* 仅三轮车时展示车型子类型筛选 */}
-        {filters.vehicle_category === "三轮车" && (
+        {filters.product_type === "整车" && (
+          <CustomSelect
+            label="整车大类"
+            value={filters.vehicle_category}
+            options={["全部", ...VEHICLE_CATEGORIES]}
+            onChange={(v) => {
+              onChange({ vehicle_category: v, vehicle_type: "全部" });
+            }}
+          />
+        )}
+        {/* 仅整车-三轮车时展示车型子类型筛选 */}
+        {filters.product_type === "整车" && filters.vehicle_category === "三轮车" && (
           <CustomSelect
             label="车型筛选"
             value={filters.vehicle_type}
@@ -203,7 +224,7 @@ export function SearchBar({ value, onChange, onSearch }: SearchBarProps) {
       />
       <input
         type="text"
-        placeholder="搜索车型名称或型号"
+        placeholder="搜索商品名称、规格或所属车型"
         value={value}
         onChange={(e) => onChange(e.target.value)}
         onKeyDown={(e) => e.key === "Enter" && onSearch()}

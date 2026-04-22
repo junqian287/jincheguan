@@ -10,11 +10,13 @@ import {
   fetchStockOutMeta,
   fetchStockOutOrders,
   fetchStockOutStats,
+  fetchStockOutVehicleOptions,
   getStockOutOrder,
   updateStockOutDraft,
   voidStockOutOrder,
   type StockOutUpsertPayload,
 } from "@/lib/api/stock-out";
+import type { SalesBusinessType } from "@/lib/business";
 import { STOCK_STATS_KEY, VEHICLES_KEY } from "@/lib/hooks/useVehicles";
 import type { StockOutFilters } from "@/types/stock-out";
 
@@ -22,6 +24,9 @@ export const STOCK_OUT_ORDERS_KEY = "stockOutOrders";
 export const STOCK_OUT_STATS_KEY = "stockOutStats";
 export const STOCK_OUT_META_KEY = "stockOutMeta";
 export const STOCK_OUT_DETAIL_KEY = "stockOutDetail";
+export const STOCK_OUT_VEHICLE_OPTIONS_KEY = "stockOutVehicleOptions";
+export const STOCK_OUT_PRODUCT_OPTIONS_KEY = "stockOutProductOptions";
+export const STOCK_OUT_FRAME_OPTIONS_KEY = "stockOutFrameOptions";
 
 export function useStockOutOrders(filters: Partial<StockOutFilters>) {
   return useQuery({
@@ -30,18 +35,27 @@ export function useStockOutOrders(filters: Partial<StockOutFilters>) {
   });
 }
 
-export function useStockOutStats() {
+export function useStockOutStats(businessType?: SalesBusinessType) {
   return useQuery({
-    queryKey: [STOCK_OUT_STATS_KEY],
-    queryFn: fetchStockOutStats,
+    queryKey: [STOCK_OUT_STATS_KEY, businessType ?? "all"],
+    queryFn: () => fetchStockOutStats(businessType),
     staleTime: 15_000,
   });
 }
 
-export function useStockOutMeta() {
+export function useStockOutMeta(businessType?: SalesBusinessType) {
   return useQuery({
-    queryKey: [STOCK_OUT_META_KEY],
-    queryFn: fetchStockOutMeta,
+    queryKey: [STOCK_OUT_META_KEY, businessType ?? "all"],
+    queryFn: () => fetchStockOutMeta(businessType),
+    staleTime: 30_000,
+  });
+}
+
+export function useStockOutVehicleOptions(search: string, enabled = true) {
+  return useQuery({
+    queryKey: [STOCK_OUT_VEHICLE_OPTIONS_KEY, search.trim()],
+    queryFn: () => fetchStockOutVehicleOptions(search),
+    enabled,
     staleTime: 30_000,
   });
 }
@@ -61,6 +75,9 @@ function useInvalidateStockOutQueries() {
     qc.invalidateQueries({ queryKey: [STOCK_OUT_STATS_KEY] });
     qc.invalidateQueries({ queryKey: [STOCK_OUT_META_KEY] });
     qc.invalidateQueries({ queryKey: [STOCK_OUT_DETAIL_KEY] });
+    qc.invalidateQueries({ queryKey: [STOCK_OUT_VEHICLE_OPTIONS_KEY] });
+    qc.invalidateQueries({ queryKey: [STOCK_OUT_PRODUCT_OPTIONS_KEY] });
+    qc.invalidateQueries({ queryKey: [STOCK_OUT_FRAME_OPTIONS_KEY] });
     qc.invalidateQueries({ queryKey: [VEHICLES_KEY] });
     qc.invalidateQueries({ queryKey: [STOCK_STATS_KEY] });
   };

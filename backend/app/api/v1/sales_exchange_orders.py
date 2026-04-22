@@ -1,19 +1,24 @@
 import uuid
-from datetime import date, datetime, time, timezone
+from datetime import date
 from typing import Annotated
 
 from fastapi import APIRouter, Body, Depends, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.api.v1._date_range import to_business_day_end, to_business_day_start
+from app.api.v1._idempotency import IdempotencyKeyDep
 from app.core.database import get_db
 from app.schemas.sales_exchange import (
+    SalesExchangeFrameOptionsOut,
     SalesExchangeMetaOut,
     SalesExchangeOrderDetailOut,
     SalesExchangeOrderListResponse,
     SalesExchangeOrderUpsert,
+    SalesExchangeProductOption,
     SalesExchangeStatsOut,
+    SalesExchangeVehicleOption,
 )
-from app.services.auth_service import CurrentUserDep
+from app.services.auth_service import ManageSalesDep
 from app.services.sales_exchange_service import SalesExchangeService
 
 router = APIRouter(prefix="/sales-exchange-orders", tags=["sales-exchange-orders"])
@@ -21,29 +26,17 @@ router = APIRouter(prefix="/sales-exchange-orders", tags=["sales-exchange-orders
 DbDep = Annotated[AsyncSession, Depends(get_db)]
 
 
-def get_service(db: DbDep, current_user: CurrentUserDep) -> SalesExchangeService:
+def get_service(db: DbDep, current_user: ManageSalesDep) -> SalesExchangeService:
     return SalesExchangeService(db, current_user)
 
 
 ServiceDep = Annotated[SalesExchangeService, Depends(get_service)]
 
-
-def _to_start_datetime(value: date | None) -> datetime | None:
-    if not value:
-        return None
-    return datetime.combine(value, time.min, tzinfo=timezone.utc)
-
-
-def _to_end_datetime(value: date | None) -> datetime | None:
-    if not value:
-        return None
-    return datetime.combine(value, time.max, tzinfo=timezone.utc)
-
-
 @router.get("", response_model=SalesExchangeOrderListResponse)
 async def list_sales_exchange_orders(
     service: ServiceDep,
     status: str | None = Query(None),
+    business_type: str | None = Query(None),
     customer_name: str | None = Query(None),
     search: str | None = Query(None),
     start_date: date | None = Query(None),
@@ -53,26 +46,55 @@ async def list_sales_exchange_orders(
 ) -> SalesExchangeOrderListResponse:
     return await service.list_orders(
         status=status,
+        business_type=business_type,
         customer_name=customer_name,
         search=search,
-        start_date=_to_start_datetime(start_date),
-        end_date=_to_end_datetime(end_date),
+        start_date=to_business_day_start(start_date),
+        end_date=to_business_day_end(end_date),
         skip=skip,
         limit=limit,
     )
 
 
 @router.get("/stats", response_model=SalesExchangeStatsOut)
-async def get_sales_exchange_stats(service: ServiceDep) -> SalesExchangeStatsOut:
-    return await service.get_stats()
+async def get_sales_exchange_stats(
+    service: ServiceDep,
+    business_type: str | None = Query(None),
+) -> SalesExchangeStatsOut:
+    return await service.get_stats(business_type=business_type)
 
 
 @router.get("/meta", response_model=SalesExchangeMetaOut)
 async def get_sales_exchange_meta(
     service: ServiceDep,
-    customer_name: str | None = Query(None),
+    business_type: str | None = Query(None),
 ) -> SalesExchangeMetaOut:
-    return await service.get_meta(customer_name=customer_name)
+    return await service.get_meta(business_type=business_type)
+
+
+@router.get("/target-vehicle-options", response_model=list[SalesExchangeVehicleOption])
+async def list_sales_exchange_target_vehicle_options(
+    service: ServiceDep,
+    search: str | None = Query(None),
+    limit: int = Query(200, ge=1, le=400),
+) -> list[SalesExchangeVehicleOption]:
+    return await service.list_target_vehicle_options(search=search, limit=limit)
+
+
+@router.get("/target-product-options", response_model=list[SalesExchangeProductOption])
+async def list_sales_exchange_target_product_options(
+    service: ServiceDep,
+    vehicle_id: uuid.UUID = Query(...),
+) -> list[SalesExchangeProductOption]:
+    return await service.list_target_product_options(vehicle_id)
+
+
+@router.get("/target-frame-options", response_model=SalesExchangeFrameOptionsOut)
+async def get_sales_exchange_target_frame_options(
+    service: ServiceDep,
+    sku_id: uuid.UUID = Query(...),
+) -> SalesExchangeFrameOptionsOut:
+    return await service.get_target_frame_options(sku_id)
 
 
 @router.post("", response_model=SalesExchangeOrderDetailOut, status_code=201)
@@ -84,9 +106,11 @@ async def create_sales_exchange_draft(
 
 @router.post("/confirm", response_model=SalesExchangeOrderDetailOut, status_code=201)
 async def confirm_new_sales_exchange_order(
-    data: SalesExchangeOrderUpsert, service: ServiceDep
+    data: SalesExchangeOrderUpsert,
+    service: ServiceDep,
+    idempotency_key: IdempotencyKeyDep = None,
 ) -> SalesExchangeOrderDetailOut:
-    return await service.confirm_new(data)
+    return await service.confirm_new(data, idempotency_key=idempotency_key)
 
 
 @router.get("/{order_id}", response_model=SalesExchangeOrderDetailOut)
@@ -107,9 +131,10 @@ async def update_sales_exchange_draft(
 async def confirm_existing_sales_exchange_order(
     order_id: uuid.UUID,
     service: ServiceDep,
+    idempotency_key: IdempotencyKeyDep = None,
     data: SalesExchangeOrderUpsert | None = Body(default=None),
 ) -> SalesExchangeOrderDetailOut:
-    return await service.confirm_existing(order_id, data)
+    return await service.confirm_existing(order_id, data, idempotency_key=idempotency_key)
 
 
 @router.delete("/{order_id}", status_code=204)

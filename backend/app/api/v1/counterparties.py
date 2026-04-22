@@ -12,14 +12,14 @@ from app.schemas.counterparty import (
     CounterpartyUpdate,
 )
 from app.services.counterparty_service import CounterpartyService
-from app.services.auth_service import CurrentUserDep
+from app.services.auth_service import ManageCounterpartiesDep
 
 router = APIRouter(prefix="/counterparties", tags=["counterparties"])
 
 DbDep = Annotated[AsyncSession, Depends(get_db)]
 
 
-def get_service(db: DbDep, current_user: CurrentUserDep) -> CounterpartyService:
+def get_service(db: DbDep, current_user: ManageCounterpartiesDep) -> CounterpartyService:
     return CounterpartyService(db, current_user)
 
 

@@ -26,6 +26,8 @@ export function VehicleCard({ vehicle, onEdit, onDelete }: VehicleCardProps) {
   const totalStock = getTotalStock(vehicle);
   const salePrice = getSalePrice(vehicle);
   const displayImage = getDisplayImage(vehicle);
+  const isVehicle = vehicle.product_type === "整车";
+  const isBattery = vehicle.product_type === "电池";
 
   useEffect(() => {
     setImageFailed(false);
@@ -84,7 +86,7 @@ export function VehicleCard({ vehicle, onEdit, onDelete }: VehicleCardProps) {
           <button
             onClick={() => setMenuOpen(!menuOpen)}
             className="flex h-8 w-8 items-center justify-center rounded-full border border-white/80 bg-white/90 text-slate-600 shadow-[0_8px_24px_rgba(15,23,42,0.12)] backdrop-blur-md transition-all duration-200 hover:scale-[1.03] hover:bg-white hover:text-slate-900"
-            aria-label="打开车型菜单"
+            aria-label="打开商品菜单"
           >
             <MoreVertical size={16} strokeWidth={2.2} />
           </button>
@@ -102,7 +104,7 @@ export function VehicleCard({ vehicle, onEdit, onDelete }: VehicleCardProps) {
                 className="flex w-full items-center gap-2.5 px-3.5 py-2.5 text-sm font-medium text-red-600 transition-colors hover:bg-red-50"
               >
                 <Trash2 size={14} />
-                删除车型
+                删除商品
               </button>
             </div>
           )}
@@ -121,6 +123,11 @@ export function VehicleCard({ vehicle, onEdit, onDelete }: VehicleCardProps) {
         <h3 className="font-semibold text-gray-900 text-sm leading-5 mb-2 truncate">
           {vehicle.model_name}
         </h3>
+        <div className="mb-2">
+          <span className="inline-flex rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-medium text-slate-600">
+            {vehicle.product_type}
+          </span>
+        </div>
 
         <div className="space-y-1 text-xs">
           <div className="flex justify-between">
@@ -128,8 +135,16 @@ export function VehicleCard({ vehicle, onEdit, onDelete }: VehicleCardProps) {
             <span className="text-gray-700">{vehicle.brand}</span>
           </div>
           <div className="flex justify-between">
-            <span className="text-gray-400">电池</span>
-            <span className="text-gray-700">{vehicle.battery_spec ?? "—"}</span>
+            <span className="text-gray-400">
+              {isVehicle ? "电池" : isBattery ? "规格" : "所属车型"}
+            </span>
+            <span className="text-gray-700">
+              {isVehicle
+                ? vehicle.battery_spec ?? "—"
+                : isBattery
+                  ? vehicle.battery_spec ?? "—"
+                  : vehicle.compatible_model ?? "—"}
+            </span>
           </div>
           <div className="flex justify-between">
             <span className="text-gray-400">库存</span>

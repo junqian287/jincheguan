@@ -8,6 +8,7 @@ import {
   createStockInDraft,
   deleteStockInDraft,
   fetchStockInMeta,
+  fetchStockInVehicleOptions,
   fetchStockInOrders,
   fetchStockInStats,
   getStockInOrder,
@@ -22,6 +23,8 @@ export const STOCK_IN_ORDERS_KEY = "stockInOrders";
 export const STOCK_IN_STATS_KEY = "stockInStats";
 export const STOCK_IN_META_KEY = "stockInMeta";
 export const STOCK_IN_DETAIL_KEY = "stockInDetail";
+export const STOCK_IN_VEHICLE_OPTIONS_KEY = "stockInVehicleOptions";
+export const STOCK_IN_PRODUCT_OPTIONS_KEY = "stockInProductOptions";
 
 export function useStockInOrders(filters: Partial<StockInFilters>) {
   return useQuery({
@@ -46,6 +49,15 @@ export function useStockInMeta() {
   });
 }
 
+export function useStockInVehicleOptions(search: string, enabled = true) {
+  return useQuery({
+    queryKey: [STOCK_IN_VEHICLE_OPTIONS_KEY, search.trim()],
+    queryFn: () => fetchStockInVehicleOptions(search),
+    enabled,
+    staleTime: 30_000,
+  });
+}
+
 export function useStockInOrder(id: string | null) {
   return useQuery({
     queryKey: [STOCK_IN_DETAIL_KEY, id],
@@ -61,6 +73,8 @@ function useInvalidateStockInQueries() {
     qc.invalidateQueries({ queryKey: [STOCK_IN_STATS_KEY] });
     qc.invalidateQueries({ queryKey: [STOCK_IN_META_KEY] });
     qc.invalidateQueries({ queryKey: [STOCK_IN_DETAIL_KEY] });
+    qc.invalidateQueries({ queryKey: [STOCK_IN_VEHICLE_OPTIONS_KEY] });
+    qc.invalidateQueries({ queryKey: [STOCK_IN_PRODUCT_OPTIONS_KEY] });
     qc.invalidateQueries({ queryKey: [VEHICLES_KEY] });
     qc.invalidateQueries({ queryKey: [STOCK_STATS_KEY] });
   };

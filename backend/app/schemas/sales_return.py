@@ -6,6 +6,7 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 SalesReturnOrderStatus = Literal["草稿", "已退货", "已作废"]
+SalesBusinessType = Literal["零售", "批发"]
 
 
 class SalesReturnProductOption(BaseModel):
@@ -52,12 +53,13 @@ class SalesReturnOrderItemInput(BaseModel):
 
 
 class SalesReturnOrderUpsert(BaseModel):
+    business_type: SalesBusinessType | None = None
     return_at: datetime | None = None
     source_stock_out_order_id: uuid.UUID | None = None
     source_stock_out_order_no: str | None = Field(None, max_length=30)
     customer_name: str | None = Field(None, max_length=100)
     handler_name: str | None = Field(None, max_length=50)
-    warehouse_name: str | None = Field("主仓库", max_length=50)
+    warehouse_name: str | None = Field(None, max_length=50)
     remark: str | None = Field(None, max_length=500)
     items: list[SalesReturnOrderItemInput] = Field(default_factory=list)
 
@@ -89,6 +91,7 @@ class SalesReturnOrderSummaryOut(BaseModel):
     id: uuid.UUID
     order_no: str
     status: SalesReturnOrderStatus
+    business_type: SalesBusinessType = "零售"
     return_at: datetime
     source_stock_out_order_id: uuid.UUID | None = None
     source_stock_out_order_no: str | None = None

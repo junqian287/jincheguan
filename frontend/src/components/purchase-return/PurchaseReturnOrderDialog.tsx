@@ -1,14 +1,27 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
-import { AlertCircle, Loader2, Plus, Save, Trash2, X } from "lucide-react";
+import { useQueries } from "@tanstack/react-query";
+import { useDeferredValue, useEffect, useMemo, useState } from "react";
+import { AlertCircle, FileDown, Loader2, Plus, Printer, Save, Trash2, X } from "lucide-react";
+import { useAuth } from "@/components/layout/AuthProvider";
 import { PortalDropdown, type PortalDropdownOption as DropdownOption } from "@/components/ui/PortalDropdown";
+import { fetchPurchaseReturnProductOptions } from "@/lib/api/purchase-return";
+import {
+  PURCHASE_RETURN_PRODUCT_OPTIONS_KEY,
+  usePurchaseReturnVehicleOptions,
+} from "@/lib/hooks/usePurchaseReturnOrders";
+import {
+  buildVehicleOptionsFromProducts,
+  mergeVehicleOptions,
+} from "@/lib/vehicle-option-utils";
+import { buildWarehouseOptions, pickWarehouseName } from "@/lib/warehouses";
 import { cn, formatPrice } from "@/lib/utils";
 import type {
   PurchaseReturnMeta,
   PurchaseReturnOrderDetail,
   PurchaseReturnOrderItemInput,
   PurchaseReturnProductOption,
+  PurchaseReturnVehicleOption,
 } from "@/types/purchase-return";
 
 interface DraftRow {
@@ -48,9 +61,11 @@ interface PurchaseReturnOrderDialogProps {
   onClose: () => void;
   onSaveDraft: (payload: PurchaseReturnDialogPayload) => Promise<void>;
   onConfirm: (payload: PurchaseReturnDialogPayload) => Promise<void>;
+  onPrint?: () => void;
+  onExport?: () => void;
 }
 
-const DEFAULT_HANDLER = "陈学文";
+const DEFAULT_HANDLER = "";
 
 function makeRow(overrides?: Partial<DraftRow>): DraftRow {
   return {
@@ -111,50 +126,12 @@ function rowHasContent(row: DraftRow) {
   );
 }
 
-function groupProductsByVehicle(products: PurchaseReturnProductOption[]) {
-  const map = new Map<
-    string,
-    {
-      vehicle_id: string;
-      label: string;
-      brand: string;
-      model_name: string;
-      vehicle_category: string;
-      vehicle_type: string | null;
-      battery_spec: string | null;
-      default_unit_cost: string | null;
-      skus: PurchaseReturnProductOption[];
-    }
-  >();
-
-  for (const item of products) {
-    const existing = map.get(item.vehicle_id);
-    if (existing) {
-      existing.skus.push(item);
-      continue;
-    }
-    map.set(item.vehicle_id, {
-      vehicle_id: item.vehicle_id,
-      label: item.model_name,
-      brand: item.brand,
-      model_name: item.model_name,
-      vehicle_category: item.vehicle_category,
-      vehicle_type: item.vehicle_type,
-      battery_spec: item.battery_spec,
-      default_unit_cost: item.default_unit_cost,
-      skus: [item],
-    });
-  }
-
-  return Array.from(map.values());
-}
-
 function mapDefaultForm(meta: PurchaseReturnMeta | undefined): FormState {
   return {
     return_date: todayString(),
     supplier_name: "",
     handler_name: meta?.handlers[0] ?? DEFAULT_HANDLER,
-    warehouse_name: meta?.warehouses[0] ?? "主仓库",
+    warehouse_name: pickWarehouseName(undefined, meta?.warehouses),
     remark: "",
     items: [makeRow()],
   };
@@ -166,7 +143,7 @@ function mapOrderToForm(order: PurchaseReturnOrderDetail | null, meta: PurchaseR
     return_date: order.return_at.slice(0, 10),
     supplier_name: order.supplier_name ?? "",
     handler_name: order.handler_name ?? meta?.handlers[0] ?? DEFAULT_HANDLER,
-    warehouse_name: order.warehouse_name || meta?.warehouses[0] || "主仓库",
+    warehouse_name: pickWarehouseName(order.warehouse_name, meta?.warehouses),
     remark: order.remark ?? "",
     items:
       order.items.length > 0
@@ -193,22 +170,170 @@ export function PurchaseReturnOrderDialog({
   onClose,
   onSaveDraft,
   onConfirm,
+  onPrint,
+  onExport,
 }: PurchaseReturnOrderDialogProps) {
+  const { user } = useAuth();
+  const currentHandlerName = user?.real_name?.trim() || meta?.handlers[0] || DEFAULT_HANDLER;
   const [form, setForm] = useState<FormState>(() => mapOrderToForm(order, meta));
   const [validationError, setValidationError] = useState<string | null>(null);
+  const [vehicleQuery, setVehicleQuery] = useState("");
+  const [vehicleOptionCache, setVehicleOptionCache] = useState<
+    Record<string, PurchaseReturnVehicleOption>
+  >({});
   const readonly = mode === "view";
+  const deferredVehicleQuery = useDeferredValue(vehicleQuery);
 
   useEffect(() => {
     if (!open) return;
     setForm(mapOrderToForm(order, meta));
     setValidationError(null);
+    setVehicleQuery("");
+    setVehicleOptionCache({});
   }, [open, order, meta]);
 
-  const products = meta?.product_options ?? [];
-  const vehicleOptions = useMemo(() => groupProductsByVehicle(products), [products]);
+  useEffect(() => {
+    if (!open || mode === "view") return;
+    setForm((prev) => ({ ...prev, handler_name: currentHandlerName }));
+  }, [currentHandlerName, mode, open]);
+
+  const selectedVehicleIds = useMemo(
+    () => Array.from(new Set(form.items.map((item) => item.vehicle_id).filter(Boolean))),
+    [form.items]
+  );
+  const vehicleOptionsQuery = usePurchaseReturnVehicleOptions(deferredVehicleQuery.trim(), open);
+  useEffect(() => {
+    const fetchedOptions = vehicleOptionsQuery.data ?? [];
+    if (!open || fetchedOptions.length === 0) return;
+    setVehicleOptionCache((prev) => {
+      const next = { ...prev };
+      for (const item of fetchedOptions) {
+        next[item.vehicle_id] = item;
+      }
+      return next;
+    });
+  }, [open, vehicleOptionsQuery.data]);
+  const productOptionQueries = useQueries({
+    queries: selectedVehicleIds.map((vehicleId) => ({
+      queryKey: [PURCHASE_RETURN_PRODUCT_OPTIONS_KEY, vehicleId],
+      queryFn: () => fetchPurchaseReturnProductOptions(vehicleId),
+      enabled: open,
+      staleTime: 30_000,
+    })),
+  });
+  const productOptionsByVehicle = useMemo(() => {
+    const map: Record<string, PurchaseReturnProductOption[]> = {};
+    selectedVehicleIds.forEach((vehicleId, index) => {
+      map[vehicleId] = productOptionQueries[index]?.data ?? [];
+    });
+    return map;
+  }, [productOptionQueries, selectedVehicleIds]);
+  const productLoadingByVehicle = useMemo(() => {
+    const map: Record<string, boolean> = {};
+    selectedVehicleIds.forEach((vehicleId, index) => {
+      map[vehicleId] = Boolean(productOptionQueries[index]?.isLoading);
+    });
+    return map;
+  }, [productOptionQueries, selectedVehicleIds]);
+  const products = useMemo(
+    () => Object.values(productOptionsByVehicle).flat(),
+    [productOptionsByVehicle]
+  );
+  const selectedVehicleFallbackOptions = useMemo(
+    () =>
+      buildVehicleOptionsFromProducts(
+        products,
+        (product): PurchaseReturnVehicleOption => ({
+          vehicle_id: product.vehicle_id,
+          label: product.label,
+          brand: product.brand,
+          model_name: product.model_name,
+          vehicle_category: product.vehicle_category,
+          vehicle_type: product.vehicle_type,
+          battery_spec: product.battery_spec,
+          default_unit_cost: product.default_unit_cost,
+        })
+      ),
+    [products]
+  );
+  const metaVehicleOptions = useMemo(
+    () =>
+      buildVehicleOptionsFromProducts(
+        meta?.product_options,
+        (product): PurchaseReturnVehicleOption => ({
+          vehicle_id: product.vehicle_id,
+          label: product.label,
+          brand: product.brand,
+          model_name: product.model_name,
+          vehicle_category: product.vehicle_category,
+          vehicle_type: product.vehicle_type,
+          battery_spec: product.battery_spec,
+          default_unit_cost: product.default_unit_cost,
+        })
+      ),
+    [meta?.product_options]
+  );
+  const vehicleOptions = useMemo(
+    () =>
+      mergeVehicleOptions(
+        vehicleOptionsQuery.data,
+        selectedVehicleIds,
+        vehicleOptionCache,
+        [...selectedVehicleFallbackOptions, ...metaVehicleOptions]
+      ),
+    [
+      metaVehicleOptions,
+      selectedVehicleFallbackOptions,
+      selectedVehicleIds,
+      vehicleOptionCache,
+      vehicleOptionsQuery.data,
+    ]
+  );
+  const vehicleMap = useMemo(
+    () =>
+      Object.fromEntries(vehicleOptions.map((item) => [item.vehicle_id, item])) as Record<
+        string,
+        PurchaseReturnVehicleOption
+      >,
+    [vehicleOptions]
+  );
+  const productMap = useMemo(
+    () => Object.fromEntries(products.map((item) => [item.sku_id, item])) as Record<string, PurchaseReturnProductOption>,
+    [products]
+  );
+
+  useEffect(() => {
+    if (!open || readonly) return;
+    setForm((prev) => {
+      let changed = false;
+      const nextItems = prev.items.map((row) => {
+        if (!row.vehicle_id || row.sku_id) return row;
+        const skuOptions = productOptionsByVehicle[row.vehicle_id] ?? [];
+        if (skuOptions.length === 0) return row;
+        const colorOptions = skuOptions.filter((item) => item.color);
+        const noColorSku = skuOptions.find((item) => !item.color);
+        if (colorOptions.length > 0 || !noColorSku) return row;
+        changed = true;
+        return {
+          ...row,
+          selected_color: noColorSku.color ?? "",
+          sku_id: noColorSku.sku_id,
+          unit_cost: row.unit_cost || !noColorSku.default_unit_cost ? row.unit_cost : noColorSku.default_unit_cost,
+        };
+      });
+      return changed ? { ...prev, items: nextItems } : prev;
+    });
+  }, [open, productOptionsByVehicle, readonly]);
+
+  const supplierOptions = (meta?.suppliers ?? []).map((supplier) => ({
+    value: supplier,
+    label: supplier,
+  }));
+  const warehouseOptions = buildWarehouseOptions(meta?.warehouses, form.warehouse_name);
   const vehicleSelectOptions: DropdownOption[] = vehicleOptions.map((item) => ({
     value: item.vehicle_id,
     label: item.label,
+    searchText: `${item.brand} ${item.model_name} ${item.vehicle_category} ${item.vehicle_type ?? ""} ${item.battery_spec ?? ""}`,
   }));
 
   if (!open) return null;
@@ -225,10 +350,11 @@ export function PurchaseReturnOrderDialog({
   }
 
   function handleSelectVehicle(tempId: string, vehicleId: string) {
-    const vehicle = vehicleOptions.find((item) => item.vehicle_id === vehicleId);
+    const vehicle = vehicleMap[vehicleId];
     if (!vehicle) return;
-    const colorOptions = vehicle.skus.filter((item) => item.color);
-    const noColorSku = vehicle.skus.find((item) => !item.color);
+    const skuOptions = productOptionsByVehicle[vehicleId] ?? [];
+    const colorOptions = skuOptions.filter((item) => item.color);
+    const noColorSku = skuOptions.find((item) => !item.color);
     updateRow(tempId, (row) => ({
       ...row,
       vehicle_id: vehicleId,
@@ -240,8 +366,9 @@ export function PurchaseReturnOrderDialog({
 
   function handleSelectColor(tempId: string, color: string) {
     updateRow(tempId, (row) => {
-      const vehicle = vehicleOptions.find((item) => item.vehicle_id === row.vehicle_id);
-      const matchedSku = vehicle?.skus.find((item) => (item.color ?? "") === color);
+      const matchedSku = (productOptionsByVehicle[row.vehicle_id] ?? []).find(
+        (item) => (item.color ?? "") === color
+      );
       return {
         ...row,
         selected_color: color,
@@ -271,9 +398,9 @@ export function PurchaseReturnOrderDialog({
     if (cleanedRows.length === 0) errors.push("请至少添加一条商品明细");
 
     const items: PurchaseReturnOrderItemInput[] = cleanedRows.map((row, index) => {
-      const vehicle = vehicleOptions.find((item) => item.vehicle_id === row.vehicle_id);
+      const skuOptions = productOptionsByVehicle[row.vehicle_id] ?? [];
       if (!row.vehicle_id) errors.push(`第 ${index + 1} 行未选择车型`);
-      if (vehicle && vehicle.skus.some((item) => item.color) && !row.sku_id) {
+      if (skuOptions.some((item) => item.color) && !row.sku_id) {
         errors.push(`第 ${index + 1} 行未选择颜色`);
       }
       if (!row.sku_id) errors.push(`第 ${index + 1} 行商品选择不完整`);
@@ -347,9 +474,29 @@ export function PurchaseReturnOrderDialog({
               {mode === "create" ? "新建采购退货单" : mode === "edit" ? "编辑采购退货单" : "采购退货单详情"}
             </h3>
           </div>
-          <button onClick={onClose} className="flex h-9 w-9 items-center justify-center rounded-full text-gray-400 hover:bg-gray-100 hover:text-gray-600">
-            <X size={18} />
-          </button>
+          <div className="flex items-center gap-2">
+            {readonly && order ? (
+              <>
+                <button
+                  onClick={onExport}
+                  className="inline-flex items-center gap-2 rounded-xl border border-gray-200 px-3 py-2 text-sm text-gray-700 transition hover:bg-gray-50"
+                >
+                  <FileDown size={15} />
+                  导出明细
+                </button>
+                <button
+                  onClick={onPrint}
+                  className="inline-flex items-center gap-2 rounded-xl border border-gray-200 px-3 py-2 text-sm text-gray-700 transition hover:bg-gray-50"
+                >
+                  <Printer size={15} />
+                  打印 / PDF
+                </button>
+              </>
+            ) : null}
+            <button onClick={onClose} className="flex h-9 w-9 items-center justify-center rounded-full text-gray-400 hover:bg-gray-100 hover:text-gray-600">
+              <X size={18} />
+            </button>
+          </div>
         </div>
 
         <div className="flex-1 overflow-auto px-6 py-4">
@@ -363,25 +510,51 @@ export function PurchaseReturnOrderDialog({
                   <PortalDropdown
                     value={form.supplier_name}
                     onChange={(value) => updateForm("supplier_name", value)}
-                    options={(meta?.suppliers ?? []).map((supplier) => ({ value: supplier, label: supplier }))}
+                    options={supplierOptions}
                     placeholder="选择供应商"
                     className={compactInputClassName()}
                     disabled={readonly}
+                    picker={{
+                      title: "选择供应商",
+                      searchPlaceholder: "搜索供应商",
+                      columns: [
+                        {
+                          key: "supplier",
+                          header: "供应商",
+                          render: (option) => (
+                            <span className="font-medium text-gray-900">{option.label}</span>
+                          ),
+                        },
+                      ],
+                    }}
                   />
                 </InlineField>
                 <InlineField label="经办人">
-                  <input list="purchase-return-handlers" value={form.handler_name} onChange={(e) => updateForm("handler_name", e.target.value)} className={compactInputClassName()} disabled={readonly} />
-                  <datalist id="purchase-return-handlers">
-                    {meta?.handlers.map((handler) => (
-                      <option key={handler} value={handler} />
-                    ))}
-                  </datalist>
+                  <input value={form.handler_name} readOnly className={compactInputClassName()} disabled />
                 </InlineField>
-                <div className="flex flex-wrap items-center gap-2 text-xs text-gray-500 md:justify-end">
-                  <span className="rounded-full bg-white px-3 py-1 ring-1 ring-gray-200">
-                    仓库：<span className="font-medium text-gray-900">{form.warehouse_name || "主仓库"}</span>
-                  </span>
-                </div>
+                <InlineField label="仓库">
+                  <PortalDropdown
+                    value={form.warehouse_name}
+                    onChange={(value) => updateForm("warehouse_name", value)}
+                    options={warehouseOptions}
+                    placeholder="选择仓库"
+                    className={compactInputClassName()}
+                    disabled={readonly}
+                    picker={{
+                      title: "选择仓库",
+                      searchPlaceholder: "搜索仓库",
+                      columns: [
+                        {
+                          key: "warehouse",
+                          header: "仓库名称",
+                          render: (option) => (
+                            <span className="font-medium text-gray-900">{option.label}</span>
+                          ),
+                        },
+                      ],
+                    }}
+                  />
+                </InlineField>
               </div>
             </section>
 
@@ -408,14 +581,15 @@ export function PurchaseReturnOrderDialog({
                       <th className="w-[6%] px-4 py-3 text-center font-medium">操作</th>
                     </tr>
                   </thead>
-                  <tbody>
-                    {form.items.map((row) => {
-                      const vehicle = vehicleOptions.find((item) => item.vehicle_id === row.vehicle_id);
-                      const product = products.find((item) => item.sku_id === row.sku_id);
-                      const colorOptions = vehicle?.skus.filter((item) => item.color) ?? [];
-                      const colorSelectOptions: DropdownOption[] = colorOptions.map((item) => ({
-                        value: item.color ?? "",
-                        label: item.color ?? "",
+                <tbody>
+                  {form.items.map((row) => {
+                    const skuOptions = productOptionsByVehicle[row.vehicle_id] ?? [];
+                    const productOptionsLoading = productLoadingByVehicle[row.vehicle_id] ?? false;
+                    const product = row.sku_id ? productMap[row.sku_id] : undefined;
+                    const colorOptions = skuOptions.filter((item) => item.color);
+                    const colorSelectOptions: DropdownOption[] = colorOptions.map((item) => ({
+                      value: item.color ?? "",
+                      label: item.color ?? "",
                       }));
                       const colorValue = product?.color ?? row.selected_color ?? "";
                       const quantity = parseQuantity(row.quantity) ?? parseFrameNumbers(row.frame_numbers_text).length;
@@ -424,21 +598,49 @@ export function PurchaseReturnOrderDialog({
                       return (
                         <tr key={row.tempId} className="border-t border-gray-100 hover:bg-gray-50/40">
                           <td className="px-5 py-4">
-                            <div className="space-y-3">
+                            <div>
                               <PortalDropdown
                                 value={row.vehicle_id}
                                 onChange={(value) => handleSelectVehicle(row.tempId, value)}
                                 options={vehicleSelectOptions}
                                 placeholder="选择车型"
                                 className="w-full max-w-[320px]"
-                                disabled={readonly}
+                                disabled={readonly || vehicleOptionsQuery.isLoading}
+                                loading={vehicleOptionsQuery.isLoading || vehicleOptionsQuery.isFetching}
+                                onOpenChange={(nextOpen) => {
+                                  if (!nextOpen) setVehicleQuery("");
+                                }}
+                                onSearchChange={setVehicleQuery}
+                                picker={{
+                                  title: "选择车型",
+                                  searchPlaceholder: "搜索车型、品牌、车辆大类或车型分类",
+                                  loadingText: "车型加载中...",
+                                  columns: [
+                                    {
+                                      key: "model",
+                                      header: "车型名称",
+                                      render: (option) => (
+                                        <span className="font-medium text-gray-900">{option.label}</span>
+                                      ),
+                                    },
+                                    {
+                                      key: "brand",
+                                      header: "品牌",
+                                      render: (option) => vehicleMap[option.value]?.brand ?? "—",
+                                    },
+                                    {
+                                      key: "category",
+                                      header: "车辆大类",
+                                      render: (option) => vehicleMap[option.value]?.vehicle_category ?? "—",
+                                    },
+                                    {
+                                      key: "type",
+                                      header: "车型分类",
+                                      render: (option) => vehicleMap[option.value]?.vehicle_type ?? "—",
+                                    },
+                                  ],
+                                }}
                               />
-                              <div className="flex min-h-6 flex-wrap gap-2 pt-1 text-xs text-gray-500">
-                                <span className="rounded-full bg-gray-100 px-2.5 py-1">品牌 · {vehicle?.brand ?? "—"}</span>
-                                <span className="rounded-full bg-gray-100 px-2.5 py-1">
-                                  {vehicle ? `${vehicle.vehicle_category}${vehicle.vehicle_type ? ` · ${vehicle.vehicle_type}` : ""}` : "—"}
-                                </span>
-                              </div>
                             </div>
                           </td>
                           <td className="px-4 py-4 align-top">
@@ -447,9 +649,22 @@ export function PurchaseReturnOrderDialog({
                                 value={colorValue}
                                 onChange={(value) => handleSelectColor(row.tempId, value)}
                                 options={colorSelectOptions}
-                                placeholder={colorOptions.length > 0 ? "选择颜色" : "无颜色"}
+                                placeholder={
+                                  !row.vehicle_id
+                                    ? "先选车型"
+                                    : productOptionsLoading
+                                      ? "颜色加载中"
+                                      : colorOptions.length > 0
+                                        ? "选择颜色"
+                                        : "无颜色"
+                                }
                                 className="w-full max-w-[140px]"
-                                disabled={readonly || !vehicle || colorOptions.length === 0}
+                                disabled={
+                                  readonly ||
+                                  !row.vehicle_id ||
+                                  productOptionsLoading ||
+                                  colorOptions.length === 0
+                                }
                               />
                             </div>
                           </td>
@@ -576,10 +791,10 @@ export function PurchaseReturnOrderDialog({
 
 function InlineField({ label, children }: { label: string; children: React.ReactNode }) {
   return (
-    <label className="flex flex-col gap-1">
+    <div className="flex flex-col gap-1">
       <span className="text-[11px] font-medium text-gray-500">{label}</span>
       {children}
-    </label>
+    </div>
   );
 }
 

@@ -65,6 +65,7 @@ export interface SalesReturnOrderSummary {
   id: string;
   order_no: string;
   status: SalesReturnOrderStatus;
+  business_type: "零售" | "批发";
   return_at: string;
   source_stock_out_order_id: string | null;
   source_stock_out_order_no: string | null;

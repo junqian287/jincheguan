@@ -1,32 +1,119 @@
-from fastapi import APIRouter, File, HTTPException, Query, UploadFile
+from typing import Literal
 
-from app.schemas.vehicle import PresignedUrlResponse, UploadedFileResponse
+from fastapi import APIRouter, File, Form, HTTPException, UploadFile
+
+from app.core.config import settings
+from app.schemas.vehicle import UploadedFileResponse
+from app.services.auth_service import CurrentUserDep
 from app.services.storage_service import storage_service
 
 router = APIRouter(prefix="/upload", tags=["upload"])
 
+UploadPurpose = Literal["vehicle_image", "stock_in_attachment", "financial_attachment"]
 
-@router.post("/presigned-url", response_model=PresignedUrlResponse)
-async def get_presigned_url(
-    filename: str = Query(..., description="原始文件名，用于提取扩展名"),
-    content_type: str = Query("image/jpeg", description="文件 MIME 类型"),
-) -> PresignedUrlResponse:
-    result = storage_service.generate_presigned_upload(filename, content_type)
-    return PresignedUrlResponse(**result)
+ATTACHMENT_ALLOWED_CONTENT_TYPES = {
+    "application/pdf",
+    "application/msword",
+    "application/vnd.ms-excel",
+    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    "text/plain",
+    "text/csv",
+    "image/jpeg",
+    "image/png",
+    "image/webp",
+}
+IMAGE_ALLOWED_CONTENT_TYPES = {
+    "image/jpeg",
+    "image/png",
+    "image/webp",
+}
+
+
+def _resolve_upload_policy(purpose: UploadPurpose) -> tuple[str, set[str], int]:
+    if purpose == "vehicle_image":
+        return ("vehicle-images", IMAGE_ALLOWED_CONTENT_TYPES, settings.UPLOAD_IMAGE_MAX_BYTES)
+    if purpose == "stock_in_attachment":
+        return (
+            "stock-in-attachments",
+            ATTACHMENT_ALLOWED_CONTENT_TYPES,
+            settings.UPLOAD_ATTACHMENT_MAX_BYTES,
+        )
+    if purpose == "financial_attachment":
+        return (
+            "financial-attachments",
+            ATTACHMENT_ALLOWED_CONTENT_TYPES,
+            settings.UPLOAD_ATTACHMENT_MAX_BYTES,
+        )
+    raise HTTPException(status_code=400, detail="不支持的上传类型")
+
+
+def _validate_upload_metadata(*, filename: str | None, content_type: str | None, purpose: UploadPurpose) -> tuple[str, str, int, str]:
+    normalized_filename = (filename or "").strip()
+    if not normalized_filename:
+        raise HTTPException(status_code=400, detail="文件名不能为空")
+
+    normalized_content_type = (content_type or "").strip().lower()
+    category, allowed_content_types, max_bytes = _resolve_upload_policy(purpose)
+    if normalized_content_type not in allowed_content_types:
+        raise HTTPException(status_code=400, detail="文件类型不支持")
+    return normalized_filename, normalized_content_type, max_bytes, category
+
+
+async def _read_limited_file(file: UploadFile, *, max_bytes: int) -> bytes:
+    chunks: list[bytes] = []
+    total = 0
+    while True:
+        chunk = await file.read(1024 * 1024)
+        if not chunk:
+            break
+        total += len(chunk)
+        if total > max_bytes:
+            raise HTTPException(status_code=400, detail=f"文件大小不能超过 {max_bytes // 1024 // 1024}MB")
+        chunks.append(chunk)
+    return b"".join(chunks)
+
+async def _upload_file(
+    *,
+    file: UploadFile,
+    current_user: CurrentUserDep,
+    purpose: UploadPurpose,
+) -> UploadedFileResponse:
+    filename, content_type, max_bytes, category = _validate_upload_metadata(
+        filename=file.filename,
+        content_type=file.content_type,
+        purpose=purpose,
+    )
+    data = await _read_limited_file(file, max_bytes=max_bytes)
+    result = storage_service.upload_bytes(
+        data=data,
+        filename=filename,
+        content_type=content_type,
+        owner_user_id=current_user.scope_owner_user_id,
+        category=category,
+    )
+    return UploadedFileResponse(**result)
 
 
 @router.post("/image", response_model=UploadedFileResponse)
 async def upload_image(
+    current_user: CurrentUserDep,
     file: UploadFile = File(..., description="要上传的图片文件"),
 ) -> UploadedFileResponse:
-    if not file.filename:
-        raise HTTPException(status_code=400, detail="文件名不能为空")
-    if not (file.content_type or "").startswith("image/"):
-        raise HTTPException(status_code=400, detail="仅支持图片文件上传")
-
-    result = storage_service.upload_bytes(
-        data=await file.read(),
-        filename=file.filename,
-        content_type=file.content_type or "application/octet-stream",
+    return await _upload_file(
+        file=file,
+        current_user=current_user,
+        purpose="vehicle_image",
     )
-    return UploadedFileResponse(**result)
+
+@router.post("/file", response_model=UploadedFileResponse)
+async def upload_attachment(
+    current_user: CurrentUserDep,
+    purpose: UploadPurpose = Form(..., description="上传用途"),
+    file: UploadFile = File(..., description="要上传的附件"),
+) -> UploadedFileResponse:
+    return await _upload_file(
+        file=file,
+        current_user=current_user,
+        purpose=purpose,
+    )

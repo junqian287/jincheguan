@@ -10,6 +10,13 @@ export interface PurchaseExchangeProductOption {
   current_stock: number;
 }
 
+export interface PurchaseExchangeVehicleOption {
+  vehicle_id: string;
+  label: string;
+  brand: string;
+  model_name: string;
+}
+
 export interface PurchaseExchangeOrderItemInput {
   from_sku_id: string;
   to_sku_id: string;

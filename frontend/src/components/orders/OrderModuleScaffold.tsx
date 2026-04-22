@@ -183,6 +183,10 @@ export function OrderModuleScaffold({
                   <ClipboardList size={24} />
                 </div>
                 <h2 className="mt-4 text-lg font-semibold text-gray-900">{emptyTitle}</h2>
+                <p className="mt-2 text-sm leading-6 text-gray-500">{emptyDescription}</p>
+                <p className="mt-4 inline-flex rounded-full bg-white px-3 py-1 text-xs text-gray-500 shadow-sm">
+                  {notice}
+                </p>
               </div>
             </div>
           </section>
@@ -198,6 +202,7 @@ export function OrderModuleScaffold({
                 >
                   <div>
                     <div className="text-sm font-medium text-gray-900">{item.label}</div>
+                    <div className="mt-1 text-xs text-gray-500">{item.description}</div>
                   </div>
                   <ArrowRight size={16} className="text-gray-300" />
                 </Link>

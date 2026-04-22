@@ -10,20 +10,22 @@ from app.schemas.vehicle import (
     VehicleCreate,
     VehicleListResponse,
     VehicleOut,
+    VehicleSkuStocktakeInput,
+    VehicleUnitTransferInput,
     VehicleUnitsOut,
     VehicleTypeOrderItem,
     VehicleTypeOrderUpdateItem,
     VehicleUpdate,
 )
-from app.services.vehicle_service import StockFilter, StatusFilter, VehicleService
-from app.services.auth_service import CurrentUserDep
+from app.services.vehicle_service import ProductTypeFilter, StockFilter, StatusFilter, VehicleService
+from app.services.auth_service import ManageInventoryDep
 
 router = APIRouter(prefix="/vehicles", tags=["vehicles"])
 
 DbDep = Annotated[AsyncSession, Depends(get_db)]
 
 
-def get_service(db: DbDep, current_user: CurrentUserDep) -> VehicleService:
+def get_service(db: DbDep, current_user: ManageInventoryDep) -> VehicleService:
     return VehicleService(db, current_user)
 
 
@@ -34,16 +36,18 @@ ServiceDep = Annotated[VehicleService, Depends(get_service)]
 async def list_vehicles(
     service: ServiceDep,
     brand: str | None = Query(None, description="品牌，传 '全部' 或留空表示不过滤"),
+    product_type: ProductTypeFilter = Query("整车", description="商品类型：整车/电池/配件"),
     status: StatusFilter = Query("全部"),
     vehicle_category: str | None = Query(None, description="车辆大类：两轮车/三轮车"),
     vehicle_type: str | None = Query(None),
     stock_status: StockFilter = Query("全部"),
-    search: str | None = Query(None, description="按车型名称搜索"),
+    search: str | None = Query(None, description="按商品名称、规格或所属车型搜索"),
     skip: int = Query(0, ge=0),
     limit: int = Query(100, ge=1, le=200),
 ) -> VehicleListResponse:
     return await service.list_vehicles(
         brand=brand,
+        product_type=product_type,
         status=status,
         vehicle_category=vehicle_category,
         vehicle_type=vehicle_type,
@@ -60,8 +64,11 @@ async def get_stock_stats(service: ServiceDep) -> StockStatsOut:
 
 
 @router.get("/brands", response_model=list[str])
-async def list_brands(service: ServiceDep) -> list[str]:
-    return await service.list_brands()
+async def list_brands(
+    service: ServiceDep,
+    product_type: ProductTypeFilter = Query("整车", description="商品类型：整车/电池/配件"),
+) -> list[str]:
+    return await service.list_brands(product_type=product_type)
 
 
 @router.get("/type-orders", response_model=list[VehicleTypeOrderItem])
@@ -72,6 +79,24 @@ async def list_vehicle_type_orders(service: ServiceDep) -> list[VehicleTypeOrder
 @router.get("/{vehicle_id}/units", response_model=VehicleUnitsOut)
 async def get_vehicle_units(vehicle_id: uuid.UUID, service: ServiceDep) -> VehicleUnitsOut:
     return await service.get_vehicle_units(vehicle_id)
+
+
+@router.post("/{vehicle_id}/units/transfer", response_model=VehicleUnitsOut)
+async def transfer_vehicle_units(
+    vehicle_id: uuid.UUID,
+    data: VehicleUnitTransferInput,
+    service: ServiceDep,
+) -> VehicleUnitsOut:
+    return await service.transfer_vehicle_units(vehicle_id, data)
+
+
+@router.post("/{vehicle_id}/stocktake", response_model=VehicleUnitsOut)
+async def stocktake_vehicle_sku(
+    vehicle_id: uuid.UUID,
+    data: VehicleSkuStocktakeInput,
+    service: ServiceDep,
+) -> VehicleUnitsOut:
+    return await service.stocktake_vehicle_sku(vehicle_id, data)
 
 
 @router.put("/type-orders", response_model=list[VehicleTypeOrderItem])

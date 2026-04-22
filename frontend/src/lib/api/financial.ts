@@ -1,7 +1,12 @@
 import { apiClient } from "./client";
 import type {
+  FinancialAging,
+  FinancialAgingEntryType,
+  FinancialStatement,
   FinancialFilters,
   FinancialMeta,
+  FinancialRelatedOrderOption,
+  FinancialPaymentPayload,
   FinancialRecord,
   FinancialRecordListResponse,
   FinancialRecordPayload,
@@ -39,6 +44,41 @@ export async function fetchFinancialMeta(): Promise<FinancialMeta> {
   return res.data;
 }
 
+export async function fetchFinancialRelatedOrderOptions(
+  relatedOrderType: string,
+  search?: string,
+  limit = 50
+): Promise<FinancialRelatedOrderOption[]> {
+  const params: Record<string, string | number> = { related_order_type: relatedOrderType, limit };
+  if (search?.trim()) params.search = search.trim();
+  const res = await apiClient.get<FinancialRelatedOrderOption[]>(`${BASE}/related-order-options`, {
+    params,
+  });
+  return res.data;
+}
+
+export async function fetchFinancialStatement(params: {
+  counterparty_name: string;
+  start_date?: string;
+  end_date?: string;
+}): Promise<FinancialStatement> {
+  const res = await apiClient.get<FinancialStatement>(`${BASE}/statement`, {
+    params,
+  });
+  return res.data;
+}
+
+export async function fetchFinancialAging(params: {
+  entry_type?: FinancialAgingEntryType;
+  counterparty_name?: string;
+  as_of_date?: string;
+}): Promise<FinancialAging> {
+  const res = await apiClient.get<FinancialAging>(`${BASE}/aging`, {
+    params,
+  });
+  return res.data;
+}
+
 export async function createFinancialRecord(payload: FinancialRecordPayload): Promise<FinancialRecord> {
   const res = await apiClient.post<FinancialRecord>(BASE, payload);
   return res.data;
@@ -49,6 +89,14 @@ export async function updateFinancialRecord(
   payload: FinancialRecordPayload
 ): Promise<FinancialRecord> {
   const res = await apiClient.put<FinancialRecord>(`${BASE}/${id}`, payload);
+  return res.data;
+}
+
+export async function payFinancialRecord(
+  id: string,
+  payload: FinancialPaymentPayload
+): Promise<FinancialRecord> {
+  const res = await apiClient.post<FinancialRecord>(`${BASE}/${id}/pay`, payload);
   return res.data;
 }
 

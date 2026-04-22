@@ -4,7 +4,9 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-UserRole = Literal["超级管理员", "用户"]
+from app.core.permissions import PermissionCode
+
+UserRole = Literal["超级管理员", "店长", "销售", "财务", "仓管"]
 UserStatus = Literal["启用", "停用"]
 
 
@@ -13,13 +15,19 @@ class UserOut(BaseModel):
 
     id: uuid.UUID
     tenant_id: uuid.UUID | None = None
+    company_id: uuid.UUID
+    company_name: str | None = None
     username: str
     phone: str | None = None
     real_name: str
     role: UserRole
+    is_company_admin: bool
+    permissions: list[PermissionCode] = Field(default_factory=list)
     status: UserStatus
     avatar_url: str | None = None
     last_login_at: datetime | None = None
+    trial_started_at: datetime | None = None
+    trial_ends_at: datetime | None = None
     created_at: datetime
     updated_at: datetime
 
@@ -34,7 +42,7 @@ class UserCreate(BaseModel):
     phone: str | None = Field(None, max_length=30)
     password: str = Field(..., min_length=6, max_length=64)
     real_name: str = Field(..., min_length=1, max_length=50)
-    role: UserRole = "用户"
+    role: UserRole = "店长"
     status: UserStatus = "启用"
 
 
@@ -52,6 +60,7 @@ class UserResetPassword(BaseModel):
 class ProfileUpdate(BaseModel):
     phone: str | None = Field(None, max_length=30)
     real_name: str | None = Field(None, min_length=1, max_length=50)
+    company_name: str | None = Field(None, min_length=1, max_length=100)
 
 
 class PasswordUpdate(BaseModel):

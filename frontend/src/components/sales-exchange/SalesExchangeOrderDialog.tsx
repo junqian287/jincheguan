@@ -1,18 +1,34 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
-import { AlertCircle, Loader2, Save, X } from "lucide-react";
+import { useQueries, useQuery } from "@tanstack/react-query";
+import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
+import { AlertCircle, FileDown, Loader2, Printer, Save, X } from "lucide-react";
+import { useAuth } from "@/components/layout/AuthProvider";
 import { PortalDropdown, type PortalDropdownOption as DropdownOption } from "@/components/ui/PortalDropdown";
 import { fetchCounterparties } from "@/lib/api/counterparties";
+import { matchesCounterpartyForBusiness, type SalesBusinessType } from "@/lib/business";
+import {
+  fetchSalesExchangeTargetFrameOptions,
+  fetchSalesExchangeTargetProductOptions,
+} from "@/lib/api/sales-exchange";
 import { fetchStockOutOrders, getStockOutOrder } from "@/lib/api/stock-out";
-import { useSalesExchangeMeta } from "@/lib/hooks/useSalesExchangeOrders";
+import {
+  SALES_EXCHANGE_TARGET_FRAME_OPTIONS_KEY,
+  SALES_EXCHANGE_TARGET_PRODUCT_OPTIONS_KEY,
+  useSalesExchangeTargetVehicleOptions,
+} from "@/lib/hooks/useSalesExchangeOrders";
+import {
+  buildVehicleOptionsFromProducts,
+  mergeVehicleOptions,
+} from "@/lib/vehicle-option-utils";
+import { buildWarehouseOptions, pickWarehouseName } from "@/lib/warehouses";
 import { cn, formatPrice } from "@/lib/utils";
 import type {
   SalesExchangeMeta,
   SalesExchangeOrderDetail,
   SalesExchangeOrderItemInput,
   SalesExchangeProductOption,
+  SalesExchangeVehicleOption,
 } from "@/types/sales-exchange";
 import type { StockOutOrderDetail, StockOutOrderSummary } from "@/types/stock-out";
 
@@ -22,7 +38,9 @@ interface DraftRow {
   from_label: string;
   available_frame_numbers: string[];
   selected_frame_numbers: string[];
+  to_vehicle_id: string;
   to_sku_id: string;
+  to_label: string;
   selected_to_frame_numbers: string[];
   difference_amount: string;
 }
@@ -37,6 +55,7 @@ interface FormState {
 }
 
 export interface SalesExchangeDialogPayload {
+  business_type?: SalesBusinessType;
   exchange_at?: string;
   source_stock_out_order_id?: string;
   source_stock_out_order_no?: string;
@@ -52,13 +71,18 @@ interface SalesExchangeOrderDialogProps {
   mode: "create" | "edit" | "view";
   order: SalesExchangeOrderDetail | null;
   meta: SalesExchangeMeta | undefined;
+  businessType: SalesBusinessType;
+  moduleLabel: string;
+  customerLabel: string;
   busy: boolean;
   onClose: () => void;
   onSaveDraft: (payload: SalesExchangeDialogPayload) => Promise<void>;
   onConfirm: (payload: SalesExchangeDialogPayload) => Promise<void>;
+  onPrint?: () => void;
+  onExport?: () => void;
 }
 
-const DEFAULT_HANDLER = "陈学文";
+const DEFAULT_HANDLER = "";
 
 function makeRow(overrides?: Partial<DraftRow>): DraftRow {
   return {
@@ -67,7 +91,9 @@ function makeRow(overrides?: Partial<DraftRow>): DraftRow {
     from_label: "",
     available_frame_numbers: [],
     selected_frame_numbers: [],
+    to_vehicle_id: "",
     to_sku_id: "",
+    to_label: "",
     selected_to_frame_numbers: [],
     difference_amount: "",
     ...overrides,
@@ -92,7 +118,7 @@ function parseMoney(value: string) {
 }
 
 function rowHasContent(row: DraftRow) {
-  return Boolean(row.from_sku_id || row.to_sku_id || row.selected_frame_numbers.length > 0);
+  return Boolean(row.from_sku_id || row.to_vehicle_id || row.to_sku_id || row.selected_frame_numbers.length > 0);
 }
 
 function mapDefaultForm(meta: SalesExchangeMeta | undefined): FormState {
@@ -100,7 +126,7 @@ function mapDefaultForm(meta: SalesExchangeMeta | undefined): FormState {
     exchange_date: todayString(),
     customer_name: "",
     handler_name: meta?.handlers[0] ?? DEFAULT_HANDLER,
-    warehouse_name: meta?.warehouses[0] ?? "主仓库",
+    warehouse_name: pickWarehouseName(undefined, meta?.warehouses),
     remark: "",
     items: [makeRow()],
   };
@@ -112,17 +138,23 @@ function mapOrderToForm(order: SalesExchangeOrderDetail | null, meta: SalesExcha
     exchange_date: order.exchange_at.slice(0, 10),
     customer_name: order.customer_name ?? "",
     handler_name: order.handler_name ?? meta?.handlers[0] ?? DEFAULT_HANDLER,
-    warehouse_name: order.warehouse_name || meta?.warehouses[0] || "主仓库",
+    warehouse_name: pickWarehouseName(order.warehouse_name, meta?.warehouses),
     remark: order.remark ?? "",
     items:
       order.items.length > 0
         ? order.items.map((item) =>
             makeRow({
               from_sku_id: item.from_sku_id,
-              from_label: item.from_sku_color ? `${item.from_vehicle_name} · ${item.from_sku_color}` : item.from_vehicle_name,
+              from_label: item.from_sku_color
+                ? `${item.from_vehicle_name} · ${item.from_sku_color}`
+                : item.from_vehicle_name,
               available_frame_numbers: item.frame_numbers,
               selected_frame_numbers: item.frame_numbers,
+              to_vehicle_id: item.to_vehicle_id,
               to_sku_id: item.to_sku_id,
+              to_label: item.to_sku_color
+                ? `${item.to_vehicle_name} · ${item.to_sku_color}`
+                : item.to_vehicle_name,
               selected_to_frame_numbers: item.to_frame_numbers ?? [],
               difference_amount: item.difference_amount,
             })
@@ -136,18 +168,31 @@ export function SalesExchangeOrderDialog({
   mode,
   order,
   meta,
+  businessType,
+  moduleLabel,
+  customerLabel,
   busy,
   onClose,
   onSaveDraft,
   onConfirm,
+  onPrint,
+  onExport,
 }: SalesExchangeOrderDialogProps) {
+  const { user } = useAuth();
+  const currentHandlerName = user?.real_name?.trim() || meta?.handlers[0] || DEFAULT_HANDLER;
   const readonly = mode === "view";
   const [form, setForm] = useState<FormState>(() => mapOrderToForm(order, meta));
   const [validationError, setValidationError] = useState<string | null>(null);
   const [customerQuery, setCustomerQuery] = useState("");
   const [customerDropdownOpen, setCustomerDropdownOpen] = useState(false);
   const [selectedStockOutOrderId, setSelectedStockOutOrderId] = useState<string | null>(null);
+  const [targetVehicleQuery, setTargetVehicleQuery] = useState("");
+  const [targetVehicleOptionCache, setTargetVehicleOptionCache] = useState<
+    Record<string, SalesExchangeVehicleOption>
+  >({});
   const customerBoxRef = useRef<HTMLDivElement>(null);
+  const deferredCustomerQuery = useDeferredValue(customerQuery);
+  const deferredTargetVehicleQuery = useDeferredValue(targetVehicleQuery);
 
   useEffect(() => {
     if (!open) return;
@@ -156,7 +201,14 @@ export function SalesExchangeOrderDialog({
     setCustomerQuery(order?.customer_name ?? "");
     setCustomerDropdownOpen(false);
     setSelectedStockOutOrderId(order?.source_stock_out_order_id ?? null);
+    setTargetVehicleQuery("");
+    setTargetVehicleOptionCache({});
   }, [open, order, meta]);
+
+  useEffect(() => {
+    if (!open || mode === "view") return;
+    setForm((prev) => ({ ...prev, handler_name: currentHandlerName }));
+  }, [currentHandlerName, mode, open]);
 
   useEffect(() => {
     if (!open || readonly) return;
@@ -168,22 +220,131 @@ export function SalesExchangeOrderDialog({
     return () => document.removeEventListener("mousedown", handleMouseDown);
   }, [open, readonly]);
 
-  const scopedMetaQuery = useSalesExchangeMeta(!readonly && form.customer_name.trim() ? form.customer_name.trim() : undefined);
-  const productOptions = (readonly ? meta?.product_options : scopedMetaQuery.data?.product_options ?? meta?.product_options) ?? [];
-  const productMap = useMemo(
-    () => Object.fromEntries(productOptions.map((item) => [item.sku_id, item])) as Record<string, SalesExchangeProductOption>,
-    [productOptions]
+  const targetVehicleOptionsQuery = useSalesExchangeTargetVehicleOptions(
+    deferredTargetVehicleQuery.trim(),
+    open
   );
-  const dropdownOptions: DropdownOption[] = useMemo(
-    () => productOptions.map((item) => ({ value: item.sku_id, label: `${item.label} · 库存${item.current_stock}` })),
-    [productOptions]
+  const selectedTargetVehicleIds = useMemo(
+    () => Array.from(new Set(form.items.map((item) => item.to_vehicle_id).filter(Boolean))),
+    [form.items]
   );
+  useEffect(() => {
+    const fetchedOptions = targetVehicleOptionsQuery.data ?? [];
+    if (!open || fetchedOptions.length === 0) return;
+    setTargetVehicleOptionCache((prev) => {
+      const next = { ...prev };
+      for (const item of fetchedOptions) {
+        next[item.vehicle_id] = item;
+      }
+      return next;
+    });
+  }, [open, targetVehicleOptionsQuery.data]);
+  const targetProductOptionQueries = useQueries({
+    queries: selectedTargetVehicleIds.map((vehicleId) => ({
+      queryKey: [SALES_EXCHANGE_TARGET_PRODUCT_OPTIONS_KEY, vehicleId],
+      queryFn: () => fetchSalesExchangeTargetProductOptions(vehicleId),
+      enabled: open,
+      staleTime: 30_000,
+    })),
+  });
+  const targetProductOptionsByVehicle = useMemo(() => {
+    const map: Record<string, SalesExchangeProductOption[]> = {};
+    selectedTargetVehicleIds.forEach((vehicleId, index) => {
+      map[vehicleId] = targetProductOptionQueries[index]?.data ?? [];
+    });
+    return map;
+  }, [selectedTargetVehicleIds, targetProductOptionQueries]);
+  const targetProductLoadingByVehicle = useMemo(() => {
+    const map: Record<string, boolean> = {};
+    selectedTargetVehicleIds.forEach((vehicleId, index) => {
+      map[vehicleId] = Boolean(targetProductOptionQueries[index]?.isLoading);
+    });
+    return map;
+  }, [selectedTargetVehicleIds, targetProductOptionQueries]);
+  const targetProducts = useMemo(
+    () => Object.values(targetProductOptionsByVehicle).flat(),
+    [targetProductOptionsByVehicle]
+  );
+  const targetVehicleFallbackOptions = useMemo(
+    () =>
+      buildVehicleOptionsFromProducts(
+        targetProducts,
+        (product): SalesExchangeVehicleOption => ({
+          vehicle_id: product.vehicle_id,
+          label: product.label,
+          brand: product.brand,
+          model_name: product.model_name,
+        })
+      ),
+    [targetProducts]
+  );
+  const targetVehicleOptions = useMemo(
+    () =>
+      mergeVehicleOptions(
+        targetVehicleOptionsQuery.data,
+        selectedTargetVehicleIds,
+        targetVehicleOptionCache,
+        targetVehicleFallbackOptions
+      ),
+    [
+      selectedTargetVehicleIds,
+      targetVehicleFallbackOptions,
+      targetVehicleOptionCache,
+      targetVehicleOptionsQuery.data,
+    ]
+  );
+  const targetVehicleMap = useMemo(
+    () =>
+      Object.fromEntries(targetVehicleOptions.map((item) => [item.vehicle_id, item])) as Record<
+        string,
+        SalesExchangeVehicleOption
+      >,
+    [targetVehicleOptions]
+  );
+  const targetVehicleDropdownOptions: DropdownOption[] = useMemo(
+    () =>
+      targetVehicleOptions.map((item) => ({
+        value: item.vehicle_id,
+        label: item.label,
+        searchText: `${item.brand} ${item.model_name}`,
+      })),
+    [targetVehicleOptions]
+  );
+  const targetProductMap = useMemo(
+    () =>
+      Object.fromEntries(targetProducts.map((item) => [item.sku_id, item])) as Record<
+        string,
+        SalesExchangeProductOption
+      >,
+    [targetProducts]
+  );
+  const selectedTargetSkuIds = useMemo(
+    () => Array.from(new Set(form.items.map((item) => item.to_sku_id).filter(Boolean))),
+    [form.items]
+  );
+  const targetFrameQueries = useQueries({
+    queries: selectedTargetSkuIds.map((skuId) => ({
+      queryKey: [SALES_EXCHANGE_TARGET_FRAME_OPTIONS_KEY, skuId],
+      queryFn: () => fetchSalesExchangeTargetFrameOptions(skuId),
+      enabled: open,
+      staleTime: 10_000,
+    })),
+  });
+  const targetFrameNumbersBySku = useMemo(() => {
+    const map: Record<string, string[]> = {};
+    selectedTargetSkuIds.forEach((skuId, index) => {
+      map[skuId] = targetFrameQueries[index]?.data?.available_frame_numbers ?? [];
+    });
+    return map;
+  }, [selectedTargetSkuIds, targetFrameQueries]);
+
   const customerOrdersQuery = useQuery({
-    queryKey: ["salesExchangeCustomerStockOutOrders", form.customer_name.trim()],
+    queryKey: ["salesExchangeCustomerStockOutOrders", businessType, form.customer_name.trim()],
     enabled: open && !readonly && Boolean(form.customer_name.trim()),
     queryFn: async () => {
       const result = await fetchStockOutOrders({
         status: "已出库",
+        outbound_type: businessType,
         customer_name: form.customer_name.trim(),
         limit: 50,
       });
@@ -197,16 +358,16 @@ export function SalesExchangeOrderDialog({
     queryFn: () => getStockOutOrder(selectedStockOutOrderId as string),
   });
   const customerSearchQuery = useQuery({
-    queryKey: ["salesExchangeCounterpartySearch", customerQuery],
-    enabled: open && !readonly && customerDropdownOpen && Boolean(customerQuery.trim()),
+    queryKey: ["salesExchangeCounterpartySearch", businessType, deferredCustomerQuery],
+    enabled: open && !readonly && customerDropdownOpen && Boolean(deferredCustomerQuery.trim()),
     queryFn: async () => {
       const result = await fetchCounterparties({
         role: "全部",
         status: "启用",
-        search: customerQuery.trim(),
-        limit: 20,
+        search: deferredCustomerQuery.trim(),
+        limit: 200,
       });
-      return result.items.filter((item) => item.roles.includes("客户") || item.roles.includes("经销商"));
+      return result.items.filter((item) => matchesCounterpartyForBusiness(item, businessType));
     },
     staleTime: 10_000,
   });
@@ -222,30 +383,39 @@ export function SalesExchangeOrderDialog({
     [customerOrdersQuery.data]
   );
 
-  function buildRowsFromStockOutOrder(stockOutOrder: StockOutOrderDetail, currentRows: DraftRow[] = []) {
-    const currentRowsBySku = new Map(currentRows.map((row) => [row.from_sku_id, row]));
-    const nextRows = stockOutOrder.items
-      .filter((item) => item.frame_numbers.length > 0)
-      .map((item) => {
-        const currentRow = currentRowsBySku.get(item.sku_id);
-        const selectedFrames =
-          currentRow?.selected_frame_numbers.filter((frameNumber) => item.frame_numbers.includes(frameNumber)) ??
-          item.frame_numbers;
-        return makeRow({
-          from_sku_id: item.sku_id,
-          from_label: item.sku_color ? `${item.vehicle_name} · ${item.sku_color}` : item.vehicle_name,
-          available_frame_numbers: item.frame_numbers,
-          selected_frame_numbers: selectedFrames,
-          to_sku_id: currentRow?.to_sku_id ?? "",
-          selected_to_frame_numbers:
-            currentRow?.selected_to_frame_numbers.filter((frameNumber) =>
-              (productMap[currentRow?.to_sku_id ?? ""]?.available_frame_numbers ?? []).includes(frameNumber)
-            ) ?? [],
-          difference_amount: currentRow?.difference_amount ?? "",
+  const buildRowsFromStockOutOrder = useCallback(
+    (stockOutOrder: StockOutOrderDetail, currentRows: DraftRow[] = []) => {
+      const currentRowsBySku = new Map(currentRows.map((row) => [row.from_sku_id, row]));
+      const nextRows = stockOutOrder.items
+        .filter((item) => item.frame_numbers.length > 0)
+        .map((item) => {
+          const currentRow = currentRowsBySku.get(item.sku_id);
+          const nextSelectedFrames =
+            currentRow?.selected_frame_numbers.filter((frameNumber) =>
+              item.frame_numbers.includes(frameNumber)
+            ) ?? item.frame_numbers;
+          const availableTargetFrames = targetFrameNumbersBySku[currentRow?.to_sku_id ?? ""] ?? [];
+          return makeRow({
+            from_sku_id: item.sku_id,
+            from_label: item.sku_color
+              ? `${item.vehicle_name} · ${item.sku_color}`
+              : item.vehicle_name,
+            available_frame_numbers: item.frame_numbers,
+            selected_frame_numbers: nextSelectedFrames,
+            to_vehicle_id: currentRow?.to_vehicle_id ?? "",
+            to_sku_id: currentRow?.to_sku_id ?? "",
+            to_label: currentRow?.to_label ?? "",
+            selected_to_frame_numbers:
+              currentRow?.selected_to_frame_numbers.filter((frameNumber) =>
+                availableTargetFrames.includes(frameNumber)
+              ) ?? [],
+            difference_amount: currentRow?.difference_amount ?? "",
+          });
         });
-      });
-    return nextRows.length > 0 ? nextRows : [makeRow()];
-  }
+      return nextRows.length > 0 ? nextRows : [makeRow()];
+    },
+    [targetFrameNumbersBySku]
+  );
 
   useEffect(() => {
     if (!selectedStockOutOrderQuery.data || readonly) return;
@@ -254,7 +424,26 @@ export function SalesExchangeOrderDialog({
       items: buildRowsFromStockOutOrder(selectedStockOutOrderQuery.data, prev.items),
     }));
     setValidationError(null);
-  }, [readonly, selectedStockOutOrderQuery.data]);
+  }, [buildRowsFromStockOutOrder, readonly, selectedStockOutOrderQuery.data]);
+
+  useEffect(() => {
+    if (!open || readonly) return;
+    setForm((prev) => {
+      let changed = false;
+      const nextItems = prev.items.map((row) => {
+        if (!row.to_sku_id) return row;
+        const allowed = targetFrameNumbersBySku[row.to_sku_id] ?? [];
+        const filtered = row.selected_to_frame_numbers.filter((frameNumber) => allowed.includes(frameNumber));
+        if (filtered.length === row.selected_to_frame_numbers.length) return row;
+        changed = true;
+        return {
+          ...row,
+          selected_to_frame_numbers: filtered,
+        };
+      });
+      return changed ? { ...prev, items: nextItems } : prev;
+    });
+  }, [open, readonly, targetFrameNumbersBySku]);
 
   if (!open) return null;
 
@@ -272,6 +461,25 @@ export function SalesExchangeOrderDialog({
   function handleSelectStockOutOrder(orderSummary: StockOutOrderSummary) {
     setSelectedStockOutOrderId(orderSummary.id);
     setValidationError(null);
+  }
+
+  function handleSelectTargetVehicle(tempId: string, vehicleId: string) {
+    updateRow(tempId, (current) => ({
+      ...current,
+      to_vehicle_id: vehicleId,
+      to_sku_id: "",
+      to_label: "",
+      selected_to_frame_numbers: [],
+    }));
+  }
+
+  function handleSelectTargetProduct(tempId: string, skuId: string) {
+    updateRow(tempId, (current) => ({
+      ...current,
+      to_sku_id: skuId,
+      to_label: targetProductMap[skuId]?.label ?? current.to_label,
+      selected_to_frame_numbers: [],
+    }));
   }
 
   function toggleFrameSelection(tempId: string, frameNumber: string) {
@@ -301,7 +509,7 @@ export function SalesExchangeOrderDialog({
   function buildPayload(): SalesExchangeDialogPayload {
     const errors: string[] = [];
     if (!form.exchange_date) errors.push("请选择换货日期");
-    if (!form.customer_name.trim()) errors.push("请填写客户");
+    if (!form.customer_name.trim()) errors.push(`请填写${customerLabel}`);
     if (!readonly && !order && !selectedStockOutOrderId) errors.push("请先选择销售出库单");
     if (!form.handler_name.trim()) errors.push("请填写经办人");
 
@@ -316,7 +524,7 @@ export function SalesExchangeOrderDialog({
       if (row.selected_to_frame_numbers.length !== quantity) {
         errors.push(`第 ${index + 1} 行请为换出商品选择 ${quantity} 个序列号`);
       }
-      const targetProduct = productMap[row.to_sku_id];
+      const targetProduct = targetProductMap[row.to_sku_id];
       if (targetProduct && targetProduct.current_stock < quantity) {
         errors.push(`第 ${index + 1} 行换入商品库存不足`);
       }
@@ -334,6 +542,7 @@ export function SalesExchangeOrderDialog({
     if (errors.length > 0) throw new Error(errors[0]);
 
     return {
+      business_type: businessType,
       exchange_at: toExchangeIso(form.exchange_date),
       source_stock_out_order_id: selectedStockOutOrderId ?? order?.source_stock_out_order_id ?? undefined,
       source_stock_out_order_no:
@@ -388,11 +597,35 @@ export function SalesExchangeOrderDialog({
       <div className="relative flex h-[88vh] w-full max-w-[1240px] flex-col overflow-hidden rounded-2xl bg-white shadow-2xl">
         <div className="flex items-center justify-between border-b border-gray-100 px-6 py-4">
           <h3 className="text-xl font-semibold text-gray-900">
-            {mode === "create" ? "新建销售换货单" : mode === "edit" ? "编辑销售换货单" : "销售换货单详情"}
+            {mode === "create"
+              ? `新建${moduleLabel}换货单`
+              : mode === "edit"
+                ? `编辑${moduleLabel}换货单`
+                : `${moduleLabel}换货单详情`}
           </h3>
-          <button onClick={onClose} className="flex h-9 w-9 items-center justify-center rounded-full text-gray-400 hover:bg-gray-100 hover:text-gray-600">
-            <X size={18} />
-          </button>
+          <div className="flex items-center gap-2">
+            {readonly && order ? (
+              <>
+                <button
+                  onClick={onExport}
+                  className="inline-flex items-center gap-2 rounded-xl border border-gray-200 px-3 py-2 text-sm text-gray-700 transition hover:bg-gray-50"
+                >
+                  <FileDown size={15} />
+                  导出明细
+                </button>
+                <button
+                  onClick={onPrint}
+                  className="inline-flex items-center gap-2 rounded-xl border border-gray-200 px-3 py-2 text-sm text-gray-700 transition hover:bg-gray-50"
+                >
+                  <Printer size={15} />
+                  打印 / PDF
+                </button>
+              </>
+            ) : null}
+            <button onClick={onClose} className="flex h-9 w-9 items-center justify-center rounded-full text-gray-400 hover:bg-gray-100 hover:text-gray-600">
+              <X size={18} />
+            </button>
+          </div>
         </div>
 
         <div className="flex-1 overflow-auto px-6 py-4">
@@ -402,7 +635,7 @@ export function SalesExchangeOrderDialog({
                 <InlineField label="换货日期">
                   <input type="date" value={form.exchange_date} onChange={(e) => updateForm("exchange_date", e.target.value)} className={compactInputClassName()} disabled={readonly} />
                 </InlineField>
-                <InlineField label="客户">
+                <InlineField label={customerLabel}>
                   <div ref={customerBoxRef} className="relative">
                     <input
                       value={customerQuery}
@@ -421,7 +654,7 @@ export function SalesExchangeOrderDialog({
                       onFocus={() => setCustomerDropdownOpen(true)}
                       className={compactInputClassName()}
                       disabled={readonly}
-                      placeholder="搜索客户"
+                      placeholder={`搜索${customerLabel}`}
                     />
                     {!readonly && customerDropdownOpen ? (
                       <div className="absolute left-0 right-0 top-[calc(100%+4px)] z-20 overflow-hidden rounded-lg border border-gray-200 bg-white shadow-lg">
@@ -449,32 +682,45 @@ export function SalesExchangeOrderDialog({
                             </button>
                           ))
                         ) : (
-                          <div className="px-3 py-2 text-sm text-gray-400">搜不到客户</div>
+                          <div className="px-3 py-2 text-sm text-gray-400">搜不到{customerLabel}</div>
                         )}
                       </div>
                     ) : null}
                   </div>
                 </InlineField>
                 <InlineField label="经办人">
-                  <input list="sales-exchange-handlers" value={form.handler_name} onChange={(e) => updateForm("handler_name", e.target.value)} className={compactInputClassName()} disabled={readonly} />
-                  <datalist id="sales-exchange-handlers">
-                    {meta?.handlers.map((handler) => (
-                      <option key={handler} value={handler} />
-                    ))}
-                  </datalist>
+                  <input value={form.handler_name} readOnly className={compactInputClassName()} disabled />
                 </InlineField>
-                <div className="flex flex-wrap items-center gap-2 text-xs text-gray-500 md:justify-end">
-                  <span className="rounded-full bg-white px-3 py-1 ring-1 ring-gray-200">
-                    仓库：<span className="font-medium text-gray-900">{form.warehouse_name || "主仓库"}</span>
-                  </span>
-                </div>
+                <InlineField label="仓库">
+                  <PortalDropdown
+                    value={form.warehouse_name}
+                    onChange={(value) => updateForm("warehouse_name", value)}
+                    options={buildWarehouseOptions(meta?.warehouses, form.warehouse_name)}
+                    placeholder="选择仓库"
+                    className={compactInputClassName()}
+                    disabled={readonly}
+                    picker={{
+                      title: "选择仓库",
+                      searchPlaceholder: "搜索仓库",
+                      columns: [
+                        {
+                          key: "warehouse",
+                          header: "仓库名称",
+                          render: (option) => (
+                            <span className="font-medium text-gray-900">{option.label}</span>
+                          ),
+                        },
+                      ],
+                    }}
+                  />
+                </InlineField>
               </div>
             </section>
 
             {!readonly && form.customer_name.trim() ? (
               <section className="overflow-hidden rounded-2xl border border-gray-100 bg-white">
                 <div className="border-b border-gray-100 px-5 py-3">
-                  <h4 className="text-base font-semibold text-gray-900">客户销售出库单</h4>
+                  <h4 className="text-base font-semibold text-gray-900">可换货出库单</h4>
                 </div>
                 <div className="max-h-56 overflow-auto">
                   {customerOrdersQuery.isLoading ? (
@@ -482,7 +728,7 @@ export function SalesExchangeOrderDialog({
                       <Loader2 size={18} className="animate-spin" />
                     </div>
                   ) : customerOrders.length === 0 ? (
-                    <div className="px-5 py-10 text-center text-sm text-gray-400">该客户暂无可换货的销售出库单</div>
+                    <div className="px-5 py-10 text-center text-sm text-gray-400">该{customerLabel}暂无可换货的出库单</div>
                   ) : (
                     <table className="w-full min-w-[720px] text-sm">
                       <thead>
@@ -528,10 +774,15 @@ export function SalesExchangeOrderDialog({
                 ) : (
                   <div className="space-y-4">
                     {form.items.map((row, index) => {
-                      const targetProduct = productMap[row.to_sku_id];
+                      const targetProduct = targetProductMap[row.to_sku_id];
                       const quantity = row.selected_frame_numbers.length;
                       const differenceAmount = parseMoney(row.difference_amount);
-                      const availableTargetFrames = targetProduct?.available_frame_numbers ?? [];
+                      const availableTargetFrames = targetFrameNumbersBySku[row.to_sku_id] ?? [];
+                      const targetProductsForVehicle = targetProductOptionsByVehicle[row.to_vehicle_id] ?? [];
+                      const targetProductDropdownOptions: DropdownOption[] = targetProductsForVehicle.map((item) => ({
+                        value: item.sku_id,
+                        label: `${item.label} · 库存${item.current_stock}`,
+                      }));
                       return (
                         <div key={row.tempId} className="overflow-hidden rounded-2xl border border-gray-200 bg-white">
                           <div className="border-b border-gray-100 bg-gray-50 px-4 py-3">
@@ -604,24 +855,67 @@ export function SalesExchangeOrderDialog({
                             <div>
                               <div className="mb-2 text-xs font-medium text-gray-500">被换出的新商品</div>
                               {readonly ? (
-                                <div className="flex min-h-11 items-center rounded-xl border border-gray-200 bg-gray-50 px-3 text-sm font-medium text-gray-800">
-                                  {targetProduct?.label ?? "—"}
+                                <div className="space-y-2">
+                                  <div className="flex min-h-11 items-center rounded-xl border border-gray-200 bg-gray-50 px-3 text-sm font-medium text-gray-800">
+                                    {targetVehicleMap[row.to_vehicle_id]?.label ?? "—"}
+                                  </div>
+                                  <div className="flex min-h-11 items-center rounded-xl border border-gray-200 bg-gray-50 px-3 text-sm font-medium text-gray-800">
+                                    {targetProduct?.label ?? (row.to_label || "—")}
+                                  </div>
                                 </div>
                               ) : (
-                                <PortalDropdown
-                                  value={row.to_sku_id}
-                                  onChange={(value) =>
-                                    updateRow(row.tempId, (current) => ({
-                                      ...current,
-                                      to_sku_id: value,
-                                      selected_to_frame_numbers: [],
-                                    }))
-                                  }
-                                  options={dropdownOptions}
-                                  placeholder="选择换入商品"
-                                  className="w-full"
-                                  disabled={!selectedStockOutOrderId}
-                                />
+                                <div className="space-y-2">
+                                  <PortalDropdown
+                                    value={row.to_vehicle_id}
+                                    onChange={(value) => handleSelectTargetVehicle(row.tempId, value)}
+                                    options={targetVehicleDropdownOptions}
+                                    placeholder="选择换入车型"
+                                    className="w-full"
+                                    disabled={!selectedStockOutOrderId || targetVehicleOptionsQuery.isLoading}
+                                    loading={targetVehicleOptionsQuery.isLoading || targetVehicleOptionsQuery.isFetching}
+                                    onOpenChange={(nextOpen) => {
+                                      if (!nextOpen) setTargetVehicleQuery("");
+                                    }}
+                                    onSearchChange={setTargetVehicleQuery}
+                                    picker={{
+                                      title: "选择换入车型",
+                                      searchPlaceholder: "搜索车型或品牌",
+                                      loadingText: "车型加载中...",
+                                      columns: [
+                                        {
+                                          key: "model",
+                                          header: "车型名称",
+                                          render: (option) => (
+                                            <span className="font-medium text-gray-900">{option.label}</span>
+                                          ),
+                                        },
+                                        {
+                                          key: "brand",
+                                          header: "品牌",
+                                          render: (option) => targetVehicleMap[option.value]?.brand ?? "—",
+                                        },
+                                      ],
+                                    }}
+                                  />
+                                  <PortalDropdown
+                                    value={row.to_sku_id}
+                                    onChange={(value) => handleSelectTargetProduct(row.tempId, value)}
+                                    options={targetProductDropdownOptions}
+                                    placeholder={
+                                      !row.to_vehicle_id
+                                        ? "先选车型"
+                                        : (targetProductLoadingByVehicle[row.to_vehicle_id] ?? false)
+                                          ? "商品加载中"
+                                          : "选择换入商品"
+                                    }
+                                    className="w-full"
+                                    disabled={
+                                      !selectedStockOutOrderId ||
+                                      !row.to_vehicle_id ||
+                                      (targetProductLoadingByVehicle[row.to_vehicle_id] ?? false)
+                                    }
+                                  />
+                                </div>
                               )}
                             </div>
                             <div>
@@ -741,10 +1035,10 @@ export function SalesExchangeOrderDialog({
 
 function InlineField({ label, children }: { label: string; children: React.ReactNode }) {
   return (
-    <label className="flex flex-col gap-1">
+    <div className="flex flex-col gap-1">
       <span className="text-[11px] font-medium text-gray-500">{label}</span>
       {children}
-    </label>
+    </div>
   );
 }
 

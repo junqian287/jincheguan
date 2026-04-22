@@ -1,11 +1,13 @@
-import { apiClient } from "./client";
+import { apiClient, withIdempotency } from "./client";
 import type {
   PurchaseReturnFilters,
   PurchaseReturnMeta,
   PurchaseReturnOrderDetail,
   PurchaseReturnOrderItemInput,
   PurchaseReturnOrderListResponse,
+  PurchaseReturnProductOption,
   PurchaseReturnStats,
+  PurchaseReturnVehicleOption,
 } from "@/types/purchase-return";
 
 const BASE = "/api/v1/purchase-return-orders";
@@ -45,6 +47,25 @@ export async function fetchPurchaseReturnMeta(): Promise<PurchaseReturnMeta> {
   return res.data;
 }
 
+export async function fetchPurchaseReturnVehicleOptions(
+  search?: string,
+  limit = 300
+): Promise<PurchaseReturnVehicleOption[]> {
+  const params: Record<string, string | number> = { limit };
+  if (search?.trim()) params.search = search.trim();
+  const res = await apiClient.get<PurchaseReturnVehicleOption[]>(`${BASE}/vehicle-options`, { params });
+  return res.data;
+}
+
+export async function fetchPurchaseReturnProductOptions(
+  vehicleId: string
+): Promise<PurchaseReturnProductOption[]> {
+  const res = await apiClient.get<PurchaseReturnProductOption[]>(`${BASE}/product-options`, {
+    params: { vehicle_id: vehicleId },
+  });
+  return res.data;
+}
+
 export async function getPurchaseReturnOrder(id: string): Promise<PurchaseReturnOrderDetail> {
   const res = await apiClient.get<PurchaseReturnOrderDetail>(`${BASE}/${id}`);
   return res.data;
@@ -60,7 +81,11 @@ export async function createPurchaseReturnDraft(
 export async function confirmNewPurchaseReturnOrder(
   payload: PurchaseReturnUpsertPayload
 ): Promise<PurchaseReturnOrderDetail> {
-  const res = await apiClient.post<PurchaseReturnOrderDetail>(`${BASE}/confirm`, payload);
+  const res = await apiClient.post<PurchaseReturnOrderDetail>(
+    `${BASE}/confirm`,
+    payload,
+    withIdempotency("purchase-return-confirm-new")
+  );
   return res.data;
 }
 
@@ -76,7 +101,11 @@ export async function confirmExistingPurchaseReturnOrder(
   id: string,
   payload: PurchaseReturnUpsertPayload
 ): Promise<PurchaseReturnOrderDetail> {
-  const res = await apiClient.post<PurchaseReturnOrderDetail>(`${BASE}/${id}/confirm`, payload);
+  const res = await apiClient.post<PurchaseReturnOrderDetail>(
+    `${BASE}/${id}/confirm`,
+    payload,
+    withIdempotency("purchase-return-confirm-existing")
+  );
   return res.data;
 }
 

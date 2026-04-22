@@ -3,19 +3,36 @@ import type {
   VehicleListResponse,
   Vehicle,
   VehicleTypeOrderItem,
+  VehicleSkuStocktakePayload,
+  VehicleUnitTransferPayload,
   StockStats,
   VehicleUnits,
 } from "@/types/vehicle";
 import type { VehicleFormValues } from "@/lib/schemas/vehicle";
-import { apiClient, buildAuthHeaders } from "./client";
+import { resolvePublicAssetUrl } from "@/lib/assets";
+import { apiClient } from "./client";
 
 const BASE = "/api/v1/vehicles";
+
+function normalizeVehicleImageUrls(vehicle: Vehicle): Vehicle {
+  return {
+    ...vehicle,
+    image_url: resolvePublicAssetUrl(vehicle.image_url),
+    skus: vehicle.skus.map((sku) => ({
+      ...sku,
+      image_url: resolvePublicAssetUrl(sku.image_url),
+    })),
+  };
+}
 
 export async function fetchVehicles(
   filters: Partial<VehicleFilters>
 ): Promise<VehicleListResponse> {
   const params: Record<string, string> = {};
   if (filters.brand && filters.brand !== "全部") params.brand = filters.brand;
+  if (typeof filters.product_type === "string" && filters.product_type) {
+    params.product_type = filters.product_type;
+  }
   if (filters.status && filters.status !== "全部") params.status = filters.status;
   if (filters.vehicle_category && filters.vehicle_category !== "全部")
     params.vehicle_category = filters.vehicle_category;
@@ -24,9 +41,14 @@ export async function fetchVehicles(
   if (filters.stock_status && filters.stock_status !== "全部")
     params.stock_status = filters.stock_status;
   if (filters.search?.trim()) params.search = filters.search.trim();
+  if (typeof filters.skip === "number") params.skip = String(filters.skip);
+  if (typeof filters.limit === "number") params.limit = String(filters.limit);
 
   const res = await apiClient.get<VehicleListResponse>(BASE, { params });
-  return res.data;
+  return {
+    ...res.data,
+    items: res.data.items.map(normalizeVehicleImageUrls),
+  };
 }
 
 function buildPayload(data: VehicleFormValues) {
@@ -34,40 +56,58 @@ function buildPayload(data: VehicleFormValues) {
     const n = parseFloat(String(v));
     return isNaN(n) ? undefined : n;
   };
+  const productType = data.product_type;
+  const batterySpec = data.battery_spec?.trim() ?? "";
+  const modelName = data.model_name?.trim() ?? "";
+  const compatibleModel = data.compatible_model?.trim() ?? "";
+
   return {
     ...data,
-    motor_power: parseNum(data.motor_power),
+    model_name: productType === "电池" ? batterySpec : modelName,
+    compatible_model: productType === "配件" ? compatibleModel : undefined,
+    vehicle_category: productType === "整车" ? data.vehicle_category ?? undefined : undefined,
+    vehicle_type: productType === "整车" ? data.vehicle_type ?? undefined : undefined,
+    motor_power: productType === "整车" ? parseNum(data.motor_power) : undefined,
+    battery_spec: productType === "配件" ? undefined : batterySpec || undefined,
     cost_price: parseNum(data.cost_price),
     sale_price: parseNum(data.sale_price),
     wholesale_price: parseNum(data.wholesale_price),
-    skus: data.skus.map((sku) => ({
-      color: sku.color?.trim() ?? "",
-    })),
+    skus: productType === "整车"
+      ? data.skus.map((sku) => ({
+        color: sku.color?.trim() ?? "",
+      }))
+      : [],
   };
 }
 
 export async function createVehicle(data: VehicleFormValues): Promise<Vehicle> {
   const res = await apiClient.post<Vehicle>(BASE, buildPayload(data));
-  return res.data;
+  return normalizeVehicleImageUrls(res.data);
 }
 
 export async function updateVehicle(
   id: string,
   data: Partial<VehicleFormValues>
 ): Promise<Vehicle> {
-  const payload = data.skus
+  const shouldBuildFullPayload = Boolean(
+    data.skus ||
+    data.product_type === "电池"
+  );
+  const payload = shouldBuildFullPayload
     ? buildPayload(data as VehicleFormValues)
     : { ...data, motor_power: data.motor_power ? parseFloat(String(data.motor_power)) : undefined };
   const res = await apiClient.put<Vehicle>(`${BASE}/${id}`, payload);
-  return res.data;
+  return normalizeVehicleImageUrls(res.data);
 }
 
 export async function deleteVehicle(id: string): Promise<void> {
   await apiClient.delete(`${BASE}/${id}`);
 }
 
-export async function fetchBrands(): Promise<string[]> {
-  const res = await apiClient.get<string[]>(`${BASE}/brands`);
+export async function fetchBrands(productType?: string): Promise<string[]> {
+  const res = await apiClient.get<string[]>(`${BASE}/brands`, {
+    params: productType ? { product_type: productType } : undefined,
+  });
   return res.data;
 }
 
@@ -93,19 +133,25 @@ export async function fetchVehicleUnits(vehicleId: string): Promise<VehicleUnits
   return res.data;
 }
 
-export async function getPresignedUrl(
-  filename: string,
-  contentType: string
-): Promise<{ upload_url: string; object_key: string; public_url: string }> {
-  const res = await apiClient.post("/api/v1/upload/presigned-url", null, {
-    params: { filename, content_type: contentType },
-  });
+export async function transferVehicleUnits(
+  vehicleId: string,
+  payload: VehicleUnitTransferPayload
+): Promise<VehicleUnits> {
+  const res = await apiClient.post<VehicleUnits>(`${BASE}/${vehicleId}/units/transfer`, payload);
+  return res.data;
+}
+
+export async function stocktakeVehicleSku(
+  vehicleId: string,
+  payload: VehicleSkuStocktakePayload
+): Promise<VehicleUnits> {
+  const res = await apiClient.post<VehicleUnits>(`${BASE}/${vehicleId}/stocktake`, payload);
   return res.data;
 }
 
 export async function uploadVehicleImage(
   file: File
-): Promise<{ object_key: string; public_url: string }> {
+): Promise<{ object_key: string; access_url: string }> {
   const formData = new FormData();
   formData.append("file", file);
 
@@ -114,7 +160,7 @@ export async function uploadVehicleImage(
     {
       method: "POST",
       body: formData,
-      headers: buildAuthHeaders(),
+      credentials: "include",
     }
   );
 
@@ -129,16 +175,9 @@ export async function uploadVehicleImage(
     throw new Error(detail);
   }
 
-  return res.json();
-}
-
-export async function uploadImageToS3(uploadUrl: string, file: File): Promise<void> {
-  const res = await fetch(uploadUrl, {
-    method: "PUT",
-    body: file,
-    headers: { "Content-Type": file.type },
-  });
-  if (!res.ok) {
-    throw new Error(`对象存储上传失败（${res.status}）`);
-  }
+  const data = (await res.json()) as { object_key: string; access_url: string };
+  return {
+    ...data,
+    access_url: resolvePublicAssetUrl(data.access_url) ?? data.access_url,
+  };
 }

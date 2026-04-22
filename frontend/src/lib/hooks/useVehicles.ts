@@ -9,6 +9,8 @@ import {
   deleteVehicle,
   fetchBrands,
   fetchStockStats,
+  transferVehicleUnits,
+  stocktakeVehicleSku,
   fetchVehicleUnits,
   fetchVehicleTypeOrders,
   fetchVehicles,
@@ -24,10 +26,10 @@ export const STOCK_STATS_KEY = "stockStats";
 export const VEHICLE_UNITS_KEY = "vehicleUnits";
 export const VEHICLE_COLOR_SUGGESTIONS_KEY = "vehicleColorSuggestions";
 
-export function useBrands() {
+export function useBrands(productType?: string) {
   return useQuery({
-    queryKey: [BRANDS_KEY],
-    queryFn: fetchBrands,
+    queryKey: [BRANDS_KEY, productType ?? "default"],
+    queryFn: () => fetchBrands(productType),
     staleTime: 30_000,
   });
 }
@@ -66,7 +68,7 @@ export function useCreateVehicle() {
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: [VEHICLES_KEY] });
       qc.invalidateQueries({ queryKey: [BRANDS_KEY] });
-      toast.success("车型已添加");
+      toast.success("商品已添加");
     },
     onError: (err: Error) => toast.error(err.message),
   });
@@ -79,7 +81,8 @@ export function useUpdateVehicle() {
       updateVehicle(id, data),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: [VEHICLES_KEY] });
-      toast.success("车型已更新");
+      qc.invalidateQueries({ queryKey: [BRANDS_KEY] });
+      toast.success("商品已更新");
     },
     onError: (err: Error) => toast.error(err.message),
   });
@@ -92,7 +95,7 @@ export function useDeleteVehicle() {
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: [VEHICLES_KEY] });
       qc.invalidateQueries({ queryKey: [BRANDS_KEY] });
-      toast.success("车型已删除");
+      toast.success("商品已删除");
     },
     onError: (err: Error) => toast.error(err.message),
   });
@@ -114,11 +117,41 @@ export function useVehicleUnits(vehicleId: string | null, enabled = true) {
   });
 }
 
+export function useTransferVehicleUnits(vehicleId: string | null) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (payload: { frame_numbers: string[]; target_warehouse_name: string; remark?: string }) =>
+      transferVehicleUnits(vehicleId as string, payload),
+    onSuccess: (_, payload) => {
+      qc.invalidateQueries({ queryKey: [VEHICLE_UNITS_KEY, vehicleId] });
+      qc.invalidateQueries({ queryKey: [VEHICLES_KEY] });
+      qc.invalidateQueries({ queryKey: [STOCK_STATS_KEY] });
+      toast.success(`已调拨 ${payload.frame_numbers.length} 台车辆`);
+    },
+    onError: (err: Error) => toast.error(err.message),
+  });
+}
+
+export function useStocktakeVehicleSku(vehicleId: string | null) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (payload: { sku_id: string; actual_quantity: number; frame_numbers?: string[]; remark?: string }) =>
+      stocktakeVehicleSku(vehicleId as string, payload),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: [VEHICLE_UNITS_KEY, vehicleId] });
+      qc.invalidateQueries({ queryKey: [VEHICLES_KEY] });
+      qc.invalidateQueries({ queryKey: [STOCK_STATS_KEY] });
+      toast.success("库存盘点已生效");
+    },
+    onError: (err: Error) => toast.error(err.message),
+  });
+}
+
 export function useUploadVehicleImage() {
   return useMutation({
     mutationFn: async (file: File) => {
-      const { public_url } = await uploadVehicleImage(file);
-      return public_url;
+      const { access_url } = await uploadVehicleImage(file);
+      return access_url;
     },
     onError: (err: Error) => toast.error(`图片上传失败：${err.message}`),
   });

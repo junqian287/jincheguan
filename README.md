@@ -18,11 +18,17 @@ docker-compose exec backend alembic upgrade head
 ```
 
 ### 4. 访问
-- 前端：http://localhost:3000
+- 前端：http://localhost:3100
 - 后端 API 文档：http://localhost:8000/api/v1/openapi.json（Swagger UI：/docs）
 - MinIO 控制台：http://localhost:9001（账号/密码：minioadmin/minioadmin）
 
 ---
+
+## 常见问题
+
+- 如果前端操作时提示 `Network Error`，优先看后端日志和数据库迁移状态，不要先判断成前端断网。
+- 排查与修复手册见：[docs/network-error-runbook.md](/Users/qianqian/Develpoment/ERP-System/docs/network-error-runbook.md)
+- 生产运维与备份/告警配置见：[docs/operations-runbook.md](/Users/qianqian/Develpoment/ERP-System/docs/operations-runbook.md)
 
 ## 本地开发（不用 Docker）
 
@@ -34,6 +40,18 @@ pip install -r requirements.txt
 # 需要本地运行 PostgreSQL / Redis / MinIO，或修改 .env 指向 Docker 容器
 alembic upgrade head
 uvicorn app.main:app --reload
+```
+
+## 运维命令
+
+### 手动备份 PostgreSQL
+```bash
+./scripts/backup_postgres.sh
+```
+
+### 恢复 PostgreSQL
+```bash
+./scripts/restore_postgres.sh ./backups/postgres-20260415-210000.sql.gz
 ```
 
 ### 前端
@@ -60,7 +78,7 @@ ERP-System/
 │   └── tests/
 └── frontend/
     └── src/
-        ├── app/inventory/   # 商品管理页面
+        ├── app/inventory/   # 商品信息页面
         ├── components/inventory/  # 业务组件
         ├── lib/             # API client、hooks、schema
         └── types/           # TS 类型定义

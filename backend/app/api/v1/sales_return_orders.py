@@ -1,48 +1,39 @@
 import uuid
-from datetime import date, datetime, time, timezone
+from datetime import date
 from typing import Annotated
 
 from fastapi import APIRouter, Body, Depends, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.api.v1._date_range import to_business_day_end, to_business_day_start
+from app.api.v1._idempotency import IdempotencyKeyDep
 from app.core.database import get_db
 from app.schemas.sales_return import (
     SalesReturnMetaOut,
     SalesReturnOrderDetailOut,
     SalesReturnOrderListResponse,
     SalesReturnOrderUpsert,
+    SalesReturnSourceOrderOption,
     SalesReturnStatsOut,
 )
-from app.services.auth_service import CurrentUserDep
+from app.services.auth_service import ManageSalesDep
 from app.services.sales_return_service import SalesReturnService
 
 router = APIRouter(prefix="/sales-return-orders", tags=["sales-return-orders"])
 DbDep = Annotated[AsyncSession, Depends(get_db)]
 
 
-def get_service(db: DbDep, current_user: CurrentUserDep) -> SalesReturnService:
+def get_service(db: DbDep, current_user: ManageSalesDep) -> SalesReturnService:
     return SalesReturnService(db, current_user)
 
 
 ServiceDep = Annotated[SalesReturnService, Depends(get_service)]
 
-
-def _to_start_datetime(value: date | None) -> datetime | None:
-    if not value:
-        return None
-    return datetime.combine(value, time.min, tzinfo=timezone.utc)
-
-
-def _to_end_datetime(value: date | None) -> datetime | None:
-    if not value:
-        return None
-    return datetime.combine(value, time.max, tzinfo=timezone.utc)
-
-
 @router.get("", response_model=SalesReturnOrderListResponse)
 async def list_sales_return_orders(
     service: ServiceDep,
     status: str | None = Query(None),
+    business_type: str | None = Query(None),
     customer_name: str | None = Query(None),
     search: str | None = Query(None),
     start_date: date | None = Query(None),
@@ -52,26 +43,39 @@ async def list_sales_return_orders(
 ) -> SalesReturnOrderListResponse:
     return await service.list_orders(
         status=status,
+        business_type=business_type,
         customer_name=customer_name,
         search=search,
-        start_date=_to_start_datetime(start_date),
-        end_date=_to_end_datetime(end_date),
+        start_date=to_business_day_start(start_date),
+        end_date=to_business_day_end(end_date),
         skip=skip,
         limit=limit,
     )
 
 
 @router.get("/stats", response_model=SalesReturnStatsOut)
-async def get_sales_return_stats(service: ServiceDep) -> SalesReturnStatsOut:
-    return await service.get_stats()
+async def get_sales_return_stats(
+    service: ServiceDep,
+    business_type: str | None = Query(None),
+) -> SalesReturnStatsOut:
+    return await service.get_stats(business_type=business_type)
 
 
 @router.get("/meta", response_model=SalesReturnMetaOut)
 async def get_sales_return_meta(
     service: ServiceDep,
-    customer_name: str | None = Query(None),
+    business_type: str | None = Query(None),
 ) -> SalesReturnMetaOut:
-    return await service.get_meta(customer_name=customer_name)
+    return await service.get_meta(business_type=business_type)
+
+
+@router.get("/returnable-orders", response_model=list[SalesReturnSourceOrderOption])
+async def list_sales_return_returnable_orders(
+    service: ServiceDep,
+    customer_name: str = Query(...),
+    business_type: str | None = Query(None),
+) -> list[SalesReturnSourceOrderOption]:
+    return await service.list_returnable_orders(customer_name, business_type=business_type)
 
 
 @router.post("", response_model=SalesReturnOrderDetailOut, status_code=201)
@@ -83,9 +87,11 @@ async def create_sales_return_draft(
 
 @router.post("/confirm", response_model=SalesReturnOrderDetailOut, status_code=201)
 async def confirm_new_sales_return_order(
-    data: SalesReturnOrderUpsert, service: ServiceDep
+    data: SalesReturnOrderUpsert,
+    service: ServiceDep,
+    idempotency_key: IdempotencyKeyDep = None,
 ) -> SalesReturnOrderDetailOut:
-    return await service.confirm_new(data)
+    return await service.confirm_new(data, idempotency_key=idempotency_key)
 
 
 @router.get("/{order_id}", response_model=SalesReturnOrderDetailOut)
@@ -104,9 +110,12 @@ async def update_sales_return_draft(
 
 @router.post("/{order_id}/confirm", response_model=SalesReturnOrderDetailOut)
 async def confirm_existing_sales_return_order(
-    order_id: uuid.UUID, service: ServiceDep, data: SalesReturnOrderUpsert | None = Body(default=None)
+    order_id: uuid.UUID,
+    service: ServiceDep,
+    idempotency_key: IdempotencyKeyDep = None,
+    data: SalesReturnOrderUpsert | None = Body(default=None),
 ) -> SalesReturnOrderDetailOut:
-    return await service.confirm_existing(order_id, data)
+    return await service.confirm_existing(order_id, data, idempotency_key=idempotency_key)
 
 
 @router.delete("/{order_id}", status_code=204)

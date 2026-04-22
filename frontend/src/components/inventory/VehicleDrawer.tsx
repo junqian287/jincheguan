@@ -5,13 +5,14 @@ import { createPortal } from "react-dom";
 import { useForm, Controller, useFieldArray, type UseFormRegisterReturn } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import {
-  X, Upload, Zap, Info, Loader2, Plus, Trash2, Layers, DollarSign, ChevronDown, Check,
+  X, Upload, Zap, Info, Loader2, Trash2, Layers, DollarSign, ChevronDown, Check, Plus,
 } from "lucide-react";
 import Image from "next/image";
+import { AccessoryVehiclePickerDialog } from "@/components/inventory/AccessoryVehiclePickerDialog";
 import { cn } from "@/lib/utils";
 import { vehicleFormSchema, type VehicleFormValues } from "@/lib/schemas/vehicle";
-import { VEHICLE_CATEGORIES, VEHICLE_TYPES, VEHICLE_STATUSES } from "@/types/vehicle";
-import type { Vehicle, VehicleType } from "@/types/vehicle";
+import { PRODUCT_TYPES, VEHICLE_TYPES, VEHICLE_STATUSES } from "@/types/vehicle";
+import type { ProductType, Vehicle, VehicleType } from "@/types/vehicle";
 import {
   useCreateVehicle,
   useUpdateVehicle,
@@ -25,6 +26,8 @@ interface VehicleDrawerProps {
   onClose: () => void;
   vehicle?: Vehicle | null;
   vehicleTypes?: VehicleType[];
+  defaultProductType?: ProductType;
+  lockProductType?: boolean;
 }
 
 const EMPTY_SKU = {
@@ -97,17 +100,53 @@ function isLikelyColorName(value: string) {
   ].some((keyword) => normalized.includes(keyword));
 }
 
+function buildFormPayload(data: VehicleFormValues) {
+  if (data.product_type === "整车") {
+    return {
+      ...data,
+      compatible_model: "",
+      skus: normalizeSkuList(data.skus),
+    };
+  }
+
+  if (data.product_type === "电池") {
+    const batterySpec = data.battery_spec?.trim() ?? "";
+    return {
+      ...data,
+      model_name: batterySpec,
+      compatible_model: "",
+      vehicle_category: null,
+      vehicle_type: null,
+      motor_power: undefined as unknown as number,
+      battery_spec: batterySpec,
+      skus: [],
+    };
+  }
+
+  return {
+    ...data,
+    battery_spec: "",
+    vehicle_category: null,
+    vehicle_type: null,
+    motor_power: undefined as unknown as number,
+    skus: [],
+  };
+}
+
 export function VehicleDrawer({
   open,
   onClose,
   vehicle,
   vehicleTypes = VEHICLE_TYPES,
+  defaultProductType = "整车",
+  lockProductType = false,
 }: VehicleDrawerProps) {
   const isEdit = !!vehicle;
   const coverInputRef = useRef<HTMLInputElement>(null);
   const [coverPreview, setCoverPreview] = useState<string | null>(null);
   const [colorInput, setColorInput] = useState("");
   const [colorInputError, setColorInputError] = useState<string | null>(null);
+  const [accessoryVehiclePickerOpen, setAccessoryVehiclePickerOpen] = useState(false);
   // 首次打开后才渲染表单内容，避免 SSR/Hydration 时 <select> 默认值不一致
   const [hasOpened, setHasOpened] = useState(false);
   useEffect(() => { if (open) setHasOpened(true); }, [open]);
@@ -139,8 +178,10 @@ export function VehicleDrawer({
 
     if (vehicle) {
       reset({
+        product_type: lockProductType ? defaultProductType : vehicle.product_type,
         brand: vehicle.brand,
         model_name: vehicle.model_name,
+        compatible_model: vehicle.compatible_model ?? "",
         vehicle_category: vehicle.vehicle_category,
         vehicle_type: vehicle.vehicle_type ?? undefined,
         motor_power: vehicle.motor_power ?? (undefined as unknown as number),
@@ -159,8 +200,10 @@ export function VehicleDrawer({
       setColorInputError(null);
     } else {
       reset({
+        product_type: defaultProductType,
         brand: "",
         model_name: "",
+        compatible_model: "",
         vehicle_category: undefined,
         vehicle_type: undefined,
         motor_power: undefined as unknown as number,
@@ -177,7 +220,7 @@ export function VehicleDrawer({
       setColorInputError(null);
       if (coverInputRef.current) coverInputRef.current.value = "";
     }
-  }, [open, vehicle, reset]);
+  }, [defaultProductType, lockProductType, open, vehicle, reset]);
 
   // 上传车型主封面
   async function handleCoverChange(e: React.ChangeEvent<HTMLInputElement>) {
@@ -203,24 +246,21 @@ export function VehicleDrawer({
   }
 
   async function onSubmit(data: VehicleFormValues) {
-    const cleanedSkus = normalizeSkuList(data.skus);
+    const payload = buildFormPayload({
+      ...data,
+      product_type: lockProductType ? defaultProductType : data.product_type,
+    });
 
     if (isEdit && vehicle) {
-      const nextData: Partial<VehicleFormValues> = {
-        ...data,
-        skus: cleanedSkus,
-      };
+      const nextData: Partial<VehicleFormValues> = { ...payload };
 
-      if (isSameSkuColors(cleanedSkus, vehicle.skus)) {
+      if (payload.product_type === vehicle.product_type && isSameSkuColors(payload.skus, vehicle.skus)) {
         delete nextData.skus;
       }
 
       await updateMutation.mutateAsync({ id: vehicle.id, data: nextData });
     } else {
-      await createMutation.mutateAsync({
-        ...data,
-        skus: cleanedSkus,
-      });
+      await createMutation.mutateAsync(payload);
     }
     onClose();
   }
@@ -232,10 +272,26 @@ export function VehicleDrawer({
     uploadMutation.isPending;
 
   const watchedCover = watch("image_url");
+  const watchedProductType = watch("product_type");
   const watchedBrand = watch("brand");
   const watchedCategory = watch("vehicle_category");
   const watchedVehicleType = watch("vehicle_type");
+  const watchedCompatibleModel = watch("compatible_model");
   const watchedSkus = watch("skus") ?? [];
+  const isVehicleProduct = watchedProductType === "整车";
+  const isBatteryProduct = watchedProductType === "电池";
+  const isAccessoryProduct = watchedProductType === "配件";
+
+  useEffect(() => {
+    if (isAccessoryProduct) return;
+    setAccessoryVehiclePickerOpen(false);
+  }, [isAccessoryProduct]);
+
+  useEffect(() => {
+    if (open) return;
+    setAccessoryVehiclePickerOpen(false);
+  }, [open]);
+
   const usedColorKeys = new Set(
     watchedSkus
       .map((sku) => normalizeColor(sku?.color))
@@ -243,12 +299,14 @@ export function VehicleDrawer({
       .map((color) => color.toLocaleLowerCase())
   );
   const shouldLoadSuggestedColors = Boolean(
+    watchedProductType === "整车" &&
     normalizeColor(watchedBrand) &&
     watchedCategory &&
     (watchedCategory === "两轮车" || watchedVehicleType)
   );
   const { data: suggestedColorVehicles } = useVehicleColorSuggestions(
     {
+      product_type: "整车",
       brand: normalizeColor(watchedBrand) || undefined,
       vehicle_category: watchedCategory || undefined,
       vehicle_type:
@@ -336,7 +394,7 @@ export function VehicleDrawer({
         {/* 头部 */}
         <header className="flex items-center justify-between px-6 py-4 border-b border-gray-100 flex-shrink-0">
           <h2 className="text-base font-semibold text-gray-900">
-            {isEdit ? "修改车型信息" : "添加新车型"}
+            {isEdit ? "修改商品信息" : "新增商品"}
           </h2>
           <button
             onClick={onClose}
@@ -355,7 +413,59 @@ export function VehicleDrawer({
           {/* ── 基本信息 ── */}
           <Section icon={<Info size={14} />} title="基本信息">
             <div className="grid grid-cols-2 gap-4">
-              <Field label="品牌" error={errors.brand?.message}>
+              <Field label="商品类型" error={errors.product_type?.message}>
+                {lockProductType ? (
+                  <StaticValue value={defaultProductType} />
+                ) : (
+                  <Controller
+                    name="product_type"
+                    control={control}
+                    render={({ field }) => (
+                      <PortalSelect
+                        value={field.value ?? ""}
+                        onChange={(value) => {
+                          const nextType = value as ProductType;
+                          field.onChange(nextType);
+                          setColorInput("");
+                          setColorInputError(null);
+                          if (nextType !== "整车") {
+                            replace([]);
+                            setValue("vehicle_category", null);
+                            setValue("vehicle_type", null);
+                            setValue("motor_power", undefined as unknown as number);
+                          }
+                        if (nextType !== "电池") {
+                          setValue("battery_spec", "");
+                        }
+                          if (nextType !== "配件") {
+                            setValue("compatible_model", "");
+                          }
+                        }}
+                        options={PRODUCT_TYPES}
+                        hasError={!!errors.product_type}
+                      />
+                    )}
+                  />
+                )}
+              </Field>
+              <Field label="商品状态" error={errors.status?.message}>
+                <Controller
+                  name="status"
+                  control={control}
+                  render={({ field }) => (
+                    <PortalSelect
+                      value={field.value ?? ""}
+                      onChange={field.onChange}
+                      options={VEHICLE_STATUSES}
+                      hasError={!!errors.status}
+                    />
+                  )}
+                />
+              </Field>
+            </div>
+
+            <div className="grid grid-cols-2 gap-4">
+              <Field label={isAccessoryProduct ? "所属品牌" : "品牌"} error={errors.brand?.message}>
                 <Controller
                   name="brand"
                   control={control}
@@ -368,16 +478,48 @@ export function VehicleDrawer({
                   )}
                 />
               </Field>
-              <Field label="车型名称" error={errors.model_name?.message}>
-                <input
-                  {...register("model_name")}
-                  className={inputCls(!!errors.model_name)}
-                />
-              </Field>
+              {isBatteryProduct ? (
+                <Field label="电池规格" error={errors.battery_spec?.message}>
+                  <input
+                    {...register("battery_spec")}
+                    className={inputCls(!!errors.battery_spec)}
+                    placeholder="例如：60V48Ah水电"
+                  />
+                </Field>
+              ) : (
+                <Field
+                  label={isVehicleProduct ? "车型名称" : "配件名称"}
+                  error={errors.model_name?.message}
+                >
+                  <input
+                    {...register("model_name")}
+                    className={inputCls(!!errors.model_name)}
+                  />
+                </Field>
+              )}
             </div>
 
-            {/* 第二行：大类（按钮切换）+ 商品状态 */}
-            <div className="grid grid-cols-2 gap-4">
+            {isAccessoryProduct && (
+              <Field label="所属车型" error={errors.compatible_model?.message}>
+                <div className="relative">
+                  <input
+                    {...register("compatible_model")}
+                    className={cn(inputCls(!!errors.compatible_model), "pr-11")}
+                    placeholder="可手动输入，或点击右侧 + 选择车型"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setAccessoryVehiclePickerOpen(true)}
+                    className="absolute right-2 top-1/2 flex h-6 w-6 -translate-y-1/2 items-center justify-center rounded-full border border-gray-200 bg-white text-gray-400 transition-colors hover:border-blue-200 hover:text-blue-600"
+                    aria-label="选择所属车型"
+                  >
+                    <Plus size={13} />
+                  </button>
+                </div>
+              </Field>
+            )}
+
+            {isVehicleProduct && (
               <Field label="车辆大类" error={errors.vehicle_category?.message}>
                 <Controller
                   name="vehicle_category"
@@ -396,24 +538,10 @@ export function VehicleDrawer({
                   )}
                 />
               </Field>
-              <Field label="商品状态" error={errors.status?.message}>
-                <Controller
-                  name="status"
-                  control={control}
-                  render={({ field }) => (
-                    <PortalSelect
-                      value={field.value ?? ""}
-                      onChange={field.onChange}
-                      options={VEHICLE_STATUSES}
-                      hasError={!!errors.status}
-                    />
-                  )}
-                />
-              </Field>
-            </div>
+            )}
 
             {/* 第三行：三轮车子类型（仅三轮车显示） */}
-            {watchedCategory === "三轮车" && (
+            {isVehicleProduct && watchedCategory === "三轮车" && (
               <Field label="车型分类" error={errors.vehicle_type?.message}>
                 <Controller
                   name="vehicle_type"
@@ -433,31 +561,35 @@ export function VehicleDrawer({
           </Section>
 
           {/* ── 技术规格 ── */}
-          <Section icon={<Zap size={14} />} title="技术规格">
-            <div className="grid grid-cols-2 gap-4">
-              <Field label="电机功率" error={errors.motor_power?.message}>
-                <div className="relative">
+          {isVehicleProduct && (
+            <Section icon={<Zap size={14} />} title="技术规格">
+              <div className="grid grid-cols-2 gap-4">
+                <Field label="电机功率" error={errors.motor_power?.message}>
+                  <div className="relative">
+                    <input
+                      type="text"
+                      inputMode="numeric"
+                      {...register("motor_power")}
+                      className={cn(inputCls(!!errors.motor_power), "pr-10")}
+                    />
+                    <span className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 text-xs">kW</span>
+                  </div>
+                </Field>
+                <Field label="电池规格" error={errors.battery_spec?.message}>
                   <input
-                    type="text"
-                    inputMode="numeric"
-                    {...register("motor_power")}
-                    className={cn(inputCls(!!errors.motor_power), "pr-10")}
+                    {...register("battery_spec")}
+                    className={inputCls(!!errors.battery_spec)}
                   />
-                  <span className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 text-xs">kW</span>
-                </div>
-              </Field>
-              <Field label="电池规格" error={errors.battery_spec?.message}>
-                <input
-                  {...register("battery_spec")}
-                  className={inputCls(!!errors.battery_spec)}
-                />
-              </Field>
-            </div>
-          </Section>
+                </Field>
+              </div>
+            </Section>
+          )}
 
           {/* ── 价格设置（车型级别） ── */}
           <Section icon={<DollarSign size={14} />} title="价格设置">
-            <p className="text-xs text-gray-400 -mt-1">同一款车型各颜色共享价格</p>
+            <p className="text-xs text-gray-400 -mt-1">
+              {isVehicleProduct ? "同一款整车各颜色共享价格" : "当前商品统一使用同一组价格"}
+            </p>
             <div className="grid grid-cols-3 gap-3">
               <Field label="进价" error={errors.cost_price?.message}>
                 <PriceInput
@@ -481,8 +613,8 @@ export function VehicleDrawer({
             </div>
           </Section>
 
-          {/* ── 车型主封面 ── */}
-          <Section icon={<Upload size={14} />} title="车型主封面">
+          {/* ── 商品主图 ── */}
+          <Section icon={<Upload size={14} />} title="商品主图">
             <ImageUploader
               preview={coverPreview || watchedCover || null}
               inputRef={coverInputRef}
@@ -492,6 +624,7 @@ export function VehicleDrawer({
           </Section>
 
           {/* ── SKU 颜色款式列表 ── */}
+          {isVehicleProduct && (
           <Section icon={<Layers size={14} />} title="颜色款式">
             {typeof errors.skus?.root?.message === "string" && (
               <p className="text-xs text-red-500 -mt-1">{errors.skus.root.message}</p>
@@ -590,6 +723,7 @@ export function VehicleDrawer({
               </div>
             </div>
           </Section>
+          )}
         </form>
 
         {/* 底部 */}
@@ -620,6 +754,24 @@ export function VehicleDrawer({
         </footer>
         </>}
       </aside>
+
+      <AccessoryVehiclePickerDialog
+        open={accessoryVehiclePickerOpen}
+        onClose={() => setAccessoryVehiclePickerOpen(false)}
+        selectedBrand={watchedBrand}
+        selectedModelName={watchedCompatibleModel ?? ""}
+        vehicleTypes={vehicleTypes}
+        onSelect={(selectedVehicle) => {
+          setValue("brand", selectedVehicle.brand, {
+            shouldDirty: true,
+            shouldValidate: true,
+          });
+          setValue("compatible_model", selectedVehicle.model_name, {
+            shouldDirty: true,
+            shouldValidate: true,
+          });
+        }}
+      />
     </>
   );
 }
@@ -764,6 +916,14 @@ function Field({ label, error, children }: { label: string; error?: string; chil
   );
 }
 
+function StaticValue({ value }: { value: string }) {
+  return (
+    <div className="flex h-9 items-center rounded-lg border border-gray-200 bg-gray-50 px-3 text-sm text-gray-700">
+      {value}
+    </div>
+  );
+}
+
 function PriceInput({
   registration,
   hasError,
@@ -798,14 +958,6 @@ function inputCls(hasError: boolean, readOnly = false) {
     "focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-400",
     hasError ? "border-red-300 bg-red-50" : "border-gray-200",
     readOnly ? "bg-gray-50 text-gray-500 cursor-default" : "bg-white"
-  );
-}
-
-function selectCls(hasError: boolean) {
-  return cn(
-    "w-full px-3 py-2 text-sm border rounded-lg appearance-none bg-white transition-colors",
-    "focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-400",
-    hasError ? "border-red-300" : "border-gray-200"
   );
 }
 
@@ -980,7 +1132,7 @@ function BrandCombobox({
   onChange: (v: string) => void;
   hasError: boolean;
 }) {
-  const { data: allBrands = [] } = useBrands();
+  const { data: allBrands = [] } = useBrands("全部");
   const [open, setOpen] = useState(false);
   const [isFiltering, setIsFiltering] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);

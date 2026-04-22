@@ -2,6 +2,8 @@
 
 import Link from "next/link";
 import { ArrowRight } from "lucide-react";
+import CardNav, { type CardNavItem } from "@/components/ui/card-nav";
+import { LOGIN_PATH, PRICING_PATH, REGISTER_PATH } from "@/lib/auth/constants";
 import { ParallaxHeroImages } from "@/components/ui/parallax-hero-images";
 import SplitText from "@/components/marketing/SplitText";
 
@@ -14,11 +16,65 @@ const images = [
   "/hero/bikeflow-right-bottom-bike.webp",
 ];
 
-export function ColorBendsHero({ isAuthenticated }: { isAuthenticated: boolean }) {
+function buildRegisterHref(plan: string, trial = false) {
+  const params = new URLSearchParams({
+    next: "/dashboard",
+    plan,
+    billing: "monthly",
+  });
+
+  if (trial) {
+    params.set("mode", "trial");
+  }
+
+  return `${REGISTER_PATH}?${params.toString()}`;
+}
+
+const navItems: CardNavItem[] = [
+  {
+    label: "订阅方案",
+    bgColor: "#171717",
+    textColor: "#F8F5EE",
+    links: [
+      { label: "基础版", href: PRICING_PATH, ariaLabel: "查看 Bikeflow 基础版订阅方案" },
+      { label: "专业版", href: PRICING_PATH, ariaLabel: "查看 Bikeflow 专业版订阅方案" },
+      { label: "连锁版", href: PRICING_PATH, ariaLabel: "查看 Bikeflow 连锁版订阅方案" },
+    ],
+  },
+  {
+    label: "免费试用",
+    bgColor: "#2B2540",
+    textColor: "#F8F5EE",
+    links: [
+      { label: "7 天试用", href: buildRegisterHref("trial", true), ariaLabel: "开始 Bikeflow 七天免费试用" },
+      { label: "查看价格", href: PRICING_PATH, ariaLabel: "查看 Bikeflow 价格方案" },
+    ],
+  },
+  {
+    label: "联系我们",
+    bgColor: "#2D3A52",
+    textColor: "#F8F5EE",
+    links: [
+      { label: "预约演示", href: PRICING_PATH, ariaLabel: "预约 Bikeflow 产品演示" },
+      { label: "方案咨询", href: PRICING_PATH, ariaLabel: "咨询 Bikeflow 产品方案" },
+      { label: "免费试用", href: buildRegisterHref("trial", true), ariaLabel: "开始 Bikeflow 免费试用" },
+    ],
+  },
+];
+
+export function ColorBendsHero() {
   return (
     <section className="relative flex min-h-screen w-full items-center justify-center overflow-hidden bg-neutral-50">
+      <CardNav
+        logo="/brand/bikeflow-logo.svg"
+        logoAlt="Bikeflow Logo"
+        items={navItems}
+        baseColor="rgba(255,255,255,0.78)"
+        menuColor="#111827"
+        ease="power3.out"
+      />
       <ParallaxHeroImages images={images} variant="edge-focus" />
-      <div className="relative z-10 mx-auto flex max-w-4xl flex-col items-center gap-5 px-4 text-center">
+      <div className="relative z-10 mx-auto flex max-w-4xl flex-col items-center gap-5 px-4 pt-28 text-center md:pt-32">
         <SplitText
           text="重新定义你的经营节奏"
           tag="h1"
@@ -37,10 +93,10 @@ export function ColorBendsHero({ isAuthenticated }: { isAuthenticated: boolean }
           用一套更清楚的方式管理库存、入库、出库与经营收支。
         </p>
         <Link
-          href={isAuthenticated ? "/inventory" : "/login"}
+          href={LOGIN_PATH}
           className="mt-4 inline-flex h-14 min-w-[220px] items-center justify-center gap-2 rounded-full bg-neutral-900 px-8 text-base font-medium text-white transition hover:bg-neutral-800"
         >
-          Get Started
+          登录系统
           <ArrowRight size={18} />
         </Link>
       </div>

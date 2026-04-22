@@ -1,10 +1,10 @@
 import uuid
 
-from sqlalchemy import select
+from sqlalchemy import delete, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.exceptions import BadRequestError, NotFoundError
-from app.models.counterparty import Counterparty
+from app.models.counterparty import Counterparty, CounterpartyRoleAssignment
 from app.models.user import User
 from app.schemas.counterparty import (
     CounterpartyCreate,
@@ -12,12 +12,15 @@ from app.schemas.counterparty import (
     CounterpartyOut,
     CounterpartyUpdate,
 )
+from app.services.audit_log_service import log_audit_event
+from app.services._db_utils import count_rows, paginate_scalars
 
 
 class CounterpartyService:
     def __init__(self, db: AsyncSession, current_user: User) -> None:
         self.db = db
         self.current_user = current_user
+        self.owner_user_id = current_user.scope_owner_user_id
 
     async def list_counterparties(
         self,
@@ -27,28 +30,40 @@ class CounterpartyService:
         skip: int = 0,
         limit: int = 100,
     ) -> CounterpartyListResponse:
-        result = await self.db.execute(
-            select(Counterparty)
-            .where(Counterparty.owner_user_id == self.current_user.id)
-            .order_by(Counterparty.created_at.desc())
-        )
-        rows = list(result.scalars().all())
-
         if role and role != "全部":
-            rows = [row for row in rows if role in (row.roles or [])]
+            base_stmt = (
+                select(Counterparty)
+                .select_from(CounterpartyRoleAssignment)
+                .join(Counterparty, CounterpartyRoleAssignment.counterparty_id == Counterparty.id)
+                .where(
+                    Counterparty.owner_user_id == self.owner_user_id,
+                    CounterpartyRoleAssignment.owner_user_id == self.owner_user_id,
+                    CounterpartyRoleAssignment.role == role,
+                )
+                .order_by(Counterparty.created_at.desc())
+            )
+        else:
+            base_stmt = (
+                select(Counterparty)
+                .where(Counterparty.owner_user_id == self.owner_user_id)
+                .order_by(Counterparty.created_at.desc())
+            )
         if status and status != "全部":
-            rows = [row for row in rows if row.status == status]
+            base_stmt = base_stmt.where(Counterparty.status == status)
         if search and search.strip():
             keyword = search.strip().lower()
-            rows = [
-                row for row in rows
-                if keyword in row.name.lower()
-                or keyword in (row.contact_name or "").lower()
-                or keyword in (row.phone or "").lower()
-            ]
+            like = f"%{keyword}%"
+            base_stmt = base_stmt.where(
+                or_(
+                    Counterparty.name.ilike(like),
+                    Counterparty.contact_name.ilike(like),
+                    Counterparty.phone.ilike(like),
+                )
+            )
 
-        total = len(rows)
-        items = rows[skip: skip + limit]
+        total = await count_rows(self.db, base_stmt)
+        items = await paginate_scalars(self.db, base_stmt, skip=skip, limit=limit)
+
         return CounterpartyListResponse(
             total=total,
             items=[CounterpartyOut.model_validate(item) for item in items],
@@ -61,13 +76,26 @@ class CounterpartyService:
         payload = self._normalize_payload(data.model_dump())
         await self._ensure_name_unique(payload["name"])
         item = Counterparty(**payload)
-        item.owner_user_id = self.current_user.id
+        item.owner_user_id = self.owner_user_id
         self.db.add(item)
         await self.db.flush()
-        return CounterpartyOut.model_validate(item)
+        await self._replace_role_assignments(item, item.roles)
+        out = CounterpartyOut.model_validate(item)
+        await log_audit_event(
+            self.db,
+            current_user=self.current_user,
+            action="create",
+            resource_type="counterparty",
+            resource_id=item.id,
+            resource_name=item.name,
+            summary=f"创建往来对象 {item.name}",
+            detail={"request": data.model_dump(mode="json"), "result": out.model_dump(mode="json")},
+        )
+        return out
 
     async def update_counterparty(self, counterparty_id: uuid.UUID, data: CounterpartyUpdate) -> CounterpartyOut:
         item = await self._get_or_404(counterparty_id)
+        before = CounterpartyOut.model_validate(item).model_dump(mode="json")
         payload = self._normalize_payload(data.model_dump(exclude_unset=True))
         next_name = payload.get("name")
         if next_name and next_name != item.name:
@@ -75,10 +103,38 @@ class CounterpartyService:
         for field, value in payload.items():
             setattr(item, field, value)
         await self.db.flush()
-        return CounterpartyOut.model_validate(item)
+        if "roles" in payload:
+            await self._replace_role_assignments(item, item.roles)
+        out = CounterpartyOut.model_validate(item)
+        await log_audit_event(
+            self.db,
+            current_user=self.current_user,
+            action="update",
+            resource_type="counterparty",
+            resource_id=item.id,
+            resource_name=item.name,
+            summary=f"更新往来对象 {item.name}",
+            detail={
+                "changes": data.model_dump(mode="json", exclude_none=True),
+                "before": before,
+                "after": out.model_dump(mode="json"),
+            },
+        )
+        return out
 
     async def delete_counterparty(self, counterparty_id: uuid.UUID) -> None:
         item = await self._get_or_404(counterparty_id)
+        snapshot = CounterpartyOut.model_validate(item).model_dump(mode="json")
+        await log_audit_event(
+            self.db,
+            current_user=self.current_user,
+            action="delete",
+            resource_type="counterparty",
+            resource_id=item.id,
+            resource_name=item.name,
+            summary=f"删除往来对象 {item.name}",
+            detail={"before": snapshot},
+        )
         await self.db.delete(item)
         await self.db.flush()
 
@@ -86,7 +142,7 @@ class CounterpartyService:
         result = await self.db.execute(
             select(Counterparty).where(
                 Counterparty.id == counterparty_id,
-                Counterparty.owner_user_id == self.current_user.id,
+                Counterparty.owner_user_id == self.owner_user_id,
             )
         )
         item = result.scalar_one_or_none()
@@ -96,13 +152,29 @@ class CounterpartyService:
 
     async def _ensure_name_unique(self, name: str, exclude_id: uuid.UUID | None = None) -> None:
         result = await self.db.execute(
-            select(Counterparty).where(Counterparty.owner_user_id == self.current_user.id)
+            select(Counterparty).where(Counterparty.owner_user_id == self.owner_user_id)
         )
         for row in result.scalars().all():
             if exclude_id is not None and row.id == exclude_id:
                 continue
             if row.name.casefold() == name.casefold():
                 raise BadRequestError(f"往来单位名称重复：{name}")
+
+    async def _replace_role_assignments(self, item: Counterparty, roles: list[str]) -> None:
+        await self.db.execute(
+            delete(CounterpartyRoleAssignment).where(
+                CounterpartyRoleAssignment.counterparty_id == item.id
+            )
+        )
+        for role in roles:
+            self.db.add(
+                CounterpartyRoleAssignment(
+                    counterparty_id=item.id,
+                    owner_user_id=item.owner_user_id,
+                    role=role,
+                )
+            )
+        await self.db.flush()
 
     @staticmethod
     def _normalize_payload(payload: dict) -> dict:

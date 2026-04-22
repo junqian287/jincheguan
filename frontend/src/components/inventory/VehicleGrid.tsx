@@ -1,5 +1,6 @@
 "use client";
 
+import { useMemo } from "react";
 import type { Vehicle, VehicleType } from "@/types/vehicle";
 import { VEHICLE_TYPES } from "@/types/vehicle";
 import { VehicleCard } from "./VehicleCard";
@@ -17,30 +18,69 @@ interface Group {
 }
 
 function buildGroups(vehicles: Vehicle[], vehicleTypes: VehicleType[]): Group[] {
-  const groups: Group[] = [];
+  const threeWheelBuckets = new Map<VehicleType, Vehicle[]>();
+  const unknownThree: Vehicle[] = [];
+  const twoWheel: Vehicle[] = [];
+  const batteries: Vehicle[] = [];
+  const accessories: Vehicle[] = [];
+  const legacy: Vehicle[] = [];
 
-  // 三轮车：按子类型分组，保持固定顺序
   for (const type of vehicleTypes) {
-    const items = vehicles.filter(
-      (v) => v.vehicle_category === "三轮车" && v.vehicle_type === type
-    );
-    if (items.length > 0) groups.push({ label: `三轮车 · ${type}`, items });
+    threeWheelBuckets.set(type, []);
   }
 
-  // 三轮车中未分类（vehicle_type 为空）
-  const unknownThree = vehicles.filter(
-    (v) => v.vehicle_category === "三轮车" && !v.vehicle_type
-  );
-  if (unknownThree.length > 0)
+  for (const vehicle of vehicles) {
+    if (vehicle.product_type === "电池") {
+      batteries.push(vehicle);
+      continue;
+    }
+
+    if (vehicle.product_type === "配件") {
+      accessories.push(vehicle);
+      continue;
+    }
+
+    if (vehicle.vehicle_category === "三轮车") {
+      if (vehicle.vehicle_type && threeWheelBuckets.has(vehicle.vehicle_type)) {
+        threeWheelBuckets.get(vehicle.vehicle_type)?.push(vehicle);
+      } else {
+        unknownThree.push(vehicle);
+      }
+      continue;
+    }
+
+    if (vehicle.vehicle_category === "两轮车") {
+      twoWheel.push(vehicle);
+      continue;
+    }
+
+    legacy.push(vehicle);
+  }
+
+  const groups: Group[] = [];
+
+  for (const type of vehicleTypes) {
+    const items = threeWheelBuckets.get(type);
+    if (items && items.length > 0) {
+      groups.push({ label: `三轮车 · ${type}`, items });
+    }
+  }
+
+  if (unknownThree.length > 0) {
     groups.push({ label: "三轮车 · 未分类", items: unknownThree });
-
-  // 两轮车
-  const twoWheel = vehicles.filter((v) => v.vehicle_category === "两轮车");
-  if (twoWheel.length > 0) groups.push({ label: "两轮车", items: twoWheel });
-
-  // 旧数据兜底：没有 vehicle_category 的
-  const legacy = vehicles.filter((v) => !v.vehicle_category);
-  if (legacy.length > 0) groups.push({ label: "其他", items: legacy });
+  }
+  if (twoWheel.length > 0) {
+    groups.push({ label: "两轮车", items: twoWheel });
+  }
+  if (batteries.length > 0) {
+    groups.push({ label: "电池", items: batteries });
+  }
+  if (accessories.length > 0) {
+    groups.push({ label: "配件", items: accessories });
+  }
+  if (legacy.length > 0) {
+    groups.push({ label: "其他", items: legacy });
+  }
 
   return groups;
 }
@@ -51,6 +91,11 @@ export function VehicleGrid({
   onDelete,
   vehicleTypes = VEHICLE_TYPES,
 }: VehicleGridProps) {
+  const groups = useMemo(
+    () => buildGroups(vehicles, vehicleTypes),
+    [vehicleTypes, vehicles]
+  );
+
   if (vehicles.length === 0) {
     return (
       <div className="flex flex-col items-center justify-center py-24 text-gray-400">
@@ -66,12 +111,10 @@ export function VehicleGrid({
           <circle cx="11" cy="11" r="8" />
           <path d="m21 21-4.35-4.35" />
         </svg>
-        <p className="text-sm">暂无匹配的车型</p>
+        <p className="text-sm">暂无匹配的商品</p>
       </div>
     );
   }
-
-  const groups = buildGroups(vehicles, vehicleTypes);
 
   // 只有一个分组时不显示分组 header，直接平铺
   if (groups.length === 1) {

@@ -1,19 +1,23 @@
 import uuid
-from datetime import date, datetime, time, timezone
+from datetime import date
 from typing import Annotated
 
 from fastapi import APIRouter, Body, Depends, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.api.v1._date_range import to_business_day_end, to_business_day_start
+from app.api.v1._idempotency import IdempotencyKeyDep
 from app.core.database import get_db
 from app.schemas.purchase_return import (
     PurchaseReturnMetaOut,
     PurchaseReturnOrderDetailOut,
     PurchaseReturnOrderListResponse,
     PurchaseReturnOrderUpsert,
+    PurchaseReturnProductOption,
     PurchaseReturnStatsOut,
+    PurchaseReturnVehicleOption,
 )
-from app.services.auth_service import CurrentUserDep
+from app.services.auth_service import ManagePurchasesDep
 from app.services.purchase_return_service import PurchaseReturnService
 
 router = APIRouter(prefix="/purchase-return-orders", tags=["purchase-return-orders"])
@@ -21,24 +25,11 @@ router = APIRouter(prefix="/purchase-return-orders", tags=["purchase-return-orde
 DbDep = Annotated[AsyncSession, Depends(get_db)]
 
 
-def get_service(db: DbDep, current_user: CurrentUserDep) -> PurchaseReturnService:
+def get_service(db: DbDep, current_user: ManagePurchasesDep) -> PurchaseReturnService:
     return PurchaseReturnService(db, current_user)
 
 
 ServiceDep = Annotated[PurchaseReturnService, Depends(get_service)]
-
-
-def _to_start_datetime(value: date | None) -> datetime | None:
-    if not value:
-        return None
-    return datetime.combine(value, time.min, tzinfo=timezone.utc)
-
-
-def _to_end_datetime(value: date | None) -> datetime | None:
-    if not value:
-        return None
-    return datetime.combine(value, time.max, tzinfo=timezone.utc)
-
 
 @router.get("", response_model=PurchaseReturnOrderListResponse)
 async def list_purchase_return_orders(
@@ -55,8 +46,8 @@ async def list_purchase_return_orders(
         status=status,
         supplier_name=supplier_name,
         search=search,
-        start_date=_to_start_datetime(start_date),
-        end_date=_to_end_datetime(end_date),
+        start_date=to_business_day_start(start_date),
+        end_date=to_business_day_end(end_date),
         skip=skip,
         limit=limit,
     )
@@ -72,6 +63,23 @@ async def get_purchase_return_meta(service: ServiceDep) -> PurchaseReturnMetaOut
     return await service.get_meta()
 
 
+@router.get("/vehicle-options", response_model=list[PurchaseReturnVehicleOption])
+async def list_purchase_return_vehicle_options(
+    service: ServiceDep,
+    search: str | None = Query(None),
+    limit: int = Query(300, ge=1, le=500),
+) -> list[PurchaseReturnVehicleOption]:
+    return await service.list_vehicle_options(search=search, limit=limit)
+
+
+@router.get("/product-options", response_model=list[PurchaseReturnProductOption])
+async def list_purchase_return_product_options(
+    service: ServiceDep,
+    vehicle_id: uuid.UUID = Query(...),
+) -> list[PurchaseReturnProductOption]:
+    return await service.list_product_options(vehicle_id)
+
+
 @router.post("", response_model=PurchaseReturnOrderDetailOut, status_code=201)
 async def create_purchase_return_draft(
     data: PurchaseReturnOrderUpsert, service: ServiceDep
@@ -81,9 +89,11 @@ async def create_purchase_return_draft(
 
 @router.post("/confirm", response_model=PurchaseReturnOrderDetailOut, status_code=201)
 async def confirm_new_purchase_return_order(
-    data: PurchaseReturnOrderUpsert, service: ServiceDep
+    data: PurchaseReturnOrderUpsert,
+    service: ServiceDep,
+    idempotency_key: IdempotencyKeyDep = None,
 ) -> PurchaseReturnOrderDetailOut:
-    return await service.confirm_new(data)
+    return await service.confirm_new(data, idempotency_key=idempotency_key)
 
 
 @router.get("/{order_id}", response_model=PurchaseReturnOrderDetailOut)
@@ -104,9 +114,10 @@ async def update_purchase_return_draft(
 async def confirm_existing_purchase_return_order(
     order_id: uuid.UUID,
     service: ServiceDep,
+    idempotency_key: IdempotencyKeyDep = None,
     data: PurchaseReturnOrderUpsert | None = Body(default=None),
 ) -> PurchaseReturnOrderDetailOut:
-    return await service.confirm_existing(order_id, data)
+    return await service.confirm_existing(order_id, data, idempotency_key=idempotency_key)
 
 
 @router.delete("/{order_id}", status_code=204)

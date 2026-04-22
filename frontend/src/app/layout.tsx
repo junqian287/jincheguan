@@ -1,6 +1,5 @@
 import type { Metadata } from "next";
 import "./globals.css";
-import { AppShell } from "@/components/layout/AppShell";
 import { Providers } from "@/components/layout/Providers";
 import { Toaster } from "sonner";
 
@@ -18,7 +17,7 @@ export default function RootLayout({
     <html lang="zh-CN">
       <body suppressHydrationWarning>
         <Providers>
-          <AppShell>{children}</AppShell>
+          {children}
           <Toaster richColors position="top-right" />
         </Providers>
       </body>

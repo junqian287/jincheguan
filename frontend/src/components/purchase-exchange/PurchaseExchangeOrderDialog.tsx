@@ -1,19 +1,34 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
-import { AlertCircle, Loader2, Plus, Save, Trash2, X } from "lucide-react";
+import { useQueries } from "@tanstack/react-query";
+import { useDeferredValue, useEffect, useMemo, useState } from "react";
+import { AlertCircle, FileDown, Loader2, Plus, Printer, Save, Trash2, X } from "lucide-react";
+import { useAuth } from "@/components/layout/AuthProvider";
 import { PortalDropdown, type PortalDropdownOption as DropdownOption } from "@/components/ui/PortalDropdown";
+import { fetchPurchaseExchangeProductOptions } from "@/lib/api/purchase-exchange";
+import {
+  PURCHASE_EXCHANGE_PRODUCT_OPTIONS_KEY,
+  usePurchaseExchangeVehicleOptions,
+} from "@/lib/hooks/usePurchaseExchangeOrders";
+import {
+  buildVehicleOptionsFromProducts,
+  mergeVehicleOptions,
+} from "@/lib/vehicle-option-utils";
+import { buildWarehouseOptions, pickWarehouseName } from "@/lib/warehouses";
 import { cn, formatPrice } from "@/lib/utils";
 import type {
   PurchaseExchangeMeta,
   PurchaseExchangeOrderDetail,
   PurchaseExchangeOrderItemInput,
   PurchaseExchangeProductOption,
+  PurchaseExchangeVehicleOption,
 } from "@/types/purchase-exchange";
 
 interface DraftRow {
   tempId: string;
+  from_vehicle_id: string;
   from_sku_id: string;
+  to_vehicle_id: string;
   to_sku_id: string;
   quantity: string;
   difference_amount: string;
@@ -46,14 +61,18 @@ interface PurchaseExchangeOrderDialogProps {
   onClose: () => void;
   onSaveDraft: (payload: PurchaseExchangeDialogPayload) => Promise<void>;
   onConfirm: (payload: PurchaseExchangeDialogPayload) => Promise<void>;
+  onPrint?: () => void;
+  onExport?: () => void;
 }
 
-const DEFAULT_HANDLER = "陈学文";
+const DEFAULT_HANDLER = "";
 
 function makeRow(overrides?: Partial<DraftRow>): DraftRow {
   return {
     tempId: Math.random().toString(36).slice(2, 10),
+    from_vehicle_id: "",
     from_sku_id: "",
+    to_vehicle_id: "",
     to_sku_id: "",
     quantity: "",
     difference_amount: "",
@@ -84,7 +103,14 @@ function parseMoney(value: string) {
 }
 
 function rowHasContent(row: DraftRow) {
-  return Boolean(row.from_sku_id || row.to_sku_id || row.quantity || row.difference_amount);
+  return Boolean(
+    row.from_vehicle_id ||
+      row.from_sku_id ||
+      row.to_vehicle_id ||
+      row.to_sku_id ||
+      row.quantity ||
+      row.difference_amount
+  );
 }
 
 function mapDefaultForm(meta: PurchaseExchangeMeta | undefined): FormState {
@@ -92,7 +118,7 @@ function mapDefaultForm(meta: PurchaseExchangeMeta | undefined): FormState {
     exchange_date: todayString(),
     supplier_name: "",
     handler_name: meta?.handlers[0] ?? DEFAULT_HANDLER,
-    warehouse_name: meta?.warehouses[0] ?? "主仓库",
+    warehouse_name: pickWarehouseName(undefined, meta?.warehouses),
     remark: "",
     items: [makeRow()],
   };
@@ -104,13 +130,15 @@ function mapOrderToForm(order: PurchaseExchangeOrderDetail | null, meta: Purchas
     exchange_date: order.exchange_at.slice(0, 10),
     supplier_name: order.supplier_name ?? "",
     handler_name: order.handler_name ?? meta?.handlers[0] ?? DEFAULT_HANDLER,
-    warehouse_name: order.warehouse_name || meta?.warehouses[0] || "主仓库",
+    warehouse_name: pickWarehouseName(order.warehouse_name, meta?.warehouses),
     remark: order.remark ?? "",
     items:
       order.items.length > 0
         ? order.items.map((item) =>
             makeRow({
+              from_vehicle_id: item.from_vehicle_id,
               from_sku_id: item.from_sku_id,
+              to_vehicle_id: item.to_vehicle_id,
               to_sku_id: item.to_sku_id,
               quantity: String(item.quantity),
               difference_amount: item.difference_amount,
@@ -118,6 +146,13 @@ function mapOrderToForm(order: PurchaseExchangeOrderDetail | null, meta: Purchas
           )
         : [makeRow()],
   };
+}
+
+function productDropdownOptions(options: PurchaseExchangeProductOption[]): DropdownOption[] {
+  return options.map((item) => ({
+    value: item.sku_id,
+    label: item.label,
+  }));
 }
 
 export function PurchaseExchangeOrderDialog({
@@ -129,28 +164,150 @@ export function PurchaseExchangeOrderDialog({
   onClose,
   onSaveDraft,
   onConfirm,
+  onPrint,
+  onExport,
 }: PurchaseExchangeOrderDialogProps) {
+  const { user } = useAuth();
+  const currentHandlerName = user?.real_name?.trim() || meta?.handlers[0] || DEFAULT_HANDLER;
   const readonly = mode === "view";
   const [form, setForm] = useState<FormState>(() => mapOrderToForm(order, meta));
   const [validationError, setValidationError] = useState<string | null>(null);
+  const [vehicleQuery, setVehicleQuery] = useState("");
+  const [vehicleOptionCache, setVehicleOptionCache] = useState<
+    Record<string, PurchaseExchangeVehicleOption>
+  >({});
+  const deferredVehicleQuery = useDeferredValue(vehicleQuery);
 
   useEffect(() => {
     if (!open) return;
     setForm(mapOrderToForm(order, meta));
     setValidationError(null);
+    setVehicleQuery("");
+    setVehicleOptionCache({});
   }, [open, order, meta]);
 
-  const productOptions = meta?.product_options ?? [];
-  const dropdownOptions: DropdownOption[] = useMemo(
-    () => productOptions.map((item) => ({ value: item.sku_id, label: item.label })),
-    [productOptions]
+  useEffect(() => {
+    if (!open || mode === "view") return;
+    setForm((prev) => ({ ...prev, handler_name: currentHandlerName }));
+  }, [currentHandlerName, mode, open]);
+
+  const selectedVehicleIds = useMemo(
+    () =>
+      Array.from(
+        new Set(
+          form.items
+            .flatMap((item) => [item.from_vehicle_id, item.to_vehicle_id])
+            .filter(Boolean)
+        )
+      ),
+    [form.items]
+  );
+  const vehicleOptionsQuery = usePurchaseExchangeVehicleOptions(deferredVehicleQuery.trim(), open);
+  useEffect(() => {
+    const fetchedOptions = vehicleOptionsQuery.data ?? [];
+    if (!open || fetchedOptions.length === 0) return;
+    setVehicleOptionCache((prev) => {
+      const next = { ...prev };
+      for (const item of fetchedOptions) {
+        next[item.vehicle_id] = item;
+      }
+      return next;
+    });
+  }, [open, vehicleOptionsQuery.data]);
+  const productOptionQueries = useQueries({
+    queries: selectedVehicleIds.map((vehicleId) => ({
+      queryKey: [PURCHASE_EXCHANGE_PRODUCT_OPTIONS_KEY, vehicleId],
+      queryFn: () => fetchPurchaseExchangeProductOptions(vehicleId),
+      enabled: open,
+      staleTime: 30_000,
+    })),
+  });
+  const productOptionsByVehicle = useMemo(() => {
+    const map: Record<string, PurchaseExchangeProductOption[]> = {};
+    selectedVehicleIds.forEach((vehicleId, index) => {
+      map[vehicleId] = productOptionQueries[index]?.data ?? [];
+    });
+    return map;
+  }, [productOptionQueries, selectedVehicleIds]);
+  const productLoadingByVehicle = useMemo(() => {
+    const map: Record<string, boolean> = {};
+    selectedVehicleIds.forEach((vehicleId, index) => {
+      map[vehicleId] = Boolean(productOptionQueries[index]?.isLoading);
+    });
+    return map;
+  }, [productOptionQueries, selectedVehicleIds]);
+  const products = useMemo(() => Object.values(productOptionsByVehicle).flat(), [productOptionsByVehicle]);
+  const selectedVehicleFallbackOptions = useMemo(
+    () =>
+      buildVehicleOptionsFromProducts(
+        products,
+        (product): PurchaseExchangeVehicleOption => ({
+          vehicle_id: product.vehicle_id,
+          label: product.label,
+          brand: product.brand,
+          model_name: product.model_name,
+        })
+      ),
+    [products]
+  );
+  const metaVehicleOptions = useMemo(
+    () =>
+      buildVehicleOptionsFromProducts(
+        meta?.product_options,
+        (product): PurchaseExchangeVehicleOption => ({
+          vehicle_id: product.vehicle_id,
+          label: product.label,
+          brand: product.brand,
+          model_name: product.model_name,
+        })
+      ),
+    [meta?.product_options]
+  );
+  const vehicleOptions = useMemo(
+    () =>
+      mergeVehicleOptions(
+        vehicleOptionsQuery.data,
+        selectedVehicleIds,
+        vehicleOptionCache,
+        [...selectedVehicleFallbackOptions, ...metaVehicleOptions]
+      ),
+    [
+      metaVehicleOptions,
+      selectedVehicleFallbackOptions,
+      selectedVehicleIds,
+      vehicleOptionCache,
+      vehicleOptionsQuery.data,
+    ]
+  );
+  const vehicleMap = useMemo(
+    () =>
+      Object.fromEntries(vehicleOptions.map((item) => [item.vehicle_id, item])) as Record<
+        string,
+        PurchaseExchangeVehicleOption
+      >,
+    [vehicleOptions]
   );
   const productMap = useMemo(
-    () => Object.fromEntries(productOptions.map((item) => [item.sku_id, item])),
-    [productOptions]
-  ) as Record<string, PurchaseExchangeProductOption>;
+    () =>
+      Object.fromEntries(products.map((item) => [item.sku_id, item])) as Record<string, PurchaseExchangeProductOption>,
+    [products]
+  );
+  const vehicleDropdownOptions: DropdownOption[] = useMemo(
+    () =>
+      vehicleOptions.map((item) => ({
+        value: item.vehicle_id,
+        label: item.label,
+        searchText: `${item.brand} ${item.model_name}`,
+      })),
+    [vehicleOptions]
+  );
 
   if (!open) return null;
+  const supplierOptions = (meta?.suppliers ?? []).map((supplier) => ({
+    value: supplier,
+    label: supplier,
+  }));
+  const warehouseOptions = buildWarehouseOptions(meta?.warehouses, form.warehouse_name);
 
   function updateForm<K extends keyof FormState>(key: K, value: FormState[K]) {
     setForm((prev) => ({ ...prev, [key]: value }));
@@ -161,6 +318,23 @@ export function PurchaseExchangeOrderDialog({
       ...prev,
       items: prev.items.map((row) => (row.tempId === tempId ? updater(row) : row)),
     }));
+  }
+
+  function handleSelectVehicle(tempId: string, side: "from" | "to", vehicleId: string) {
+    updateRow(tempId, (current) => {
+      if (side === "from") {
+        return {
+          ...current,
+          from_vehicle_id: vehicleId,
+          from_sku_id: "",
+        };
+      }
+      return {
+        ...current,
+        to_vehicle_id: vehicleId,
+        to_sku_id: "",
+      };
+    });
   }
 
   function addRow() {
@@ -252,9 +426,29 @@ export function PurchaseExchangeOrderDialog({
               {mode === "create" ? "新建采购换货单" : mode === "edit" ? "编辑采购换货单" : "采购换货单详情"}
             </h3>
           </div>
-          <button onClick={onClose} className="flex h-9 w-9 items-center justify-center rounded-full text-gray-400 hover:bg-gray-100 hover:text-gray-600">
-            <X size={18} />
-          </button>
+          <div className="flex items-center gap-2">
+            {readonly && order ? (
+              <>
+                <button
+                  onClick={onExport}
+                  className="inline-flex items-center gap-2 rounded-xl border border-gray-200 px-3 py-2 text-sm text-gray-700 transition hover:bg-gray-50"
+                >
+                  <FileDown size={15} />
+                  导出明细
+                </button>
+                <button
+                  onClick={onPrint}
+                  className="inline-flex items-center gap-2 rounded-xl border border-gray-200 px-3 py-2 text-sm text-gray-700 transition hover:bg-gray-50"
+                >
+                  <Printer size={15} />
+                  打印 / PDF
+                </button>
+              </>
+            ) : null}
+            <button onClick={onClose} className="flex h-9 w-9 items-center justify-center rounded-full text-gray-400 hover:bg-gray-100 hover:text-gray-600">
+              <X size={18} />
+            </button>
+          </div>
         </div>
 
         <div className="flex-1 overflow-auto px-6 py-4">
@@ -268,25 +462,51 @@ export function PurchaseExchangeOrderDialog({
                   <PortalDropdown
                     value={form.supplier_name}
                     onChange={(value) => updateForm("supplier_name", value)}
-                    options={(meta?.suppliers ?? []).map((supplier) => ({ value: supplier, label: supplier }))}
+                    options={supplierOptions}
                     placeholder="选择供应商"
                     className={compactInputClassName()}
                     disabled={readonly}
+                    picker={{
+                      title: "选择供应商",
+                      searchPlaceholder: "搜索供应商",
+                      columns: [
+                        {
+                          key: "supplier",
+                          header: "供应商",
+                          render: (option) => (
+                            <span className="font-medium text-gray-900">{option.label}</span>
+                          ),
+                        },
+                      ],
+                    }}
                   />
                 </InlineField>
                 <InlineField label="经办人">
-                  <input list="purchase-exchange-handlers" value={form.handler_name} onChange={(e) => updateForm("handler_name", e.target.value)} className={compactInputClassName()} disabled={readonly} />
-                  <datalist id="purchase-exchange-handlers">
-                    {meta?.handlers.map((handler) => (
-                      <option key={handler} value={handler} />
-                    ))}
-                  </datalist>
+                  <input value={form.handler_name} readOnly className={compactInputClassName()} disabled />
                 </InlineField>
-                <div className="flex flex-wrap items-center gap-2 text-xs text-gray-500 md:justify-end">
-                  <span className="rounded-full bg-white px-3 py-1 ring-1 ring-gray-200">
-                    仓库：<span className="font-medium text-gray-900">{form.warehouse_name || "主仓库"}</span>
-                  </span>
-                </div>
+                <InlineField label="仓库">
+                  <PortalDropdown
+                    value={form.warehouse_name}
+                    onChange={(value) => updateForm("warehouse_name", value)}
+                    options={warehouseOptions}
+                    placeholder="选择仓库"
+                    className={compactInputClassName()}
+                    disabled={readonly}
+                    picker={{
+                      title: "选择仓库",
+                      searchPlaceholder: "搜索仓库",
+                      columns: [
+                        {
+                          key: "warehouse",
+                          header: "仓库名称",
+                          render: (option) => (
+                            <span className="font-medium text-gray-900">{option.label}</span>
+                          ),
+                        },
+                      ],
+                    }}
+                  />
+                </InlineField>
               </div>
             </section>
 
@@ -299,14 +519,14 @@ export function PurchaseExchangeOrderDialog({
                 </button>
               </div>
               <div className="flex-1 overflow-x-auto overflow-y-auto">
-                <table className="w-full min-w-[920px] table-fixed text-sm">
+                <table className="w-full min-w-[980px] table-fixed text-sm">
                   <thead>
                     <tr className="bg-gray-50 text-xs text-gray-500">
-                      <th className="w-[28%] px-4 py-3 text-left font-medium">换出商品</th>
-                      <th className="w-[28%] px-4 py-3 text-left font-medium">换入商品</th>
+                      <th className="w-[30%] px-4 py-3 text-left font-medium">换出商品</th>
+                      <th className="w-[30%] px-4 py-3 text-left font-medium">换入商品</th>
                       <th className="w-[10%] px-4 py-3 text-center font-medium">数量</th>
                       <th className="w-[16%] px-4 py-3 text-center font-medium">补退差额</th>
-                      <th className="w-[12%] px-4 py-3 text-center font-medium">库存参考</th>
+                      <th className="w-[8%] px-4 py-3 text-center font-medium">库存</th>
                       <th className="w-[6%] px-4 py-3 text-center font-medium">操作</th>
                     </tr>
                   </thead>
@@ -314,27 +534,117 @@ export function PurchaseExchangeOrderDialog({
                     {form.items.map((row) => {
                       const fromProduct = productMap[row.from_sku_id];
                       const toProduct = productMap[row.to_sku_id];
+                      const fromProducts = productOptionsByVehicle[row.from_vehicle_id] ?? [];
+                      const toProducts = productOptionsByVehicle[row.to_vehicle_id] ?? [];
                       return (
                         <tr key={row.tempId} className="border-t border-gray-100">
                           <td className="px-4 py-4 align-top">
-                            <PortalDropdown
-                              value={row.from_sku_id}
-                              onChange={(value) => updateRow(row.tempId, (current) => ({ ...current, from_sku_id: value }))}
-                              options={dropdownOptions}
-                              placeholder="选择换出商品"
-                              className="w-full"
-                              disabled={readonly}
-                            />
+                            <div className="space-y-2">
+                              <PortalDropdown
+                                value={row.from_vehicle_id}
+                                onChange={(value) => handleSelectVehicle(row.tempId, "from", value)}
+                                options={vehicleDropdownOptions}
+                                placeholder="选择换出车型"
+                                className="w-full"
+                                disabled={readonly || vehicleOptionsQuery.isLoading}
+                                loading={vehicleOptionsQuery.isLoading || vehicleOptionsQuery.isFetching}
+                                onOpenChange={(nextOpen) => {
+                                  if (!nextOpen) setVehicleQuery("");
+                                }}
+                                onSearchChange={setVehicleQuery}
+                                picker={{
+                                  title: "选择换出车型",
+                                  searchPlaceholder: "搜索车型或品牌",
+                                  loadingText: "车型加载中...",
+                                  columns: [
+                                    {
+                                      key: "model",
+                                      header: "车型名称",
+                                      render: (option) => (
+                                        <span className="font-medium text-gray-900">{option.label}</span>
+                                      ),
+                                    },
+                                    {
+                                      key: "brand",
+                                      header: "品牌",
+                                      render: (option) => vehicleMap[option.value]?.brand ?? "—",
+                                    },
+                                  ],
+                                }}
+                              />
+                              <PortalDropdown
+                                value={row.from_sku_id}
+                                onChange={(value) => updateRow(row.tempId, (current) => ({ ...current, from_sku_id: value }))}
+                                options={productDropdownOptions(fromProducts)}
+                                placeholder={
+                                  !row.from_vehicle_id
+                                    ? "先选车型"
+                                    : (productLoadingByVehicle[row.from_vehicle_id] ?? false)
+                                      ? "商品加载中"
+                                      : "选择换出商品"
+                                }
+                                className="w-full"
+                                disabled={
+                                  readonly ||
+                                  !row.from_vehicle_id ||
+                                  (productLoadingByVehicle[row.from_vehicle_id] ?? false)
+                                }
+                              />
+                            </div>
                           </td>
                           <td className="px-4 py-4 align-top">
-                            <PortalDropdown
-                              value={row.to_sku_id}
-                              onChange={(value) => updateRow(row.tempId, (current) => ({ ...current, to_sku_id: value }))}
-                              options={dropdownOptions}
-                              placeholder="选择换入商品"
-                              className="w-full"
-                              disabled={readonly}
-                            />
+                            <div className="space-y-2">
+                              <PortalDropdown
+                                value={row.to_vehicle_id}
+                                onChange={(value) => handleSelectVehicle(row.tempId, "to", value)}
+                                options={vehicleDropdownOptions}
+                                placeholder="选择换入车型"
+                                className="w-full"
+                                disabled={readonly || vehicleOptionsQuery.isLoading}
+                                loading={vehicleOptionsQuery.isLoading || vehicleOptionsQuery.isFetching}
+                                onOpenChange={(nextOpen) => {
+                                  if (!nextOpen) setVehicleQuery("");
+                                }}
+                                onSearchChange={setVehicleQuery}
+                                picker={{
+                                  title: "选择换入车型",
+                                  searchPlaceholder: "搜索车型或品牌",
+                                  loadingText: "车型加载中...",
+                                  columns: [
+                                    {
+                                      key: "model",
+                                      header: "车型名称",
+                                      render: (option) => (
+                                        <span className="font-medium text-gray-900">{option.label}</span>
+                                      ),
+                                    },
+                                    {
+                                      key: "brand",
+                                      header: "品牌",
+                                      render: (option) => vehicleMap[option.value]?.brand ?? "—",
+                                    },
+                                  ],
+                                }}
+                              />
+                              <PortalDropdown
+                                value={row.to_sku_id}
+                                onChange={(value) => updateRow(row.tempId, (current) => ({ ...current, to_sku_id: value }))}
+                                options={productDropdownOptions(toProducts)}
+                                placeholder={
+                                  !row.to_vehicle_id
+                                    ? "先选车型"
+                                    : (productLoadingByVehicle[row.to_vehicle_id] ?? false)
+                                      ? "商品加载中"
+                                      : "选择换入商品"
+                                }
+                                className="w-full"
+                                disabled={
+                                  readonly ||
+                                  !row.to_vehicle_id ||
+                                  (productLoadingByVehicle[row.to_vehicle_id] ?? false)
+                                }
+                              />
+                            </div>
                           </td>
                           <td className="px-4 py-4 align-top">
                             <input
@@ -419,10 +729,10 @@ export function PurchaseExchangeOrderDialog({
 
 function InlineField({ label, children }: { label: string; children: React.ReactNode }) {
   return (
-    <label className="flex flex-col gap-1">
+    <div className="flex flex-col gap-1">
       <span className="text-[11px] font-medium text-gray-500">{label}</span>
       {children}
-    </label>
+    </div>
   );
 }
 

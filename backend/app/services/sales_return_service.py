@@ -2,13 +2,12 @@ import uuid
 from datetime import datetime, timezone
 from decimal import Decimal
 
-from sqlalchemy import delete, distinct, or_, select
+from sqlalchemy import and_, case, delete, distinct, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 from sqlalchemy.orm.attributes import set_committed_value
 
 from app.core.exceptions import BadRequestError, NotFoundError
-from app.models.counterparty import Counterparty
 from app.models.sales_return import SalesReturnOrder, SalesReturnOrderItem
 from app.models.stock_out import StockOutOrder
 from app.models.stock_in import VehicleUnit
@@ -22,19 +21,51 @@ from app.schemas.sales_return import (
     SalesReturnOrderSummaryOut,
     SalesReturnSourceOrderOption,
     SalesReturnOrderUpsert,
-    SalesReturnProductOption,
     SalesReturnStatsOut,
 )
+from app.services._db_utils import (
+    count_rows,
+    lock_owned_skus,
+    lock_vehicle_units_by_frame_numbers,
+    list_counterparty_names_by_role_rules,
+    next_prefixed_number,
+    paginate_scalars,
+    utc_day_bounds,
+    utc_month_bounds,
+)
+from app.services.warehouse_service import list_enabled_warehouse_names, resolve_warehouse_name
+from app.services.audit_log_service import log_audit_event
+from app.services.idempotency_service import execute_idempotent_request
+
+
+def _normalize_sales_business_type(business_type: str | None) -> str | None:
+    normalized = (business_type or "").strip()
+    if normalized in {"零售", "批发"}:
+        return normalized
+    return None
+
+
+def _customer_role_rules_for_sales_business_type(
+    business_type: str | None,
+) -> tuple[list[str], list[str]]:
+    normalized = _normalize_sales_business_type(business_type)
+    if normalized == "零售":
+        return ["客户"], ["供应商", "经销商"]
+    if normalized == "批发":
+        return ["经销商"], []
+    return ["客户", "经销商"], []
 
 
 class SalesReturnService:
     def __init__(self, db: AsyncSession, current_user: User) -> None:
         self.db = db
         self.current_user = current_user
+        self.owner_user_id = current_user.scope_owner_user_id
 
     async def list_orders(
         self,
         status: str | None = None,
+        business_type: str | None = None,
         customer_name: str | None = None,
         search: str | None = None,
         start_date: datetime | None = None,
@@ -42,179 +73,297 @@ class SalesReturnService:
         skip: int = 0,
         limit: int = 100,
     ) -> SalesReturnOrderListResponse:
-        stmt = (
+        normalized_business_type = _normalize_sales_business_type(business_type)
+        base_stmt = (
             select(SalesReturnOrder)
-            .options(selectinload(SalesReturnOrder.items))
-            .where(SalesReturnOrder.owner_user_id == self.current_user.id)
+            .where(SalesReturnOrder.owner_user_id == self.owner_user_id)
             .order_by(SalesReturnOrder.return_at.desc(), SalesReturnOrder.created_at.desc())
         )
+        if normalized_business_type:
+            base_stmt = base_stmt.where(SalesReturnOrder.business_type == normalized_business_type)
         if status and status != "全部":
-            stmt = stmt.where(SalesReturnOrder.status == status)
+            base_stmt = base_stmt.where(SalesReturnOrder.status == status)
         if customer_name and customer_name != "全部":
-            stmt = stmt.where(SalesReturnOrder.customer_name == customer_name)
+            base_stmt = base_stmt.where(SalesReturnOrder.customer_name == customer_name)
         if search:
             like = f"%{search.strip()}%"
-            stmt = stmt.where(
+            base_stmt = base_stmt.where(
                 or_(SalesReturnOrder.order_no.ilike(like), SalesReturnOrder.customer_name.ilike(like))
             )
         if start_date:
-            stmt = stmt.where(SalesReturnOrder.return_at >= start_date)
+            base_stmt = base_stmt.where(SalesReturnOrder.return_at >= start_date)
         if end_date:
-            stmt = stmt.where(SalesReturnOrder.return_at <= end_date)
-        result = await self.db.execute(stmt)
-        rows = list(result.scalars().all())
-        total = len(rows)
+            base_stmt = base_stmt.where(SalesReturnOrder.return_at <= end_date)
+        total = await count_rows(self.db, base_stmt)
+        rows = await paginate_scalars(
+            self.db,
+            base_stmt.options(selectinload(SalesReturnOrder.items)),
+            skip=skip,
+            limit=limit,
+        )
         return SalesReturnOrderListResponse(
             total=total,
-            items=[SalesReturnOrderSummaryOut.model_validate(row) for row in rows[skip : skip + limit]],
+            items=[SalesReturnOrderSummaryOut.model_validate(row) for row in rows],
         )
 
     async def get_order(self, order_id: uuid.UUID) -> SalesReturnOrderDetailOut:
         return SalesReturnOrderDetailOut.model_validate(await self._get_order_or_404(order_id))
 
     async def create_draft(self, data: SalesReturnOrderUpsert) -> SalesReturnOrderDetailOut:
-        order = SalesReturnOrder(order_no=await self._generate_order_no(), owner_user_id=self.current_user.id)
+        order = SalesReturnOrder(order_no=await self._generate_order_no(), owner_user_id=self.owner_user_id)
         self.db.add(order)
         await self.db.flush()
         await self._apply_upsert(order, data)
         await self.db.flush()
-        return await self.get_order(order.id)
+        out = await self.get_order(order.id)
+        await log_audit_event(
+            self.db,
+            current_user=self.current_user,
+            action="create_draft",
+            resource_type="sales_return_order",
+            resource_id=order.id,
+            resource_no=order.order_no,
+            resource_name=order.customer_name,
+            summary=f"创建销售退货草稿 {order.order_no}",
+            detail={"request": data.model_dump(mode="json"), "result": out.model_dump(mode="json")},
+        )
+        return out
 
-    async def confirm_new(self, data: SalesReturnOrderUpsert) -> SalesReturnOrderDetailOut:
-        order = SalesReturnOrder(order_no=await self._generate_order_no(), owner_user_id=self.current_user.id)
-        self.db.add(order)
-        await self.db.flush()
-        await self._apply_upsert(order, data)
-        await self._confirm_order(order)
-        await self.db.flush()
-        return await self.get_order(order.id)
+    async def confirm_new(
+        self,
+        data: SalesReturnOrderUpsert,
+        *,
+        idempotency_key: str | None = None,
+    ) -> SalesReturnOrderDetailOut:
+        async def action() -> SalesReturnOrderDetailOut:
+            order = SalesReturnOrder(order_no=await self._generate_order_no(), owner_user_id=self.owner_user_id)
+            self.db.add(order)
+            await self.db.flush()
+            await self._apply_upsert(order, data)
+            await self._confirm_order(order)
+            await self.db.flush()
+            out = await self.get_order(order.id)
+            await log_audit_event(
+                self.db,
+                current_user=self.current_user,
+                action="confirm",
+                resource_type="sales_return_order",
+                resource_id=order.id,
+                resource_no=order.order_no,
+                resource_name=order.customer_name,
+                summary=f"确认销售退货单 {order.order_no}",
+                detail={"request": data.model_dump(mode="json"), "result": out.model_dump(mode="json")},
+            )
+            return out
+
+        return await execute_idempotent_request(
+            self.db,
+            owner_user_id=self.owner_user_id,
+            operation="sales-return:confirm-new",
+            idempotency_key=idempotency_key,
+            request_payload=data,
+            execute=action,
+            load_existing=self.get_order,
+        )
 
     async def update_draft(self, order_id: uuid.UUID, data: SalesReturnOrderUpsert) -> SalesReturnOrderDetailOut:
-        order = await self._get_order_or_404(order_id)
+        order = await self._get_order_or_404(order_id, for_update=True)
+        before = SalesReturnOrderDetailOut.model_validate(order).model_dump(mode="json")
         if order.status != "草稿":
             raise BadRequestError("只有草稿单可以编辑")
         await self._apply_upsert(order, data)
         await self.db.flush()
-        return await self.get_order(order.id)
+        out = await self.get_order(order.id)
+        await log_audit_event(
+            self.db,
+            current_user=self.current_user,
+            action="update_draft",
+            resource_type="sales_return_order",
+            resource_id=order.id,
+            resource_no=order.order_no,
+            resource_name=order.customer_name,
+            summary=f"更新销售退货草稿 {order.order_no}",
+            detail={
+                "changes": data.model_dump(mode="json"),
+                "before": before,
+                "after": out.model_dump(mode="json"),
+            },
+        )
+        return out
 
     async def confirm_existing(
-        self, order_id: uuid.UUID, data: SalesReturnOrderUpsert | None = None
+        self,
+        order_id: uuid.UUID,
+        data: SalesReturnOrderUpsert | None = None,
+        *,
+        idempotency_key: str | None = None,
     ) -> SalesReturnOrderDetailOut:
-        order = await self._get_order_or_404(order_id)
-        if order.status != "草稿":
-            raise BadRequestError("只有草稿单可以确认退货")
-        if data is not None:
-            await self._apply_upsert(order, data)
-        self._ensure_confirmable(order)
-        await self._confirm_order(order)
-        await self.db.flush()
-        return await self.get_order(order.id)
+        async def action() -> SalesReturnOrderDetailOut:
+            order = await self._get_order_or_404(order_id, for_update=True)
+            before = SalesReturnOrderDetailOut.model_validate(order).model_dump(mode="json")
+            if order.status != "草稿":
+                raise BadRequestError("只有草稿单可以确认退货")
+            if data is not None:
+                await self._apply_upsert(order, data)
+            self._ensure_confirmable(order)
+            await self._confirm_order(order)
+            await self.db.flush()
+            out = await self.get_order(order.id)
+            await log_audit_event(
+                self.db,
+                current_user=self.current_user,
+                action="confirm",
+                resource_type="sales_return_order",
+                resource_id=order.id,
+                resource_no=order.order_no,
+                resource_name=order.customer_name,
+                summary=f"确认销售退货单 {order.order_no}",
+                detail={
+                    "changes": data.model_dump(mode="json") if data is not None else None,
+                    "before": before,
+                    "after": out.model_dump(mode="json"),
+                },
+            )
+            return out
+
+        return await execute_idempotent_request(
+            self.db,
+            owner_user_id=self.owner_user_id,
+            operation=f"sales-return:confirm-existing:{order_id}",
+            idempotency_key=idempotency_key,
+            request_payload=data,
+            execute=action,
+            load_existing=self.get_order,
+        )
 
     async def delete_draft(self, order_id: uuid.UUID) -> None:
-        order = await self._get_order_or_404(order_id)
+        order = await self._get_order_or_404(order_id, for_update=True)
         if order.status != "草稿":
             raise BadRequestError("只有草稿单可以删除")
+        snapshot = SalesReturnOrderDetailOut.model_validate(order).model_dump(mode="json")
+        await log_audit_event(
+            self.db,
+            current_user=self.current_user,
+            action="delete_draft",
+            resource_type="sales_return_order",
+            resource_id=order.id,
+            resource_no=order.order_no,
+            resource_name=order.customer_name,
+            summary=f"删除销售退货草稿 {order.order_no}",
+            detail={"before": snapshot},
+        )
         await self.db.delete(order)
         await self.db.flush()
 
     async def void_order(self, order_id: uuid.UUID) -> SalesReturnOrderDetailOut:
         raise BadRequestError("销售退货单不允许作废")
 
-    async def get_stats(self) -> SalesReturnStatsOut:
-        result = await self.db.execute(select(SalesReturnOrder).where(SalesReturnOrder.owner_user_id == self.current_user.id))
-        orders = list(result.scalars().all())
-        now = datetime.now(timezone.utc)
-        today = now.date()
-        month_start = (now.year, now.month)
-        today_return_count = 0
-        month_return_quantity = 0
-        draft_count = 0
-        month_return_amount = Decimal("0")
-        for order in orders:
-            if order.status == "草稿":
-                draft_count += 1
-                continue
-            if order.status != "已退货":
-                continue
-            business_date = self._as_utc(order.return_at).date()
-            if business_date == today:
-                today_return_count += 1
-            if (business_date.year, business_date.month) == month_start:
-                month_return_quantity += order.total_quantity
-                month_return_amount += Decimal(str(order.total_amount))
+    async def get_stats(self, business_type: str | None = None) -> SalesReturnStatsOut:
+        today_start, tomorrow_start = utc_day_bounds()
+        month_start, next_month_start = utc_month_bounds()
+        normalized_business_type = _normalize_sales_business_type(business_type)
+        stmt = select(
+            func.coalesce(func.sum(case((SalesReturnOrder.status == "草稿", 1), else_=0)), 0),
+            func.coalesce(
+                func.sum(
+                    case(
+                        (
+                            and_(
+                                SalesReturnOrder.status == "已退货",
+                                SalesReturnOrder.return_at >= today_start,
+                                SalesReturnOrder.return_at < tomorrow_start,
+                            ),
+                            1,
+                        ),
+                        else_=0,
+                    )
+                ),
+                0,
+            ),
+            func.coalesce(
+                func.sum(
+                    case(
+                        (
+                            and_(
+                                SalesReturnOrder.status == "已退货",
+                                SalesReturnOrder.return_at >= month_start,
+                                SalesReturnOrder.return_at < next_month_start,
+                            ),
+                            SalesReturnOrder.total_quantity,
+                        ),
+                        else_=0,
+                    )
+                ),
+                0,
+            ),
+            func.coalesce(
+                func.sum(
+                    case(
+                        (
+                            and_(
+                                SalesReturnOrder.status == "已退货",
+                                SalesReturnOrder.return_at >= month_start,
+                                SalesReturnOrder.return_at < next_month_start,
+                            ),
+                            SalesReturnOrder.total_amount,
+                        ),
+                        else_=0,
+                    )
+                ),
+                0,
+            ),
+        ).where(SalesReturnOrder.owner_user_id == self.owner_user_id)
+        if normalized_business_type:
+            stmt = stmt.where(SalesReturnOrder.business_type == normalized_business_type)
+        result = await self.db.execute(stmt)
+        draft_count, today_return_count, month_return_quantity, month_return_amount = result.one()
         return SalesReturnStatsOut(
-            today_return_count=today_return_count,
-            month_return_quantity=month_return_quantity,
-            draft_count=draft_count,
-            month_return_amount=month_return_amount,
+            today_return_count=int(today_return_count or 0),
+            month_return_quantity=int(month_return_quantity or 0),
+            draft_count=int(draft_count or 0),
+            month_return_amount=Decimal(str(month_return_amount or 0)),
         )
 
-    async def get_meta(self, customer_name: str | None = None) -> SalesReturnMetaOut:
-        customer_result = await self.db.execute(
-            select(Counterparty)
-            .where(Counterparty.owner_user_id == self.current_user.id, Counterparty.status == "启用")
-            .order_by(Counterparty.name)
-        )
-        handler_result = await self.db.execute(
+    async def get_meta(self, business_type: str | None = None) -> SalesReturnMetaOut:
+        normalized_business_type = _normalize_sales_business_type(business_type)
+        handler_stmt = (
             select(distinct(SalesReturnOrder.handler_name))
-            .where(SalesReturnOrder.owner_user_id == self.current_user.id, SalesReturnOrder.handler_name.is_not(None))
+            .where(
+                SalesReturnOrder.owner_user_id == self.owner_user_id,
+                SalesReturnOrder.handler_name.is_not(None),
+            )
             .order_by(SalesReturnOrder.handler_name)
         )
-        normalized_customer_name = self._normalize_optional_text(customer_name)
-        available_units = (
-            await self._load_current_returnable_units_by_sku(normalized_customer_name)
-            if normalized_customer_name
-            else await self._load_outbound_units_by_sku()
+        if normalized_business_type:
+            handler_stmt = handler_stmt.where(SalesReturnOrder.business_type == normalized_business_type)
+        handler_result = await self.db.execute(handler_stmt)
+        include_roles, exclude_roles = _customer_role_rules_for_sales_business_type(
+            normalized_business_type
         )
-        returnable_orders = (
-            await self._load_returnable_orders(normalized_customer_name)
-            if normalized_customer_name
-            else []
-        )
-        vehicle_result = await self.db.execute(
-            select(Vehicle)
-            .where(Vehicle.owner_user_id == self.current_user.id)
-            .options(selectinload(Vehicle.skus))
-            .order_by(Vehicle.brand, Vehicle.model_name)
-        )
-        vehicles = list(vehicle_result.scalars().all())
-        product_options: list[SalesReturnProductOption] = []
-        for vehicle in vehicles:
-            for sku in vehicle.skus:
-                label = vehicle.model_name
-                if sku.color:
-                    label = f"{label} · {sku.color}"
-                sku_units = available_units.get(sku.id, [])
-                if normalized_customer_name and not sku_units:
-                    continue
-                product_options.append(
-                    SalesReturnProductOption(
-                        sku_id=sku.id,
-                        vehicle_id=vehicle.id,
-                        label=label,
-                        brand=vehicle.brand,
-                        model_name=vehicle.model_name,
-                        vehicle_category=vehicle.vehicle_category,
-                        vehicle_type=vehicle.vehicle_type,
-                        battery_spec=vehicle.battery_spec,
-                        color=sku.color,
-                        current_stock=sku.stock,
-                        tracked_stock=len(sku_units),
-                        available_frame_numbers=[unit.frame_number for unit in sku_units],
-                        default_unit_price=vehicle.wholesale_price or vehicle.sale_price,
-                    )
-                )
-        customers = {
-            row.name
-            for row in customer_result.scalars().all()
-            if "客户" in (row.roles or []) or "经销商" in (row.roles or [])
-        }
         return SalesReturnMetaOut(
-            customers=sorted(customers),
+            customers=await list_counterparty_names_by_role_rules(
+                self.db,
+                owner_user_id=self.owner_user_id,
+                include_roles=include_roles,
+                exclude_roles=exclude_roles,
+            ),
             handlers=[row for row in handler_result.scalars().all() if row],
-            warehouses=["主仓库"],
-            product_options=product_options,
-            returnable_orders=returnable_orders,
+            warehouses=await list_enabled_warehouse_names(self.db, owner_user_id=self.owner_user_id),
+            product_options=[],
+            returnable_orders=[],
+        )
+
+    async def list_returnable_orders(
+        self,
+        customer_name: str,
+        business_type: str | None = None,
+    ) -> list[SalesReturnSourceOrderOption]:
+        normalized_customer_name = self._normalize_optional_text(customer_name)
+        if not normalized_customer_name:
+            return []
+        return await self._load_returnable_orders(
+            normalized_customer_name,
+            business_type=_normalize_sales_business_type(business_type),
         )
 
     async def _load_current_returnable_units_by_sku(
@@ -233,8 +382,13 @@ class SalesReturnService:
             grouped.setdefault(row.sku_id, []).append(row)
         return grouped
 
-    async def _load_returnable_orders(self, customer_name: str) -> list[SalesReturnSourceOrderOption]:
-        result = await self.db.execute(
+    async def _load_returnable_orders(
+        self,
+        customer_name: str,
+        *,
+        business_type: str | None = None,
+    ) -> list[SalesReturnSourceOrderOption]:
+        stmt = (
             select(VehicleUnit)
             .where(
                 VehicleUnit.status == "out_stock",
@@ -243,20 +397,26 @@ class SalesReturnService:
             )
             .order_by(VehicleUnit.outbound_at.desc(), VehicleUnit.frame_number.asc())
         )
+        if business_type:
+            stmt = stmt.where(VehicleUnit.outbound_type == business_type)
+        result = await self.db.execute(stmt)
         units = list(result.scalars().all())
         order_ids = {unit.outbound_order_id for unit in units if unit.outbound_order_id is not None}
         if not order_ids:
             return []
-        order_result = await self.db.execute(
+        order_stmt = (
             select(StockOutOrder)
             .options(selectinload(StockOutOrder.items))
             .where(
-                StockOutOrder.owner_user_id == self.current_user.id,
+                StockOutOrder.owner_user_id == self.owner_user_id,
                 StockOutOrder.id.in_(order_ids),
                 StockOutOrder.status == "已出库",
             )
             .order_by(StockOutOrder.outbound_at.desc(), StockOutOrder.created_at.desc())
         )
+        if business_type:
+            order_stmt = order_stmt.where(StockOutOrder.outbound_type == business_type)
+        order_result = await self.db.execute(order_stmt)
         orders = list(order_result.scalars().all())
         units_by_order_and_sku: dict[tuple[uuid.UUID, uuid.UUID], list[VehicleUnit]] = {}
         for unit in units:
@@ -301,18 +461,29 @@ class SalesReturnService:
 
     async def _apply_upsert(self, order: SalesReturnOrder, data: SalesReturnOrderUpsert) -> None:
         return_at = data.return_at or order.return_at or datetime.now(timezone.utc)
+        requested_business_type = _normalize_sales_business_type(data.business_type)
+        current_business_type = _normalize_sales_business_type(order.business_type)
         order.return_at = self._as_utc(return_at)
+        order.business_type = requested_business_type or current_business_type or "零售"
         order.source_stock_out_order_id = data.source_stock_out_order_id
         order.source_stock_out_order_no = self._normalize_optional_text(data.source_stock_out_order_no)
         order.customer_name = self._normalize_optional_text(data.customer_name)
-        order.handler_name = self._normalize_optional_text(data.handler_name)
-        order.warehouse_name = data.warehouse_name or order.warehouse_name or "主仓库"
+        order.handler_name = self.current_user.real_name.strip()
+        order.warehouse_name = await resolve_warehouse_name(
+            self.db,
+            owner_user_id=self.owner_user_id,
+            requested_name=data.warehouse_name,
+            existing_name=order.warehouse_name,
+        )
         order.remark = self._normalize_optional_text(data.remark)
         if order.source_stock_out_order_id is not None:
             source_order = await self.db.get(StockOutOrder, order.source_stock_out_order_id)
-            if source_order is None or source_order.owner_user_id != self.current_user.id:
+            if source_order is None or source_order.owner_user_id != self.owner_user_id:
                 raise BadRequestError("关联的销售出库单不存在")
+            if requested_business_type and source_order.outbound_type != requested_business_type:
+                raise BadRequestError(f"所选销售出库单不是{requested_business_type}业务")
             order.source_stock_out_order_no = source_order.order_no
+            order.business_type = source_order.outbound_type
             if source_order.customer_name and order.customer_name and source_order.customer_name != order.customer_name:
                 raise BadRequestError("退货客户必须与销售出库单客户一致")
             order.customer_name = source_order.customer_name or order.customer_name
@@ -388,16 +559,32 @@ class SalesReturnService:
 
     async def _confirm_order(self, order: SalesReturnOrder) -> None:
         self._ensure_confirmable(order)
-        sku_map = await self._load_current_skus([item.sku_id for item in order.items])
-        units_by_sku = await self._load_outbound_units([item.sku_id for item in order.items])
+        sku_map = await lock_owned_skus(
+            self.db,
+            owner_user_id=self.owner_user_id,
+            sku_ids=[item.sku_id for item in order.items],
+        )
+        frame_numbers = [frame_number for item in order.items for frame_number in item.frame_numbers]
+        outbound_units_by_frame = await lock_vehicle_units_by_frame_numbers(
+            self.db,
+            frame_numbers,
+            status="out_stock",
+        )
         for item in order.items:
             sku = sku_map.get(item.sku_id)
             if sku is None:
                 raise BadRequestError("存在已失效的 SKU，无法确认退货")
             if len(item.frame_numbers) != item.quantity:
                 raise BadRequestError(f"{item.vehicle_name}{f' · {item.sku_color}' if item.sku_color else ''} 选择的车架号数量必须与退货数量一致")
-            available_units_map = {unit.frame_number: unit for unit in units_by_sku.get(item.sku_id, [])}
-            missing = next((f for f in item.frame_numbers if f not in available_units_map), None)
+            missing = next(
+                (
+                    frame_number
+                    for frame_number in item.frame_numbers
+                    if frame_number not in outbound_units_by_frame
+                    or outbound_units_by_frame[frame_number].sku_id != item.sku_id
+                ),
+                None,
+            )
             if missing:
                 raise BadRequestError(f"{item.vehicle_name}{f' · {item.sku_color}' if item.sku_color else ''} 车架号不可退货：{missing}")
             if order.source_stock_out_order_id is not None:
@@ -405,7 +592,8 @@ class SalesReturnService:
                     (
                         frame_number
                         for frame_number in item.frame_numbers
-                        if available_units_map[frame_number].outbound_order_id != order.source_stock_out_order_id
+                        if outbound_units_by_frame[frame_number].sku_id != item.sku_id
+                        or outbound_units_by_frame[frame_number].outbound_order_id != order.source_stock_out_order_id
                     ),
                     None,
                 )
@@ -413,8 +601,7 @@ class SalesReturnService:
                     raise BadRequestError(f"车架号不属于所选销售出库单：{wrong_source}")
         for item in order.items:
             sku = sku_map[item.sku_id]
-            available_units_map = {unit.frame_number: unit for unit in units_by_sku.get(item.sku_id, [])}
-            units = [available_units_map[f] for f in item.frame_numbers]
+            units = [outbound_units_by_frame[f] for f in item.frame_numbers]
             sku.stock += item.quantity
             for unit in units:
                 unit.status = "in_stock"
@@ -431,7 +618,7 @@ class SalesReturnService:
         result = await self.db.execute(
             select(VehicleSKU, Vehicle)
             .join(Vehicle, Vehicle.id == VehicleSKU.vehicle_id)
-            .where(VehicleSKU.id.in_(sku_ids), Vehicle.owner_user_id == self.current_user.id)
+            .where(VehicleSKU.id.in_(sku_ids), Vehicle.owner_user_id == self.owner_user_id)
         )
         return {
             sku.id: {
@@ -451,7 +638,7 @@ class SalesReturnService:
         result = await self.db.execute(
             select(VehicleSKU)
             .join(Vehicle, Vehicle.id == VehicleSKU.vehicle_id)
-            .where(VehicleSKU.id.in_(sku_ids), Vehicle.owner_user_id == self.current_user.id)
+            .where(VehicleSKU.id.in_(sku_ids), Vehicle.owner_user_id == self.owner_user_id)
         )
         rows = list(result.scalars().all())
         return {row.id: row for row in rows}
@@ -488,12 +675,17 @@ class SalesReturnService:
         rows = list(result.scalars().all())
         return {row.frame_number: row for row in rows}
 
-    async def _get_order_or_404(self, order_id: uuid.UUID) -> SalesReturnOrder:
-        result = await self.db.execute(
+    async def _get_order_or_404(
+        self, order_id: uuid.UUID, *, for_update: bool = False
+    ) -> SalesReturnOrder:
+        stmt = (
             select(SalesReturnOrder)
             .options(selectinload(SalesReturnOrder.items))
-            .where(SalesReturnOrder.id == order_id, SalesReturnOrder.owner_user_id == self.current_user.id)
+            .where(SalesReturnOrder.id == order_id, SalesReturnOrder.owner_user_id == self.owner_user_id)
         )
+        if for_update:
+            stmt = stmt.with_for_update()
+        result = await self.db.execute(stmt)
         order = result.scalar_one_or_none()
         if not order:
             raise NotFoundError("销售退货单")
@@ -501,16 +693,11 @@ class SalesReturnService:
 
     async def _generate_order_no(self) -> str:
         prefix = f"XSTH{datetime.now(timezone.utc):%Y%m%d}"
-        result = await self.db.execute(
-            select(SalesReturnOrder.order_no)
-            .where(SalesReturnOrder.order_no.like(f"{prefix}%"))
-            .order_by(SalesReturnOrder.order_no.desc())
-            .limit(1)
+        return await next_prefixed_number(
+            self.db,
+            namespace="sales_return_order",
+            prefix=prefix,
         )
-        latest = result.scalar_one_or_none()
-        if not latest:
-            return f"{prefix}001"
-        return f"{prefix}{int(latest[-3:]) + 1:03d}"
 
     @staticmethod
     def _normalize_optional_text(value: str | None) -> str | None:

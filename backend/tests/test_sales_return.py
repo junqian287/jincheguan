@@ -1,11 +1,12 @@
 import pytest
 
-from .test_stock_out import create_vehicle_with_sku, confirm_stock_in
+from .test_stock_out import confirm_stock_in, create_account, create_vehicle_with_sku
 
 
 @pytest.mark.asyncio
 async def test_create_sales_return_draft(client):
     vehicle = await create_vehicle_with_sku(client)
+    account = await create_account(client, name="销售退货测试账户-草稿")
     sku_id = vehicle["skus"][0]["id"]
     frame_numbers = ["L6TSR000000000001"]
     await confirm_stock_in(client, sku_id, frame_numbers)
@@ -15,6 +16,7 @@ async def test_create_sales_return_draft(client):
             "outbound_type": "零售",
             "outbound_at": "2026-04-11T09:00:00Z",
             "customer_name": "张三",
+            "account_id": account["id"],
             "handler_name": "陈学文",
             "items": [{"sku_id": sku_id, "quantity": 1, "unit_price": 4399, "frame_numbers": frame_numbers}],
         },
@@ -40,6 +42,7 @@ async def test_create_sales_return_draft(client):
 @pytest.mark.asyncio
 async def test_confirm_sales_return_order_increases_stock(client):
     vehicle = await create_vehicle_with_sku(client)
+    account = await create_account(client, name="销售退货测试账户-确认")
     sku_id = vehicle["skus"][0]["id"]
     frame_numbers = ["L6TSR000000000002", "L6TSR000000000003"]
     await confirm_stock_in(client, sku_id, frame_numbers)
@@ -49,6 +52,7 @@ async def test_confirm_sales_return_order_increases_stock(client):
             "outbound_type": "批发",
             "outbound_at": "2026-04-12T10:00:00Z",
             "customer_name": "南城批发商",
+            "account_id": account["id"],
             "handler_name": "陈学文",
             "items": [{"sku_id": sku_id, "quantity": 2, "unit_price": 3980, "frame_numbers": frame_numbers}],
         },
@@ -81,6 +85,7 @@ async def test_confirm_sales_return_order_increases_stock(client):
 @pytest.mark.asyncio
 async def test_sales_return_order_cannot_be_voided(client):
     vehicle = await create_vehicle_with_sku(client)
+    account = await create_account(client, name="销售退货测试账户-作废")
     sku_id = vehicle["skus"][0]["id"]
     frame_numbers = ["L6TSRVT0000000001", "L6TSRVT0000000002"]
     await confirm_stock_in(client, sku_id, frame_numbers)
@@ -91,6 +96,7 @@ async def test_sales_return_order_cannot_be_voided(client):
             "outbound_type": "批发",
             "outbound_at": "2026-04-12T10:00:00Z",
             "customer_name": "南城批发商",
+            "account_id": account["id"],
             "handler_name": "陈学文",
             "items": [
                 {
@@ -137,6 +143,7 @@ async def test_sales_return_order_cannot_be_voided(client):
 @pytest.mark.asyncio
 async def test_sales_return_rejects_frames_from_other_source_order(client):
     vehicle = await create_vehicle_with_sku(client)
+    account = await create_account(client, name="销售退货测试账户-跨单")
     sku_id = vehicle["skus"][0]["id"]
     first_frames = ["L6TSRSM0000000001"]
     second_frames = ["L6TSRSM0000000002"]
@@ -148,6 +155,7 @@ async def test_sales_return_rejects_frames_from_other_source_order(client):
             "outbound_type": "零售",
             "outbound_at": "2026-04-12T10:00:00Z",
             "customer_name": "王亿",
+            "account_id": account["id"],
             "handler_name": "陈学文",
             "items": [{"sku_id": sku_id, "quantity": 1, "unit_price": 4399, "frame_numbers": first_frames}],
         },
@@ -161,6 +169,7 @@ async def test_sales_return_rejects_frames_from_other_source_order(client):
             "outbound_type": "零售",
             "outbound_at": "2026-04-12T10:05:00Z",
             "customer_name": "王亿",
+            "account_id": account["id"],
             "handler_name": "陈学文",
             "items": [{"sku_id": sku_id, "quantity": 1, "unit_price": 4399, "frame_numbers": second_frames}],
         },
@@ -189,6 +198,7 @@ async def test_sales_return_rejects_frames_from_other_source_order(client):
 @pytest.mark.asyncio
 async def test_sales_return_meta_only_returns_currently_returnable_frames(client):
     vehicle = await create_vehicle_with_sku(client)
+    account = await create_account(client, name="销售退货测试账户-元数据")
     sku_id = vehicle["skus"][0]["id"]
     sold_frames = ["L6TSRMT0000000001", "L6TSRMT0000000002"]
     await confirm_stock_in(client, sku_id, sold_frames)
@@ -199,6 +209,7 @@ async def test_sales_return_meta_only_returns_currently_returnable_frames(client
             "outbound_type": "零售",
             "outbound_at": "2026-04-12T10:00:00Z",
             "customer_name": "王亿",
+            "account_id": account["id"],
             "handler_name": "陈学文",
             "items": [{"sku_id": sku_id, "quantity": 2, "unit_price": 4399, "frame_numbers": sold_frames}],
         },
@@ -219,16 +230,25 @@ async def test_sales_return_meta_only_returns_currently_returnable_frames(client
     )
     assert first_return_res.status_code == 201
 
-    meta_res = await client.get("/api/v1/sales-return-orders/meta", params={"customer_name": "王亿"})
+    meta_res = await client.get("/api/v1/sales-return-orders/meta")
     assert meta_res.status_code == 200
     meta = meta_res.json()
-    assert [item["order_no"] for item in meta["returnable_orders"]] == [source_order["order_no"]]
-    assert meta["returnable_orders"][0]["items"][0]["frame_numbers"] == [sold_frames[1]]
+    assert meta["returnable_orders"] == []
+
+    returnable_res = await client.get(
+        "/api/v1/sales-return-orders/returnable-orders",
+        params={"customer_name": "王亿"},
+    )
+    assert returnable_res.status_code == 200
+    returnable_orders = returnable_res.json()
+    assert [item["order_no"] for item in returnable_orders] == [source_order["order_no"]]
+    assert returnable_orders[0]["items"][0]["frame_numbers"] == [sold_frames[1]]
 
 
 @pytest.mark.asyncio
 async def test_confirm_sales_return_requires_source_order(client):
     vehicle = await create_vehicle_with_sku(client)
+    account = await create_account(client, name="销售退货测试账户-来源校验")
     sku_id = vehicle["skus"][0]["id"]
     frame_numbers = ["L6TSRMS0000000001"]
     await confirm_stock_in(client, sku_id, frame_numbers)
@@ -238,6 +258,7 @@ async def test_confirm_sales_return_requires_source_order(client):
             "outbound_type": "零售",
             "outbound_at": "2026-04-12T10:00:00Z",
             "customer_name": "王亿",
+            "account_id": account["id"],
             "handler_name": "陈学文",
             "items": [{"sku_id": sku_id, "quantity": 1, "unit_price": 4399, "frame_numbers": frame_numbers}],
         },
@@ -254,3 +275,53 @@ async def test_confirm_sales_return_requires_source_order(client):
     )
     assert confirm_res.status_code == 400
     assert confirm_res.json()["detail"] == "确认退货前必须选择销售出库单"
+
+
+@pytest.mark.asyncio
+async def test_sales_return_returnable_orders_can_be_filtered_by_business_type(client):
+    vehicle = await create_vehicle_with_sku(client)
+    account = await create_account(client, name="销售退货测试账户-业务类型")
+    sku_id = vehicle["skus"][0]["id"]
+    retail_frames = ["L6TSRBT0000000001"]
+    wholesale_frames = ["L6TSRBT0000000002"]
+    await confirm_stock_in(client, sku_id, retail_frames + wholesale_frames)
+
+    retail_order_res = await client.post(
+        "/api/v1/stock-out-orders/confirm",
+        json={
+            "outbound_type": "零售",
+            "outbound_at": "2026-04-12T10:00:00Z",
+            "customer_name": "双渠道客户",
+            "account_id": account["id"],
+            "handler_name": "陈学文",
+            "items": [{"sku_id": sku_id, "quantity": 1, "unit_price": 4399, "frame_numbers": retail_frames}],
+        },
+    )
+    assert retail_order_res.status_code == 201
+
+    wholesale_order_res = await client.post(
+        "/api/v1/stock-out-orders/confirm",
+        json={
+            "outbound_type": "批发",
+            "outbound_at": "2026-04-12T10:05:00Z",
+            "customer_name": "双渠道客户",
+            "account_id": account["id"],
+            "handler_name": "陈学文",
+            "items": [{"sku_id": sku_id, "quantity": 1, "unit_price": 3980, "frame_numbers": wholesale_frames}],
+        },
+    )
+    assert wholesale_order_res.status_code == 201
+
+    retail_res = await client.get(
+        "/api/v1/sales-return-orders/returnable-orders",
+        params={"customer_name": "双渠道客户", "business_type": "零售"},
+    )
+    assert retail_res.status_code == 200
+    assert [item["order_no"] for item in retail_res.json()] == [retail_order_res.json()["order_no"]]
+
+    wholesale_res = await client.get(
+        "/api/v1/sales-return-orders/returnable-orders",
+        params={"customer_name": "双渠道客户", "business_type": "批发"},
+    )
+    assert wholesale_res.status_code == 200
+    assert [item["order_no"] for item in wholesale_res.json()] == [wholesale_order_res.json()["order_no"]]
