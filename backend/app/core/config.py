@@ -39,7 +39,7 @@ class Settings(BaseSettings):
     SENTRY_TRACES_SAMPLE_RATE: float = 0.0
 
     # 应用
-    PROJECT_NAME: str = "Bikeflow"
+    PROJECT_NAME: str = "ComeBike"
     API_V1_PREFIX: str = "/api/v1"
     BUSINESS_TIMEZONE: str = "Asia/Shanghai"
     CORS_ORIGINS: list[str] = [

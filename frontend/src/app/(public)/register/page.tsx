@@ -34,7 +34,7 @@ export default function RegisterPage() {
   const redirectTo = searchParams.get("next") || DEFAULT_AUTHENTICATED_PATH;
   const planLabel = useMemo(() => {
     const plan = searchParams.get("plan") || "";
-    return planLabels[plan] ?? "Bikeflow 试用账号";
+    return planLabels[plan] ?? "ComeBike 试用账号";
   }, [searchParams]);
   const isTrialMode = searchParams.get("mode") === "trial";
 
@@ -82,7 +82,7 @@ export default function RegisterPage() {
 
           <div className="mt-8 max-w-xl">
             <h1 className="text-[34px] font-semibold tracking-[-0.05em] text-neutral-950">
-              创建你的 Bikeflow 账户
+              创建你的 ComeBike 账户
             </h1>
             <p className="mt-4 text-[15px] leading-7 text-neutral-500">
               注册完成后将直接进入系统。当前选择：{planLabel}。

@@ -67,7 +67,7 @@ export default function LoginPage() {
         }
         description={
           <span>
-            输入你的账号信息，继续进入 Bikeflow 门店经营系统。
+            输入你的账号信息，继续进入 ComeBike 门店经营系统。
             {isTrialMode ? (
               <span className="ml-1 text-amber-600">
                 登录后可继续你的 7 天免费试用。

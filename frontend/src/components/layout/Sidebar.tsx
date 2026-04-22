@@ -136,7 +136,7 @@ export function Sidebar({
     >
       {/* Logo */}
       <div className="flex h-16 items-center justify-between border-b border-gray-100 px-5">
-        <div className="text-sm font-semibold text-gray-900">Bikeflow</div>
+        <div className="text-sm font-semibold text-gray-900">ComeBike</div>
         {mobile ? (
           <button
             type="button"

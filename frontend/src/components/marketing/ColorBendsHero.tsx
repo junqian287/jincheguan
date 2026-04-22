@@ -8,12 +8,12 @@ import { ParallaxHeroImages } from "@/components/ui/parallax-hero-images";
 import SplitText from "@/components/marketing/SplitText";
 
 const images = [
-  "/hero/bikeflow-stock-screen.png",
+  "/hero/comebike-stock-screen.png",
   "https://assets.aceternity.com/components/3d-globe.webp",
-  "/hero/bikeflow-trike.png",
-  "/hero/bikeflow-dashboard-shot.png",
+  "/hero/comebike-trike.png",
+  "/hero/comebike-dashboard-shot.png",
   "https://assets.aceternity.com/components/hero-2.webp",
-  "/hero/bikeflow-right-bottom-bike.webp",
+  "/hero/comebike-right-bottom-bike.webp",
 ];
 
 function buildRegisterHref(plan: string, trial = false) {
@@ -36,9 +36,9 @@ const navItems: CardNavItem[] = [
     bgColor: "#171717",
     textColor: "#F8F5EE",
     links: [
-      { label: "基础版", href: PRICING_PATH, ariaLabel: "查看 Bikeflow 基础版订阅方案" },
-      { label: "专业版", href: PRICING_PATH, ariaLabel: "查看 Bikeflow 专业版订阅方案" },
-      { label: "连锁版", href: PRICING_PATH, ariaLabel: "查看 Bikeflow 连锁版订阅方案" },
+      { label: "基础版", href: PRICING_PATH, ariaLabel: "查看 ComeBike 基础版订阅方案" },
+      { label: "专业版", href: PRICING_PATH, ariaLabel: "查看 ComeBike 专业版订阅方案" },
+      { label: "连锁版", href: PRICING_PATH, ariaLabel: "查看 ComeBike 连锁版订阅方案" },
     ],
   },
   {
@@ -46,8 +46,8 @@ const navItems: CardNavItem[] = [
     bgColor: "#2B2540",
     textColor: "#F8F5EE",
     links: [
-      { label: "7 天试用", href: buildRegisterHref("trial", true), ariaLabel: "开始 Bikeflow 七天免费试用" },
-      { label: "查看价格", href: PRICING_PATH, ariaLabel: "查看 Bikeflow 价格方案" },
+      { label: "7 天试用", href: buildRegisterHref("trial", true), ariaLabel: "开始 ComeBike 七天免费试用" },
+      { label: "查看价格", href: PRICING_PATH, ariaLabel: "查看 ComeBike 价格方案" },
     ],
   },
   {
@@ -55,9 +55,9 @@ const navItems: CardNavItem[] = [
     bgColor: "#2D3A52",
     textColor: "#F8F5EE",
     links: [
-      { label: "预约演示", href: PRICING_PATH, ariaLabel: "预约 Bikeflow 产品演示" },
-      { label: "方案咨询", href: PRICING_PATH, ariaLabel: "咨询 Bikeflow 产品方案" },
-      { label: "免费试用", href: buildRegisterHref("trial", true), ariaLabel: "开始 Bikeflow 免费试用" },
+      { label: "预约演示", href: PRICING_PATH, ariaLabel: "预约 ComeBike 产品演示" },
+      { label: "方案咨询", href: PRICING_PATH, ariaLabel: "咨询 ComeBike 产品方案" },
+      { label: "免费试用", href: buildRegisterHref("trial", true), ariaLabel: "开始 ComeBike 免费试用" },
     ],
   },
 ];
@@ -66,8 +66,8 @@ export function ColorBendsHero() {
   return (
     <section className="relative flex min-h-screen w-full items-center justify-center overflow-hidden bg-neutral-50">
       <CardNav
-        logo="/brand/bikeflow-logo.svg"
-        logoAlt="Bikeflow Logo"
+        logo="/brand/comebike-logo.svg"
+        logoAlt="ComeBike Logo"
         items={navItems}
         baseColor="rgba(255,255,255,0.78)"
         menuColor="#111827"

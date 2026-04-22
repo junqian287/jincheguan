@@ -9,7 +9,7 @@ It serves two purposes:
 
 ## Mission
 
-Ship safe, incremental improvements to `EV Precision ERP` without inventing product rules or widening the change surface unnecessarily.
+Ship safe, incremental improvements to `ComeBike` without inventing product rules or widening the change surface unnecessarily.
 
 Agents should optimize for:
 

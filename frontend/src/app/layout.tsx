@@ -4,8 +4,8 @@ import { Providers } from "@/components/layout/Providers";
 import { Toaster } from "sonner";
 
 export const metadata: Metadata = {
-  title: "Bikeflow",
-  description: "Bikeflow 电动车门店经营系统",
+  title: "ComeBike",
+  description: "ComeBike 电动车门店经营系统",
 };
 
 export default function RootLayout({

@@ -1,6 +1,6 @@
 # `Network Error` 排查与预防手册
 
-这个文档只针对当前仓库 `EV Precision ERP`。
+这个文档只针对当前仓库 `ComeBike`。
 
 ## 1. 现象
 
