@@ -34,6 +34,14 @@ docker-compose exec backend alembic upgrade head
 
 详细规则见：[docs/gitflow-branching.md](/Users/jinjin/code/project/ebike-erp/docs/gitflow-branching.md)
 
+常用分支创建命令：
+
+```bash
+./scripts/gitflow-branch.sh feature stock-in-warehouse-filter
+./scripts/gitflow-branch.sh release v1.4.0
+./scripts/gitflow-branch.sh hotfix login-cookie-domain
+```
+
 ---
 
 ## 常见问题

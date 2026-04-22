@@ -10,6 +10,13 @@
 
 目标不是把流程做重，而是把“稳定发布”和“持续开发”分开，避免继续直接在 `main` 上开发。
 
+在这个模型里，真正应该长期存在的只有：
+
+- `main`
+- `develop`
+
+`feature/*`、`release/*`、`hotfix/*` 都是临时分支，按需创建，完成后删除，不建议预先创建一批空分支挂在远端。
+
 ## 分支职责
 
 ### `main`
@@ -81,9 +88,7 @@
 ### 日常功能开发
 
 ```bash
-git switch develop
-git pull origin develop
-git switch -c feature/stock-in-warehouse-filter
+./scripts/gitflow-branch.sh feature stock-in-warehouse-filter
 ```
 
 开发完成后：
@@ -94,9 +99,7 @@ git switch -c feature/stock-in-warehouse-filter
 ### 发版
 
 ```bash
-git switch develop
-git pull origin develop
-git switch -c release/v1.4.0
+./scripts/gitflow-branch.sh release v1.4.0
 ```
 
 发版完成后：
@@ -109,9 +112,7 @@ git switch -c release/v1.4.0
 ### 线上热修
 
 ```bash
-git switch main
-git pull origin main
-git switch -c hotfix/login-cookie-domain
+./scripts/gitflow-branch.sh hotfix login-cookie-domain
 ```
 
 热修完成后：
@@ -135,6 +136,30 @@ git switch -c hotfix/login-cookie-domain
 - 新功能发版：增加次版本
 - 紧急修复发版：增加修订号
 - 破坏性改动：增加主版本
+
+## 仓库内辅助命令
+
+项目已提供统一分支创建脚本：
+
+```bash
+./scripts/gitflow-branch.sh feature stock-in-warehouse-filter
+./scripts/gitflow-branch.sh release v1.4.0
+./scripts/gitflow-branch.sh hotfix login-cookie-domain
+```
+
+脚本会自动执行这些规则：
+
+- `feature/*` 从 `develop` 创建
+- `release/*` 从 `develop` 创建
+- `hotfix/*` 从 `main` 创建
+- 创建前要求工作区干净
+- 已存在同名本地或远端分支时直接阻止
+
+仅预览而不真正创建时：
+
+```bash
+./scripts/gitflow-branch.sh feature stock-in-warehouse-filter --dry-run
+```
 
 ## GitHub 仓库设置建议
 
