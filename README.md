@@ -22,6 +22,18 @@ docker-compose exec backend alembic upgrade head
 - 后端 API 文档：http://localhost:8000/api/v1/openapi.json（Swagger UI：/docs）
 - MinIO 控制台：http://localhost:9001（账号/密码：minioadmin/minioadmin）
 
+## 分支协作
+
+项目已按 Gitflow 团队落地版规划分支模型：
+
+- `main`：稳定可发布
+- `develop`：日常开发集成
+- `feature/*`：功能开发
+- `release/*`：发版准备
+- `hotfix/*`：线上热修
+
+详细规则见：[docs/gitflow-branching.md](/Users/jinjin/code/project/ebike-erp/docs/gitflow-branching.md)
+
 ---
 
 ## 常见问题
