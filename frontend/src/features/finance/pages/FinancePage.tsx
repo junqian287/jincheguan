@@ -423,262 +423,319 @@ export default function FinancePage() {
   }
 
   return (
-    <div className="flex h-full flex-col bg-gray-50">
-      <header className="flex flex-col gap-3 border-b border-gray-100 bg-white px-4 py-3 sm:h-14 sm:flex-row sm:items-center sm:justify-between sm:px-6 sm:py-0 lg:px-8">
-        <h1 className="text-sm font-semibold text-gray-900">经营收支</h1>
-        <div className="flex w-full flex-wrap items-center justify-start gap-2 sm:w-auto sm:justify-end sm:gap-3">
+    <div className="flex h-full flex-col" style={{ backgroundColor: "var(--color-canvas)" }}>
+      {/* Editorial header */}
+      <header
+        className="flex flex-col gap-4 px-6 pt-8 pb-6 sm:flex-row sm:items-end sm:justify-between sm:px-10 lg:px-14"
+        style={{ borderBottom: "1px solid var(--color-hairline)" }}
+      >
+        <div>
+          <p className="label-caps mb-2.5">Finance · 经营收支</p>
+          <h1 className="text-4xl tracking-tight">收支账本</h1>
+          <p className="mt-2 max-w-xl text-[13px]" style={{ color: "var(--color-ink-muted)" }}>
+            登记每一笔经营往来，看清收入、支出与结清节奏。
+          </p>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
           <button
             onClick={() => setAgingDialogOpen(true)}
-            className="inline-flex w-full items-center justify-center gap-2 rounded-xl border border-gray-200 px-4 py-2.5 text-sm font-medium text-gray-700 transition hover:bg-gray-50 sm:w-auto"
+            className="btn-outline"
           >
-            <Clock3 size={16} />
+            <Clock3 size={13} />
             应收应付账龄
           </button>
           <button
             onClick={() => setStatementDialogOpen(true)}
-            className="inline-flex w-full items-center justify-center gap-2 rounded-xl border border-gray-200 px-4 py-2.5 text-sm font-medium text-gray-700 transition hover:bg-gray-50 sm:w-auto"
+            className="btn-outline"
           >
-            <FileDown size={16} />
+            <FileDown size={13} />
             对账结算单
           </button>
           <button
             onClick={() => setDialog({ open: true, record: null })}
-            className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-blue-600 px-4 py-2.5 text-sm font-medium text-white transition hover:bg-blue-700 sm:w-auto"
+            className="btn-ink"
           >
-            <Plus size={16} />
+            <Plus size={14} />
             新增收支
           </button>
         </div>
       </header>
 
-      <div className="flex-1 overflow-auto px-4 py-5 sm:px-6 sm:py-6 lg:px-8">
-        <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
-          <StatCard icon={TrendingUp} label="本月收入" value={formatPrice(Number(stats?.month_income ?? 0))} />
-          <StatCard icon={TrendingDown} label="本月支出" value={formatPrice(Number(stats?.month_expense ?? 0))} />
-          <StatCard icon={Wallet} label="本月净额" value={formatPrice(Number(stats?.month_net ?? 0))} />
-          <StatCard icon={Clock3} label="未结清金额" value={formatPrice(Number(stats?.unsettled_amount ?? 0))} />
-        </div>
+      <div className="flex-1 overflow-auto px-6 py-8 sm:px-10 lg:px-14">
+        <div className="space-y-6">
+          {/* Stat strip */}
+          <section className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+            <StatCard icon={TrendingUp} label="本月收入" value={formatPrice(Number(stats?.month_income ?? 0))} tone="success" />
+            <StatCard icon={TrendingDown} label="本月支出" value={formatPrice(Number(stats?.month_expense ?? 0))} tone="danger" />
+            <StatCard icon={Wallet} label="本月净额" value={formatPrice(Number(stats?.month_net ?? 0))} tone="ink" />
+            <StatCard icon={Clock3} label="未结清金额" value={formatPrice(Number(stats?.unsettled_amount ?? 0))} tone="warning" />
+          </section>
 
-        <div className="mt-5 rounded-2xl border border-gray-100 bg-white p-5">
-          <div className="flex flex-wrap items-end gap-3">
-            <FilterField label="收支类型">
-              <PortalDropdown
-                value={filters.entry_type}
-                onChange={(value) =>
-                  updateFilters({
-                    entry_type: value,
-                    category: "全部",
-                  })
-                }
-                options={["全部", "收入", "支出"].map((item) => ({ value: item, label: item }))}
-                className="h-10 rounded-xl"
-              />
-            </FilterField>
-            <FilterField label="分类">
-              <PortalDropdown
-                value={filters.category}
-                onChange={(value) => updateFilters({ category: value })}
-                options={categoryOptions.map((item) => ({ value: item, label: item }))}
-                className="h-10 rounded-xl"
-              />
-            </FilterField>
-            <FilterField label="状态">
-              <PortalDropdown
-                value={filters.status}
-                onChange={(value) => updateFilters({ status: value })}
-                options={["全部", "已结清", "未结清"].map((item) => ({ value: item, label: item }))}
-                className="h-10 rounded-xl"
-              />
-            </FilterField>
-            <FilterField label="往来单位">
-              <PortalDropdown
-                value={filters.counterparty_name}
-                onChange={(value) => updateFilters({ counterparty_name: value })}
-                options={[
-                  { value: "全部", label: "全部" },
-                  ...(meta?.counterparties ?? []).map((item) => ({ value: item.name, label: item.name })),
-                ]}
-                className="h-10 rounded-xl"
-              />
-            </FilterField>
-            <FilterField label="开始日期">
-              <input
-                type="date"
-                value={filters.start_date}
-                onChange={(e) => updateFilters({ start_date: e.target.value })}
-                className="h-10 rounded-xl border border-gray-200 px-3 text-sm"
-              />
-            </FilterField>
-            <FilterField label="结束日期">
-              <input
-                type="date"
-                value={filters.end_date}
-                onChange={(e) => updateFilters({ end_date: e.target.value })}
-                className="h-10 rounded-xl border border-gray-200 px-3 text-sm"
-              />
-            </FilterField>
-            <FilterField label="搜索">
-              <div className="relative">
-                <Search size={14} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
-                <input
-                  value={searchInput}
-                  onChange={(e) => setSearchInput(e.target.value)}
-                  onKeyDown={(e) => e.key === "Enter" && handleSearch()}
-                placeholder="单号 / 往来单位 / 账户 / 备注"
-                  className="h-10 w-56 rounded-xl border border-gray-200 pl-9 pr-3 text-sm"
+          {/* Filter bar */}
+          <section className="card-flat p-5">
+            <div className="flex flex-wrap items-end gap-3">
+              <FilterField label="收支类型">
+                <PortalDropdown
+                  value={filters.entry_type}
+                  onChange={(value) =>
+                    updateFilters({
+                      entry_type: value,
+                      category: "全部",
+                    })
+                  }
+                  options={["全部", "收入", "支出"].map((item) => ({ value: item, label: item }))}
+                  className="h-9 rounded-md"
                 />
-              </div>
-            </FilterField>
-            <button
-              onClick={handleSearch}
-              className="rounded-xl bg-gray-900 px-4 py-2.5 text-sm font-medium text-white transition hover:bg-black"
-            >
-              搜索
-            </button>
-            <button
-              onClick={handleReset}
-              className="rounded-xl border border-gray-200 px-4 py-2.5 text-sm text-gray-700 transition hover:bg-gray-50"
-            >
-              重置
-            </button>
-          </div>
-        </div>
-
-        <div className="mt-5 overflow-hidden rounded-2xl border border-gray-100 bg-white">
-          <div className="overflow-x-auto">
-            <table className="w-full min-w-[1460px] text-sm">
-              <thead className="bg-gray-50 text-xs text-gray-500">
-                <tr>
-                  <th className="px-4 py-3 text-left font-medium">单号</th>
-                  <th className="px-4 py-3 text-left font-medium">类型</th>
-                  <th className="px-4 py-3 text-left font-medium">分类</th>
-                  <th className="px-4 py-3 text-left font-medium">往来单位</th>
-                  <th className="px-4 py-3 text-left font-medium">资金账户</th>
-                  <th className="px-4 py-3 text-right font-medium">未结清金额</th>
-                  <th className="px-4 py-3 text-left font-medium">状态</th>
-                  <th className="px-4 py-3 text-left font-medium">关联单据</th>
-                  <th className="px-4 py-3 text-left font-medium">经办人</th>
-                  <th className="px-4 py-3 text-left font-medium">日期</th>
-                  <th className="px-4 py-3 text-left font-medium">凭证</th>
-                  <th className="px-4 py-3 text-right font-medium">操作</th>
-                </tr>
-              </thead>
-              <tbody>
-                {isLoading ? (
-                  <tr>
-                    <td colSpan={12} className="px-4 py-16 text-center text-gray-400">
-                      <Loader2 size={20} className="mx-auto animate-spin" />
-                    </td>
-                  </tr>
-                ) : rows.length === 0 ? (
-                  <tr>
-                    <td colSpan={12} className="px-4 py-16 text-center text-sm text-gray-400">
-                      暂无收支记录
-                    </td>
-                  </tr>
-                ) : (
-                  rows.map((row) => (
-                    <tr key={row.id} className="border-t border-gray-100">
-                      <td className="px-4 py-4 font-medium text-gray-900">{row.record_no}</td>
-                      <td className="px-4 py-4">
-                        <span
-                          className={cn(
-                            "rounded-full px-2.5 py-1 text-xs font-medium",
-                            row.entry_type === "收入" ? "bg-green-50 text-green-700" : "bg-red-50 text-red-600"
-                          )}
-                        >
-                          {row.entry_type}
-                        </span>
-                      </td>
-                      <td className="px-4 py-4 text-gray-600">{row.category}</td>
-                      <td className="px-4 py-4 text-gray-600">{row.counterparty_name || "—"}</td>
-                      <td className="px-4 py-4 text-gray-600">{row.account_name || "—"}</td>
-                      <td className="px-4 py-4 text-right font-medium text-gray-900">
-                        {formatPrice(Number(row.unsettled_amount))}
-                      </td>
-                      <td className="px-4 py-4">
-                        <span
-                          className={cn(
-                            "rounded-full border px-2.5 py-1 text-xs font-medium",
-                            row.status === "已结清"
-                              ? "border-green-200 bg-green-50 text-green-700"
-                              : "border-amber-200 bg-amber-50 text-amber-700"
-                          )}
-                        >
-                          {row.status}
-                        </span>
-                      </td>
-                      <td className="px-4 py-4 text-gray-600">
-                        {row.related_order_type === "无"
-                          ? "—"
-                          : `${row.related_order_type} ${row.related_order_no ?? ""}`.trim()}
-                      </td>
-                      <td className="px-4 py-4 text-gray-600">{row.handler_name || "—"}</td>
-                      <td className="px-4 py-4 text-gray-500">{formatDateTime(row.occurred_at)}</td>
-                      <td className="px-4 py-4 text-gray-600">
-                        <span className="inline-flex items-center gap-1 rounded-full border border-gray-200 px-2.5 py-1 text-xs">
-                          <Paperclip size={12} />
-                          {row.attachments.length} 个
-                        </span>
-                      </td>
-                      <td className="px-4 py-4">
-                        <div className="flex justify-end gap-2">
-                          {row.entry_type === "支出" ? (
-                            <button
-                              onClick={() => setPaymentDialog({ open: true, record: row })}
-                              className="rounded-lg border border-blue-200 px-3 py-1.5 text-xs font-medium text-blue-600 transition hover:bg-blue-50"
-                            >
-                              去付款
-                            </button>
-                          ) : null}
-                          <button
-                            onClick={() => setDialog({ open: true, record: row })}
-                            className="rounded-lg border border-gray-200 px-3 py-1.5 text-xs text-gray-700 transition hover:bg-gray-50"
-                          >
-                            <Pencil size={14} />
-                          </button>
-                          <button
-                            onClick={() => void handleDelete(row)}
-                            disabled={deleteMutation.isPending}
-                            className="rounded-lg border border-red-200 px-3 py-1.5 text-xs text-red-600 transition hover:bg-red-50 disabled:opacity-50"
-                          >
-                            <Trash2 size={14} />
-                          </button>
-                        </div>
-                      </td>
-                    </tr>
-                  ))
-                )}
-              </tbody>
-            </table>
-          </div>
-
-          {total > 0 ? (
-            <div className="flex items-center justify-between border-t border-gray-100 px-4 py-3 text-xs text-gray-500">
-              <span>
-                显示 {page * PAGE_SIZE + 1} 到 {Math.min((page + 1) * PAGE_SIZE, total)}，共 {total} 条
-              </span>
-              <div className="flex items-center gap-2">
-                <button
-                  onClick={() => setPage((prev) => Math.max(0, prev - 1))}
-                  disabled={page === 0}
-                  className="rounded-lg border border-gray-200 px-3 py-1.5 disabled:opacity-40"
-                >
-                  上一页
+              </FilterField>
+              <FilterField label="分类">
+                <PortalDropdown
+                  value={filters.category}
+                  onChange={(value) => updateFilters({ category: value })}
+                  options={categoryOptions.map((item) => ({ value: item, label: item }))}
+                  className="h-9 rounded-md"
+                />
+              </FilterField>
+              <FilterField label="状态">
+                <PortalDropdown
+                  value={filters.status}
+                  onChange={(value) => updateFilters({ status: value })}
+                  options={["全部", "已结清", "未结清"].map((item) => ({ value: item, label: item }))}
+                  className="h-9 rounded-md"
+                />
+              </FilterField>
+              <FilterField label="往来单位">
+                <PortalDropdown
+                  value={filters.counterparty_name}
+                  onChange={(value) => updateFilters({ counterparty_name: value })}
+                  options={[
+                    { value: "全部", label: "全部" },
+                    ...(meta?.counterparties ?? []).map((item) => ({ value: item.name, label: item.name })),
+                  ]}
+                  className="h-9 rounded-md"
+                />
+              </FilterField>
+              <FilterField label="开始日期">
+                <input
+                  type="date"
+                  value={filters.start_date}
+                  onChange={(e) => updateFilters({ start_date: e.target.value })}
+                  className="input-ink font-mono"
+                />
+              </FilterField>
+              <FilterField label="结束日期">
+                <input
+                  type="date"
+                  value={filters.end_date}
+                  onChange={(e) => updateFilters({ end_date: e.target.value })}
+                  className="input-ink font-mono"
+                />
+              </FilterField>
+              <FilterField label="搜索">
+                <div className="relative">
+                  <Search
+                    size={13}
+                    className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2"
+                    style={{ color: "var(--color-ink-subtle)" }}
+                  />
+                  <input
+                    value={searchInput}
+                    onChange={(e) => setSearchInput(e.target.value)}
+                    onKeyDown={(e) => e.key === "Enter" && handleSearch()}
+                    placeholder="单号 / 往来单位 / 账户 / 备注"
+                    className="input-ink w-60 pl-8"
+                  />
+                </div>
+              </FilterField>
+              <div className="ml-auto flex items-center gap-2 self-end">
+                <button onClick={handleReset} className="btn-outline">
+                  重置
                 </button>
-                <span>
-                  {page + 1} / {totalPages}
-                </span>
-                <button
-                  onClick={() => setPage((prev) => Math.min(totalPages - 1, prev + 1))}
-                  disabled={page >= totalPages - 1}
-                  className="rounded-lg border border-gray-200 px-3 py-1.5 disabled:opacity-40"
-                >
-                  下一页
+                <button onClick={handleSearch} className="btn-ink">
+                  <Search size={13} />
+                  搜索
                 </button>
               </div>
             </div>
-          ) : null}
+          </section>
+
+          {/* Table */}
+          <section className="card-flat overflow-hidden">
+            <div className="overflow-x-auto">
+              <table className="w-full min-w-[1460px] text-[13px]">
+                <thead>
+                  <tr style={{ borderBottom: "1px solid var(--color-hairline)" }}>
+                    <TH>单号</TH>
+                    <TH>类型</TH>
+                    <TH>分类</TH>
+                    <TH>往来单位</TH>
+                    <TH>资金账户</TH>
+                    <TH align="right">未结清金额</TH>
+                    <TH>状态</TH>
+                    <TH>关联单据</TH>
+                    <TH>经办人</TH>
+                    <TH>日期</TH>
+                    <TH>凭证</TH>
+                    <TH align="right">操作</TH>
+                  </tr>
+                </thead>
+                <tbody>
+                  {isLoading ? (
+                    <tr>
+                      <td colSpan={12} className="px-4 py-20 text-center">
+                        <Loader2
+                          size={18}
+                          className="mx-auto animate-spin"
+                          style={{ color: "var(--color-ink-subtle)" }}
+                        />
+                      </td>
+                    </tr>
+                  ) : rows.length === 0 ? (
+                    <tr>
+                      <td
+                        colSpan={12}
+                        className="px-4 py-20 text-center text-[13px]"
+                        style={{ color: "var(--color-ink-subtle)" }}
+                      >
+                        暂无收支记录
+                      </td>
+                    </tr>
+                  ) : (
+                    rows.map((row) => (
+                      <tr
+                        key={row.id}
+                        className="transition-colors"
+                        style={{ borderTop: "1px solid var(--color-hairline)" }}
+                        onMouseEnter={(e) => {
+                          e.currentTarget.style.backgroundColor = "var(--color-surface-muted)";
+                        }}
+                        onMouseLeave={(e) => {
+                          e.currentTarget.style.backgroundColor = "";
+                        }}
+                      >
+                        <TD mono>
+                          <span style={{ color: "var(--color-ink)", fontWeight: 500 }}>
+                            {row.record_no}
+                          </span>
+                        </TD>
+                        <TD>
+                          <span
+                            className={
+                              row.entry_type === "收入" ? "pill pill-success" : "pill pill-danger"
+                            }
+                          >
+                            {row.entry_type}
+                          </span>
+                        </TD>
+                        <TD muted>{row.category}</TD>
+                        <TD muted>{row.counterparty_name || "—"}</TD>
+                        <TD muted>{row.account_name || "—"}</TD>
+                        <TD align="right" mono>
+                          <span style={{ color: "var(--color-ink)", fontWeight: 500 }}>
+                            {formatPrice(Number(row.unsettled_amount))}
+                          </span>
+                        </TD>
+                        <TD>
+                          <span
+                            className={
+                              row.status === "已结清" ? "pill pill-success" : "pill pill-warning"
+                            }
+                          >
+                            <span className="dot" />
+                            {row.status}
+                          </span>
+                        </TD>
+                        <TD muted>
+                          {row.related_order_type === "无"
+                            ? "—"
+                            : `${row.related_order_type} ${row.related_order_no ?? ""}`.trim()}
+                        </TD>
+                        <TD muted>{row.handler_name || "—"}</TD>
+                        <TD muted mono>
+                          {formatDateTime(row.occurred_at)}
+                        </TD>
+                        <TD>
+                          <span className="pill">
+                            <Paperclip size={10} />
+                            <span className="font-mono">{row.attachments.length}</span>
+                          </span>
+                        </TD>
+                        <TD align="right">
+                          <div className="flex justify-end gap-2">
+                            {row.entry_type === "支出" ? (
+                              <button
+                                onClick={() => setPaymentDialog({ open: true, record: row })}
+                                className="btn-ghost h-7 px-2 text-[12px]"
+                                style={{ color: "var(--color-accent-pressed)" }}
+                              >
+                                去付款
+                              </button>
+                            ) : null}
+                            <button
+                              onClick={() => setDialog({ open: true, record: row })}
+                              className="btn-ghost h-7 w-7 p-0"
+                              aria-label="编辑"
+                            >
+                              <Pencil size={13} />
+                            </button>
+                            <button
+                              onClick={() => void handleDelete(row)}
+                              disabled={deleteMutation.isPending}
+                              className="btn-ghost h-7 w-7 p-0 disabled:opacity-50"
+                              style={{ color: "var(--color-danger)" }}
+                              aria-label="删除"
+                            >
+                              <Trash2 size={13} />
+                            </button>
+                          </div>
+                        </TD>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+
+            {total > 0 ? (
+              <div
+                className="flex items-center justify-between px-5 py-3 text-[12px]"
+                style={{
+                  borderTop: "1px solid var(--color-hairline)",
+                  color: "var(--color-ink-muted)",
+                }}
+              >
+                <span>
+                  显示 <span className="font-mono">{page * PAGE_SIZE + 1}</span>
+                  <span className="mx-1" style={{ color: "var(--color-ink-faint)" }}>
+                    –
+                  </span>
+                  <span className="font-mono">{Math.min((page + 1) * PAGE_SIZE, total)}</span>
+                  <span className="mx-1.5" style={{ color: "var(--color-ink-faint)" }}>
+                    ·
+                  </span>
+                  共 <span className="font-mono">{total}</span> 条
+                </span>
+                <div className="flex items-center gap-2">
+                  <button
+                    onClick={() => setPage((prev) => Math.max(0, prev - 1))}
+                    disabled={page === 0}
+                    className="btn-outline h-7 px-3 text-[12px] disabled:opacity-40"
+                  >
+                    上一页
+                  </button>
+                  <span className="font-mono">
+                    {page + 1} / {totalPages}
+                  </span>
+                  <button
+                    onClick={() => setPage((prev) => Math.min(totalPages - 1, prev + 1))}
+                    disabled={page >= totalPages - 1}
+                    className="btn-outline h-7 px-3 text-[12px] disabled:opacity-40"
+                  >
+                    下一页
+                  </button>
+                </div>
+              </div>
+            ) : null}
+          </section>
         </div>
       </div>
 
@@ -835,25 +892,41 @@ function FinancialRecordDialog({
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/30 px-4 py-6">
-      <div className="flex max-h-[92vh] w-full max-w-3xl flex-col overflow-hidden rounded-3xl bg-white shadow-2xl">
-        <div className="flex items-center justify-between border-b border-gray-100 px-6 py-4">
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center px-4 py-6 animate-fade-in"
+      style={{ backgroundColor: "hsl(222 22% 6% / 0.48)" }}
+    >
+      <div
+        className="flex max-h-[92vh] w-full max-w-3xl flex-col overflow-hidden card-editorial animate-fade-in-up"
+        style={{ borderRadius: "var(--radius-2xl)" }}
+      >
+        <div
+          className="flex items-start justify-between px-7 py-5"
+          style={{ borderBottom: "1px solid var(--color-hairline)" }}
+        >
           <div>
-            <h3 className="text-xl font-semibold text-gray-900">
+            <p className="label-caps mb-1">{record ? "Edit · 编辑" : "Create · 新增"}</p>
+            <h3 className="text-[19px] font-medium tracking-tight">
               {record ? "编辑收支记录" : "新增收支记录"}
             </h3>
-            <p className="mt-1 text-sm text-gray-500">用于登记经营过程中的收入、支出与结清状态。</p>
+            <p className="mt-1.5 text-[12px]" style={{ color: "var(--color-ink-muted)" }}>
+              登记经营过程中的收入、支出与结清状态。
+            </p>
             {isLockedPurchaseOrderRecord ? (
-              <p className="mt-2 text-xs text-amber-600">
+              <p
+                className="mt-2 text-[11px]"
+                style={{ color: "var(--color-warning)" }}
+              >
                 该记录由采购下单自动关联生成，收支类型、分类、往来单位和关联单据已锁定。
               </p>
             ) : null}
           </div>
           <button
             onClick={onClose}
-            className="rounded-full p-2 text-gray-400 transition hover:bg-gray-100 hover:text-gray-700"
+            aria-label="关闭"
+            className="btn-ghost h-8 w-8 p-0 rounded-full"
           >
-            <X size={18} />
+            <X size={16} />
           </button>
         </div>
 
@@ -883,7 +956,7 @@ function FinancialRecordDialog({
                 type="date"
                 value={occurredDate}
                 onChange={(e) => setOccurredDate(e.target.value)}
-                className="h-11 w-full rounded-xl border border-gray-200 px-3 text-sm"
+                className="input-ink w-full"
                 disabled={isLockedPurchaseOrderRecord}
               />
             </Field>
@@ -894,7 +967,7 @@ function FinancialRecordDialog({
                 step="0.01"
                 value={amount}
                 onChange={(e) => setAmount(e.target.value)}
-                className="h-11 w-full rounded-xl border border-gray-200 px-3 text-sm"
+                className="input-ink w-full"
                 disabled={isLockedPurchaseOrderRecord}
               />
             </Field>
@@ -946,7 +1019,7 @@ function FinancialRecordDialog({
                 value={handlerName}
                 readOnly
                 disabled
-                className="h-11 w-full rounded-xl border border-gray-200 px-3 text-sm"
+                className="input-ink w-full"
               />
             </Field>
             <Field label="关联单据类型">
@@ -1004,7 +1077,7 @@ function FinancialRecordDialog({
                 value={remark}
                 onChange={(e) => setRemark(e.target.value)}
                 rows={4}
-                className="min-h-[112px] w-full rounded-xl border border-gray-200 px-3 py-3 text-sm"
+                className="input-ink w-full min-h-[112px] py-2.5"
               />
             </Field>
           </div>
@@ -1020,19 +1093,19 @@ function FinancialRecordDialog({
           </div>
         </div>
 
-        <div className="flex justify-end gap-3 border-t border-gray-100 px-6 py-4">
-          <button
-            onClick={onClose}
-            className="rounded-xl border border-gray-200 px-4 py-2 text-sm text-gray-700"
-          >
+        <div
+          className="flex justify-end gap-2 px-7 py-4"
+          style={{ borderTop: "1px solid var(--color-hairline)" }}
+        >
+          <button onClick={onClose} className="btn-outline">
             取消
           </button>
           <button
             onClick={() => void handleSubmit()}
             disabled={busy}
-            className="inline-flex items-center gap-2 rounded-xl bg-blue-600 px-4 py-2 text-sm font-medium text-white disabled:opacity-60"
+            className="btn-ink disabled:opacity-60"
           >
-            {busy ? <Loader2 size={16} className="animate-spin" /> : null}
+            {busy ? <Loader2 size={14} className="animate-spin" /> : null}
             保存
           </button>
         </div>
@@ -1078,47 +1151,100 @@ function PaymentDialog({
   const normalizedPaymentAmount = Number(paymentAmount);
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/30 px-4 py-6">
-      <div className="flex max-h-[92vh] w-full max-w-2xl flex-col overflow-hidden rounded-3xl bg-white shadow-2xl">
-        <div className="flex items-center justify-between border-b border-gray-100 px-6 py-4">
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center px-4 py-6 animate-fade-in"
+      style={{ backgroundColor: "hsl(222 22% 6% / 0.48)" }}
+    >
+      <div
+        className="flex max-h-[92vh] w-full max-w-2xl flex-col overflow-hidden card-editorial animate-fade-in-up"
+        style={{ borderRadius: "var(--radius-2xl)" }}
+      >
+        <div
+          className="flex items-start justify-between px-7 py-5"
+          style={{ borderBottom: "1px solid var(--color-hairline)" }}
+        >
           <div>
-            <h3 className="text-xl font-semibold text-gray-900">付款登记</h3>
-            <p className="mt-1 text-sm text-gray-500">
-              这一步用于补充付款方式并登记实际付款金额，系统会按付款金额自动判断是否已结清。
+            <p className="label-caps mb-1">Payment · 付款</p>
+            <h3 className="text-[19px] font-medium tracking-tight">付款登记</h3>
+            <p className="mt-1.5 text-[12px]" style={{ color: "var(--color-ink-muted)" }}>
+              补充付款方式并登记实际付款金额，系统按付款金额自动判断是否已结清。
             </p>
           </div>
           <button
             onClick={onClose}
-            className="rounded-full p-2 text-gray-400 transition hover:bg-gray-100 hover:text-gray-700"
+            aria-label="关闭"
+            className="btn-ghost h-8 w-8 p-0 rounded-full"
           >
-            <X size={18} />
+            <X size={16} />
           </button>
         </div>
 
         <div className="overflow-auto px-6 py-5">
           <div className="grid gap-4 md:grid-cols-2">
             <Field label="收支单号">
-              <div className="flex h-11 items-center rounded-xl border border-gray-200 bg-gray-50 px-3 text-sm text-gray-700">
+              <div
+                className="flex h-10 items-center px-3 font-mono text-[13px]"
+                style={{
+                  borderRadius: "var(--radius-md)",
+                  border: "1px solid var(--color-hairline)",
+                  backgroundColor: "var(--color-surface-muted)",
+                  color: "var(--color-ink)",
+                }}
+              >
                 {record.record_no}
               </div>
             </Field>
             <Field label="应付总额">
-              <div className="flex h-11 items-center rounded-xl border border-gray-200 bg-gray-50 px-3 text-sm font-medium text-gray-900">
+              <div
+                className="flex h-10 items-center px-3 font-mono tabular-nums text-[13px]"
+                style={{
+                  borderRadius: "var(--radius-md)",
+                  border: "1px solid var(--color-hairline)",
+                  backgroundColor: "var(--color-surface-muted)",
+                  color: "var(--color-ink)",
+                  fontWeight: 500,
+                }}
+              >
                 {formatPrice(referenceAmount)}
               </div>
             </Field>
             <Field label="当前未结清">
-              <div className="flex h-11 items-center rounded-xl border border-amber-200 bg-amber-50 px-3 text-sm font-medium text-amber-700">
+              <div
+                className="flex h-10 items-center px-3 font-mono tabular-nums text-[13px]"
+                style={{
+                  borderRadius: "var(--radius-md)",
+                  border: "1px solid var(--color-warning)",
+                  backgroundColor: "var(--color-warning-wash)",
+                  color: "var(--color-warning)",
+                  fontWeight: 500,
+                }}
+              >
                 {formatPrice(unsettledAmount)}
               </div>
             </Field>
             <Field label="往来单位">
-              <div className="flex h-11 items-center rounded-xl border border-gray-200 bg-gray-50 px-3 text-sm text-gray-700">
+              <div
+                className="flex h-10 items-center px-3 text-[13px]"
+                style={{
+                  borderRadius: "var(--radius-md)",
+                  border: "1px solid var(--color-hairline)",
+                  backgroundColor: "var(--color-surface-muted)",
+                  color: "var(--color-ink)",
+                }}
+              >
                 {record.counterparty_name || "—"}
               </div>
             </Field>
             <Field label="关联单据">
-              <div className="flex h-11 items-center rounded-xl border border-gray-200 bg-gray-50 px-3 text-sm text-gray-700">
+              <div
+                className="flex h-10 items-center px-3 text-[13px]"
+                style={{
+                  borderRadius: "var(--radius-md)",
+                  border: "1px solid var(--color-hairline)",
+                  backgroundColor: "var(--color-surface-muted)",
+                  color: "var(--color-ink)",
+                }}
+              >
                 {record.related_order_type === "无"
                   ? "—"
                   : `${record.related_order_type} ${record.related_order_no ?? ""}`.trim()}
@@ -1152,9 +1278,11 @@ function PaymentDialog({
                   step="0.01"
                   value={paymentAmount}
                   onChange={(e) => setPaymentAmount(e.target.value)}
-                  className="h-11 w-full rounded-xl border border-gray-200 px-3 text-sm"
+                  className="input-ink w-full"
                 />
-                <p className="text-xs text-gray-500">这里填的是累计已付款金额，不是本次增量付款。</p>
+                <p className="text-[11px]" style={{ color: "var(--color-ink-muted)" }}>
+                  这里填的是累计已付款金额，不是本次增量付款。
+                </p>
               </div>
             </Field>
           </div>
@@ -1170,11 +1298,11 @@ function PaymentDialog({
           </div>
         </div>
 
-        <div className="flex justify-end gap-3 border-t border-gray-100 px-6 py-4">
-          <button
-            onClick={onClose}
-            className="rounded-xl border border-gray-200 px-4 py-2 text-sm text-gray-700"
-          >
+        <div
+          className="flex justify-end gap-2 px-7 py-4"
+          style={{ borderTop: "1px solid var(--color-hairline)" }}
+        >
+          <button onClick={onClose} className="btn-outline">
             取消
           </button>
           <button
@@ -1187,9 +1315,9 @@ function PaymentDialog({
               })
             }
             disabled={busy || !Number.isFinite(normalizedPaymentAmount) || normalizedPaymentAmount < 0}
-            className="inline-flex items-center gap-2 rounded-xl bg-blue-600 px-4 py-2 text-sm font-medium text-white disabled:opacity-60"
+            className="btn-ink disabled:opacity-60"
           >
-            {busy ? <Loader2 size={16} className="animate-spin" /> : null}
+            {busy ? <Loader2 size={14} className="animate-spin" /> : null}
             确认付款
           </button>
         </div>
@@ -1256,11 +1384,12 @@ function AttachmentPanel({
         onChange={(e) => void uploadAttachments(Array.from(e.target.files ?? []))}
       />
       <div
-        className={cn(
-          "rounded-2xl border border-dashed border-gray-300 bg-gray-50 p-4 transition-colors",
-          dragActive && "border-blue-400 bg-blue-50",
-          !disabled && "hover:border-blue-300"
-        )}
+        className="p-4 transition-colors"
+        style={{
+          borderRadius: "var(--radius-lg)",
+          border: `1px dashed ${dragActive ? "var(--color-accent)" : "var(--color-hairline-strong)"}`,
+          backgroundColor: dragActive ? "var(--color-accent-wash)" : "var(--color-surface-muted)",
+        }}
         onDragOver={(e) => {
           if (disabled || uploading) return;
           e.preventDefault();
@@ -1279,16 +1408,30 @@ function AttachmentPanel({
       >
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <p className="text-sm font-medium text-gray-700">{label}</p>
-            <p className="mt-1 text-xs text-gray-500">{helperText}</p>
+            <p className="text-[13px]" style={{ color: "var(--color-ink)", fontWeight: 500 }}>
+              {label}
+            </p>
+            <p className="mt-1 text-[12px]" style={{ color: "var(--color-ink-muted)" }}>
+              {helperText}
+            </p>
           </div>
           <button
             type="button"
             disabled={disabled || uploading}
             onClick={() => fileInputRef.current?.click()}
-            className="rounded-xl border border-gray-200 bg-white px-3 py-2 text-sm text-gray-700 transition hover:bg-gray-100 disabled:cursor-not-allowed disabled:opacity-60"
+            className="btn-outline disabled:cursor-not-allowed disabled:opacity-60"
           >
-            {uploading ? "上传中..." : "选择文件"}
+            {uploading ? (
+              <>
+                <Loader2 size={13} className="animate-spin" />
+                上传中
+              </>
+            ) : (
+              <>
+                <Paperclip size={13} />
+                选择文件
+              </>
+            )}
           </button>
         </div>
 
@@ -1297,24 +1440,36 @@ function AttachmentPanel({
             {attachments.map((attachment) => (
               <div
                 key={attachment.object_key}
-                className="flex items-center justify-between gap-3 rounded-xl border border-gray-200 bg-white px-3 py-2"
+                className="flex items-center justify-between gap-3 px-3 py-2.5"
+                style={{
+                  borderRadius: "var(--radius-md)",
+                  border: "1px solid var(--color-hairline)",
+                  backgroundColor: "hsl(0 0% 100%)",
+                }}
               >
-                <div className="min-w-0">
-                  <a
-                    href={attachment.access_url}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="truncate text-sm font-medium text-blue-600 hover:underline"
-                  >
-                    {attachment.file_name}
-                  </a>
-                  <p className="text-xs text-gray-400">{formatAttachmentSize(attachment.file_size)}</p>
+                <div className="min-w-0 flex items-center gap-2.5">
+                  <Paperclip size={12} style={{ color: "var(--color-ink-subtle)" }} />
+                  <div className="min-w-0">
+                    <a
+                      href={attachment.access_url}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="truncate block text-[13px] hover:underline"
+                      style={{ color: "var(--color-ink)", fontWeight: 500 }}
+                    >
+                      {attachment.file_name}
+                    </a>
+                    <p className="text-[11px] font-mono" style={{ color: "var(--color-ink-faint)" }}>
+                      {formatAttachmentSize(attachment.file_size)}
+                    </p>
+                  </div>
                 </div>
                 <button
                   type="button"
                   disabled={disabled || uploading}
                   onClick={() => removeAttachment(attachment.object_key)}
-                  className="rounded-lg px-2 py-1 text-xs text-red-600 transition hover:bg-red-50 disabled:opacity-60"
+                  className="btn-ghost h-7 px-2 text-[11px] disabled:opacity-60"
+                  style={{ color: "var(--color-danger)" }}
                 >
                   删除
                 </button>
@@ -1367,21 +1522,31 @@ function AgingDialog({
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/30 px-4 py-6">
-      <div className="flex max-h-[92vh] w-full max-w-6xl flex-col overflow-hidden rounded-3xl bg-white shadow-2xl">
-        <div className="flex items-center justify-between border-b border-gray-100 px-6 py-4">
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center px-4 py-6 animate-fade-in"
+      style={{ backgroundColor: "hsl(222 22% 6% / 0.48)" }}
+    >
+      <div
+        className="flex max-h-[92vh] w-full max-w-6xl flex-col overflow-hidden card-editorial animate-fade-in-up"
+        style={{ borderRadius: "var(--radius-2xl)" }}
+      >
+        <div
+          className="flex items-start justify-between px-7 py-5"
+          style={{ borderBottom: "1px solid var(--color-hairline)" }}
+        >
           <div>
-            <h3 className="text-xl font-semibold text-gray-900">应收应付账龄</h3>
-            <p className="mt-1 text-sm text-gray-500">
-              按截止日期查看未结清账龄分布，适合快速判断哪些客户或供应商需要优先跟进。
+            <p className="label-caps mb-1">Aging · 账龄分析</p>
+            <h3 className="text-[19px] font-medium tracking-tight">应收应付账龄</h3>
+            <p className="mt-1.5 text-[12px]" style={{ color: "var(--color-ink-muted)" }}>
+              按截止日期查看未结清账龄分布，快速判断哪些客户或供应商需要优先跟进。
             </p>
           </div>
           <button
             onClick={onClose}
             aria-label="关闭账龄弹窗"
-            className="rounded-full p-2 text-gray-400 transition hover:bg-gray-100 hover:text-gray-700"
+            className="btn-ghost h-8 w-8 p-0 rounded-full"
           >
-            <X size={18} />
+            <X size={16} />
           </button>
         </div>
 
@@ -1405,7 +1570,7 @@ function AgingDialog({
                   value={counterpartyName}
                   onChange={(e) => setCounterpartyName(e.target.value)}
                   placeholder="不填则统计全部往来单位"
-                  className="h-11 w-full rounded-xl border border-gray-200 px-3 text-sm"
+                  className="input-ink w-full"
                 />
                 <datalist id="finance-aging-counterparty-options">
                   {(meta?.counterparties ?? []).map((item) => (
@@ -1419,16 +1584,12 @@ function AgingDialog({
                 type="date"
                 value={asOfDate}
                 onChange={(e) => setAsOfDate(e.target.value)}
-                className="h-11 w-full rounded-xl border border-gray-200 px-3 text-sm"
+                className="input-ink w-full"
               />
             </Field>
             <div className="flex items-end">
-              <button
-                type="button"
-                onClick={handleGenerate}
-                className="inline-flex h-11 items-center gap-2 rounded-xl bg-blue-600 px-4 text-sm font-medium text-white"
-              >
-                {agingQuery.isFetching ? <Loader2 size={16} className="animate-spin" /> : <Clock3 size={16} />}
+              <button type="button" onClick={handleGenerate} className="btn-ink">
+                {agingQuery.isFetching ? <Loader2 size={14} className="animate-spin" /> : <Clock3 size={14} />}
                 生成账龄
               </button>
             </div>
@@ -1436,45 +1597,50 @@ function AgingDialog({
 
           {aging ? (
             <>
-              <div className="mt-5 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-gray-100 bg-gray-50 px-4 py-3">
-                <div className="text-sm text-gray-600">
-                  <div className="font-medium text-gray-900">{aging.company_name}</div>
-                  <div>
-                    {aging.counterparty_name || "全部往来单位"} ·
-                    {" "}
-                    {aging.entry_type === "全部" ? "全部方向" : aging.entry_type === "收入" ? "应收" : "应付"} ·
-                    {" "}
-                    截止 {formatDate(aging.as_of_date)}
+              <div
+                className="mt-6 flex flex-wrap items-center justify-between gap-3 px-5 py-4"
+                style={{
+                  borderRadius: "var(--radius-lg)",
+                  border: "1px solid var(--color-hairline)",
+                  backgroundColor: "var(--color-surface-muted)",
+                }}
+              >
+                <div className="text-[13px]">
+                  <div className="font-medium" style={{ color: "var(--color-ink)" }}>
+                    {aging.company_name}
+                  </div>
+                  <div className="mt-1" style={{ color: "var(--color-ink-muted)" }}>
+                    {aging.counterparty_name || "全部往来单位"}
+                    <span className="mx-2" style={{ color: "var(--color-ink-faint)" }}>
+                      ·
+                    </span>
+                    {aging.entry_type === "全部" ? "全部方向" : aging.entry_type === "收入" ? "应收" : "应付"}
+                    <span className="mx-2" style={{ color: "var(--color-ink-faint)" }}>
+                      ·
+                    </span>
+                    截止 <span className="font-mono">{formatDate(aging.as_of_date)}</span>
                   </div>
                 </div>
                 <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => downloadAgingCsv(aging)}
-                    className="inline-flex items-center gap-2 rounded-xl border border-gray-200 bg-white px-3 py-2 text-sm text-gray-700 transition hover:bg-gray-100"
-                  >
-                    <FileDown size={15} />
+                  <button type="button" onClick={() => downloadAgingCsv(aging)} className="btn-outline">
+                    <FileDown size={13} />
                     导出 CSV
                   </button>
-                  <button
-                    type="button"
-                    onClick={() => printAging(aging)}
-                    className="inline-flex items-center gap-2 rounded-xl border border-gray-200 bg-white px-3 py-2 text-sm text-gray-700 transition hover:bg-gray-100"
-                  >
-                    <Printer size={15} />
+                  <button type="button" onClick={() => printAging(aging)} className="btn-outline">
+                    <Printer size={13} />
                     打印
                   </button>
                 </div>
               </div>
 
-              <div className="mt-5 grid gap-4 md:grid-cols-2 xl:grid-cols-4">
-                <StatCard label="未结清总额" value={formatPrice(Number(aging.summary.total_amount))} icon={Wallet} />
-                <StatCard label="往来单位数" value={`${aging.summary.total_counterparties}`} icon={Search} />
-                <StatCard label="未结清单据" value={`${aging.summary.total_records}`} icon={FileDown} />
-                <StatCard label="最长账龄" value={`${aging.summary.max_aging_days} 天`} icon={Clock3} />
+              <div className="mt-5 grid gap-3 md:grid-cols-2 xl:grid-cols-4">
+                <StatCard label="未结清总额" value={formatPrice(Number(aging.summary.total_amount))} icon={Wallet} tone="warning" />
+                <StatCard label="往来单位数" value={`${aging.summary.total_counterparties}`} icon={Search} tone="ink" />
+                <StatCard label="未结清单据" value={`${aging.summary.total_records}`} icon={FileDown} tone="ink" />
+                <StatCard label="最长账龄" value={`${aging.summary.max_aging_days} 天`} icon={Clock3} tone="danger" />
               </div>
 
-              <div className="mt-4 grid gap-3 md:grid-cols-4">
+              <div className="mt-3 grid gap-3 md:grid-cols-4">
                 {aging.buckets.map((bucket) => (
                   <MiniMetric
                     key={bucket.key}
@@ -1484,43 +1650,62 @@ function AgingDialog({
                 ))}
               </div>
 
-              <div className="mt-5 overflow-hidden rounded-2xl border border-gray-100">
+              <div className="mt-5 card-flat overflow-hidden">
                 <div className="overflow-x-auto">
-                  <table className="w-full min-w-[1100px] text-sm">
-                    <thead className="bg-gray-50 text-xs text-gray-500">
-                      <tr>
-                        <th className="px-4 py-3 text-left font-medium">往来单位</th>
-                        <th className="px-4 py-3 text-left font-medium">方向</th>
-                        <th className="px-4 py-3 text-right font-medium">0-30天</th>
-                        <th className="px-4 py-3 text-right font-medium">31-60天</th>
-                        <th className="px-4 py-3 text-right font-medium">61-90天</th>
-                        <th className="px-4 py-3 text-right font-medium">90+天</th>
-                        <th className="px-4 py-3 text-right font-medium">合计</th>
-                        <th className="px-4 py-3 text-right font-medium">单据数</th>
-                        <th className="px-4 py-3 text-right font-medium">最长账龄</th>
-                        <th className="px-4 py-3 text-left font-medium">最近单据日期</th>
+                  <table className="w-full min-w-[1100px] text-[13px]">
+                    <thead>
+                      <tr style={{ borderBottom: "1px solid var(--color-hairline)" }}>
+                        <TH>往来单位</TH>
+                        <TH>方向</TH>
+                        <TH align="right">0–30天</TH>
+                        <TH align="right">31–60天</TH>
+                        <TH align="right">61–90天</TH>
+                        <TH align="right">90+天</TH>
+                        <TH align="right">合计</TH>
+                        <TH align="right">单据数</TH>
+                        <TH align="right">最长账龄</TH>
+                        <TH>最近单据日期</TH>
                       </tr>
                     </thead>
                     <tbody>
                       {aging.items.length === 0 ? (
                         <tr>
-                          <td colSpan={10} className="px-4 py-16 text-center text-sm text-gray-400">
+                          <td
+                            colSpan={10}
+                            className="px-4 py-20 text-center text-[13px]"
+                            style={{ color: "var(--color-ink-subtle)" }}
+                          >
                             截止当前日期没有匹配到未结清记录
                           </td>
                         </tr>
                       ) : (
                         aging.items.map((item) => (
-                          <tr key={`${item.counterparty_name}-${item.entry_type}`} className="border-t border-gray-100">
-                            <td className="px-4 py-4 font-medium text-gray-900">{item.counterparty_name}</td>
-                            <td className="px-4 py-4 text-gray-600">{item.entry_type === "收入" ? "应收" : "应付"}</td>
-                            <td className="px-4 py-4 text-right text-gray-700">{formatPrice(Number(item.current_amount))}</td>
-                            <td className="px-4 py-4 text-right text-gray-700">{formatPrice(Number(item.days_31_60_amount))}</td>
-                            <td className="px-4 py-4 text-right text-gray-700">{formatPrice(Number(item.days_61_90_amount))}</td>
-                            <td className="px-4 py-4 text-right text-gray-700">{formatPrice(Number(item.days_91_plus_amount))}</td>
-                            <td className="px-4 py-4 text-right font-medium text-gray-900">{formatPrice(Number(item.total_amount))}</td>
-                            <td className="px-4 py-4 text-right text-gray-600">{item.record_count}</td>
-                            <td className="px-4 py-4 text-right text-amber-700">{item.oldest_days} 天</td>
-                            <td className="px-4 py-4 text-gray-500">{formatDate(item.latest_occurred_at)}</td>
+                          <tr
+                            key={`${item.counterparty_name}-${item.entry_type}`}
+                            style={{ borderTop: "1px solid var(--color-hairline)" }}
+                          >
+                            <TD>
+                              <span style={{ fontWeight: 500 }}>{item.counterparty_name}</span>
+                            </TD>
+                            <TD>
+                              <span
+                                className={item.entry_type === "收入" ? "pill pill-success" : "pill pill-danger"}
+                              >
+                                {item.entry_type === "收入" ? "应收" : "应付"}
+                              </span>
+                            </TD>
+                            <TD align="right" mono muted>{formatPrice(Number(item.current_amount))}</TD>
+                            <TD align="right" mono muted>{formatPrice(Number(item.days_31_60_amount))}</TD>
+                            <TD align="right" mono muted>{formatPrice(Number(item.days_61_90_amount))}</TD>
+                            <TD align="right" mono muted>{formatPrice(Number(item.days_91_plus_amount))}</TD>
+                            <TD align="right" mono>
+                              <span style={{ fontWeight: 500 }}>{formatPrice(Number(item.total_amount))}</span>
+                            </TD>
+                            <TD align="right" mono muted>{item.record_count}</TD>
+                            <TD align="right" mono>
+                              <span style={{ color: "var(--color-warning)" }}>{item.oldest_days} 天</span>
+                            </TD>
+                            <TD mono muted>{formatDate(item.latest_occurred_at)}</TD>
                           </tr>
                         ))
                       )}
@@ -1530,7 +1715,15 @@ function AgingDialog({
               </div>
             </>
           ) : (
-            <div className="mt-8 rounded-2xl border border-dashed border-gray-200 bg-gray-50 px-6 py-12 text-center text-sm text-gray-400">
+            <div
+              className="mt-8 px-6 py-14 text-center text-[13px]"
+              style={{
+                borderRadius: "var(--radius-lg)",
+                border: "1px dashed var(--color-hairline-strong)",
+                backgroundColor: "var(--color-surface-muted)",
+                color: "var(--color-ink-subtle)",
+              }}
+            >
               选择方向、往来单位和截止日期后，这里会显示账龄分析结果。
             </div>
           )}
@@ -1582,20 +1775,31 @@ function StatementDialog({
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/30 px-4 py-6">
-      <div className="flex max-h-[92vh] w-full max-w-6xl flex-col overflow-hidden rounded-3xl bg-white shadow-2xl">
-        <div className="flex items-center justify-between border-b border-gray-100 px-6 py-4">
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center px-4 py-6 animate-fade-in"
+      style={{ backgroundColor: "hsl(222 22% 6% / 0.48)" }}
+    >
+      <div
+        className="flex max-h-[92vh] w-full max-w-6xl flex-col overflow-hidden card-editorial animate-fade-in-up"
+        style={{ borderRadius: "var(--radius-2xl)" }}
+      >
+        <div
+          className="flex items-start justify-between px-7 py-5"
+          style={{ borderBottom: "1px solid var(--color-hairline)" }}
+        >
           <div>
-            <h3 className="text-xl font-semibold text-gray-900">对账结算单</h3>
-            <p className="mt-1 text-sm text-gray-500">
+            <p className="label-caps mb-1">Statement · 对账</p>
+            <h3 className="text-[19px] font-medium tracking-tight">对账结算单</h3>
+            <p className="mt-1.5 text-[12px]" style={{ color: "var(--color-ink-muted)" }}>
               按往来单位和时间区间汇总经营收支，并支持打印或导出 CSV。
             </p>
           </div>
           <button
             onClick={onClose}
-            className="rounded-full p-2 text-gray-400 transition hover:bg-gray-100 hover:text-gray-700"
+            aria-label="关闭"
+            className="btn-ghost h-8 w-8 p-0 rounded-full"
           >
-            <X size={18} />
+            <X size={16} />
           </button>
         </div>
 
@@ -1608,7 +1812,7 @@ function StatementDialog({
                   value={counterpartyName}
                   onChange={(e) => setCounterpartyName(e.target.value)}
                   placeholder="输入或选择往来单位"
-                  className="h-11 w-full rounded-xl border border-gray-200 px-3 text-sm"
+                  className="input-ink w-full"
                 />
                 <datalist id="finance-counterparty-options">
                   {(meta?.counterparties ?? []).map((item) => (
@@ -1622,7 +1826,7 @@ function StatementDialog({
                 type="date"
                 value={startDate}
                 onChange={(e) => setStartDate(e.target.value)}
-                className="h-11 w-full rounded-xl border border-gray-200 px-3 text-sm"
+                className="input-ink w-full"
               />
             </Field>
             <Field label="结束日期">
@@ -1630,7 +1834,7 @@ function StatementDialog({
                 type="date"
                 value={endDate}
                 onChange={(e) => setEndDate(e.target.value)}
-                className="h-11 w-full rounded-xl border border-gray-200 px-3 text-sm"
+                className="input-ink w-full"
               />
             </Field>
             <div className="flex items-end">
@@ -1638,9 +1842,9 @@ function StatementDialog({
                 type="button"
                 onClick={handleGenerate}
                 disabled={!counterpartyName.trim()}
-                className="inline-flex h-11 items-center gap-2 rounded-xl bg-blue-600 px-4 text-sm font-medium text-white disabled:cursor-not-allowed disabled:opacity-60"
+                className="btn-ink disabled:cursor-not-allowed disabled:opacity-60"
               >
-                {statementQuery.isFetching ? <Loader2 size={16} className="animate-spin" /> : <FileDown size={16} />}
+                {statementQuery.isFetching ? <Loader2 size={14} className="animate-spin" /> : <FileDown size={14} />}
                 生成结算单
               </button>
             </div>
@@ -1648,88 +1852,127 @@ function StatementDialog({
 
           {statement ? (
             <>
-              <div className="mt-5 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-gray-100 bg-gray-50 px-4 py-3">
-                <div className="text-sm text-gray-600">
-                  <div className="font-medium text-gray-900">{statement.company_name}</div>
-                  <div>
-                    {statement.counterparty_name} · {formatDate(statement.start_date)} 至 {formatDate(statement.end_date)}
+              <div
+                className="mt-6 flex flex-wrap items-center justify-between gap-3 px-5 py-4"
+                style={{
+                  borderRadius: "var(--radius-lg)",
+                  border: "1px solid var(--color-hairline)",
+                  backgroundColor: "var(--color-surface-muted)",
+                }}
+              >
+                <div className="text-[13px]">
+                  <div className="font-medium" style={{ color: "var(--color-ink)" }}>
+                    {statement.company_name}
+                  </div>
+                  <div className="mt-1" style={{ color: "var(--color-ink-muted)" }}>
+                    {statement.counterparty_name}
+                    <span className="mx-2" style={{ color: "var(--color-ink-faint)" }}>
+                      ·
+                    </span>
+                    <span className="font-mono">{formatDate(statement.start_date)}</span>
+                    <span className="mx-1.5" style={{ color: "var(--color-ink-faint)" }}>
+                      →
+                    </span>
+                    <span className="font-mono">{formatDate(statement.end_date)}</span>
                   </div>
                 </div>
                 <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => downloadStatementCsv(statement)}
-                    className="inline-flex items-center gap-2 rounded-xl border border-gray-200 bg-white px-3 py-2 text-sm text-gray-700 transition hover:bg-gray-100"
-                  >
-                    <FileDown size={15} />
+                  <button type="button" onClick={() => downloadStatementCsv(statement)} className="btn-outline">
+                    <FileDown size={13} />
                     导出 CSV
                   </button>
-                  <button
-                    type="button"
-                    onClick={() => printStatement(statement)}
-                    className="inline-flex items-center gap-2 rounded-xl border border-gray-200 bg-white px-3 py-2 text-sm text-gray-700 transition hover:bg-gray-100"
-                  >
-                    <Printer size={15} />
+                  <button type="button" onClick={() => printStatement(statement)} className="btn-outline">
+                    <Printer size={13} />
                     打印
                   </button>
                 </div>
               </div>
 
-              <div className="mt-5 grid gap-4 md:grid-cols-2 xl:grid-cols-4">
-                <StatCard label="期初未结清" value={formatPrice(Number(statement.summary.opening_balance))} icon={Wallet} />
-                <StatCard label="本期收入" value={formatPrice(Number(statement.summary.period_income))} icon={TrendingUp} />
-                <StatCard label="本期支出" value={formatPrice(Number(statement.summary.period_expense))} icon={TrendingDown} />
-                <StatCard label="期末未结清" value={formatPrice(Number(statement.summary.closing_balance))} icon={Clock3} />
+              <div className="mt-5 grid gap-3 md:grid-cols-2 xl:grid-cols-4">
+                <StatCard label="期初未结清" value={formatPrice(Number(statement.summary.opening_balance))} icon={Wallet} tone="ink" />
+                <StatCard label="本期收入" value={formatPrice(Number(statement.summary.period_income))} icon={TrendingUp} tone="success" />
+                <StatCard label="本期支出" value={formatPrice(Number(statement.summary.period_expense))} icon={TrendingDown} tone="danger" />
+                <StatCard label="期末未结清" value={formatPrice(Number(statement.summary.closing_balance))} icon={Clock3} tone="warning" />
               </div>
 
-              <div className="mt-4 grid gap-3 md:grid-cols-4">
+              <div className="mt-3 grid gap-3 md:grid-cols-4">
                 <MiniMetric label="本期净额" value={statement.summary.period_net} />
                 <MiniMetric label="未结清收入" value={statement.summary.unsettled_income} />
                 <MiniMetric label="未结清支出" value={statement.summary.unsettled_expense} />
                 <MiniMetric label="期间单据数" value={`${statement.summary.record_count} 条`} />
               </div>
 
-              <div className="mt-5 overflow-hidden rounded-2xl border border-gray-100">
+              <div className="mt-5 card-flat overflow-hidden">
                 <div className="overflow-x-auto">
-                  <table className="w-full min-w-[1100px] text-sm">
-                    <thead className="bg-gray-50 text-xs text-gray-500">
-                      <tr>
-                        <th className="px-4 py-3 text-left font-medium">日期</th>
-                        <th className="px-4 py-3 text-left font-medium">单号</th>
-                        <th className="px-4 py-3 text-left font-medium">类型</th>
-                        <th className="px-4 py-3 text-left font-medium">分类</th>
-                        <th className="px-4 py-3 text-right font-medium">金额</th>
-                        <th className="px-4 py-3 text-right font-medium">未结清</th>
-                        <th className="px-4 py-3 text-left font-medium">状态</th>
-                        <th className="px-4 py-3 text-left font-medium">资金账户</th>
-                        <th className="px-4 py-3 text-left font-medium">关联单据</th>
-                        <th className="px-4 py-3 text-left font-medium">凭证</th>
+                  <table className="w-full min-w-[1100px] text-[13px]">
+                    <thead>
+                      <tr style={{ borderBottom: "1px solid var(--color-hairline)" }}>
+                        <TH>日期</TH>
+                        <TH>单号</TH>
+                        <TH>类型</TH>
+                        <TH>分类</TH>
+                        <TH align="right">金额</TH>
+                        <TH align="right">未结清</TH>
+                        <TH>状态</TH>
+                        <TH>资金账户</TH>
+                        <TH>关联单据</TH>
+                        <TH>凭证</TH>
                       </tr>
                     </thead>
                     <tbody>
                       {statement.items.length === 0 ? (
                         <tr>
-                          <td colSpan={10} className="px-4 py-16 text-center text-sm text-gray-400">
+                          <td
+                            colSpan={10}
+                            className="px-4 py-20 text-center text-[13px]"
+                            style={{ color: "var(--color-ink-subtle)" }}
+                          >
                             当前时间区间内没有匹配到收支记录
                           </td>
                         </tr>
                       ) : (
                         statement.items.map((item) => (
-                          <tr key={item.id} className="border-t border-gray-100">
-                            <td className="px-4 py-4 text-gray-500">{formatDate(item.occurred_at)}</td>
-                            <td className="px-4 py-4 font-medium text-gray-900">{item.record_no}</td>
-                            <td className="px-4 py-4 text-gray-600">{item.entry_type}</td>
-                            <td className="px-4 py-4 text-gray-600">{item.category}</td>
-                            <td className="px-4 py-4 text-right font-medium text-gray-900">{formatPrice(Number(item.amount))}</td>
-                            <td className="px-4 py-4 text-right text-amber-700">{formatPrice(Number(item.unsettled_amount))}</td>
-                            <td className="px-4 py-4 text-gray-600">{item.status}</td>
-                            <td className="px-4 py-4 text-gray-600">{item.account_name || "—"}</td>
-                            <td className="px-4 py-4 text-gray-600">
+                          <tr key={item.id} style={{ borderTop: "1px solid var(--color-hairline)" }}>
+                            <TD muted mono>{formatDate(item.occurred_at)}</TD>
+                            <TD mono>
+                              <span style={{ fontWeight: 500 }}>{item.record_no}</span>
+                            </TD>
+                            <TD>
+                              <span
+                                className={item.entry_type === "收入" ? "pill pill-success" : "pill pill-danger"}
+                              >
+                                {item.entry_type}
+                              </span>
+                            </TD>
+                            <TD muted>{item.category}</TD>
+                            <TD align="right" mono>
+                              <span style={{ fontWeight: 500 }}>{formatPrice(Number(item.amount))}</span>
+                            </TD>
+                            <TD align="right" mono>
+                              <span style={{ color: "var(--color-warning)" }}>
+                                {formatPrice(Number(item.unsettled_amount))}
+                              </span>
+                            </TD>
+                            <TD>
+                              <span
+                                className={item.status === "已结清" ? "pill pill-success" : "pill pill-warning"}
+                              >
+                                <span className="dot" />
+                                {item.status}
+                              </span>
+                            </TD>
+                            <TD muted>{item.account_name || "—"}</TD>
+                            <TD muted>
                               {item.related_order_type === "无"
                                 ? "—"
                                 : `${item.related_order_type} ${item.related_order_no ?? ""}`.trim()}
-                            </td>
-                            <td className="px-4 py-4 text-gray-600">{item.attachment_count} 个</td>
+                            </TD>
+                            <TD muted>
+                              <span className="pill">
+                                <Paperclip size={10} />
+                                <span className="font-mono">{item.attachment_count}</span>
+                              </span>
+                            </TD>
                           </tr>
                         ))
                       )}
@@ -1739,7 +1982,15 @@ function StatementDialog({
               </div>
             </>
           ) : (
-            <div className="mt-8 rounded-2xl border border-dashed border-gray-200 bg-gray-50 px-6 py-12 text-center text-sm text-gray-400">
+            <div
+              className="mt-8 px-6 py-14 text-center text-[13px]"
+              style={{
+                borderRadius: "var(--radius-lg)",
+                border: "1px dashed var(--color-hairline-strong)",
+                backgroundColor: "var(--color-surface-muted)",
+                color: "var(--color-ink-subtle)",
+              }}
+            >
               选择往来单位并生成后，这里会显示对账结算单预览。
             </div>
           )}
@@ -1751,28 +2002,78 @@ function StatementDialog({
 
 function MiniMetric({ label, value }: { label: string; value: string }) {
   return (
-    <div className="rounded-2xl border border-gray-100 bg-white px-4 py-3">
-      <div className="text-xs text-gray-500">{label}</div>
-      <div className="mt-2 text-lg font-semibold text-gray-900">{value}</div>
+    <div className="card-flat px-4 py-3">
+      <div className="label-caps">{label}</div>
+      <div
+        className="mt-2 font-display text-[18px] tracking-tight tabular-nums"
+        style={{ color: "var(--color-ink)" }}
+      >
+        {value}
+      </div>
     </div>
   );
 }
 
 function Field({ label, children }: { label: string; children: ReactNode }) {
   return (
-    <div className="flex flex-col gap-1.5">
-      <span className="text-xs font-medium text-gray-500">{label}</span>
+    <label className="flex flex-col gap-1.5">
+      <span className="label-caps">{label}</span>
       {children}
-    </div>
+    </label>
   );
 }
 
 function FilterField({ label, children }: { label: string; children: ReactNode }) {
   return (
     <div className="flex flex-col gap-1.5">
-      <label className="text-xs font-medium text-gray-500">{label}</label>
+      <label className="label-caps">{label}</label>
       {children}
     </div>
+  );
+}
+
+function TH({
+  children,
+  align = "left",
+}: {
+  children: ReactNode;
+  align?: "left" | "right" | "center";
+}) {
+  return (
+    <th
+      className="px-4 py-3 text-[10px] font-medium uppercase tracking-[0.08em]"
+      style={{
+        textAlign: align,
+        color: "var(--color-ink-subtle)",
+        backgroundColor: "var(--color-surface-muted)",
+      }}
+    >
+      {children}
+    </th>
+  );
+}
+
+function TD({
+  children,
+  align = "left",
+  muted = false,
+  mono = false,
+}: {
+  children: ReactNode;
+  align?: "left" | "right" | "center";
+  muted?: boolean;
+  mono?: boolean;
+}) {
+  return (
+    <td
+      className={`px-4 py-3.5 ${mono ? "font-mono tabular-nums" : ""}`}
+      style={{
+        textAlign: align,
+        color: muted ? "var(--color-ink-muted)" : "var(--color-ink)",
+      }}
+    >
+      {children}
+    </td>
   );
 }
 
@@ -1780,20 +2081,37 @@ function StatCard({
   icon: Icon,
   label,
   value,
+  tone = "ink",
 }: {
   icon: typeof TrendingUp;
   label: string;
   value: string;
+  tone?: "ink" | "success" | "danger" | "warning";
 }) {
+  const style: Record<string, { bg: string; fg: string }> = {
+    ink: { bg: "var(--color-ink)", fg: "hsl(0 0% 100%)" },
+    success: { bg: "var(--color-success-wash)", fg: "var(--color-success)" },
+    danger: { bg: "var(--color-danger-wash)", fg: "var(--color-danger)" },
+    warning: { bg: "var(--color-warning-wash)", fg: "var(--color-warning)" },
+  };
+  const s = style[tone];
   return (
-    <div className="rounded-2xl border border-gray-100 bg-white p-5">
+    <div className="card-flat p-5">
       <div className="flex items-center justify-between">
-        <div className="text-xs text-gray-500">{label}</div>
-        <div className="rounded-xl bg-gray-100 p-2 text-gray-600">
-          <Icon size={16} />
-        </div>
+        <span className="label-caps">{label}</span>
+        <span
+          className="flex h-5 w-5 items-center justify-center rounded-sm"
+          style={{ backgroundColor: s.bg, color: s.fg }}
+        >
+          <Icon size={12} />
+        </span>
       </div>
-      <div className="mt-3 text-2xl font-semibold text-gray-900">{value}</div>
+      <div
+        className="mt-3 font-display text-[28px] tracking-tight tabular-nums"
+        style={{ color: "var(--color-ink)" }}
+      >
+        {value}
+      </div>
     </div>
   );
 }

@@ -97,20 +97,18 @@ export function PortalDropdown({
       <Select.Trigger
         disabled={disabled}
         className={cn(
-          "flex h-11 w-full items-center justify-between rounded-xl border bg-white px-3 text-sm text-gray-900 transition-colors",
-          "focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-400",
-          hasError ? "border-red-300 bg-red-50" : "border-gray-200",
-          "group",
-          disabled && "cursor-not-allowed bg-gray-50 text-gray-400",
+          "input-ink flex w-full items-center justify-between text-left",
+          hasError && "input-ink-error",
+          disabled && "cursor-not-allowed opacity-60",
           className
         )}
       >
         <Select.Value
           placeholder={placeholder}
-          className={cn("truncate", value ? "text-gray-900" : "text-gray-400")}
+          className={cn("truncate")}
         />
         <Select.Icon asChild>
-          <ChevronDown size={14} className="ml-2 flex-shrink-0 text-gray-400" />
+          <ChevronDown size={13} className="ml-2 flex-shrink-0" style={{ color: "var(--color-ink-faint)" }} />
         </Select.Icon>
       </Select.Trigger>
 
@@ -118,11 +116,19 @@ export function PortalDropdown({
         <Select.Content
           position="popper"
           sideOffset={4}
-          className="z-[9999] overflow-hidden rounded-xl border border-gray-200 bg-white py-1 shadow-lg"
+          className="z-[9999] overflow-hidden py-1"
+          style={{
+            borderRadius: "var(--radius-md)",
+            border: "1px solid var(--color-hairline)",
+            backgroundColor: "var(--color-surface)",
+            boxShadow: "var(--shadow-lg)",
+          }}
         >
           <Select.Viewport className="min-w-[var(--radix-select-trigger-width)]">
             {options.length === 0 ? (
-              <div className="px-3 py-2 text-sm text-gray-400">暂无可选项</div>
+              <div className="px-3 py-2 text-[12.5px]" style={{ color: "var(--color-ink-faint)" }}>
+                暂无可选项
+              </div>
             ) : (
               normalizedOptions.map((option) => (
                 <Select.Item
@@ -130,17 +136,18 @@ export function PortalDropdown({
                   value={option.value}
                   disabled={option.disabled}
                   className={cn(
-                    "flex cursor-default items-center justify-between px-3 py-2 text-left text-sm outline-none transition-colors",
-                    "data-[highlighted]:bg-gray-50 data-[highlighted]:text-gray-700",
-                    "data-[state=checked]:bg-blue-50 data-[state=checked]:font-medium data-[state=checked]:text-blue-600",
-                    "data-[disabled]:cursor-not-allowed data-[disabled]:text-gray-300"
+                    "flex cursor-default items-center justify-between px-3 py-2 text-left text-[13px] outline-none transition-colors",
+                    "data-[highlighted]:bg-[var(--color-surface-muted)]",
+                    "data-[state=checked]:bg-[var(--color-accent-wash)] data-[state=checked]:text-[var(--color-accent)]",
+                    "data-[disabled]:cursor-not-allowed data-[disabled]:opacity-40"
                   )}
+                  style={{ color: "var(--color-ink)" }}
                 >
                   <Select.ItemText>
                     <span className="truncate">{option.label}</span>
                   </Select.ItemText>
                   <Select.ItemIndicator>
-                    <Check size={13} className="ml-2 flex-shrink-0 text-blue-500" />
+                    <Check size={13} className="ml-2 flex-shrink-0" style={{ color: "var(--color-accent)" }} />
                   </Select.ItemIndicator>
                 </Select.Item>
               ))
@@ -215,25 +222,28 @@ function PickerDropdown({
         disabled={disabled}
         onClick={() => handleOpen(true)}
         className={cn(
-          "flex h-11 w-full items-center justify-between rounded-xl border bg-white px-3 text-sm text-gray-900 transition-colors",
-          "focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-400",
-          hasError ? "border-red-300 bg-red-50" : "border-gray-200",
-          disabled && "cursor-not-allowed bg-gray-50 text-gray-400",
+          "input-ink flex w-full items-center justify-between text-left",
+          hasError && "input-ink-error",
+          disabled && "cursor-not-allowed opacity-60",
           className
         )}
       >
-        <span className={cn("truncate text-left", selectedOption ? "text-gray-900" : "text-gray-400")}>
+        <span
+          className="truncate text-left"
+          style={{ color: selectedOption ? "var(--color-ink)" : "var(--color-ink-faint)" }}
+        >
           {selectedOption?.label || placeholder}
         </span>
         <span
-          className={cn(
-            "ml-2 flex h-6 w-6 flex-shrink-0 items-center justify-center rounded-full border bg-white",
-            disabled
-              ? "border-gray-200 text-gray-300"
-              : "border-gray-200 text-gray-400 transition-colors group-hover:border-blue-200 group-hover:text-blue-600"
-          )}
+          className="ml-2 flex h-5 w-5 flex-shrink-0 items-center justify-center"
+          style={{
+            borderRadius: "var(--radius-full)",
+            border: "1px solid var(--color-hairline)",
+            backgroundColor: "var(--color-surface)",
+            color: disabled ? "var(--color-ink-faint)" : "var(--color-ink-muted)",
+          }}
         >
-          <Plus size={13} />
+          <Plus size={11} />
         </span>
       </button>
 
@@ -241,34 +251,51 @@ function PickerDropdown({
         ? createPortal(
           <div className="fixed inset-0 z-[110] flex items-center justify-center px-4 py-8">
             <div
-              className="absolute inset-0 bg-black/40 backdrop-blur-sm"
+              className="absolute inset-0 backdrop-blur-sm"
+              style={{ backgroundColor: "rgba(12, 13, 16, 0.55)" }}
               onClick={() => handleOpen(false)}
             />
 
-            <div className="relative flex max-h-[80vh] w-full max-w-5xl flex-col overflow-hidden rounded-3xl bg-white shadow-2xl">
-              <div className="flex items-start justify-between gap-4 border-b border-gray-100 px-6 py-5">
+            <div
+              className="card-editorial relative flex max-h-[80vh] w-full max-w-5xl flex-col overflow-hidden animate-fade-in-up"
+              style={{ borderRadius: "var(--radius-2xl)" }}
+            >
+              <div
+                className="flex items-start justify-between gap-4 px-6 py-5"
+                style={{ borderBottom: "1px solid var(--color-hairline)" }}
+              >
                 <div>
-                  <h3 className="text-lg font-semibold text-gray-900">{picker.title}</h3>
+                  <p className="label-caps mb-1">Select · 选择</p>
+                  <h3 className="font-display text-[18px] tracking-tight" style={{ color: "var(--color-ink)" }}>
+                    {picker.title}
+                  </h3>
                   {picker.description ? (
-                    <p className="mt-1 text-sm text-gray-500">{picker.description}</p>
+                    <p className="mt-1 text-[12.5px]" style={{ color: "var(--color-ink-muted)" }}>
+                      {picker.description}
+                    </p>
                   ) : null}
                 </div>
                 <button
                   type="button"
                   onClick={() => handleOpen(false)}
-                  className="flex h-9 w-9 items-center justify-center rounded-full text-gray-400 transition-colors hover:bg-gray-100 hover:text-gray-600"
+                  className="btn-ghost p-2"
+                  style={{ color: "var(--color-ink-muted)" }}
                   aria-label="关闭选择弹窗"
                 >
                   <X size={16} />
                 </button>
               </div>
 
-              <div className="border-b border-gray-100 px-6 py-5">
+              <div
+                className="px-6 py-4"
+                style={{ borderBottom: "1px solid var(--color-hairline)" }}
+              >
                 <div className="flex items-center gap-3">
                   <label className="relative block flex-1">
                     <Search
-                      size={15}
-                      className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-gray-400"
+                      size={14}
+                      className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2"
+                      style={{ color: "var(--color-ink-faint)" }}
                     />
                     <input
                       value={searchInput}
@@ -278,7 +305,7 @@ function PickerDropdown({
                         onSearchChange?.(nextValue);
                       }}
                       placeholder={picker.searchPlaceholder ?? `搜索${picker.title}`}
-                      className="w-full rounded-xl border border-gray-200 bg-white py-2.5 pl-9 pr-3 text-sm transition-colors focus:border-blue-400 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
+                      className="input-ink w-full pl-9"
                     />
                   </label>
                   {picker.action ? (
@@ -288,9 +315,9 @@ function PickerDropdown({
                         handleOpen(false);
                         picker.action?.onClick();
                       }}
-                      className="inline-flex h-11 items-center gap-2 rounded-xl border border-gray-200 bg-white px-4 text-sm font-medium text-gray-700 transition hover:bg-gray-50"
+                      className="btn-outline"
                     >
-                      <Plus size={15} />
+                      <Plus size={14} />
                       {picker.action.label}
                     </button>
                   ) : null}
@@ -300,20 +327,30 @@ function PickerDropdown({
               <div className="flex-1 overflow-auto px-6 py-5">
                 {loading && options.length === 0 ? (
                   <PickerEmptyState
-                    icon={<Loader2 size={18} className="animate-spin" />}
+                    icon={<Loader2 size={16} className="animate-spin" />}
                     text={picker.loadingText ?? "数据加载中..."}
                   />
                 ) : filteredOptions.length > 0 ? (
-                  <div className="overflow-hidden rounded-2xl border border-gray-200 bg-white">
+                  <div
+                    className="overflow-hidden"
+                    style={{
+                      borderRadius: "var(--radius-lg)",
+                      border: "1px solid var(--color-hairline)",
+                      backgroundColor: "var(--color-surface)",
+                    }}
+                  >
                     <div className="overflow-auto">
                       <table className="min-w-[720px] w-full border-collapse">
-                        <thead className="sticky top-0 z-10 bg-gray-50/95 backdrop-blur">
-                          <tr className="border-b border-gray-200">
+                        <thead
+                          className="sticky top-0 z-10 backdrop-blur"
+                          style={{ backgroundColor: "var(--color-surface-muted)" }}
+                        >
+                          <tr style={{ borderBottom: "1px solid var(--color-hairline)" }}>
                             {picker.columns.map((column) => (
                               <th
                                 key={column.key}
                                 className={cn(
-                                  "px-4 py-3 text-left text-xs font-medium text-gray-500 whitespace-nowrap",
+                                  "px-4 py-3 text-left label-caps whitespace-nowrap",
                                   column.className
                                 )}
                               >
@@ -335,18 +372,29 @@ function PickerDropdown({
                                   event.preventDefault();
                                   handleSelectOption(option);
                                 }}
-                                className={cn(
-                                  "border-b border-gray-100 transition-colors last:border-b-0",
-                                  option.disabled
-                                    ? "cursor-not-allowed bg-gray-50 text-gray-400"
-                                    : "cursor-pointer hover:bg-gray-50 focus:outline-none focus:ring-2 focus:ring-inset focus:ring-blue-200",
-                                  selected && "bg-blue-50/80 hover:bg-blue-50"
-                                )}
+                                className="transition-colors"
+                                style={{
+                                  borderTop: "1px solid var(--color-hairline)",
+                                  backgroundColor: selected ? "var(--color-accent-wash)" : "transparent",
+                                  cursor: option.disabled ? "not-allowed" : "pointer",
+                                  opacity: option.disabled ? 0.5 : 1,
+                                }}
+                                onMouseEnter={(e) => {
+                                  if (!selected && !option.disabled) {
+                                    e.currentTarget.style.backgroundColor = "var(--color-surface-muted)";
+                                  }
+                                }}
+                                onMouseLeave={(e) => {
+                                  if (!selected && !option.disabled) {
+                                    e.currentTarget.style.backgroundColor = "transparent";
+                                  }
+                                }}
                               >
                                 {picker.columns.map((column) => (
                                   <td
                                     key={column.key}
-                                    className={cn("px-4 py-3 text-sm text-gray-700 align-middle", column.className)}
+                                    className={cn("px-4 py-3 text-[13px] align-middle", column.className)}
+                                    style={{ color: "var(--color-ink-muted)" }}
                                   >
                                     {column.render(option)}
                                   </td>
@@ -379,10 +427,26 @@ function PickerEmptyState({
   icon?: ReactNode;
 }) {
   return (
-    <div className="flex min-h-[280px] flex-col items-center justify-center gap-3 rounded-2xl border border-dashed border-gray-200 bg-gray-50/70 text-sm text-gray-400">
+    <div
+      className="flex min-h-[280px] flex-col items-center justify-center gap-3 text-[12.5px]"
+      style={{
+        borderRadius: "var(--radius-lg)",
+        border: "1px dashed var(--color-hairline)",
+        backgroundColor: "var(--color-surface-muted)",
+        color: "var(--color-ink-faint)",
+      }}
+    >
       {icon ?? (
-        <div className="flex h-10 w-10 items-center justify-center rounded-full bg-white text-gray-300 shadow-sm">
-          <Search size={16} />
+        <div
+          className="flex h-9 w-9 items-center justify-center"
+          style={{
+            borderRadius: "var(--radius-full)",
+            backgroundColor: "var(--color-surface)",
+            color: "var(--color-ink-faint)",
+            boxShadow: "var(--shadow-sm)",
+          }}
+        >
+          <Search size={14} />
         </div>
       )}
       <span>{text}</span>

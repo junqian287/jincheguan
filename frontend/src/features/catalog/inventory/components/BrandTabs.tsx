@@ -1,7 +1,5 @@
 "use client";
 
-import { cn } from "@/shared/lib/utils";
-
 interface BrandTabsProps {
   brands: string[];
   active: string;
@@ -12,21 +10,25 @@ export function BrandTabs({ brands, active, onChange }: BrandTabsProps) {
   const tabs = ["全部", ...brands];
 
   return (
-    <div className="flex flex-wrap items-center gap-2.5">
-      {tabs.map((brand) => (
-        <button
-          key={brand}
-          onClick={() => onChange(brand)}
-          className={cn(
-            "h-9 px-4 text-sm font-medium rounded-full border transition-all whitespace-nowrap",
-            active === brand
-              ? "text-blue-700 bg-blue-50 border-blue-200 shadow-sm shadow-blue-100/60"
-              : "text-gray-600 bg-gray-50 border-gray-200 hover:bg-white hover:text-gray-900 hover:border-gray-300"
-          )}
-        >
-          {brand}
-        </button>
-      ))}
+    <div className="flex flex-wrap items-center gap-2">
+      {tabs.map((brand) => {
+        const isActive = active === brand;
+        return (
+          <button
+            key={brand}
+            onClick={() => onChange(brand)}
+            className="h-8 px-3.5 text-[12px] font-medium transition-colors whitespace-nowrap tracking-tight"
+            style={{
+              borderRadius: "var(--radius-full)",
+              border: `1px solid ${isActive ? "var(--color-ink)" : "var(--color-hairline)"}`,
+              backgroundColor: isActive ? "var(--color-ink)" : "var(--color-surface)",
+              color: isActive ? "var(--color-canvas)" : "var(--color-ink-muted)",
+            }}
+          >
+            {brand}
+          </button>
+        );
+      })}
     </div>
   );
 }

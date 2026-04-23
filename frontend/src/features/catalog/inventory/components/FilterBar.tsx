@@ -29,9 +29,7 @@ export function FilterBar({
 }: FilterBarProps) {
   return (
     <div className="space-y-3">
-      <div>
-        <p className="text-xs font-medium text-gray-500">更多筛选</p>
-      </div>
+      <p className="label-caps">更多筛选</p>
       <div className="flex items-end gap-3 flex-wrap">
         {!hideProductTypeFilter && (
           <CustomSelect
@@ -67,7 +65,6 @@ export function FilterBar({
             }}
           />
         )}
-        {/* 仅整车-三轮车时展示车型子类型筛选 */}
         {filters.product_type === "整车" && filters.vehicle_category === "三轮车" && (
           <CustomSelect
             label="车型筛选"
@@ -77,12 +74,9 @@ export function FilterBar({
           />
         )}
 
-        <div className="h-8 w-px bg-gray-100 self-end mb-0.5 flex-shrink-0" />
+        <div className="h-6 w-px self-end mb-2 flex-shrink-0" style={{ backgroundColor: "var(--color-hairline)" }} />
 
-        <button
-          onClick={onReset}
-          className="flex items-center gap-1.5 h-10 px-3.5 text-sm text-gray-500 border border-gray-200 rounded-xl hover:bg-gray-50 transition-colors whitespace-nowrap flex-shrink-0 self-end"
-        >
+        <button onClick={onReset} className="btn-outline self-end">
           <RotateCcw size={13} />
           重置
         </button>
@@ -152,55 +146,68 @@ function CustomSelect({ label, value, options, onChange }: CustomSelectProps) {
   }, [open]);
 
   return (
-    <div className="flex flex-col gap-1.5 w-[140px] flex-shrink-0">
-      <label className="text-xs font-medium text-gray-500 leading-none select-none">
-        {label}
-      </label>
+    <div className="flex flex-col gap-1.5 w-[150px] flex-shrink-0">
+      <label className="label-caps select-none">{label}</label>
 
-      {/* 触发按钮 */}
       <button
         ref={triggerRef}
         type="button"
         onClick={() => (open ? setOpen(false) : handleOpen())}
-        className={cn(
-          "flex items-center justify-between h-10 px-3 text-sm border rounded-xl bg-white",
-          "focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-400 transition-colors",
-          open ? "border-blue-400 ring-2 ring-blue-500/20" : "border-gray-200 hover:border-gray-300"
-        )}
+        className="input-ink flex items-center justify-between text-left"
+        style={{
+          borderColor: open ? "var(--color-ink)" : "var(--color-hairline)",
+        }}
       >
-        <span className="text-gray-800 truncate">{value || "全部"}</span>
+        <span className="truncate" style={{ color: "var(--color-ink)" }}>
+          {value || "全部"}
+        </span>
         <ChevronDown
-          size={13}
-          className={cn(
-            "text-gray-400 flex-shrink-0 ml-1 transition-transform duration-150",
-            open && "rotate-180"
-          )}
+          size={12}
+          className={cn("flex-shrink-0 ml-1 transition-transform duration-150", open && "rotate-180")}
+          style={{ color: "var(--color-ink-faint)" }}
         />
       </button>
 
-      {/* 面板（fixed 定位，不影响文档流）*/}
       {open && (
         <div
           ref={panelRef}
-          style={panelStyle}
-          className="bg-white border border-gray-200 rounded-lg shadow-lg py-1 overflow-hidden"
+          style={{
+            ...panelStyle,
+            backgroundColor: "var(--color-surface)",
+            border: "1px solid var(--color-hairline)",
+            borderRadius: "var(--radius-md)",
+            boxShadow: "var(--shadow-sm)",
+          }}
+          className="py-1 overflow-hidden"
         >
-          {options.map((opt) => (
-            <button
-              key={opt}
-              type="button"
-              onClick={() => { onChange(opt); setOpen(false); }}
-              className={cn(
-                "flex items-center justify-between w-full px-3 py-2 text-sm text-left transition-colors",
-                opt === value
-                  ? "text-blue-600 bg-blue-50"
-                  : "text-gray-700 hover:bg-gray-50"
-              )}
-            >
-              {opt}
-              {opt === value && <Check size={13} className="flex-shrink-0 ml-1" />}
-            </button>
-          ))}
+          {options.map((opt) => {
+            const isActive = opt === value;
+            return (
+              <button
+                key={opt}
+                type="button"
+                onClick={() => {
+                  onChange(opt);
+                  setOpen(false);
+                }}
+                className="flex items-center justify-between w-full px-3 py-2 text-[13px] text-left transition-colors"
+                style={{
+                  color: isActive ? "var(--color-ink)" : "var(--color-ink-muted)",
+                  backgroundColor: isActive ? "var(--color-surface-muted)" : "transparent",
+                  fontWeight: isActive ? 500 : 400,
+                }}
+                onMouseEnter={(e) => {
+                  if (!isActive) e.currentTarget.style.backgroundColor = "var(--color-surface-muted)";
+                }}
+                onMouseLeave={(e) => {
+                  if (!isActive) e.currentTarget.style.backgroundColor = "transparent";
+                }}
+              >
+                {opt}
+                {isActive && <Check size={12} className="flex-shrink-0 ml-1" style={{ color: "var(--color-ink)" }} />}
+              </button>
+            );
+          })}
         </div>
       )}
     </div>
@@ -219,8 +226,9 @@ export function SearchBar({ value, onChange, onSearch }: SearchBarProps) {
   return (
     <div className="relative w-full lg:w-[320px]">
       <Search
-        size={14}
-        className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 pointer-events-none"
+        size={13}
+        className="absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
+        style={{ color: "var(--color-ink-faint)" }}
       />
       <input
         type="text"
@@ -228,11 +236,7 @@ export function SearchBar({ value, onChange, onSearch }: SearchBarProps) {
         value={value}
         onChange={(e) => onChange(e.target.value)}
         onKeyDown={(e) => e.key === "Enter" && onSearch()}
-        className={cn(
-          "h-10 w-full pl-9 pr-4 text-sm border border-gray-200 rounded-xl",
-          "focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-400",
-          "placeholder:text-gray-400 bg-white"
-        )}
+        className="input-ink w-full pl-8"
       />
     </div>
   );

@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import Link from "next/link";
 import { ArrowRight, Check, Sparkles } from "lucide-react";
 import { REGISTER_PATH } from "@/shared/auth";
 
@@ -10,6 +11,7 @@ const plans = [
   {
     id: "basic",
     name: "基础版",
+    english: "Starter",
     description: "适合新店主和夫妻店，先把经营账、库存账跑顺。",
     monthlyPrice: 69,
     yearlyPrice: 690,
@@ -25,6 +27,7 @@ const plans = [
   {
     id: "pro",
     name: "专业版",
+    english: "Professional",
     description: "适合门店稳定增长阶段，需要把流程跑细、账目跑清。",
     monthlyPrice: 199,
     yearlyPrice: 1990,
@@ -40,6 +43,7 @@ const plans = [
   {
     id: "chain",
     name: "连锁版",
+    english: "Chain",
     description: "适合多门店与区域经营团队，统一看盘和统一管控。",
     monthlyPrice: 399,
     yearlyPrice: 3990,
@@ -70,111 +74,176 @@ export default function PricingPage() {
   const [billingMode, setBillingMode] = useState<BillingMode>("monthly");
 
   return (
-    <div className="min-h-screen bg-[#f2f3f0] px-5 py-8 text-neutral-950 md:px-8 md:py-10">
-      <div className="mx-auto flex min-h-[calc(100vh-4rem)] max-w-7xl flex-col rounded-[32px] bg-[radial-gradient(circle_at_top,_rgba(255,255,255,0.92),_rgba(242,243,240,0.84)_60%,_rgba(232,234,229,0.95))] px-5 py-8 shadow-[0_30px_80px_rgba(15,23,42,0.08)] ring-1 ring-black/5 md:px-10 md:py-12">
-        <div className="flex justify-end">
-          <a
-            href={buildRegisterHref("trial", billingMode, true)}
-            className="inline-flex items-center gap-2 rounded-full border border-amber-200 bg-white/85 px-4 py-2 text-sm font-medium text-amber-900 shadow-sm transition hover:bg-white"
-          >
-            免费试用 7 天
-            <ArrowRight size={16} />
-          </a>
-        </div>
-
-        <div className="mt-8 flex flex-col items-center text-center">
-          <h1 className="text-3xl font-semibold tracking-tight text-neutral-900 md:text-5xl">
-            选择你的订阅方式
-          </h1>
-          <div className="mt-5 inline-flex rounded-full border border-[#cbccc9] bg-[#e7e8e5] p-1">
-            <button
-              type="button"
-              onClick={() => setBillingMode("monthly")}
-              className={`rounded-full px-5 py-2 text-sm font-medium transition ${
-                billingMode === "monthly"
-                  ? "bg-neutral-950 text-white shadow-[0_8px_18px_rgba(15,23,42,0.18)]"
-                  : "text-neutral-500"
-              }`}
+    <main
+      className="min-h-screen"
+      style={{ backgroundColor: "var(--color-canvas)", color: "var(--color-ink)" }}
+    >
+      {/* Top bar ------------------------------------------------------- */}
+      <header
+        className="sticky top-0 z-20 backdrop-blur-md"
+        style={{
+          backgroundColor: "hsl(30 20% 99% / 0.85)",
+          borderBottom: "1px solid var(--color-hairline)",
+        }}
+      >
+        <div className="mx-auto flex h-14 max-w-6xl items-center justify-between px-6">
+          <Link href="/" className="flex items-center gap-2">
+            <span
+              className="flex h-6 w-6 items-center justify-center rounded-sm text-[11px] font-semibold"
+              style={{ backgroundColor: "var(--color-ink)", color: "hsl(0 0% 100%)" }}
             >
-              月付
-            </button>
-            <button
-              type="button"
-              onClick={() => setBillingMode("yearly")}
-              className={`rounded-full px-5 py-2 text-sm font-medium transition ${
-                billingMode === "yearly" ? "bg-white text-neutral-900" : "text-neutral-500"
-              }`}
+              C
+            </span>
+            <span className="font-display text-[17px] tracking-tight">ComeBike</span>
+            <span className="label-caps hidden sm:inline-block">ERP</span>
+          </Link>
+          <div className="flex items-center gap-3">
+            <Link href="/" className="btn-ghost text-[12px]">
+              回首页
+            </Link>
+            <Link
+              href={buildRegisterHref("trial", billingMode, true)}
+              className="btn-outline text-[12px]"
             >
-              年付
-            </button>
+              免费试用 7 天
+              <ArrowRight size={13} />
+            </Link>
           </div>
         </div>
+      </header>
 
-        <div className="mt-10 grid gap-6 lg:grid-cols-3 lg:gap-8">
-          {plans.map((plan) => {
+      {/* Hero ---------------------------------------------------------- */}
+      <section className="mx-auto max-w-6xl px-6 pt-20 pb-10 text-center">
+        <p className="label-caps">Pricing · 订阅计划</p>
+        <h1 className="mt-6 text-5xl tracking-tight sm:text-6xl">
+          选择属于你门店的
+          <span className="font-display-italic"> 节奏 </span>
+        </h1>
+        <p
+          className="mx-auto mt-5 max-w-xl text-balance text-[14px] leading-relaxed"
+          style={{ color: "var(--color-ink-muted)" }}
+        >
+          从单店入门到连锁集成，ComeBike ERP 给你一条清晰的增长路径。
+          所有计划均支持 7 天免费试用，无需信用卡。
+        </p>
+
+        {/* Segmented billing toggle */}
+        <div
+          className="mt-10 inline-flex items-center gap-1 rounded-full p-1"
+          style={{
+            backgroundColor: "var(--color-surface)",
+            boxShadow: "inset 0 0 0 1px var(--color-hairline)",
+          }}
+        >
+          <SegmentButton active={billingMode === "monthly"} onClick={() => setBillingMode("monthly")}>
+            月付
+          </SegmentButton>
+          <SegmentButton active={billingMode === "yearly"} onClick={() => setBillingMode("yearly")}>
+            年付
+            <span
+              className="ml-1.5 rounded-full px-1.5 py-0.5 text-[10px] font-medium"
+              style={{
+                backgroundColor: "var(--color-accent-wash)",
+                color: "var(--color-accent-pressed)",
+              }}
+            >
+              省 2 个月
+            </span>
+          </SegmentButton>
+        </div>
+      </section>
+
+      {/* Plans --------------------------------------------------------- */}
+      <section className="mx-auto max-w-6xl px-6 pb-24">
+        <div className="grid gap-6 md:grid-cols-3">
+          {plans.map((plan, index) => {
             const isYearly = billingMode === "yearly";
             const price = isYearly ? plan.yearlyPrice : plan.monthlyPrice;
 
             return (
               <article
                 key={plan.id}
-                className={`flex h-full flex-col rounded-[24px] border bg-white shadow-[0_18px_50px_rgba(15,23,42,0.08)] ${
-                  plan.highlight ? "border-[#ff8400] shadow-[0_22px_60px_rgba(255,132,0,0.16)]" : "border-[#cbccc9]"
-                }`}
+                className={plan.highlight ? "card-editorial relative" : "card-flat relative"}
+                style={
+                  plan.highlight
+                    ? {
+                        boxShadow:
+                          "inset 0 0 0 1px var(--color-ink), 0 12px 32px -16px rgb(0 0 0 / 0.15)",
+                      }
+                    : undefined
+                }
               >
-                <div className="flex min-h-[240px] flex-col gap-6 p-6">
-                  <div className="flex min-h-[108px] items-start justify-between gap-4">
-                    <div className="flex-1">
-                      <h2 className="text-2xl font-semibold text-neutral-900">{plan.name}</h2>
-                      <p className="mt-2 text-sm leading-6 text-neutral-500">{plan.description}</p>
-                    </div>
-                    <div className="flex min-h-7 min-w-[60px] justify-end">
-                      {plan.badge ? (
-                        <div
-                          className={`inline-flex items-center rounded-full px-2.5 py-1 text-xs font-semibold ${
-                            plan.highlight ? "bg-[#fff1e3] text-[#d96a00]" : "bg-neutral-100 text-neutral-500"
-                          }`}
-                        >
-                          {plan.badge}
-                        </div>
-                      ) : null}
-                    </div>
-                  </div>
+                {plan.highlight ? (
+                  <span
+                    className="absolute -top-2.5 left-6 inline-flex h-5 items-center rounded-full px-2.5 text-[10px] font-medium tracking-wider uppercase"
+                    style={{
+                      backgroundColor: "var(--color-ink)",
+                      color: "hsl(0 0% 100%)",
+                      letterSpacing: "0.08em",
+                    }}
+                  >
+                    {plan.badge}
+                  </span>
+                ) : null}
 
-                  <div className="flex min-h-[74px] flex-col justify-end">
-                    <div className="text-4xl font-semibold tracking-tight text-neutral-950">
-                      ¥{price}
-                      <span className="ml-2 text-xl text-neutral-500">/ {isYearly ? "年" : "月"}</span>
-                    </div>
-                    <p className="mt-2 text-sm text-neutral-500">
-                      {isYearly ? "按年结算，适合长期稳定经营。" : "按月灵活开通，适合先跑流程。"}
+                <div className="flex h-full flex-col p-7">
+                  {/* Eyebrow ------------------------------------------ */}
+                  <div className="flex items-center justify-between">
+                    <p className="label-caps">
+                      <span className="font-mono mr-2">0{index + 1}</span>
+                      {plan.english}
                     </p>
+                    {!plan.highlight && plan.badge ? (
+                      <span className="pill">{plan.badge}</span>
+                    ) : null}
                   </div>
-                </div>
 
-                <div className="px-6">
-                  <button
-                    type="button"
-                    className="inline-flex h-11 w-full items-center justify-center rounded-xl bg-neutral-100 text-sm font-medium text-neutral-900 transition hover:bg-neutral-200"
+                  <h2 className="mt-4 font-display text-3xl tracking-tight">{plan.name}</h2>
+                  <p className="mt-2 text-[13px] leading-relaxed" style={{ color: "var(--color-ink-muted)" }}>
+                    {plan.description}
+                  </p>
+
+                  {/* Price -------------------------------------------- */}
+                  <div className="mt-7 flex items-baseline gap-1.5">
+                    <span className="text-[13px]" style={{ color: "var(--color-ink-muted)" }}>
+                      ¥
+                    </span>
+                    <span className="font-display text-5xl tracking-tight tabular-nums">
+                      {price}
+                    </span>
+                    <span className="text-[13px]" style={{ color: "var(--color-ink-subtle)" }}>
+                      / {isYearly ? "年" : "月"}
+                    </span>
+                  </div>
+                  <p className="mt-1 text-[12px]" style={{ color: "var(--color-ink-subtle)" }}>
+                    {isYearly ? "按年结算 · 平均每月省 ¥" + Math.round(((plan.monthlyPrice * 12) - plan.yearlyPrice) / 12) : "按月灵活开通 · 随时升级"}
+                  </p>
+
+                  {/* CTA ---------------------------------------------- */}
+                  <Link
+                    href={buildRegisterHref(plan.id, billingMode)}
+                    className={plan.highlight ? "btn-ink mt-6 w-full" : "btn-outline mt-6 w-full"}
                   >
                     选择并继续
-                  </button>
-                </div>
+                    <ArrowRight size={13} />
+                  </Link>
 
-                <div className="mt-6 flex flex-1 flex-col border-t border-dashed border-neutral-200 px-6 py-6">
-                  <div className="mb-4 flex min-h-7 items-center">
-                    <div className="inline-flex items-center gap-2 rounded-full bg-neutral-100 px-3 py-1 text-xs font-medium text-neutral-600">
-                      <Sparkles size={14} />
-                      包含以下核心能力
-                    </div>
+                  <div className="my-6 divider-hair" />
+
+                  {/* Features ----------------------------------------- */}
+                  <div className="mb-3 flex items-center gap-1.5">
+                    <Sparkles size={12} style={{ color: "var(--color-accent)" }} />
+                    <span className="label-caps">核心能力</span>
                   </div>
-                  <ul className="space-y-3">
+                  <ul className="flex-1 space-y-3">
                     {plan.features.map((feature) => (
-                      <li key={feature} className="flex items-start gap-3 text-sm leading-6 text-neutral-700">
-                        <span className="mt-1 inline-flex h-5 w-5 items-center justify-center rounded-full bg-neutral-900 text-white">
-                          <Check size={12} />
-                        </span>
-                        <span>{feature}</span>
+                      <li key={feature} className="flex items-start gap-2.5 text-[13px] leading-relaxed">
+                        <Check
+                          size={14}
+                          className="mt-0.5 shrink-0"
+                          style={{ color: plan.highlight ? "var(--color-accent)" : "var(--color-ink)" }}
+                        />
+                        <span style={{ color: "var(--color-ink)" }}>{feature}</span>
                       </li>
                     ))}
                   </ul>
@@ -183,7 +252,39 @@ export default function PricingPage() {
             );
           })}
         </div>
-      </div>
-    </div>
+
+        {/* Footer ornaments -------------------------------------------- */}
+        <div className="mt-16 flex flex-col items-center gap-3">
+          <div className="rule-dotted w-16" />
+          <p className="text-[12px]" style={{ color: "var(--color-ink-subtle)" }}>
+            所有计划均包含免费迁移协助 · 随时可以升级或降级 · 按实际天数退款
+          </p>
+        </div>
+      </section>
+    </main>
+  );
+}
+
+function SegmentButton({
+  active,
+  onClick,
+  children,
+}: {
+  active: boolean;
+  onClick: () => void;
+  children: React.ReactNode;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className="inline-flex items-center rounded-full px-5 py-2 text-[13px] font-medium transition-all duration-200"
+      style={{
+        backgroundColor: active ? "var(--color-ink)" : "transparent",
+        color: active ? "hsl(0 0% 100%)" : "var(--color-ink-muted)",
+      }}
+    >
+      {children}
+    </button>
   );
 }

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState, type ComponentType, type ReactNode } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import {
   Loader2,
   MapPinHouse,
@@ -60,162 +60,172 @@ export default function WarehouseManagementPage() {
   }
 
   async function handleDelete(warehouse: Warehouse) {
-    if (!window.confirm(`确认删除仓库“${warehouse.name}”吗？`)) return;
+    if (!window.confirm(`确认删除仓库"${warehouse.name}"吗？`)) return;
     await deleteWarehouseMutation.mutateAsync(warehouse.id);
   }
 
   if (!canManageWarehouses) {
     return (
-      <div className="flex h-full items-center justify-center bg-gray-50 px-8">
-        <div className="rounded-2xl border border-amber-200 bg-white px-8 py-10 text-center">
-          <div className="text-base font-semibold text-gray-900">无权限访问存货仓库</div>
-          <div className="mt-2 text-sm text-gray-500">当前角色没有维护仓库基础资料的权限。</div>
+      <div className="flex h-full items-center justify-center px-8" style={{ backgroundColor: "var(--color-canvas)" }}>
+        <div className="card-editorial px-10 py-12 text-center max-w-md" style={{ borderRadius: "var(--radius-2xl)" }}>
+          <div
+            className="mx-auto mb-4 flex h-10 w-10 items-center justify-center"
+            style={{
+              borderRadius: "var(--radius-md)",
+              backgroundColor: "var(--color-warning-wash)",
+              color: "var(--color-warning)",
+            }}
+          >
+            <WarehouseIcon size={18} />
+          </div>
+          <p className="label-caps mb-2">Access · 权限</p>
+          <h2 className="font-display text-[22px] tracking-tight" style={{ color: "var(--color-ink)" }}>
+            无权限访问存货仓库
+          </h2>
+          <p className="mt-2 text-[13px]" style={{ color: "var(--color-ink-muted)" }}>
+            当前角色没有维护仓库基础资料的权限。
+          </p>
         </div>
       </div>
     );
   }
 
   return (
-    <div className="flex h-full flex-col bg-gray-50">
-      <header className="flex flex-col gap-3 border-b border-gray-100 bg-white px-4 py-3 sm:flex-row sm:items-center sm:justify-between sm:px-6 lg:px-8">
+    <div className="flex h-full flex-col" style={{ backgroundColor: "var(--color-canvas)" }}>
+      <header
+        className="flex flex-col gap-4 px-6 pt-8 pb-6 sm:flex-row sm:items-end sm:justify-between sm:px-10 lg:px-14"
+        style={{ borderBottom: "1px solid var(--color-hairline)" }}
+      >
         <div>
-          <h1 className="text-sm font-semibold text-gray-900">存货仓库</h1>
-          <div className="mt-1 text-xs text-gray-500">维护主仓库、分仓库、北京仓、上海仓等实际业务仓库。</div>
+          <p className="label-caps mb-2.5">Inventory · 仓库</p>
+          <h1 className="text-4xl tracking-tight">存货仓库</h1>
+          <p className="mt-2 max-w-xl text-[13px]" style={{ color: "var(--color-ink-muted)" }}>
+            维护主仓库、分仓库以及各地实际业务仓库的基础联系资料与默认状态。
+          </p>
         </div>
-        <button
-          onClick={() => setDialog({ open: true, warehouse: null })}
-          className="inline-flex items-center gap-2 rounded-xl bg-blue-600 px-4 py-2.5 text-sm font-medium text-white transition hover:bg-blue-700"
-        >
-          <Plus size={16} />
+        <button onClick={() => setDialog({ open: true, warehouse: null })} className="btn-ink">
+          <Plus size={14} />
           新建仓库
         </button>
       </header>
 
-      <div className="flex-1 overflow-auto px-4 py-5 sm:px-6 sm:py-6 lg:px-8">
-        <div className="grid gap-4 md:grid-cols-3">
-          <StatCard icon={WarehouseIcon} label="仓库总数" value={String(stats.total)} />
-          <StatCard icon={MapPinHouse} label="启用仓库" value={String(stats.enabled)} />
-          <StatCard icon={WarehouseIcon} label="默认仓库" value={stats.defaultWarehouse} />
-        </div>
+      <div className="flex-1 overflow-auto px-6 py-8 sm:px-10 lg:px-14">
+        <div className="space-y-6">
+          <section className="grid gap-4 md:grid-cols-3">
+            <StatCard icon={<WarehouseIcon size={16} />} eyebrow="Total · 总数" label="仓库总数" value={String(stats.total)} tone="ink" />
+            <StatCard icon={<MapPinHouse size={16} />} eyebrow="Active · 启用" label="启用仓库" value={String(stats.enabled)} tone="success" />
+            <StatCard icon={<WarehouseIcon size={16} />} eyebrow="Default · 默认" label="默认仓库" value={stats.defaultWarehouse} tone="accent" />
+          </section>
 
-        <div className="mt-5 rounded-2xl border border-gray-100 bg-white p-5">
-          <div className="flex flex-col gap-3 sm:flex-row sm:items-end">
-            <div className="flex flex-col gap-1.5">
-              <label className="text-xs font-medium text-gray-500">搜索仓库</label>
-              <div className="relative">
-                <Search
-                  size={14}
-                  className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-gray-400"
-                />
-                <input
-                  value={searchInput}
-                  onChange={(e) => setSearchInput(e.target.value)}
-                  onKeyDown={(e) => e.key === "Enter" && setSearch(searchInput.trim())}
-                  placeholder="名称 / 联系人 / 电话 / 地址"
-                  className="h-10 w-full rounded-xl border border-gray-200 pl-9 pr-3 text-sm sm:w-80"
-                />
+          <section className="card-flat p-5">
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-end">
+              <div className="flex flex-col gap-1.5 flex-1">
+                <label className="label-caps">搜索仓库</label>
+                <div className="relative">
+                  <Search
+                    size={13}
+                    className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2"
+                    style={{ color: "var(--color-ink-faint)" }}
+                  />
+                  <input
+                    value={searchInput}
+                    onChange={(e) => setSearchInput(e.target.value)}
+                    onKeyDown={(e) => e.key === "Enter" && setSearch(searchInput.trim())}
+                    placeholder="名称 / 联系人 / 电话 / 地址"
+                    className="input-ink w-full pl-8 sm:max-w-md"
+                  />
+                </div>
+              </div>
+              <button onClick={() => setSearch(searchInput.trim())} className="btn-ink">
+                查询
+              </button>
+            </div>
+          </section>
+
+          <section className="card-flat overflow-hidden">
+            <div className="flex items-center justify-between px-5 py-4" style={{ borderBottom: "1px solid var(--color-hairline)" }}>
+              <div>
+                <p className="label-caps mb-0.5">Warehouses · 仓库列表</p>
+                <p className="text-[13px]" style={{ color: "var(--color-ink-muted)" }}>
+                  共 <span className="font-mono tabular-nums">{warehouses.length}</span> 条记录
+                </p>
               </div>
             </div>
-            <button
-              onClick={() => setSearch(searchInput.trim())}
-              className="rounded-xl bg-gray-900 px-4 py-2.5 text-sm font-medium text-white transition hover:bg-black"
-            >
-              搜索
-            </button>
-          </div>
-        </div>
-
-        <div className="mt-5 overflow-hidden rounded-2xl border border-gray-100 bg-white">
-          <div className="overflow-x-auto">
-            <table className="w-full min-w-[980px] text-sm">
-              <thead className="bg-gray-50 text-xs text-gray-500">
-                <tr>
-                  <th className="px-4 py-3 text-left font-medium">仓库名称</th>
-                  <th className="px-4 py-3 text-left font-medium">联系人</th>
-                  <th className="px-4 py-3 text-left font-medium">联系电话</th>
-                  <th className="px-4 py-3 text-left font-medium">地址</th>
-                  <th className="px-4 py-3 text-left font-medium">状态</th>
-                  <th className="px-4 py-3 text-left font-medium">默认</th>
-                  <th className="px-4 py-3 text-left font-medium">更新时间</th>
-                  <th className="px-4 py-3 text-right font-medium">操作</th>
-                </tr>
-              </thead>
-              <tbody>
-                {isLoading ? (
+            <div className="overflow-x-auto">
+              <table className="w-full min-w-[980px] text-[13px]">
+                <thead>
                   <tr>
-                    <td colSpan={8} className="px-4 py-16 text-center text-gray-400">
-                      <Loader2 size={20} className="mx-auto animate-spin" />
-                    </td>
+                    <TH>仓库名称</TH>
+                    <TH>联系人</TH>
+                    <TH>联系电话</TH>
+                    <TH>地址</TH>
+                    <TH>状态</TH>
+                    <TH>默认</TH>
+                    <TH>更新时间</TH>
+                    <TH align="right">操作</TH>
                   </tr>
-                ) : warehouses.length === 0 ? (
-                  <tr>
-                    <td colSpan={8} className="px-4 py-16 text-center text-sm text-gray-400">
-                      暂无仓库数据
-                    </td>
-                  </tr>
-                ) : (
-                  warehouses.map((row) => (
-                    <tr key={row.id} className="border-t border-gray-100">
-                      <td className="px-4 py-4">
-                        <div className="font-medium text-gray-900">{row.name}</div>
-                        {row.remark ? <div className="mt-1 text-xs text-gray-400">{row.remark}</div> : null}
-                      </td>
-                      <td className="px-4 py-4 text-gray-600">{row.contact_name || "—"}</td>
-                      <td className="px-4 py-4 text-gray-600">{row.contact_phone || "—"}</td>
-                      <td className="px-4 py-4 text-gray-600">{row.address || "—"}</td>
-                      <td className="px-4 py-4">
-                        <span
-                          className={`rounded-full border px-2.5 py-1 text-xs font-medium ${
-                            row.status === "启用"
-                              ? "border-green-200 bg-green-50 text-green-700"
-                              : "border-gray-200 bg-gray-100 text-gray-600"
-                          }`}
-                        >
-                          {row.status}
-                        </span>
-                      </td>
-                      <td className="px-4 py-4">
-                        {row.is_default ? (
-                          <span className="rounded-full border border-blue-200 bg-blue-50 px-2.5 py-1 text-xs font-medium text-blue-700">
-                            默认仓库
-                          </span>
-                        ) : (
-                          <span className="text-gray-400">—</span>
-                        )}
-                      </td>
-                      <td className="px-4 py-4 text-gray-500">
-                        {new Date(row.updated_at).toLocaleString("zh-CN")}
-                      </td>
-                      <td className="px-4 py-4">
-                        <div className="flex justify-end gap-2">
-                          <button
-                            onClick={() => setDialog({ open: true, warehouse: row })}
-                            className="rounded-lg border border-gray-200 px-3 py-1.5 text-xs text-gray-700 transition hover:bg-gray-50"
-                          >
-                            <span className="inline-flex items-center gap-1.5">
-                              <Pencil size={14} />
-                              编辑
-                            </span>
-                          </button>
-                          <button
-                            onClick={() => void handleDelete(row)}
-                            disabled={row.is_default || deleteWarehouseMutation.isPending}
-                            title={row.is_default ? "默认仓库不可删除" : undefined}
-                            className="rounded-lg border border-red-200 px-3 py-1.5 text-xs text-red-600 transition hover:bg-red-50 disabled:cursor-not-allowed disabled:opacity-40"
-                          >
-                            <span className="inline-flex items-center gap-1.5">
-                              <Trash2 size={14} />
-                              删除
-                            </span>
-                          </button>
-                        </div>
+                </thead>
+                <tbody>
+                  {isLoading ? (
+                    <tr>
+                      <td colSpan={8} className="px-4 py-16 text-center">
+                        <Loader2 size={18} className="mx-auto animate-spin" style={{ color: "var(--color-ink-faint)" }} />
                       </td>
                     </tr>
-                  ))
-                )}
-              </tbody>
-            </table>
-          </div>
+                  ) : warehouses.length === 0 ? (
+                    <tr>
+                      <td colSpan={8} className="px-4 py-16 text-center text-[13px]" style={{ color: "var(--color-ink-faint)" }}>
+                        暂无仓库数据
+                      </td>
+                    </tr>
+                  ) : (
+                    warehouses.map((row) => (
+                      <tr key={row.id} style={{ borderTop: "1px solid var(--color-hairline)" }}>
+                        <TD>
+                          <div style={{ color: "var(--color-ink)", fontWeight: 500 }}>{row.name}</div>
+                          {row.remark ? (
+                            <div className="mt-1 text-[12px]" style={{ color: "var(--color-ink-faint)" }}>
+                              {row.remark}
+                            </div>
+                          ) : null}
+                        </TD>
+                        <TD muted>{row.contact_name || "—"}</TD>
+                        <TD muted mono>
+                          {row.contact_phone || "—"}
+                        </TD>
+                        <TD muted>{row.address || "—"}</TD>
+                        <TD>
+                          <span className={row.status === "启用" ? "pill pill-success" : "pill"}>{row.status}</span>
+                        </TD>
+                        <TD>{row.is_default ? <span className="pill pill-accent">默认仓库</span> : <span style={{ color: "var(--color-ink-faint)" }}>—</span>}</TD>
+                        <TD muted mono>
+                          {new Date(row.updated_at).toLocaleString("zh-CN")}
+                        </TD>
+                        <TD align="right">
+                          <div className="flex justify-end gap-2">
+                            <button onClick={() => setDialog({ open: true, warehouse: row })} className="btn-ghost text-[12px]">
+                              <Pencil size={12} />
+                              编辑
+                            </button>
+                            <button
+                              onClick={() => void handleDelete(row)}
+                              disabled={row.is_default || deleteWarehouseMutation.isPending}
+                              title={row.is_default ? "默认仓库不可删除" : undefined}
+                              className="btn-ghost text-[12px] disabled:cursor-not-allowed disabled:opacity-40"
+                              style={{ color: "var(--color-danger)" }}
+                            >
+                              <Trash2 size={12} />
+                              删除
+                            </button>
+                          </div>
+                        </TD>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </section>
         </div>
       </div>
 
@@ -276,19 +286,26 @@ function WarehouseDialog({
   }
 
   return (
-    <div className="fixed inset-0 z-50 overflow-y-auto bg-black/40 px-4 py-6">
+    <div className="fixed inset-0 z-50 overflow-y-auto px-4 py-6 animate-fade-in" style={{ backgroundColor: "rgba(12, 13, 16, 0.55)" }}>
       <div className="flex min-h-full items-center justify-center">
-        <div className="flex max-h-[92vh] w-full max-w-2xl flex-col overflow-hidden rounded-3xl bg-white shadow-2xl">
-          <div className="flex items-start justify-between border-b border-gray-100 px-6 py-5">
+        <div
+          className="card-editorial flex max-h-[92vh] w-full max-w-2xl flex-col overflow-hidden animate-fade-in-up"
+          style={{ borderRadius: "var(--radius-2xl)" }}
+        >
+          <div className="flex items-start justify-between px-6 py-5" style={{ borderBottom: "1px solid var(--color-hairline)" }}>
             <div className="flex items-center gap-3">
-              <div className="rounded-2xl bg-blue-50 p-3 text-blue-600">
-                <WarehouseIcon size={20} />
+              <div
+                className="flex h-10 w-10 items-center justify-center"
+                style={{ borderRadius: "var(--radius-md)", backgroundColor: "var(--color-accent-wash)", color: "var(--color-accent)" }}
+              >
+                <WarehouseIcon size={18} />
               </div>
               <div>
-                <div className="text-xl font-semibold text-gray-900">
+                <p className="label-caps mb-0.5">{warehouse ? "Edit · 编辑" : "New · 新建"}</p>
+                <div className="font-display text-[20px] tracking-tight" style={{ color: "var(--color-ink)" }}>
                   {warehouse ? "编辑仓库" : "新建仓库"}
                 </div>
-                <div className="mt-1 text-sm text-gray-500">
+                <div className="mt-0.5 text-[12px]" style={{ color: "var(--color-ink-muted)" }}>
                   维护主仓库、分仓库和各地仓库的基础联系资料。
                 </div>
               </div>
@@ -296,9 +313,10 @@ function WarehouseDialog({
             <button
               onClick={onClose}
               aria-label="关闭仓库弹窗"
-              className="rounded-full p-2 text-gray-400 transition hover:bg-gray-100 hover:text-gray-700"
+              className="btn-ghost p-2"
+              style={{ color: "var(--color-ink-muted)" }}
             >
-              <X size={18} />
+              <X size={16} />
             </button>
           </div>
 
@@ -308,8 +326,8 @@ function WarehouseDialog({
                 <input
                   value={name}
                   onChange={(e) => setName(e.target.value)}
-                  className="h-11 w-full rounded-xl border border-gray-200 px-3 text-sm"
-                  placeholder="例如：主仓库 / 北京仓 / 上海仓"
+                  className="input-ink w-full"
+                  placeholder="主仓库 / 北京仓 / 上海仓"
                 />
               </Field>
               <Field label="状态">
@@ -317,64 +335,52 @@ function WarehouseDialog({
                   value={status}
                   onChange={(value) => setStatus((value as WarehouseStatus) || "启用")}
                   options={WAREHOUSE_STATUSES.map((item) => ({ value: item, label: item }))}
-                  className="h-11 w-full rounded-xl"
+                  className="input-ink w-full"
                 />
               </Field>
               <Field label="联系人">
-                <input
-                  value={contactName}
-                  onChange={(e) => setContactName(e.target.value)}
-                  className="h-11 w-full rounded-xl border border-gray-200 px-3 text-sm"
-                />
+                <input value={contactName} onChange={(e) => setContactName(e.target.value)} className="input-ink w-full" />
               </Field>
               <Field label="联系电话">
-                <input
-                  value={contactPhone}
-                  onChange={(e) => setContactPhone(e.target.value)}
-                  className="h-11 w-full rounded-xl border border-gray-200 px-3 text-sm"
-                />
+                <input value={contactPhone} onChange={(e) => setContactPhone(e.target.value)} className="input-ink font-mono w-full" />
               </Field>
               <Field label="地址" className="md:col-span-2">
-                <input
-                  value={address}
-                  onChange={(e) => setAddress(e.target.value)}
-                  className="h-11 w-full rounded-xl border border-gray-200 px-3 text-sm"
-                />
+                <input value={address} onChange={(e) => setAddress(e.target.value)} className="input-ink w-full" />
               </Field>
               <Field label="备注" className="md:col-span-2">
-                <textarea
-                  value={remark}
-                  onChange={(e) => setRemark(e.target.value)}
-                  rows={4}
-                  className="w-full rounded-xl border border-gray-200 px-3 py-3 text-sm"
-                />
+                <textarea value={remark} onChange={(e) => setRemark(e.target.value)} rows={4} className="input-ink w-full py-3 resize-none" />
               </Field>
             </div>
 
-            <label className="mt-5 flex items-center gap-3 rounded-2xl border border-gray-200 bg-gray-50 px-4 py-3 text-sm text-gray-700">
+            <label
+              className="mt-5 flex items-center gap-3 px-4 py-3 text-[13px]"
+              style={{
+                borderRadius: "var(--radius-md)",
+                border: "1px solid var(--color-hairline)",
+                backgroundColor: "var(--color-surface-muted)",
+                color: "var(--color-ink)",
+              }}
+            >
               <input
                 type="checkbox"
                 checked={isDefault}
                 onChange={(e) => setIsDefault(e.target.checked)}
-                className="h-4 w-4 rounded border-gray-300 text-blue-600"
+                className="h-4 w-4 rounded"
+                style={{ accentColor: "var(--color-accent)" }}
               />
               设为默认仓库
             </label>
           </div>
 
-          <div className="flex items-center justify-end gap-3 border-t border-gray-100 px-6 py-4">
-            <button
-              onClick={onClose}
-              className="rounded-xl border border-gray-200 px-4 py-2.5 text-sm text-gray-700 transition hover:bg-gray-50"
-            >
+          <div
+            className="flex items-center justify-end gap-3 px-6 py-4"
+            style={{ borderTop: "1px solid var(--color-hairline)", backgroundColor: "var(--color-surface-muted)" }}
+          >
+            <button onClick={onClose} className="btn-outline">
               取消
             </button>
-            <button
-              onClick={() => void handleSubmit()}
-              disabled={busy}
-              className="inline-flex items-center gap-2 rounded-xl bg-blue-600 px-4 py-2.5 text-sm font-medium text-white transition hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-60"
-            >
-              {busy ? <Loader2 size={16} className="animate-spin" /> : null}
+            <button onClick={() => void handleSubmit()} disabled={busy} className="btn-ink disabled:opacity-60">
+              {busy ? <Loader2 size={14} className="animate-spin" /> : null}
               保存仓库
             </button>
           </div>
@@ -385,26 +391,89 @@ function WarehouseDialog({
 }
 
 function StatCard({
-  icon: Icon,
+  icon,
+  eyebrow,
   label,
   value,
+  tone = "ink",
 }: {
-  icon: ComponentType<{ size?: number; className?: string }>;
+  icon: ReactNode;
+  eyebrow?: string;
   label: string;
   value: string;
+  tone?: "ink" | "success" | "warning" | "accent" | "danger";
 }) {
+  const toneStyle: Record<string, { bg: string; color: string }> = {
+    ink: { bg: "var(--color-ink-wash)", color: "var(--color-ink)" },
+    success: { bg: "var(--color-success-wash)", color: "var(--color-success)" },
+    warning: { bg: "var(--color-warning-wash)", color: "var(--color-warning)" },
+    accent: { bg: "var(--color-accent-wash)", color: "var(--color-accent)" },
+    danger: { bg: "var(--color-danger-wash)", color: "var(--color-danger)" },
+  };
+  const t = toneStyle[tone];
   return (
-    <div className="rounded-2xl border border-gray-100 bg-white p-5">
-      <div className="flex items-center gap-3">
-        <div className="rounded-2xl bg-blue-50 p-3 text-blue-600">
-          <Icon size={20} />
-        </div>
+    <div className="card-flat p-5">
+      <div className="flex items-start justify-between">
         <div>
-          <div className="text-xs text-gray-500">{label}</div>
-          <div className="mt-1 text-2xl font-semibold text-gray-900">{value}</div>
+          {eyebrow ? <p className="label-caps mb-1.5">{eyebrow}</p> : null}
+          <div className="text-[12px]" style={{ color: "var(--color-ink-muted)" }}>
+            {label}
+          </div>
+          <div
+            className="mt-3 font-display tracking-tight tabular-nums"
+            style={{ color: "var(--color-ink)", fontSize: "26px", lineHeight: 1.1 }}
+          >
+            {value}
+          </div>
+        </div>
+        <div
+          className="flex h-9 w-9 items-center justify-center"
+          style={{ borderRadius: "var(--radius-md)", backgroundColor: t.bg, color: t.color }}
+        >
+          {icon}
         </div>
       </div>
     </div>
+  );
+}
+
+function TH({ children, align = "left" }: { children: ReactNode; align?: "left" | "right" | "center" }) {
+  return (
+    <th
+      className="label-caps px-4 py-3"
+      style={{
+        textAlign: align,
+        color: "var(--color-ink-muted)",
+        fontWeight: 500,
+        backgroundColor: "var(--color-surface-muted)",
+      }}
+    >
+      {children}
+    </th>
+  );
+}
+
+function TD({
+  children,
+  align = "left",
+  mono,
+  muted,
+}: {
+  children: ReactNode;
+  align?: "left" | "right" | "center";
+  mono?: boolean;
+  muted?: boolean;
+}) {
+  return (
+    <td
+      className={`px-4 py-4 ${mono ? "font-mono tabular-nums" : ""}`}
+      style={{
+        textAlign: align,
+        color: muted ? "var(--color-ink-muted)" : "var(--color-ink)",
+      }}
+    >
+      {children}
+    </td>
   );
 }
 
@@ -419,7 +488,7 @@ function Field({
 }) {
   return (
     <div className={`flex flex-col gap-1.5 ${className ?? ""}`}>
-      <span className="text-xs font-medium text-gray-500">{label}</span>
+      <span className="label-caps">{label}</span>
       {children}
     </div>
   );

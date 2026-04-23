@@ -118,47 +118,46 @@ export function ProductManagementPage({
   }
 
   return (
-    <div className="flex h-full flex-col bg-gray-50">
-      <header className="flex h-14 flex-shrink-0 items-center justify-between gap-4 border-b border-gray-100 bg-white px-8">
-        <h1 className="text-sm font-semibold text-gray-900">{title}</h1>
-        <div className="flex flex-shrink-0 items-center gap-2">
+    <div className="flex h-full flex-col" style={{ backgroundColor: "var(--color-canvas)" }}>
+      <header
+        className="flex flex-col gap-4 px-6 pt-8 pb-6 sm:flex-row sm:items-end sm:justify-between sm:px-10 lg:px-14"
+        style={{ borderBottom: "1px solid var(--color-hairline)" }}
+      >
+        <div>
+          <p className="label-caps mb-2.5">Catalog · 商品</p>
+          <h1 className="text-4xl tracking-tight">{title}</h1>
+          <p className="mt-2 max-w-xl text-[13px]" style={{ color: "var(--color-ink-muted)" }}>
+            维护品牌、型号、规格与库存状态，所有操作均同步影响采购、库存与销售模块。
+          </p>
+        </div>
+        <div className="flex flex-shrink-0 flex-wrap items-center gap-2">
           {showVehicleTypeOrder ? (
-            <button
-              onClick={() => setOrderDialogOpen(true)}
-              className="flex h-10 items-center gap-1.5 rounded-lg border border-gray-200 bg-white px-4 text-sm font-medium text-gray-600 transition-colors hover:bg-gray-50 whitespace-nowrap"
-            >
-              <ArrowUpDown size={15} />
+            <button onClick={() => setOrderDialogOpen(true)} className="btn-outline">
+              <ArrowUpDown size={14} />
               整车分类排序
             </button>
           ) : null}
-          <button
-            onClick={handleAddNew}
-            className="flex h-10 items-center gap-1.5 rounded-lg bg-blue-600 px-4 text-sm font-medium text-white transition-colors hover:bg-blue-700 whitespace-nowrap"
-          >
-            <Plus size={15} />
+          <button onClick={handleAddNew} className="btn-ink">
+            <Plus size={14} />
             {addButtonLabel}
           </button>
         </div>
       </header>
 
       <div className="flex-1 overflow-auto">
-        <div className="space-y-5 px-8 py-5">
-          <section className="space-y-4 rounded-2xl border border-gray-100 bg-white px-6 py-5 shadow-sm shadow-gray-100/60">
+        <div className="space-y-6 px-6 py-8 sm:px-10 lg:px-14">
+          <section className="card-flat space-y-5 px-6 py-5">
             <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
               <div className="min-w-0 flex-1">
-                <p className="mb-2 text-xs font-medium text-gray-500">品牌筛选</p>
+                <p className="label-caps mb-2.5">品牌筛选</p>
                 <BrandTabs brands={brandsData} active={activeBrand} onChange={setActiveBrand} />
               </div>
               <div className="w-full lg:w-auto lg:flex-shrink-0">
-                <SearchBar
-                  value={searchInput}
-                  onChange={setSearchInput}
-                  onSearch={handleSearch}
-                />
+                <SearchBar value={searchInput} onChange={setSearchInput} onSearch={handleSearch} />
               </div>
             </div>
 
-            <div className="border-t border-gray-100 pt-4">
+            <div className="pt-5" style={{ borderTop: "1px solid var(--color-hairline)" }}>
               <FilterBar
                 filters={filters}
                 onChange={(partial) => setFilters((prev) => ({ ...prev, ...partial }))}
@@ -171,16 +170,21 @@ export function ProductManagementPage({
 
           {isLoading ? (
             <div className="flex items-center justify-center py-32">
-              <div className="h-7 w-7 animate-spin rounded-full border-2 border-blue-600 border-t-transparent" />
+              <Loader2 size={22} className="animate-spin" style={{ color: "var(--color-ink-faint)" }} />
             </div>
           ) : isError ? (
-            <div className="flex flex-col items-center justify-center gap-2 py-32 text-gray-400">
-              <svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5">
-                <circle cx="12" cy="12" r="10" />
-                <line x1="12" y1="8" x2="12" y2="12" />
-                <line x1="12" y1="16" x2="12.01" y2="16" />
-              </svg>
-              <p className="text-sm">加载失败，请检查后端服务是否运行</p>
+            <div
+              className="card-flat flex flex-col items-center justify-center gap-3 py-24"
+              style={{ color: "var(--color-ink-muted)" }}
+            >
+              <div
+                className="flex h-10 w-10 items-center justify-center"
+                style={{ borderRadius: "var(--radius-md)", backgroundColor: "var(--color-danger-wash)", color: "var(--color-danger)" }}
+              >
+                <AlertTriangle size={18} />
+              </div>
+              <p className="label-caps">Error · 加载失败</p>
+              <p className="text-[13px]">请检查后端服务是否运行</p>
             </div>
           ) : (
             <VehicleGrid
@@ -213,49 +217,62 @@ export function ProductManagementPage({
       ) : null}
 
       {deletingVehicle ? (
-        <div className="fixed inset-0 z-50 flex items-center justify-center">
+        <div className="fixed inset-0 z-[60] overflow-y-auto px-4 py-6 animate-fade-in">
           <div
-            className="absolute inset-0 bg-black/40 backdrop-blur-sm"
+            className="absolute inset-0"
+            style={{ backgroundColor: "rgba(12, 13, 16, 0.55)" }}
             onClick={() => !deleteMutation.isPending && setDeletingVehicle(null)}
           />
-          <div className="relative flex w-[360px] flex-col gap-5 rounded-2xl bg-white p-6 shadow-2xl">
-            <div className="flex flex-col items-center gap-3 text-center">
-              <div className="flex h-12 w-12 items-center justify-center rounded-full bg-red-50">
-                <AlertTriangle size={22} className="text-red-500" />
-              </div>
-              <div>
-                <h3 className="text-base font-semibold text-gray-900">确认删除商品？</h3>
-                <p className="mt-1.5 text-sm leading-relaxed text-gray-500">
-                  即将删除
-                  <span className="font-medium text-gray-800"> 「{deletingVehicle.model_name}」 </span>
-                  及其关联规格，此操作不可撤销。
-                </p>
-              </div>
-            </div>
-
-            <div className="flex gap-3">
-              <button
-                onClick={() => setDeletingVehicle(null)}
-                disabled={deleteMutation.isPending}
-                className="flex-1 rounded-xl border border-gray-200 py-2.5 text-sm font-medium text-gray-700 transition-colors hover:bg-gray-50 disabled:opacity-50"
+          <div className="relative flex min-h-full items-center justify-center">
+            <div
+              className="card-editorial relative w-full max-w-md p-7 animate-fade-in-up"
+              style={{ borderRadius: "var(--radius-2xl)" }}
+            >
+              <div
+                className="mx-auto mb-4 flex h-11 w-11 items-center justify-center"
+                style={{
+                  borderRadius: "var(--radius-md)",
+                  backgroundColor: "var(--color-danger-wash)",
+                  color: "var(--color-danger)",
+                }}
               >
-                取消
-              </button>
-              <button
-                onClick={handleConfirmDelete}
-                disabled={deleteMutation.isPending}
-                className={cn(
-                  "flex-1 rounded-xl bg-red-500 py-2.5 text-sm font-medium text-white transition-colors",
-                  deleteMutation.isPending ? "cursor-not-allowed opacity-60" : "hover:bg-red-600"
-                )}
-              >
-                {deleteMutation.isPending ? (
-                  <span className="flex items-center justify-center gap-2">
-                    <Loader2 size={14} className="animate-spin" />
-                    删除中...
-                  </span>
-                ) : "确认删除"}
-              </button>
+                <AlertTriangle size={18} />
+              </div>
+              <p className="label-caps mb-1.5 text-center">Confirm · 删除</p>
+              <h3 className="text-center font-display text-[20px] tracking-tight" style={{ color: "var(--color-ink)" }}>
+                确认删除商品？
+              </h3>
+              <p className="mt-2 text-center text-[13px]" style={{ color: "var(--color-ink-muted)" }}>
+                即将删除
+                <span className="mx-1 font-mono" style={{ color: "var(--color-ink)" }}>
+                  「{deletingVehicle.model_name}」
+                </span>
+                及其关联规格，此操作不可撤销。
+              </p>
+              <div className="mt-6 flex gap-3">
+                <button
+                  onClick={() => setDeletingVehicle(null)}
+                  disabled={deleteMutation.isPending}
+                  className="btn-outline flex-1 justify-center disabled:opacity-50"
+                >
+                  取消
+                </button>
+                <button
+                  onClick={handleConfirmDelete}
+                  disabled={deleteMutation.isPending}
+                  className={cn("btn-ink flex-1 justify-center", deleteMutation.isPending && "opacity-60 cursor-not-allowed")}
+                  style={{ backgroundColor: "var(--color-danger)", borderColor: "var(--color-danger)" }}
+                >
+                  {deleteMutation.isPending ? (
+                    <>
+                      <Loader2 size={14} className="animate-spin" />
+                      删除中...
+                    </>
+                  ) : (
+                    "确认删除"
+                  )}
+                </button>
+              </div>
             </div>
           </div>
         </div>

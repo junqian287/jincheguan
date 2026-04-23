@@ -43,14 +43,26 @@ function firstDayOfMonthString() {
 
 function StatCard({ label, value, icon: Icon }: StatItem) {
   return (
-    <div className="rounded-2xl border border-gray-100 bg-white p-5 shadow-sm shadow-gray-100/60">
+    <div className="card-flat p-5">
       <div className="flex items-start justify-between">
         <div>
-          <div className="text-sm text-gray-500">{label}</div>
-          <div className="mt-3 text-2xl font-semibold text-gray-900">{value}</div>
+          <p className="label-caps">{label}</p>
+          <div
+            className="mt-2 font-display tracking-tight tabular-nums"
+            style={{ fontSize: "28px", color: "var(--color-ink)" }}
+          >
+            {value}
+          </div>
         </div>
-        <div className="flex h-10 w-10 items-center justify-center rounded-2xl bg-blue-50 text-blue-600">
-          <Icon size={18} />
+        <div
+          className="flex h-9 w-9 items-center justify-center"
+          style={{
+            borderRadius: "var(--radius-md)",
+            backgroundColor: "var(--color-ink-wash)",
+            color: "var(--color-ink)",
+          }}
+        >
+          <Icon size={16} />
         </div>
       </div>
     </div>
@@ -60,14 +72,13 @@ function StatCard({ label, value, icon: Icon }: StatItem) {
 function FilterField({ label, children }: { label: string; children: React.ReactNode }) {
   return (
     <div className="flex flex-col gap-1.5">
-      <label className="text-xs font-medium text-gray-500">{label}</label>
+      <label className="label-caps">{label}</label>
       {children}
     </div>
   );
 }
 
-const inputClassName =
-  "h-10 min-w-[160px] rounded-lg border border-gray-200 bg-white px-3 text-sm text-gray-700 outline-none transition focus:border-blue-300 focus:ring-2 focus:ring-blue-100";
+const inputClassName = "input-ink min-w-[160px]";
 
 export function OrderModuleScaffold({
   title,
@@ -99,12 +110,15 @@ export function OrderModuleScaffold({
   }
 
   return (
-    <div className="flex h-full flex-col bg-gray-50">
-      <header className="flex h-14 flex-shrink-0 items-center border-b border-gray-100 bg-white px-8">
-        <h1 className="text-sm font-semibold text-gray-900">{title}</h1>
+    <div className="flex h-full flex-col" style={{ backgroundColor: "var(--color-canvas)" }}>
+      <header
+        className="flex h-14 flex-shrink-0 items-center px-8"
+        style={{ borderBottom: "1px solid var(--color-hairline)", backgroundColor: "var(--color-surface)" }}
+      >
+        <p className="label-caps">{title}</p>
       </header>
 
-      <div className="flex-1 overflow-auto px-8 py-5">
+      <div className="flex-1 overflow-auto px-8 py-6">
         <div className="space-y-5">
           <section className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
             {stats.map((item) => (
@@ -112,7 +126,7 @@ export function OrderModuleScaffold({
             ))}
           </section>
 
-          <section className="rounded-2xl border border-gray-100 bg-white p-5 shadow-sm shadow-gray-100/60">
+          <section className="card-flat p-5">
             <div className="flex flex-wrap items-end gap-3">
               <FilterField label="单据类型">
                 <select value={documentType} onChange={(e) => setDocumentType(e.target.value)} className={inputClassName}>
@@ -149,7 +163,11 @@ export function OrderModuleScaffold({
               </FilterField>
               <FilterField label="搜索">
                 <div className="relative">
-                  <Search size={14} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
+                  <Search
+                    size={14}
+                    className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2"
+                    style={{ color: "var(--color-ink-faint)" }}
+                  />
                   <input
                     type="text"
                     value={search}
@@ -159,52 +177,95 @@ export function OrderModuleScaffold({
                   />
                 </div>
               </FilterField>
-              <button className="h-10 rounded-lg bg-blue-600 px-4 text-sm font-medium text-white hover:bg-blue-700">
-                查询
-              </button>
-              <button
-                onClick={handleReset}
-                className="h-10 rounded-lg border border-gray-200 px-4 text-sm font-medium text-gray-600 hover:bg-gray-50"
-              >
+              <button className="btn-ink">查询</button>
+              <button onClick={handleReset} className="btn-outline">
                 重置
               </button>
             </div>
-
           </section>
 
-          <section className="overflow-hidden rounded-2xl border border-gray-100 bg-white shadow-sm shadow-gray-100/60">
-            <div className="border-b border-gray-100 px-5 py-4">
-              <div className="text-sm font-semibold text-gray-900">单据列表</div>
+          <section className="card-flat overflow-hidden">
+            <div
+              className="px-5 py-4"
+              style={{ borderBottom: "1px solid var(--color-hairline)" }}
+            >
+              <p className="label-caps">单据列表</p>
             </div>
 
             <div className="px-5 py-10">
-              <div className="rounded-2xl border border-dashed border-gray-200 bg-gray-50/70 px-6 py-12 text-center">
-                <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-white text-gray-400 shadow-sm">
-                  <ClipboardList size={24} />
+              <div
+                className="px-6 py-12 text-center"
+                style={{
+                  borderRadius: "var(--radius-lg)",
+                  border: "1px dashed var(--color-hairline)",
+                  backgroundColor: "var(--color-surface-muted)",
+                }}
+              >
+                <div
+                  className="mx-auto flex h-12 w-12 items-center justify-center"
+                  style={{
+                    borderRadius: "var(--radius-md)",
+                    backgroundColor: "var(--color-surface)",
+                    color: "var(--color-ink-faint)",
+                    boxShadow: "var(--shadow-sm)",
+                  }}
+                >
+                  <ClipboardList size={20} />
                 </div>
-                <h2 className="mt-4 text-lg font-semibold text-gray-900">{emptyTitle}</h2>
-                <p className="mt-2 text-sm leading-6 text-gray-500">{emptyDescription}</p>
-                <p className="mt-4 inline-flex rounded-full bg-white px-3 py-1 text-xs text-gray-500 shadow-sm">
+                <h2
+                  className="mt-4 font-display tracking-tight"
+                  style={{ fontSize: "20px", color: "var(--color-ink)" }}
+                >
+                  {emptyTitle}
+                </h2>
+                <p className="mt-2 text-[13px] leading-6" style={{ color: "var(--color-ink-muted)" }}>
+                  {emptyDescription}
+                </p>
+                <p
+                  className="mt-4 inline-flex px-3 py-1 text-[11.5px]"
+                  style={{
+                    borderRadius: "var(--radius-full)",
+                    backgroundColor: "var(--color-surface)",
+                    color: "var(--color-ink-muted)",
+                    boxShadow: "var(--shadow-sm)",
+                  }}
+                >
                   {notice}
                 </p>
               </div>
             </div>
           </section>
 
-          <section className="rounded-2xl border border-gray-100 bg-white p-5 shadow-sm shadow-gray-100/60">
-            <div className="text-sm font-semibold text-gray-900">相关入口</div>
+          <section className="card-flat p-5">
+            <p className="label-caps">相关入口</p>
             <div className="mt-4 grid gap-3 md:grid-cols-2">
               {relatedLinks.map((item) => (
                 <Link
                   key={item.href}
                   href={item.href}
-                  className="flex items-center justify-between rounded-2xl border border-gray-200 px-4 py-4 transition hover:border-blue-200 hover:bg-blue-50/40"
+                  className="flex items-center justify-between px-4 py-4 transition-colors"
+                  style={{
+                    borderRadius: "var(--radius-md)",
+                    border: "1px solid var(--color-hairline)",
+                  }}
+                  onMouseEnter={(e) => {
+                    e.currentTarget.style.backgroundColor = "var(--color-surface-muted)";
+                    e.currentTarget.style.borderColor = "var(--color-ink-faint)";
+                  }}
+                  onMouseLeave={(e) => {
+                    e.currentTarget.style.backgroundColor = "transparent";
+                    e.currentTarget.style.borderColor = "var(--color-hairline)";
+                  }}
                 >
                   <div>
-                    <div className="text-sm font-medium text-gray-900">{item.label}</div>
-                    <div className="mt-1 text-xs text-gray-500">{item.description}</div>
+                    <div className="text-[13px]" style={{ color: "var(--color-ink)" }}>
+                      {item.label}
+                    </div>
+                    <div className="mt-1 text-[12px]" style={{ color: "var(--color-ink-muted)" }}>
+                      {item.description}
+                    </div>
                   </div>
-                  <ArrowRight size={16} className="text-gray-300" />
+                  <ArrowRight size={14} style={{ color: "var(--color-ink-faint)" }} />
                 </Link>
               ))}
             </div>

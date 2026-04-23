@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
-import { Menu } from "lucide-react";
+import { Menu, Lock } from "lucide-react";
 import { usePathname } from "next/navigation";
 import { useAuth } from "@/shared/auth";
 import { Sidebar } from "@/shared/layout";
@@ -10,13 +10,9 @@ import { PRICING_PATH } from "@/shared/auth";
 import { getRequiredPermissionForPath, hasPermission } from "@/shared/auth/permissions";
 
 function getTrialDaysRemaining(trialEndsAt: string | null | undefined) {
-  if (!trialEndsAt) {
-    return null;
-  }
+  if (!trialEndsAt) return null;
   const end = new Date(trialEndsAt).getTime();
-  if (Number.isNaN(end)) {
-    return null;
-  }
+  if (Number.isNaN(end)) return null;
   const remaining = end - Date.now();
   return Math.max(0, Math.ceil(remaining / (24 * 60 * 60 * 1000)));
 }
@@ -34,68 +30,111 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   }, [pathname]);
 
   return (
-    <div className="flex h-screen bg-gray-50">
+    <div className="relative flex h-screen overflow-hidden bg-[var(--color-canvas)]">
+      {/* Desktop rail */}
       <div className="hidden md:flex md:flex-shrink-0">
         <Sidebar />
       </div>
 
+      {/* Mobile drawer */}
       <div className={`fixed inset-0 z-40 md:hidden ${mobileSidebarOpen ? "" : "pointer-events-none"}`}>
         <button
           type="button"
           aria-label="关闭导航菜单蒙层"
           onClick={() => setMobileSidebarOpen(false)}
-          className={`absolute inset-0 bg-slate-900/35 transition-opacity ${mobileSidebarOpen ? "opacity-100" : "opacity-0"}`}
+          className={`absolute inset-0 bg-[color:hsl(222_22%_7%_/_0.45)] backdrop-blur-[2px] transition-opacity duration-300 ${
+            mobileSidebarOpen ? "opacity-100" : "opacity-0"
+          }`}
         />
         <div
-          className={`absolute inset-y-0 left-0 transition-transform duration-200 ${mobileSidebarOpen ? "translate-x-0" : "-translate-x-full"}`}
+          className={`absolute inset-y-0 left-0 transition-transform duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] ${
+            mobileSidebarOpen ? "translate-x-0" : "-translate-x-full"
+          }`}
         >
-          <Sidebar mobile onNavigate={() => setMobileSidebarOpen(false)} onClose={() => setMobileSidebarOpen(false)} />
+          <Sidebar
+            mobile
+            onNavigate={() => setMobileSidebarOpen(false)}
+            onClose={() => setMobileSidebarOpen(false)}
+          />
         </div>
       </div>
 
-      <main className="min-w-0 flex-1 overflow-auto">
+      <main className="relative min-w-0 flex-1 overflow-auto">
         {!mobileSidebarOpen ? (
           <button
             type="button"
             aria-label="打开导航菜单"
             onClick={() => setMobileSidebarOpen(true)}
-            className="fixed bottom-20 left-4 z-30 inline-flex h-12 w-12 items-center justify-center rounded-full bg-gray-900 text-white shadow-lg transition hover:bg-black md:hidden"
+            className="fixed bottom-6 left-4 z-30 inline-flex h-11 w-11 items-center justify-center rounded-full bg-[var(--color-ink)] text-white shadow-md transition-transform duration-[var(--duration-fast)] hover:scale-[1.03] active:scale-[0.97] md:hidden"
           >
-            <Menu size={20} />
+            <Menu size={18} />
           </button>
         ) : null}
+
         {canAccess ? (
           <div className="min-h-full">
-            {trialDaysRemaining !== null ? (
-              <div className="sticky top-0 z-20 border-b border-amber-200 bg-amber-50/95 px-4 py-3 backdrop-blur md:px-8">
-                <div className="flex flex-col gap-2 text-sm text-amber-950 md:flex-row md:items-center md:justify-between">
-                  <div className="font-medium">
-                    {trialDaysRemaining > 0
-                      ? `免费试用剩余 ${trialDaysRemaining} 天`
-                      : "免费试用已结束，可继续联系开通正式套餐"}
-                  </div>
-                  <Link
-                    href={PRICING_PATH}
-                    className="inline-flex items-center gap-2 font-medium text-amber-800 transition hover:text-amber-900"
-                  >
-                    查看订阅方案
-                  </Link>
-                </div>
-              </div>
-            ) : null}
+            {trialDaysRemaining !== null ? <TrialBanner daysRemaining={trialDaysRemaining} /> : null}
             {children}
           </div>
         ) : (
-          <div className="flex h-full items-center justify-center bg-gray-50 px-8">
-            <div className="rounded-2xl border border-amber-200 bg-white px-8 py-10 text-center">
-              <div className="text-base font-semibold text-gray-900">当前角色无权访问该模块</div>
-              <div className="mt-2 text-sm text-gray-500">
-                请联系超级管理员调整账号角色，或切换到有对应权限的账号。
-              </div>
-            </div>
-          </div>
+          <NoAccessState />
         )}
       </main>
+    </div>
+  );
+}
+
+function TrialBanner({ daysRemaining }: { daysRemaining: number }) {
+  const isEnded = daysRemaining <= 0;
+  return (
+    <div className="sticky top-0 z-20 border-b border-[var(--color-hairline)] bg-[var(--color-surface)]/90 backdrop-blur-md">
+      <div className="flex flex-col gap-2 px-6 py-2.5 text-[13px] md:flex-row md:items-center md:justify-between md:px-10">
+        <div className="flex items-center gap-2.5">
+          <span className="dot-pulse text-[var(--color-accent)]" />
+          <span className="text-[var(--color-ink)]">
+            {isEnded ? (
+              <>
+                <span className="font-medium">免费试用已结束</span>
+                <span className="ml-2 text-[var(--color-ink-muted)]">· 继续使用请联系开通正式套餐</span>
+              </>
+            ) : (
+              <>
+                免费试用剩余{" "}
+                <span className="tabular-nums font-mono font-medium text-[var(--color-ink)]">
+                  {daysRemaining}
+                </span>{" "}
+                天
+                <span className="ml-2 text-[var(--color-ink-muted)]">· 试用期结束后部分模块将受限</span>
+              </>
+            )}
+          </span>
+        </div>
+        <Link
+          href={PRICING_PATH}
+          className="group inline-flex items-center gap-1.5 self-start rounded-full px-3 py-1 text-[12px] font-medium text-[var(--color-accent)] transition-colors duration-[var(--duration-fast)] hover:text-[var(--color-accent-pressed)] md:self-auto"
+        >
+          查看订阅方案
+          <span aria-hidden className="transition-transform duration-[var(--duration-fast)] group-hover:translate-x-0.5">
+            →
+          </span>
+        </Link>
+      </div>
+    </div>
+  );
+}
+
+function NoAccessState() {
+  return (
+    <div className="flex h-full items-center justify-center px-8">
+      <div className="card-editorial max-w-md px-10 py-14 text-center">
+        <div className="mx-auto mb-6 flex h-12 w-12 items-center justify-center rounded-full bg-[var(--color-accent-wash)] text-[var(--color-accent)]">
+          <Lock size={20} strokeWidth={1.6} />
+        </div>
+        <h1 className="text-[28px]">当前角色无权访问该模块</h1>
+        <p className="mx-auto mt-3 max-w-xs text-[13.5px] leading-6 text-[var(--color-ink-muted)] text-balance">
+          请联系超级管理员调整账号角色，或切换到拥有对应权限的账号继续操作。
+        </p>
+      </div>
     </div>
   );
 }

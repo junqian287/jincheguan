@@ -1,7 +1,18 @@
 "use client";
 
 import { useMemo, useState, type ReactNode } from "react";
-import { Clock3, Loader2, Plus, Search, Trash2, TrendingDown, TrendingUp, Users, Wallet, X } from "lucide-react";
+import {
+  Clock3,
+  Loader2,
+  Plus,
+  Search,
+  Trash2,
+  TrendingDown,
+  TrendingUp,
+  Users,
+  Wallet,
+  X,
+} from "lucide-react";
 import {
   type Counterparty,
   type CounterpartyFilters,
@@ -139,7 +150,7 @@ export default function CounterpartiesPage() {
   }
 
   async function handleDelete(item: Counterparty) {
-    if (!window.confirm(`确认删除往来对象“${item.name}”吗？`)) return;
+    if (!window.confirm(`确认删除往来对象"${item.name}"吗？`)) return;
     await deleteMutation.mutateAsync(item.id);
   }
 
@@ -153,35 +164,44 @@ export default function CounterpartiesPage() {
   }
 
   return (
-    <div className="flex h-full flex-col bg-gray-50">
-      <header className="flex flex-col gap-3 border-b border-gray-100 bg-white px-4 py-3 sm:h-14 sm:flex-row sm:items-center sm:justify-between sm:px-6 sm:py-0 lg:px-8">
-        <h1 className="text-sm font-semibold text-gray-900">往来对象管理</h1>
-        <button
-          onClick={handleOpenCreate}
-          className="inline-flex items-center gap-2 rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700"
-        >
-          <Plus size={15} />
+    <div className="flex h-full flex-col" style={{ backgroundColor: "var(--color-canvas)" }}>
+      {/* Editorial header ---------------------------------------------- */}
+      <header
+        className="flex flex-col gap-4 px-6 pt-8 pb-6 sm:flex-row sm:items-end sm:justify-between sm:px-10 lg:px-14"
+        style={{ borderBottom: "1px solid var(--color-hairline)" }}
+      >
+        <div>
+          <p className="label-caps mb-2.5">Partners · 往来对象</p>
+          <h1 className="text-4xl tracking-tight">往来对象管理</h1>
+          <p className="mt-2 max-w-xl text-[13px]" style={{ color: "var(--color-ink-muted)" }}>
+            统一维护客户、供应商与经销商。点击行可以查看对应的往来账。
+          </p>
+        </div>
+        <button onClick={handleOpenCreate} className="btn-ink whitespace-nowrap">
+          <Plus size={14} />
           新增往来对象
         </button>
       </header>
 
-      <div className="flex-1 overflow-auto px-8 py-5">
-        <div className="space-y-5">
-          <section className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
-            <StatCard icon={Users} label="往来对象总数" value={String(roleStats.total)} />
-            <StatCard icon={Users} label="客户数量" value={String(roleStats.customers)} />
-            <StatCard icon={Users} label="供应商数量" value={String(roleStats.suppliers)} />
-            <StatCard icon={Users} label="经销商数量" value={String(roleStats.dealers)} />
+      <div className="flex-1 overflow-auto px-6 py-8 sm:px-10 lg:px-14">
+        <div className="space-y-6">
+          {/* Stat strip ---------------------------------------------- */}
+          <section className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+            <StatCard label="往来对象总数" value={roleStats.total} tone="ink" />
+            <StatCard label="客户数量" value={roleStats.customers} tone="muted" />
+            <StatCard label="供应商数量" value={roleStats.suppliers} tone="muted" />
+            <StatCard label="经销商数量" value={roleStats.dealers} tone="muted" />
           </section>
 
-          <section className="rounded-2xl border border-gray-100 bg-white p-5">
+          {/* Filter bar ---------------------------------------------- */}
+          <section className="card-flat p-5">
             <div className="flex flex-wrap items-end gap-3">
               <FilterField label="角色">
                 <PortalDropdown
                   value={filters.role}
                   onChange={(value) => updateFilters({ role: value })}
                   options={["全部", ...ROLE_OPTIONS].map((item) => ({ value: item, label: item }))}
-                  className="h-10 rounded-xl"
+                  className="h-9 rounded-md"
                 />
               </FilterField>
               <FilterField label="状态">
@@ -189,62 +209,72 @@ export default function CounterpartiesPage() {
                   value={filters.status}
                   onChange={(value) => updateFilters({ status: value })}
                   options={["全部", "启用", "停用"].map((item) => ({ value: item, label: item }))}
-                  className="h-10 rounded-xl"
+                  className="h-9 rounded-md"
                 />
               </FilterField>
               <FilterField label="搜索">
                 <div className="relative">
-                  <Search size={14} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
+                  <Search
+                    size={13}
+                    className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2"
+                    style={{ color: "var(--color-ink-subtle)" }}
+                  />
                   <input
                     value={searchInput}
                     onChange={(e) => setSearchInput(e.target.value)}
                     onKeyDown={(e) => e.key === "Enter" && handleSearch()}
                     placeholder="名称 / 联系人 / 电话"
-                    className="h-10 w-56 rounded-xl border border-gray-200 pl-9 pr-3 text-sm"
+                    className="input-ink w-64 pl-8"
                   />
                 </div>
               </FilterField>
-              <button
-                onClick={handleSearch}
-                className="rounded-xl bg-gray-900 px-4 py-2.5 text-sm font-medium text-white hover:bg-black"
-              >
-                搜索
-              </button>
-              <button
-                onClick={handleReset}
-                className="rounded-xl border border-gray-200 px-4 py-2.5 text-sm text-gray-700 hover:bg-gray-50"
-              >
-                重置
-              </button>
+              <div className="ml-auto flex items-center gap-2 pt-5">
+                <button onClick={handleReset} className="btn-outline">
+                  重置
+                </button>
+                <button onClick={handleSearch} className="btn-ink">
+                  <Search size={13} />
+                  搜索
+                </button>
+              </div>
             </div>
           </section>
 
-          <section className="overflow-hidden rounded-2xl border border-gray-100 bg-white">
+          {/* Table --------------------------------------------------- */}
+          <section className="card-flat overflow-hidden">
             <div className="overflow-x-auto">
-              <table className="w-full min-w-[980px] text-sm">
-                <thead className="bg-gray-50 text-xs text-gray-500">
-                  <tr>
-                    <th className="px-4 py-3 text-left font-medium">对象名称</th>
-                    <th className="px-4 py-3 text-left font-medium">主体类型</th>
-                    <th className="px-4 py-3 text-left font-medium">角色</th>
-                    <th className="px-4 py-3 text-left font-medium">联系人</th>
-                    <th className="px-4 py-3 text-left font-medium">电话</th>
-                    <th className="px-4 py-3 text-left font-medium">地址</th>
-                    <th className="px-4 py-3 text-left font-medium">状态</th>
-                    <th className="px-4 py-3 text-left font-medium">备注</th>
-                    <th className="px-4 py-3 text-right font-medium">操作</th>
+              <table className="w-full min-w-[980px] text-[13px]">
+                <thead>
+                  <tr style={{ borderBottom: "1px solid var(--color-hairline)" }}>
+                    <TH>对象名称</TH>
+                    <TH>主体</TH>
+                    <TH>角色</TH>
+                    <TH>联系人</TH>
+                    <TH>电话</TH>
+                    <TH>地址</TH>
+                    <TH>状态</TH>
+                    <TH>备注</TH>
+                    <TH align="right">操作</TH>
                   </tr>
                 </thead>
                 <tbody>
                   {isLoading ? (
                     <tr>
-                      <td colSpan={9} className="px-4 py-20 text-center text-gray-400">
-                        <Loader2 size={20} className="mx-auto animate-spin" />
+                      <td colSpan={9} className="px-4 py-20 text-center">
+                        <Loader2
+                          size={18}
+                          className="mx-auto animate-spin"
+                          style={{ color: "var(--color-ink-subtle)" }}
+                        />
                       </td>
                     </tr>
                   ) : pagedRows.length === 0 ? (
                     <tr>
-                      <td colSpan={9} className="px-4 py-20 text-center text-sm text-gray-400">
+                      <td
+                        colSpan={9}
+                        className="px-4 py-20 text-center text-[13px]"
+                        style={{ color: "var(--color-ink-subtle)" }}
+                      >
                         暂无往来对象
                       </td>
                     </tr>
@@ -253,43 +283,60 @@ export default function CounterpartiesPage() {
                       <tr
                         key={item.id}
                         onClick={() => setStatementItem(item)}
-                        className="cursor-pointer border-t border-gray-100 transition hover:bg-gray-50"
+                        className="cursor-pointer transition-colors"
+                        style={{
+                          borderTop: "1px solid var(--color-hairline)",
+                        }}
+                        onMouseEnter={(e) => {
+                          e.currentTarget.style.backgroundColor = "var(--color-surface-muted)";
+                        }}
+                        onMouseLeave={(e) => {
+                          e.currentTarget.style.backgroundColor = "";
+                        }}
                       >
-                        <td className="px-4 py-4 font-medium text-gray-900">{item.name}</td>
-                        <td className="px-4 py-4 text-gray-600">{item.subject_type}</td>
-                        <td className="px-4 py-4">
-                          <div className="flex flex-wrap gap-2">
+                        <TD>
+                          <span style={{ color: "var(--color-ink)", fontWeight: 500 }}>
+                            {item.name}
+                          </span>
+                        </TD>
+                        <TD>
+                          <span className="pill">{item.subject_type}</span>
+                        </TD>
+                        <TD>
+                          <div className="flex flex-wrap gap-1.5">
                             {item.roles.map((role) => (
-                              <span key={role} className="rounded-full bg-blue-50 px-2.5 py-1 text-xs font-medium text-blue-700">
+                              <span key={role} className="pill pill-accent">
                                 {role}
                               </span>
                             ))}
                           </div>
-                        </td>
-                        <td className="px-4 py-4 text-gray-600">{item.contact_name || "—"}</td>
-                        <td className="px-4 py-4 text-gray-600">{item.phone || "—"}</td>
-                        <td className="px-4 py-4 text-gray-600">{item.address || "—"}</td>
-                        <td className="px-4 py-4">
+                        </TD>
+                        <TD muted>{item.contact_name || "—"}</TD>
+                        <TD muted mono>
+                          {item.phone || "—"}
+                        </TD>
+                        <TD muted>
+                          <span className="line-clamp-1">{item.address || "—"}</span>
+                        </TD>
+                        <TD>
                           <span
-                            className={cn(
-                              "rounded-full border px-2.5 py-1 text-xs font-medium",
-                              item.status === "启用"
-                                ? "border-green-200 bg-green-50 text-green-700"
-                                : "border-gray-200 bg-gray-100 text-gray-600"
-                            )}
+                            className={item.status === "启用" ? "pill pill-success" : "pill"}
                           >
+                            <span className="dot" />
                             {item.status}
                           </span>
-                        </td>
-                        <td className="px-4 py-4 text-gray-600">{item.remark || "—"}</td>
-                        <td className="px-4 py-4">
+                        </TD>
+                        <TD muted>
+                          <span className="line-clamp-1">{item.remark || "—"}</span>
+                        </TD>
+                        <TD align="right">
                           <div className="flex justify-end gap-2">
                             <button
                               onClick={(e) => {
                                 e.stopPropagation();
                                 handleOpenEdit(item);
                               }}
-                              className="rounded-lg border border-gray-200 px-3 py-1.5 text-xs text-gray-700 hover:bg-gray-50"
+                              className="btn-ghost h-7 px-2 text-[12px]"
                             >
                               编辑
                             </button>
@@ -298,12 +345,14 @@ export default function CounterpartiesPage() {
                                 e.stopPropagation();
                                 void handleDelete(item);
                               }}
-                              className="rounded-lg border border-red-200 px-3 py-1.5 text-xs text-red-600 hover:bg-red-50"
+                              className="btn-ghost h-7 px-2 text-[12px]"
+                              style={{ color: "var(--color-danger)" }}
+                              aria-label="删除"
                             >
-                              <Trash2 size={14} />
+                              <Trash2 size={13} />
                             </button>
                           </div>
-                        </td>
+                        </TD>
                       </tr>
                     ))
                   )}
@@ -312,25 +361,39 @@ export default function CounterpartiesPage() {
             </div>
 
             {total > 0 ? (
-              <div className="flex items-center justify-between border-t border-gray-100 px-4 py-3 text-xs text-gray-500">
+              <div
+                className="flex items-center justify-between px-5 py-3 text-[12px]"
+                style={{
+                  borderTop: "1px solid var(--color-hairline)",
+                  color: "var(--color-ink-muted)",
+                }}
+              >
                 <span>
-                  显示 {page * PAGE_SIZE + 1} 到 {Math.min((page + 1) * PAGE_SIZE, total)}，共 {total} 条
+                  显示 <span className="font-mono">{page * PAGE_SIZE + 1}</span>
+                  <span className="mx-1" style={{ color: "var(--color-ink-faint)" }}>
+                    –
+                  </span>
+                  <span className="font-mono">{Math.min((page + 1) * PAGE_SIZE, total)}</span>
+                  <span className="mx-1.5" style={{ color: "var(--color-ink-faint)" }}>
+                    ·
+                  </span>
+                  共 <span className="font-mono">{total}</span> 条
                 </span>
                 <div className="flex items-center gap-2">
                   <button
                     onClick={() => setPage((prev) => Math.max(0, prev - 1))}
                     disabled={page === 0}
-                    className="rounded-lg border border-gray-200 px-3 py-1.5 disabled:opacity-40"
+                    className="btn-outline h-7 px-3 text-[12px] disabled:opacity-40"
                   >
                     上一页
                   </button>
-                  <span>
+                  <span className="font-mono" style={{ color: "var(--color-ink-muted)" }}>
                     {page + 1} / {totalPages}
                   </span>
                   <button
                     onClick={() => setPage((prev) => Math.min(totalPages - 1, prev + 1))}
                     disabled={page >= totalPages - 1}
-                    className="rounded-lg border border-gray-200 px-3 py-1.5 disabled:opacity-40"
+                    className="btn-outline h-7 px-3 text-[12px] disabled:opacity-40"
                   >
                     下一页
                   </button>
@@ -341,126 +404,169 @@ export default function CounterpartiesPage() {
         </div>
       </div>
 
+      {/* Create / Edit dialog ---------------------------------------- */}
       {dialogOpen ? (
-        <div className="fixed inset-0 z-50 overflow-y-auto bg-black/40 px-4 py-6">
+        <div
+          className="fixed inset-0 z-50 overflow-y-auto px-4 py-6 animate-fade-in"
+          style={{ backgroundColor: "hsl(222 22% 6% / 0.48)" }}
+        >
           <div className="flex min-h-full items-center justify-center">
-          <div className="flex max-h-[92vh] w-full max-w-2xl flex-col overflow-hidden rounded-3xl bg-white shadow-2xl">
-            <div className="flex items-center justify-between border-b border-gray-100 px-6 py-4">
-              <h3 className="text-lg font-semibold text-gray-900">
-                {editingItem ? "编辑往来对象" : "新增往来对象"}
-              </h3>
-              <button
-                onClick={() => setDialogOpen(false)}
-                className="rounded-full p-2 text-gray-400 hover:bg-gray-100 hover:text-gray-700"
+            <div
+              className="flex max-h-[92vh] w-full max-w-2xl flex-col overflow-hidden card-editorial animate-fade-in-up"
+              style={{ borderRadius: "var(--radius-2xl)" }}
+            >
+              <div
+                className="flex items-center justify-between px-7 py-5"
+                style={{ borderBottom: "1px solid var(--color-hairline)" }}
               >
-                <X size={18} />
-              </button>
-            </div>
-
-            <div className="overflow-auto px-6 py-5">
-              <div className="grid gap-4 md:grid-cols-2">
-                <Field label="主体类型">
-                  <PortalDropdown
-                    value={form.subject_type}
-                    onChange={(value) =>
-                      setForm((prev) => ({
-                        ...prev,
-                        subject_type: value as CounterpartySubjectType,
-                      }))
-                    }
-                    options={SUBJECT_TYPE_OPTIONS.map((item) => ({ value: item, label: item }))}
-                    className="h-11 rounded-xl"
-                  />
-                </Field>
-                <Field label={form.subject_type === "个人" ? "姓名" : "单位名称"}>
-                  <input
-                    value={form.name}
-                    onChange={(e) => setForm((prev) => ({ ...prev, name: e.target.value }))}
-                    className="h-11 w-full rounded-xl border border-gray-200 px-3 text-sm"
-                  />
-                </Field>
-                <Field label="状态">
-                  <PortalDropdown
-                    value={form.status}
-                    onChange={(value) => setForm((prev) => ({ ...prev, status: value as CounterpartyStatus }))}
-                    options={["启用", "停用"].map((item) => ({ value: item, label: item }))}
-                    className="h-11 rounded-xl"
-                  />
-                </Field>
-                <Field label={form.subject_type === "个人" ? "联系人（选填）" : "联系人"}>
-                  <input
-                    value={form.contact_name ?? ""}
-                    onChange={(e) => setForm((prev) => ({ ...prev, contact_name: e.target.value }))}
-                    className="h-11 w-full rounded-xl border border-gray-200 px-3 text-sm"
-                  />
-                </Field>
-                <Field label="电话">
-                  <input
-                    value={form.phone ?? ""}
-                    onChange={(e) => setForm((prev) => ({ ...prev, phone: e.target.value }))}
-                    className="h-11 w-full rounded-xl border border-gray-200 px-3 text-sm"
-                  />
-                </Field>
-                <Field label="地址" className="md:col-span-2">
-                  <input
-                    value={form.address ?? ""}
-                    onChange={(e) => setForm((prev) => ({ ...prev, address: e.target.value }))}
-                    className="h-11 w-full rounded-xl border border-gray-200 px-3 text-sm"
-                  />
-                </Field>
-                <div className={cn("flex flex-col gap-1.5", "md:col-span-2")}>
-                  <span className="text-xs font-medium text-gray-500">角色</span>
-                  <div className="flex flex-wrap gap-3">
-                    {ROLE_OPTIONS.map((role) => {
-                      const active = form.roles.includes(role);
-                      return (
-                        <button
-                          key={role}
-                          type="button"
-                          onClick={() => toggleRole(role)}
-                          className={cn(
-                            "rounded-xl border px-4 py-2 text-sm font-medium transition",
-                            active
-                              ? "border-blue-200 bg-blue-50 text-blue-700"
-                              : "border-gray-200 text-gray-700 hover:bg-gray-50"
-                          )}
-                        >
-                          {role}
-                        </button>
-                      );
-                    })}
-                  </div>
+                <div>
+                  <p className="label-caps mb-1">
+                    {editingItem ? "Edit · 编辑" : "Create · 新增"}
+                  </p>
+                  <h3 className="text-[19px] font-medium tracking-tight">
+                    {editingItem ? "编辑往来对象" : "新增往来对象"}
+                  </h3>
                 </div>
-                <Field label="备注" className="md:col-span-2">
-                  <textarea
-                    value={form.remark ?? ""}
-                    onChange={(e) => setForm((prev) => ({ ...prev, remark: e.target.value }))}
-                    className="min-h-24 w-full rounded-xl border border-gray-200 px-3 py-3 text-sm"
-                  />
-                </Field>
+                <button
+                  onClick={() => setDialogOpen(false)}
+                  className="btn-ghost h-8 w-8 p-0 rounded-full"
+                  aria-label="关闭"
+                >
+                  <X size={16} />
+                </button>
+              </div>
+
+              <div className="overflow-auto px-7 py-6">
+                <div className="grid gap-5 md:grid-cols-2">
+                  <Field label="主体类型">
+                    <PortalDropdown
+                      value={form.subject_type}
+                      onChange={(value) =>
+                        setForm((prev) => ({
+                          ...prev,
+                          subject_type: value as CounterpartySubjectType,
+                        }))
+                      }
+                      options={SUBJECT_TYPE_OPTIONS.map((item) => ({ value: item, label: item }))}
+                      className="h-9 rounded-md"
+                    />
+                  </Field>
+                  <Field label={form.subject_type === "个人" ? "姓名" : "单位名称"}>
+                    <input
+                      value={form.name}
+                      onChange={(e) => setForm((prev) => ({ ...prev, name: e.target.value }))}
+                      placeholder={form.subject_type === "个人" ? "客户姓名" : "公司 / 单位名称"}
+                      className="input-ink"
+                    />
+                  </Field>
+                  <Field label="状态">
+                    <PortalDropdown
+                      value={form.status}
+                      onChange={(value) =>
+                        setForm((prev) => ({ ...prev, status: value as CounterpartyStatus }))
+                      }
+                      options={["启用", "停用"].map((item) => ({ value: item, label: item }))}
+                      className="h-9 rounded-md"
+                    />
+                  </Field>
+                  <Field label={form.subject_type === "个人" ? "联系人（选填）" : "联系人"}>
+                    <input
+                      value={form.contact_name ?? ""}
+                      onChange={(e) =>
+                        setForm((prev) => ({ ...prev, contact_name: e.target.value }))
+                      }
+                      className="input-ink"
+                    />
+                  </Field>
+                  <Field label="电话">
+                    <input
+                      value={form.phone ?? ""}
+                      onChange={(e) => setForm((prev) => ({ ...prev, phone: e.target.value }))}
+                      className="input-ink font-mono"
+                    />
+                  </Field>
+                  <Field label="地址" className="md:col-span-2">
+                    <input
+                      value={form.address ?? ""}
+                      onChange={(e) => setForm((prev) => ({ ...prev, address: e.target.value }))}
+                      className="input-ink"
+                    />
+                  </Field>
+                  <div className="md:col-span-2 flex flex-col gap-2">
+                    <span className="label-caps">角色</span>
+                    <div className="flex flex-wrap gap-2">
+                      {ROLE_OPTIONS.map((role) => {
+                        const active = form.roles.includes(role);
+                        return (
+                          <button
+                            key={role}
+                            type="button"
+                            onClick={() => toggleRole(role)}
+                            className="inline-flex items-center gap-1.5 rounded-md px-3 py-2 text-[13px] font-medium transition-all duration-150"
+                            style={
+                              active
+                                ? {
+                                    backgroundColor: "var(--color-ink)",
+                                    color: "hsl(0 0% 100%)",
+                                    boxShadow: "inset 0 1px 0 rgb(255 255 255 / 0.08)",
+                                  }
+                                : {
+                                    backgroundColor: "var(--color-surface)",
+                                    color: "var(--color-ink-muted)",
+                                    boxShadow: "inset 0 0 0 1px var(--color-hairline)",
+                                  }
+                            }
+                          >
+                            {role}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                  <Field label="备注" className="md:col-span-2">
+                    <textarea
+                      value={form.remark ?? ""}
+                      onChange={(e) => setForm((prev) => ({ ...prev, remark: e.target.value }))}
+                      placeholder="可选 · 用于记录合作条款、结算方式等"
+                      className="input-ink min-h-24 py-2.5 leading-relaxed"
+                      style={{ height: "auto" }}
+                    />
+                  </Field>
+                </div>
+              </div>
+
+              {formError ? (
+                <div
+                  className="px-7 py-3 text-[12px]"
+                  style={{
+                    color: "var(--color-danger)",
+                    borderTop: "1px solid var(--color-hairline)",
+                    backgroundColor: "var(--color-danger-wash)",
+                  }}
+                >
+                  {formError}
+                </div>
+              ) : null}
+
+              <div
+                className="flex justify-end gap-2 px-7 py-4"
+                style={{ borderTop: "1px solid var(--color-hairline)" }}
+              >
+                <button onClick={() => setDialogOpen(false)} className="btn-outline">
+                  取消
+                </button>
+                <button
+                  onClick={() => void handleSubmit()}
+                  disabled={createMutation.isPending || updateMutation.isPending}
+                  className="btn-ink disabled:opacity-60"
+                >
+                  {createMutation.isPending || updateMutation.isPending ? (
+                    <Loader2 size={14} className="animate-spin" />
+                  ) : null}
+                  保存
+                </button>
               </div>
             </div>
-
-            {formError ? (
-              <div className="px-6 text-sm text-red-600">{formError}</div>
-            ) : null}
-
-            <div className="flex justify-end gap-3 border-t border-gray-100 px-6 py-4">
-              <button
-                onClick={() => setDialogOpen(false)}
-                className="rounded-xl border border-gray-200 px-4 py-2.5 text-sm text-gray-700 hover:bg-gray-50"
-              >
-                取消
-              </button>
-              <button
-                onClick={() => void handleSubmit()}
-                disabled={createMutation.isPending || updateMutation.isPending}
-                className="rounded-xl bg-blue-600 px-4 py-2.5 text-sm font-medium text-white hover:bg-blue-700 disabled:opacity-60"
-              >
-                {createMutation.isPending || updateMutation.isPending ? "保存中..." : "保存"}
-              </button>
-            </div>
-          </div>
           </div>
         </div>
       ) : null}
@@ -478,11 +584,7 @@ function CounterpartyStatementDialog({
   onClose: () => void;
 }) {
   const statementQuery = useFinancialStatement(
-    item
-      ? {
-          counterparty_name: item.name,
-        }
-      : null,
+    item ? { counterparty_name: item.name } : null,
     Boolean(item)
   );
   const statement = statementQuery.data;
@@ -490,28 +592,48 @@ function CounterpartyStatementDialog({
   if (!item) return null;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 px-4 py-6">
-      <div className="flex max-h-[92vh] w-full max-w-6xl flex-col overflow-hidden rounded-3xl bg-white shadow-2xl">
-        <div className="flex items-center justify-between border-b border-gray-100 px-6 py-4">
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center px-4 py-6 animate-fade-in"
+      style={{ backgroundColor: "hsl(222 22% 6% / 0.48)" }}
+    >
+      <div
+        className="flex max-h-[92vh] w-full max-w-6xl flex-col overflow-hidden card-editorial animate-fade-in-up"
+        style={{ borderRadius: "var(--radius-2xl)" }}
+      >
+        <div
+          className="flex items-center justify-between px-7 py-5"
+          style={{ borderBottom: "1px solid var(--color-hairline)" }}
+        >
           <div>
-            <h3 className="text-xl font-semibold text-gray-900">{item.name} 往来记录</h3>
-            <p className="mt-1 text-sm text-gray-500">查看这位往来对象的应收、应付和历史往来明细。</p>
+            <p className="label-caps mb-1">Statement · 往来账</p>
+            <h3 className="text-[20px] font-medium tracking-tight">
+              {item.name}
+              <span className="ml-2 text-[13px]" style={{ color: "var(--color-ink-subtle)" }}>
+                · 往来记录
+              </span>
+            </h3>
+            <p className="mt-1 text-[12px]" style={{ color: "var(--color-ink-muted)" }}>
+              查看这位往来对象的应收、应付和历史往来明细。
+            </p>
           </div>
-          <button
-            onClick={onClose}
-            className="rounded-full p-2 text-gray-400 transition hover:bg-gray-100 hover:text-gray-700"
-          >
-            <X size={18} />
+          <button onClick={onClose} className="btn-ghost h-8 w-8 p-0 rounded-full" aria-label="关闭">
+            <X size={16} />
           </button>
         </div>
 
-        <div className="overflow-auto px-6 py-5">
-          <div className="rounded-2xl border border-gray-100 bg-gray-50 p-4">
+        <div className="overflow-auto px-7 py-6">
+          <div
+            className="rounded-lg p-5"
+            style={{
+              backgroundColor: "var(--color-surface-muted)",
+              boxShadow: "inset 0 0 0 1px var(--color-hairline)",
+            }}
+          >
             <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
               <InfoField label="主体类型" value={item.subject_type} />
               <InfoField label="角色" value={item.roles.join("、")} />
               <InfoField label="联系人" value={item.contact_name || "—"} />
-              <InfoField label="电话" value={item.phone || "—"} />
+              <InfoField label="电话" value={item.phone || "—"} mono />
               <InfoField label="地址" value={item.address || "—"} className="xl:col-span-2" />
               <InfoField label="状态" value={item.status} />
               <InfoField label="备注" value={item.remark || "—"} />
@@ -519,99 +641,133 @@ function CounterpartyStatementDialog({
           </div>
 
           {statementQuery.isLoading ? (
-            <div className="mt-6 flex h-56 items-center justify-center rounded-2xl border border-gray-100 bg-white">
-              <Loader2 size={22} className="animate-spin text-gray-400" />
+            <div
+              className="mt-6 flex h-56 items-center justify-center rounded-lg"
+              style={{
+                backgroundColor: "var(--color-surface)",
+                boxShadow: "inset 0 0 0 1px var(--color-hairline)",
+              }}
+            >
+              <Loader2
+                size={20}
+                className="animate-spin"
+                style={{ color: "var(--color-ink-subtle)" }}
+              />
             </div>
           ) : statementQuery.isError ? (
-            <div className="mt-6 rounded-2xl border border-red-200 bg-red-50 px-5 py-4 text-sm text-red-700">
-              {statementQuery.error instanceof Error ? statementQuery.error.message : "往来记录加载失败"}
+            <div
+              className="mt-6 rounded-lg px-5 py-4 text-[13px]"
+              style={{
+                backgroundColor: "var(--color-danger-wash)",
+                color: "var(--color-danger)",
+                boxShadow: "inset 0 0 0 1px hsl(2 70% 90%)",
+              }}
+            >
+              {statementQuery.error instanceof Error
+                ? statementQuery.error.message
+                : "往来记录加载失败"}
             </div>
           ) : statement ? (
             <>
-              <div className="mt-6 grid gap-4 md:grid-cols-2 xl:grid-cols-4">
+              <div className="mt-6 grid gap-3 md:grid-cols-2 xl:grid-cols-4">
                 <StatementMetric
                   label="应收未收"
                   value={statement.summary.unsettled_income}
-                  icon={TrendingUp}
-                  accent="text-emerald-700"
-                  bg="bg-emerald-50"
+                  icon={<TrendingUp size={14} />}
+                  tone="success"
                 />
                 <StatementMetric
                   label="应付未付"
                   value={statement.summary.unsettled_expense}
-                  icon={TrendingDown}
-                  accent="text-rose-700"
-                  bg="bg-rose-50"
+                  icon={<TrendingDown size={14} />}
+                  tone="danger"
                 />
                 <StatementMetric
                   label="往来差额"
                   value={statement.summary.unsettled_balance}
-                  icon={Wallet}
-                  accent="text-blue-700"
-                  bg="bg-blue-50"
+                  icon={<Wallet size={14} />}
+                  tone="ink"
                 />
                 <StatementMetric
                   label="往来记录数"
                   value={`${statement.summary.record_count}`}
                   suffix="条"
-                  icon={Clock3}
-                  accent="text-amber-700"
-                  bg="bg-amber-50"
+                  icon={<Clock3 size={14} />}
+                  tone="muted"
                 />
               </div>
 
-              <div className="mt-4 grid gap-3 md:grid-cols-4">
+              <div className="mt-3 grid gap-3 md:grid-cols-4">
                 <MiniMetric label="累计收入" value={statement.summary.period_income} />
                 <MiniMetric label="累计支出" value={statement.summary.period_expense} />
                 <MiniMetric label="累计净额" value={statement.summary.period_net} />
                 <MiniMetric label="当前未结清" value={statement.summary.unsettled_balance} />
               </div>
 
-              <div className="mt-5 overflow-hidden rounded-2xl border border-gray-100">
+              <div className="mt-5 overflow-hidden card-flat">
                 <div className="overflow-x-auto">
-                  <table className="w-full min-w-[1100px] text-sm">
-                    <thead className="bg-gray-50 text-xs text-gray-500">
-                      <tr>
-                        <th className="px-4 py-3 text-left font-medium">日期</th>
-                        <th className="px-4 py-3 text-left font-medium">单号</th>
-                        <th className="px-4 py-3 text-left font-medium">类型</th>
-                        <th className="px-4 py-3 text-left font-medium">分类</th>
-                        <th className="px-4 py-3 text-right font-medium">金额</th>
-                        <th className="px-4 py-3 text-right font-medium">未结清</th>
-                        <th className="px-4 py-3 text-left font-medium">状态</th>
-                        <th className="px-4 py-3 text-left font-medium">资金账户</th>
-                        <th className="px-4 py-3 text-left font-medium">关联单据</th>
-                        <th className="px-4 py-3 text-left font-medium">备注</th>
+                  <table className="w-full min-w-[1100px] text-[13px]">
+                    <thead>
+                      <tr style={{ borderBottom: "1px solid var(--color-hairline)" }}>
+                        <TH>日期</TH>
+                        <TH>单号</TH>
+                        <TH>类型</TH>
+                        <TH>分类</TH>
+                        <TH align="right">金额</TH>
+                        <TH align="right">未结清</TH>
+                        <TH>状态</TH>
+                        <TH>资金账户</TH>
+                        <TH>关联单据</TH>
+                        <TH>备注</TH>
                       </tr>
                     </thead>
                     <tbody>
                       {statement.items.length === 0 ? (
                         <tr>
-                          <td colSpan={10} className="px-4 py-16 text-center text-sm text-gray-400">
+                          <td
+                            colSpan={10}
+                            className="px-4 py-16 text-center text-[13px]"
+                            style={{ color: "var(--color-ink-subtle)" }}
+                          >
                             当前还没有往来记录
                           </td>
                         </tr>
                       ) : (
                         statement.items.map((record) => (
-                          <tr key={record.id} className="border-t border-gray-100">
-                            <td className="px-4 py-4 text-gray-500">{formatDate(record.occurred_at)}</td>
-                            <td className="px-4 py-4 font-medium text-gray-900">{record.record_no}</td>
-                            <td className="px-4 py-4 text-gray-600">{record.entry_type}</td>
-                            <td className="px-4 py-4 text-gray-600">{record.category}</td>
-                            <td className="px-4 py-4 text-right font-medium text-gray-900">
-                              {formatPrice(Number(record.amount))}
-                            </td>
-                            <td className="px-4 py-4 text-right text-amber-700">
-                              {formatPrice(Number(record.unsettled_amount))}
-                            </td>
-                            <td className="px-4 py-4 text-gray-600">{record.status}</td>
-                            <td className="px-4 py-4 text-gray-600">{record.account_name || "—"}</td>
-                            <td className="px-4 py-4 text-gray-600">
+                          <tr
+                            key={record.id}
+                            style={{ borderTop: "1px solid var(--color-hairline)" }}
+                          >
+                            <TD muted mono>
+                              {formatDate(record.occurred_at)}
+                            </TD>
+                            <TD mono>
+                              <span style={{ color: "var(--color-ink)", fontWeight: 500 }}>
+                                {record.record_no}
+                              </span>
+                            </TD>
+                            <TD muted>{record.entry_type}</TD>
+                            <TD muted>{record.category}</TD>
+                            <TD align="right" mono>
+                              <span style={{ color: "var(--color-ink)", fontWeight: 500 }}>
+                                {formatPrice(Number(record.amount))}
+                              </span>
+                            </TD>
+                            <TD align="right" mono>
+                              <span style={{ color: "hsl(35 85% 36%)" }}>
+                                {formatPrice(Number(record.unsettled_amount))}
+                              </span>
+                            </TD>
+                            <TD>
+                              <span className="pill">{record.status}</span>
+                            </TD>
+                            <TD muted>{record.account_name || "—"}</TD>
+                            <TD muted>
                               {record.related_order_type === "无"
                                 ? "—"
                                 : `${record.related_order_type} ${record.related_order_no ?? ""}`.trim()}
-                            </td>
-                            <td className="px-4 py-4 text-gray-600">{record.remark || "—"}</td>
+                            </TD>
+                            <TD muted>{record.remark || "—"}</TD>
                           </tr>
                         ))
                       )}
@@ -621,7 +777,14 @@ function CounterpartyStatementDialog({
               </div>
             </>
           ) : (
-            <div className="mt-6 rounded-2xl border border-dashed border-gray-200 bg-gray-50 px-6 py-12 text-center text-sm text-gray-400">
+            <div
+              className="mt-6 rounded-lg px-6 py-12 text-center text-[13px]"
+              style={{
+                backgroundColor: "var(--color-surface-muted)",
+                color: "var(--color-ink-subtle)",
+                boxShadow: "inset 0 0 0 1px var(--color-hairline)",
+              }}
+            >
               暂时没有可展示的往来数据
             </div>
           )}
@@ -631,17 +794,36 @@ function CounterpartyStatementDialog({
   );
 }
 
-function StatCard({ icon: Icon, label, value }: { icon: typeof Users; label: string; value: string }) {
+// ============================================================================
+// Subcomponents
+// ============================================================================
+
+function StatCard({
+  label,
+  value,
+  tone = "muted",
+}: {
+  label: string;
+  value: number | string;
+  tone?: "ink" | "muted";
+}) {
   return (
-    <div className="rounded-2xl border border-gray-100 bg-white p-5">
-      <div className="flex items-center gap-3">
-        <div className="rounded-xl bg-blue-50 p-3 text-blue-600">
-          <Icon size={20} />
-        </div>
-        <div>
-          <div className="text-xs text-gray-500">{label}</div>
-          <div className="mt-1 text-2xl font-semibold text-gray-900">{value}</div>
-        </div>
+    <div className="card-flat p-5">
+      <p className="label-caps">{label}</p>
+      <p
+        className="mt-3 font-display text-3xl tracking-tight tabular-nums"
+        style={{
+          color: tone === "ink" ? "var(--color-ink)" : "var(--color-ink)",
+          lineHeight: 1,
+        }}
+      >
+        {value}
+      </p>
+      <div className="mt-3 flex items-center gap-1.5">
+        <Users size={11} style={{ color: "var(--color-ink-subtle)" }} />
+        <span className="text-[11px]" style={{ color: "var(--color-ink-subtle)" }}>
+          当前过滤下
+        </span>
       </div>
     </div>
   );
@@ -650,40 +832,56 @@ function StatCard({ icon: Icon, label, value }: { icon: typeof Users; label: str
 function StatementMetric({
   label,
   value,
-  icon: Icon,
-  accent,
-  bg,
+  icon,
+  tone,
   suffix,
 }: {
   label: string;
   value: string;
-  icon: typeof Users;
-  accent: string;
-  bg: string;
+  icon: ReactNode;
+  tone: "success" | "danger" | "ink" | "muted";
   suffix?: string;
 }) {
+  const color =
+    tone === "success"
+      ? "var(--color-success)"
+      : tone === "danger"
+        ? "var(--color-danger)"
+        : tone === "ink"
+          ? "var(--color-ink)"
+          : "var(--color-ink-muted)";
   return (
-    <div className="rounded-2xl border border-gray-100 bg-white p-5">
-      <div className="flex items-center gap-3">
-        <div className={cn("rounded-xl p-3", bg, accent)}>
-          <Icon size={20} />
-        </div>
-        <div>
-          <div className="text-xs text-gray-500">{label}</div>
-          <div className={cn("mt-1 text-2xl font-semibold", accent)}>
-            {suffix ? `${value}${suffix}` : formatPrice(Number(value))}
-          </div>
-        </div>
+    <div className="card-flat p-5">
+      <div className="flex items-center gap-1.5">
+        <span style={{ color }}>{icon}</span>
+        <p className="label-caps">{label}</p>
       </div>
+      <p
+        className="mt-3 font-display text-[26px] tracking-tight tabular-nums"
+        style={{ color, lineHeight: 1 }}
+      >
+        {suffix ? `${value}${suffix}` : formatPrice(Number(value))}
+      </p>
     </div>
   );
 }
 
 function MiniMetric({ label, value }: { label: string; value: string }) {
   return (
-    <div className="rounded-2xl border border-gray-100 bg-gray-50 px-4 py-3">
-      <div className="text-xs text-gray-500">{label}</div>
-      <div className="mt-1 text-lg font-semibold text-gray-900">{formatPrice(Number(value))}</div>
+    <div
+      className="rounded-md px-4 py-3"
+      style={{
+        backgroundColor: "var(--color-surface-muted)",
+        boxShadow: "inset 0 0 0 1px var(--color-hairline)",
+      }}
+    >
+      <p className="label-caps">{label}</p>
+      <p
+        className="mt-1.5 text-[15px] font-mono tabular-nums"
+        style={{ color: "var(--color-ink)", fontWeight: 500 }}
+      >
+        {formatPrice(Number(value))}
+      </p>
     </div>
   );
 }
@@ -691,7 +889,7 @@ function MiniMetric({ label, value }: { label: string; value: string }) {
 function FilterField({ label, children }: { label: string; children: ReactNode }) {
   return (
     <div className="flex flex-col gap-1.5">
-      <span className="text-xs font-medium text-gray-500">{label}</span>
+      <span className="label-caps">{label}</span>
       {children}
     </div>
   );
@@ -708,7 +906,7 @@ function Field({
 }) {
   return (
     <div className={cn("flex flex-col gap-1.5", className)}>
-      <span className="text-xs font-medium text-gray-500">{label}</span>
+      <span className="label-caps">{label}</span>
       {children}
     </div>
   );
@@ -718,18 +916,75 @@ function InfoField({
   label,
   value,
   className,
+  mono,
 }: {
   label: string;
   value: string;
   className?: string;
+  mono?: boolean;
 }) {
   return (
     <div className={cn("flex flex-col gap-1.5", className)}>
-      <span className="text-xs font-medium text-gray-500">{label}</span>
-      <div className="rounded-xl border border-gray-200 bg-white px-3 py-2.5 text-sm text-gray-700">
+      <span className="label-caps">{label}</span>
+      <div
+        className={cn(
+          "rounded-md px-3 py-2 text-[13px]",
+          mono && "font-mono"
+        )}
+        style={{
+          backgroundColor: "var(--color-surface)",
+          color: "var(--color-ink)",
+          boxShadow: "inset 0 0 0 1px var(--color-hairline)",
+        }}
+      >
         {value}
       </div>
     </div>
+  );
+}
+
+function TH({
+  children,
+  align = "left",
+}: {
+  children: ReactNode;
+  align?: "left" | "right" | "center";
+}) {
+  return (
+    <th
+      className="label-caps px-4 py-3"
+      style={{
+        textAlign: align,
+        backgroundColor: "var(--color-surface-muted)",
+      }}
+    >
+      {children}
+    </th>
+  );
+}
+
+function TD({
+  children,
+  align = "left",
+  muted,
+  mono,
+}: {
+  children: ReactNode;
+  align?: "left" | "right" | "center";
+  muted?: boolean;
+  mono?: boolean;
+}) {
+  return (
+    <td
+      className={cn("px-4 py-3.5", mono && "font-mono")}
+      style={{
+        textAlign: align,
+        color: muted ? "var(--color-ink-muted)" : "var(--color-ink)",
+        verticalAlign: "middle",
+      }}
+    >
+      {children}
+    </td>
   );
 }
 

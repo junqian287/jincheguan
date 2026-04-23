@@ -464,44 +464,64 @@ export function PurchaseReturnOrderDialog({
     { vehicleTypes: 0, quantity: 0, amount: 0 }
   );
 
+  const modeLabel = mode === "create" ? "New · 新建" : mode === "edit" ? "Edit · 编辑" : "View · 详情";
+  const titleText = mode === "create" ? "新建采购退货单" : mode === "edit" ? "编辑采购退货单" : "采购退货单详情";
+
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center px-4 py-4">
-      <div className="absolute inset-0 bg-black/40 backdrop-blur-sm" onClick={onClose} />
-      <div className="relative flex h-[88vh] w-full max-w-[1240px] flex-col overflow-hidden rounded-2xl bg-white shadow-2xl">
-        <div className="flex items-center justify-between border-b border-gray-100 px-6 py-4">
+      <div
+        className="absolute inset-0 backdrop-blur-sm"
+        style={{ backgroundColor: "rgba(12, 13, 16, 0.55)" }}
+        onClick={onClose}
+      />
+      <div
+        className="card-editorial relative flex h-[88vh] w-full max-w-[1240px] flex-col overflow-hidden animate-fade-in-up"
+        style={{ borderRadius: "var(--radius-2xl)" }}
+      >
+        <div
+          className="flex items-start justify-between px-6 py-5"
+          style={{ borderBottom: "1px solid var(--color-hairline)" }}
+        >
           <div>
-            <h3 className="text-xl font-semibold text-gray-900">
-              {mode === "create" ? "新建采购退货单" : mode === "edit" ? "编辑采购退货单" : "采购退货单详情"}
+            <p className="label-caps mb-1">Purchase Return · {modeLabel}</p>
+            <h3 className="font-display text-[20px] tracking-tight" style={{ color: "var(--color-ink)" }}>
+              {titleText}
             </h3>
           </div>
           <div className="flex items-center gap-2">
             {readonly && order ? (
               <>
-                <button
-                  onClick={onExport}
-                  className="inline-flex items-center gap-2 rounded-xl border border-gray-200 px-3 py-2 text-sm text-gray-700 transition hover:bg-gray-50"
-                >
-                  <FileDown size={15} />
+                <button onClick={onExport} className="btn-outline">
+                  <FileDown size={14} />
                   导出明细
                 </button>
-                <button
-                  onClick={onPrint}
-                  className="inline-flex items-center gap-2 rounded-xl border border-gray-200 px-3 py-2 text-sm text-gray-700 transition hover:bg-gray-50"
-                >
-                  <Printer size={15} />
+                <button onClick={onPrint} className="btn-outline">
+                  <Printer size={14} />
                   打印 / PDF
                 </button>
               </>
             ) : null}
-            <button onClick={onClose} className="flex h-9 w-9 items-center justify-center rounded-full text-gray-400 hover:bg-gray-100 hover:text-gray-600">
-              <X size={18} />
+            <button
+              onClick={onClose}
+              className="btn-ghost p-2"
+              style={{ color: "var(--color-ink-muted)" }}
+              aria-label="关闭"
+            >
+              <X size={16} />
             </button>
           </div>
         </div>
 
         <div className="flex-1 overflow-auto px-6 py-4">
           <div className="space-y-2">
-            <section className="rounded-xl border border-gray-100 bg-gray-50/70 px-4 py-3">
+            <section
+              className="px-4 py-3"
+              style={{
+                borderRadius: "var(--radius-md)",
+                border: "1px solid var(--color-hairline)",
+                backgroundColor: "var(--color-surface-muted)",
+              }}
+            >
               <div className="grid grid-cols-1 gap-2 md:grid-cols-[150px_240px_180px_auto] md:items-end">
                 <InlineField label="退货日期">
                   <input type="date" value={form.return_date} onChange={(e) => updateForm("return_date", e.target.value)} className={compactInputClassName()} disabled={readonly} />
@@ -558,27 +578,39 @@ export function PurchaseReturnOrderDialog({
               </div>
             </section>
 
-            <section className="flex min-h-[520px] flex-col overflow-hidden rounded-2xl border border-gray-100 bg-white">
-              <div className="flex items-center justify-between border-b border-gray-100 px-5 py-3">
-                <h4 className="text-base font-semibold text-gray-900">退货商品明细</h4>
-                <button onClick={addRow} disabled={readonly} className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-blue-200 bg-blue-50 px-3 text-sm font-medium text-blue-700 hover:bg-blue-100 disabled:cursor-not-allowed disabled:opacity-50">
+            <section
+              className="flex min-h-[520px] flex-col overflow-hidden"
+              style={{
+                borderRadius: "var(--radius-lg)",
+                border: "1px solid var(--color-hairline)",
+                backgroundColor: "var(--color-surface)",
+              }}
+            >
+              <div
+                className="flex items-center justify-between px-5 py-3"
+                style={{ borderBottom: "1px solid var(--color-hairline)" }}
+              >
+                <div>
+                  <p className="label-caps mb-0.5">Items · 退货商品明细</p>
+                </div>
+                <button onClick={addRow} disabled={readonly} className="btn-outline disabled:opacity-50">
                   <Plus size={14} />
                   添加商品
                 </button>
               </div>
 
               <div className="flex-1 overflow-x-auto overflow-y-auto">
-                <table className="w-full min-w-[980px] table-fixed text-sm">
+                <table className="w-full min-w-[980px] table-fixed text-[13px]">
                   <thead>
-                    <tr className="bg-gray-50 text-xs text-gray-500">
-                      <th className="w-[28%] px-5 py-3 text-left font-medium">商品信息</th>
-                      <th className="w-[10%] px-4 py-3 text-center font-medium">颜色</th>
-                      <th className="w-[18%] px-4 py-3 text-left font-medium">车架号</th>
-                      <th className="w-[10%] px-4 py-3 text-center font-medium">当前库存</th>
-                      <th className="w-[10%] px-4 py-3 text-center font-medium">数量</th>
-                      <th className="w-[11%] px-4 py-3 text-center font-medium">单价</th>
-                      <th className="w-[11%] px-4 py-3 text-center font-medium">小计</th>
-                      <th className="w-[6%] px-4 py-3 text-center font-medium">操作</th>
+                    <tr style={{ backgroundColor: "var(--color-surface-muted)" }}>
+                      <th className="label-caps w-[28%] px-5 py-3 text-left">商品信息</th>
+                      <th className="label-caps w-[10%] px-4 py-3 text-center">颜色</th>
+                      <th className="label-caps w-[18%] px-4 py-3 text-left">车架号</th>
+                      <th className="label-caps w-[10%] px-4 py-3 text-center">当前库存</th>
+                      <th className="label-caps w-[10%] px-4 py-3 text-center">数量</th>
+                      <th className="label-caps w-[11%] px-4 py-3 text-center">单价</th>
+                      <th className="label-caps w-[11%] px-4 py-3 text-center">小计</th>
+                      <th className="label-caps w-[6%] px-4 py-3 text-center">操作</th>
                     </tr>
                   </thead>
                 <tbody>
@@ -596,7 +628,13 @@ export function PurchaseReturnOrderDialog({
                       const unitCost = parseMoney(row.unit_cost) ?? 0;
                       const lineTotal = Number.isInteger(quantity) && quantity > 0 ? quantity * unitCost : 0;
                       return (
-                        <tr key={row.tempId} className="border-t border-gray-100 hover:bg-gray-50/40">
+                        <tr
+                          key={row.tempId}
+                          className="transition-colors"
+                          style={{ borderTop: "1px solid var(--color-hairline)" }}
+                          onMouseEnter={(e) => (e.currentTarget.style.backgroundColor = "var(--color-surface-muted)")}
+                          onMouseLeave={(e) => (e.currentTarget.style.backgroundColor = "transparent")}
+                        >
                           <td className="px-5 py-4">
                             <div>
                               <PortalDropdown
@@ -684,9 +722,9 @@ export function PurchaseReturnOrderDialog({
                             />
                           </td>
                           <td className="px-4 py-4 text-center align-top">
-                            <div className="inline-flex min-w-16 items-center justify-center rounded-full bg-slate-100 px-3 py-1.5 text-sm font-medium text-slate-700">
+                            <span className="pill font-mono tabular-nums">
                               {product ? `${product.current_stock} 台` : "—"}
-                            </div>
+                            </span>
                           </td>
                           <td className="px-4 py-4 align-top">
                             <input
@@ -706,7 +744,12 @@ export function PurchaseReturnOrderDialog({
                           </td>
                           <td className="px-4 py-4 align-top">
                             <div className="relative">
-                              <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-sm font-medium text-gray-500">¥</span>
+                              <span
+                                className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-[13px] font-mono"
+                                style={{ color: "var(--color-ink-faint)" }}
+                              >
+                                ¥
+                              </span>
                               <input
                                 type="text"
                                 inputMode="decimal"
@@ -717,18 +760,33 @@ export function PurchaseReturnOrderDialog({
                                     unit_cost: e.target.value.replace(/[^\d.]/g, ""),
                                   }))
                                 }
-                                className={cn(inputClassName(), "pl-8 text-center font-medium")}
+                                className={cn(inputClassName(), "pl-7 text-center font-mono tabular-nums")}
                                 readOnly={readonly}
                               />
                             </div>
                           </td>
                           <td className="px-4 py-4 text-center align-top">
-                            <div className="text-lg font-semibold text-gray-900">¥{formatPrice(lineTotal)}</div>
-                            <div className="mt-1 text-xs text-gray-400">{quantity > 0 ? `${quantity}台 × ${formatPrice(unitCost)}元` : "待计算"}</div>
+                            <div
+                              className="font-display tabular-nums"
+                              style={{ fontSize: "16px", color: "var(--color-ink)" }}
+                            >
+                              ¥{formatPrice(lineTotal)}
+                            </div>
+                            <div
+                              className="mt-1 text-[11.5px] font-mono tabular-nums"
+                              style={{ color: "var(--color-ink-faint)" }}
+                            >
+                              {quantity > 0 ? `${quantity}台 × ${formatPrice(unitCost)}元` : "待计算"}
+                            </div>
                           </td>
                           <td className="px-4 py-4 text-center align-top">
-                            <button onClick={() => removeRow(row.tempId)} disabled={readonly} className="inline-flex h-9 w-9 items-center justify-center rounded-lg text-red-500 hover:bg-red-50 disabled:cursor-not-allowed disabled:opacity-40">
-                              <Trash2 size={16} />
+                            <button
+                              onClick={() => removeRow(row.tempId)}
+                              disabled={readonly}
+                              className="btn-ghost p-2 disabled:cursor-not-allowed disabled:opacity-40"
+                              style={{ color: "var(--color-danger)" }}
+                            >
+                              <Trash2 size={15} />
                             </button>
                           </td>
                         </tr>
@@ -741,24 +799,52 @@ export function PurchaseReturnOrderDialog({
           </div>
         </div>
 
-        <div className="border-t border-gray-100 bg-white px-6 py-4">
+        <div
+          className="px-6 py-4"
+          style={{
+            borderTop: "1px solid var(--color-hairline)",
+            backgroundColor: "var(--color-surface-muted)",
+          }}
+        >
           {validationError ? (
-            <div className="mb-4 flex items-start gap-2 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-600">
-              <AlertCircle size={16} className="mt-0.5 flex-shrink-0" />
+            <div
+              className="mb-4 flex items-start gap-2 px-4 py-3 text-[12.5px]"
+              style={{
+                borderRadius: "var(--radius-md)",
+                border: "1px solid var(--color-danger)",
+                backgroundColor: "var(--color-danger-wash)",
+                color: "var(--color-danger)",
+              }}
+            >
+              <AlertCircle size={14} className="mt-0.5 flex-shrink-0" />
               <span>{validationError}</span>
             </div>
           ) : null}
 
           <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
-            <div className="rounded-2xl bg-gray-50 px-4 py-3 text-sm text-gray-600">
-              <div className="flex flex-wrap items-center gap-5">
-                <span>车型数：<strong className="text-gray-900">{summary.vehicleTypes}</strong></span>
-                <span>总数量：<strong className="text-gray-900">{summary.quantity}</strong></span>
-                <span>合计金额：<strong className="text-gray-900">¥{formatPrice(summary.amount)}</strong></span>
-              </div>
+            <div className="flex flex-wrap items-center gap-5 text-[12.5px]" style={{ color: "var(--color-ink-muted)" }}>
+              <span className="label-caps">Totals</span>
+              <span>
+                车型数：
+                <strong className="ml-1 font-mono tabular-nums" style={{ color: "var(--color-ink)" }}>
+                  {summary.vehicleTypes}
+                </strong>
+              </span>
+              <span>
+                总数量：
+                <strong className="ml-1 font-mono tabular-nums" style={{ color: "var(--color-ink)" }}>
+                  {summary.quantity}
+                </strong>
+              </span>
+              <span>
+                合计金额：
+                <strong className="ml-1 font-mono tabular-nums" style={{ color: "var(--color-ink)" }}>
+                  ¥{formatPrice(summary.amount)}
+                </strong>
+              </span>
             </div>
             <div className="flex flex-wrap justify-end gap-3">
-              <button onClick={onClose} className="h-11 rounded-xl border border-gray-200 px-5 text-sm font-medium text-gray-700 hover:bg-gray-50">
+              <button onClick={onClose} className="btn-outline">
                 {readonly ? "关闭" : "取消"}
               </button>
               {readonly ? null : (
@@ -766,17 +852,17 @@ export function PurchaseReturnOrderDialog({
                   <button
                     onClick={() => void handleSaveDraft()}
                     disabled={busy}
-                    className="inline-flex h-11 items-center gap-2 rounded-xl border border-blue-200 bg-blue-50 px-5 text-sm font-medium text-blue-700 hover:bg-blue-100 disabled:opacity-60"
+                    className="btn-outline disabled:opacity-60"
                   >
-                    {busy ? <Loader2 size={15} className="animate-spin" /> : <Save size={15} />}
+                    {busy ? <Loader2 size={14} className="animate-spin" /> : <Save size={14} />}
                     保存草稿
                   </button>
                   <button
                     onClick={() => void handleConfirm()}
                     disabled={busy}
-                    className="inline-flex h-11 items-center gap-2 rounded-xl bg-blue-600 px-5 text-sm font-medium text-white hover:bg-blue-700 disabled:opacity-60"
+                    className="btn-ink disabled:opacity-60"
                   >
-                    {busy ? <Loader2 size={15} className="animate-spin" /> : null}
+                    {busy ? <Loader2 size={14} className="animate-spin" /> : null}
                     确认退货
                   </button>
                 </>
@@ -792,16 +878,16 @@ export function PurchaseReturnOrderDialog({
 function InlineField({ label, children }: { label: string; children: React.ReactNode }) {
   return (
     <div className="flex flex-col gap-1">
-      <span className="text-[11px] font-medium text-gray-500">{label}</span>
+      <span className="label-caps">{label}</span>
       {children}
     </div>
   );
 }
 
 function inputClassName() {
-  return "h-11 w-full rounded-xl border border-gray-200 bg-white px-3 text-sm text-gray-900 outline-none transition-colors placeholder:text-gray-400 focus:border-blue-400 focus:ring-2 focus:ring-blue-500/20";
+  return "input-ink w-full";
 }
 
 function compactInputClassName() {
-  return "h-9 w-full rounded-lg border border-gray-200 bg-white px-3 text-sm text-gray-900 outline-none transition-colors placeholder:text-gray-400 focus:border-blue-400 focus:ring-2 focus:ring-blue-500/20";
+  return "input-ink w-full h-9 px-3";
 }

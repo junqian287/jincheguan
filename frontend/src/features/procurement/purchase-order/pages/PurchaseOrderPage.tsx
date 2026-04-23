@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useMemo, useState } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import { ArchiveX, Boxes, CalendarRange, FileDown, Plus, Search, Wallet } from "lucide-react";
 import { PurchaseOrderDialog, type PurchaseOrderDialogPayload } from "@/features/procurement/purchase-order/components";
 import { PortalDropdown } from "@/shared/ui";
@@ -19,7 +19,7 @@ import {
   useUpdatePurchaseOrderDraft,
   useVoidPurchaseOrder,
 } from "@/features/procurement/purchase-order/hooks/usePurchaseOrders";
-import { cn, formatPrice } from "@/shared/lib/utils";
+import { formatPrice } from "@/shared/lib/utils";
 import type { PurchaseOrderMeta } from "@/features/procurement/purchase-order/types/purchase-order";
 
 const PAGE_SIZE = 10;
@@ -54,11 +54,12 @@ function formatDateTime(value: string | null | undefined) {
   });
 }
 
-function getStatusStyle(status: string) {
-  if (status === "已下单") return "bg-green-50 text-green-700 border-green-200";
-  if (status === "已入库") return "bg-blue-50 text-blue-700 border-blue-200";
-  if (status === "已作废") return "bg-red-50 text-red-600 border-red-200";
-  return "bg-gray-100 text-gray-600 border-gray-200";
+function statusPill(status: string) {
+  if (status === "已下单") return "pill pill-success";
+  if (status === "已入库") return "pill pill-accent";
+  if (status === "已作废") return "pill pill-danger";
+  if (status === "草稿") return "pill pill-warning";
+  return "pill";
 }
 
 export default function PurchaseOrderPage() {
@@ -162,56 +163,78 @@ export default function PurchaseOrderPage() {
   }
 
   return (
-    <div className="flex h-full flex-col bg-gray-50">
-      <header className="flex flex-col gap-3 border-b border-gray-100 bg-white px-4 py-3 sm:h-14 sm:flex-row sm:items-center sm:justify-between sm:px-6 sm:py-0 lg:px-8">
-        <h1 className="text-sm font-semibold text-gray-900">采购下单</h1>
+    <div className="flex h-full flex-col" style={{ backgroundColor: "var(--color-canvas)" }}>
+      {/* Editorial header */}
+      <header
+        className="flex flex-col gap-4 px-6 pt-8 pb-6 sm:flex-row sm:items-end sm:justify-between sm:px-10 lg:px-14"
+        style={{ borderBottom: "1px solid var(--color-hairline)" }}
+      >
+        <div>
+          <p className="label-caps mb-2.5">Procurement · 采购下单</p>
+          <h1 className="text-4xl tracking-tight">采购下单台账</h1>
+          <p className="mt-2 max-w-xl text-[13px]" style={{ color: "var(--color-ink-muted)" }}>
+            从草稿到入库，完整追踪每一笔采购订单的节奏与金额。
+          </p>
+        </div>
         <div className="flex flex-wrap gap-2">
-          <Link
-            href="/finance"
-            className="inline-flex h-10 items-center gap-2 rounded-lg border border-gray-200 bg-white px-4 text-sm font-medium text-gray-600 hover:bg-gray-50"
-          >
+          <Link href="/finance" className="btn-outline">
             应付查看
           </Link>
-          <button
-            onClick={exportCurrentPage}
-            disabled={rows.length === 0}
-            className="inline-flex h-10 items-center gap-2 rounded-lg border border-gray-200 bg-white px-4 text-sm font-medium text-gray-600 hover:bg-gray-50 disabled:opacity-50"
-          >
-            <FileDown size={15} />
+          <button onClick={exportCurrentPage} disabled={rows.length === 0} className="btn-outline disabled:opacity-50">
+            <FileDown size={14} />
             导出当前页
           </button>
-          <button
-            onClick={() => setDialog({ open: true, mode: "create", orderId: null })}
-            className="inline-flex h-10 items-center gap-2 rounded-lg bg-blue-600 px-4 text-sm font-medium text-white hover:bg-blue-700"
-          >
-            <Plus size={15} />
+          <button onClick={() => setDialog({ open: true, mode: "create", orderId: null })} className="btn-ink">
+            <Plus size={14} />
             新增下单
           </button>
         </div>
       </header>
 
-      <div className="flex-1 overflow-auto px-8 py-5">
-        <div className="space-y-5">
+      <div className="flex-1 overflow-auto px-6 py-8 sm:px-10 lg:px-14">
+        <div className="space-y-6">
+          {/* Stat strip */}
           <section className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
-            <StatCard icon={<CalendarRange size={18} />} label="今日下单单" value={String(stats?.today_order_count ?? "—")} tone="blue" />
-            <StatCard icon={<Boxes size={18} />} label="本月下单数量" value={String(stats?.month_order_quantity ?? "—")} tone="green" />
-            <StatCard icon={<ArchiveX size={18} />} label="当前草稿单" value={String(stats?.draft_count ?? "—")} tone="amber" />
             <StatCard
-              icon={<Wallet size={18} />}
+              icon={<CalendarRange size={16} />}
+              eyebrow="Today · 今日"
+              label="今日下单单"
+              value={String(stats?.today_order_count ?? "—")}
+              tone="ink"
+            />
+            <StatCard
+              icon={<Boxes size={16} />}
+              eyebrow="Month · 本月"
+              label="本月下单数量"
+              value={String(stats?.month_order_quantity ?? "—")}
+              tone="success"
+            />
+            <StatCard
+              icon={<ArchiveX size={16} />}
+              eyebrow="Drafts · 草稿"
+              label="当前草稿单"
+              value={String(stats?.draft_count ?? "—")}
+              tone="warning"
+            />
+            <StatCard
+              icon={<Wallet size={16} />}
+              eyebrow="Amount · 金额"
               label="本月下单金额"
               value={stats ? `¥${formatPrice(stats.month_order_amount)}` : "—"}
-              tone="rose"
+              tone="accent"
+              mono
             />
           </section>
 
-          <section className="rounded-2xl border border-gray-100 bg-white p-5 shadow-sm shadow-gray-100/60">
+          {/* Filter bar */}
+          <section className="card-flat p-5">
             <div className="flex flex-wrap items-end gap-3">
               <FilterField label="状态">
                 <PortalDropdown
                   value={filters.status}
                   onChange={(value) => updateFilters({ status: value })}
                   options={["全部", "草稿", "已下单", "已入库", "已作废"].map((item) => ({ value: item, label: item }))}
-                  className={filterClassName}
+                  className="input-ink min-w-[160px]"
                 />
               </FilterField>
               <FilterField label="供应商">
@@ -219,7 +242,7 @@ export default function PurchaseOrderPage() {
                   value={filters.supplier_name}
                   onChange={(value) => updateFilters({ supplier_name: value })}
                   options={["全部", ...(meta?.suppliers ?? [])].map((item) => ({ value: item, label: item }))}
-                  className={filterClassName}
+                  className="input-ink min-w-[180px]"
                 />
               </FilterField>
               <FilterField label="开始日期">
@@ -227,7 +250,7 @@ export default function PurchaseOrderPage() {
                   type="date"
                   value={filters.start_date}
                   onChange={(e) => updateFilters({ start_date: e.target.value })}
-                  className={filterClassName}
+                  className="input-ink font-mono min-w-[160px]"
                 />
               </FilterField>
               <FilterField label="结束日期">
@@ -235,77 +258,102 @@ export default function PurchaseOrderPage() {
                   type="date"
                   value={filters.end_date}
                   onChange={(e) => updateFilters({ end_date: e.target.value })}
-                  className={filterClassName}
+                  className="input-ink font-mono min-w-[160px]"
                 />
               </FilterField>
               <FilterField label="搜索">
                 <div className="relative">
-                  <Search size={14} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
+                  <Search
+                    size={13}
+                    className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2"
+                    style={{ color: "var(--color-ink-faint)" }}
+                  />
                   <input
                     type="text"
                     value={searchInput}
                     onChange={(e) => setSearchInput(e.target.value)}
                     onKeyDown={(e) => e.key === "Enter" && handleSearch()}
-                    placeholder="搜索下单单号或供应商"
-                    className={cn(filterClassName, "pl-9")}
+                    placeholder="下单单号 / 供应商"
+                    className="input-ink min-w-[220px] pl-8"
                   />
                 </div>
               </FilterField>
-              <button onClick={handleSearch} className="h-10 rounded-lg bg-blue-600 px-4 text-sm font-medium text-white hover:bg-blue-700">
+              <button onClick={handleSearch} className="btn-ink">
                 查询
               </button>
-              <button onClick={handleReset} className="h-10 rounded-lg border border-gray-200 px-4 text-sm font-medium text-gray-600 hover:bg-gray-50">
+              <button onClick={handleReset} className="btn-outline">
                 重置
               </button>
             </div>
           </section>
 
-          <section className="overflow-hidden rounded-2xl border border-gray-100 bg-white shadow-sm shadow-gray-100/60">
+          {/* Main table */}
+          <section className="card-flat overflow-hidden">
+            <div className="flex items-center justify-between px-5 py-4" style={{ borderBottom: "1px solid var(--color-hairline)" }}>
+              <div>
+                <p className="label-caps mb-0.5">Orders · 订单列表</p>
+                <p className="text-[13px]" style={{ color: "var(--color-ink-muted)" }}>
+                  共 <span className="font-mono tabular-nums">{total}</span> 条记录
+                </p>
+              </div>
+            </div>
             <div className="overflow-x-auto">
-              <table className="w-full min-w-[980px] text-sm">
+              <table className="w-full min-w-[1020px] text-[13px]">
                 <thead>
-                  <tr className="bg-gray-50 text-xs text-gray-500">
-                    <th className="px-4 py-3 text-left font-medium">下单单号</th>
-                    <th className="px-4 py-3 text-left font-medium">供应商</th>
-                    <th className="px-4 py-3 text-center font-medium">商品种类数</th>
-                    <th className="px-4 py-3 text-center font-medium">总数量</th>
-                    <th className="px-4 py-3 text-right font-medium">总金额</th>
-                    <th className="px-4 py-3 text-center font-medium">状态</th>
-                    <th className="px-4 py-3 text-left font-medium">下单时间</th>
-                    <th className="px-4 py-3 text-right font-medium">操作</th>
+                  <tr style={{ borderBottom: "1px solid var(--color-hairline)" }}>
+                    <TH>下单单号</TH>
+                    <TH>供应商</TH>
+                    <TH align="center">车型数</TH>
+                    <TH align="center">总数量</TH>
+                    <TH align="right">总金额</TH>
+                    <TH align="center">状态</TH>
+                    <TH>下单时间</TH>
+                    <TH align="right">操作</TH>
                   </tr>
                 </thead>
                 <tbody>
                   {isLoading ? (
                     <tr>
-                      <td colSpan={8} className="px-4 py-16 text-center text-gray-400">
-                        数据加载中...
+                      <td colSpan={8} className="py-16 text-center text-[13px]" style={{ color: "var(--color-ink-faint)" }}>
+                        <span className="shimmer">数据加载中</span>
                       </td>
                     </tr>
                   ) : rows.length === 0 ? (
                     <tr>
-                      <td colSpan={8} className="px-4 py-16 text-center text-sm text-gray-400">
+                      <td colSpan={8} className="py-20 text-center text-[13px]" style={{ color: "var(--color-ink-faint)" }}>
                         暂无采购下单
                       </td>
                     </tr>
                   ) : (
                     rows.map((row) => (
-                      <tr key={row.id} className="border-t border-gray-100">
-                        <td className="px-4 py-4 font-medium text-gray-900">{row.order_no}</td>
-                        <td className="px-4 py-4 text-gray-700">{row.supplier_name ?? "—"}</td>
-                        <td className="px-4 py-4 text-center text-gray-600">{row.total_vehicle_types}</td>
-                        <td className="px-4 py-4 text-center text-gray-600">{row.total_quantity}</td>
-                        <td className="px-4 py-4 text-right font-medium text-gray-900">¥{formatPrice(row.total_amount)}</td>
-                        <td className="px-4 py-4 text-center">
-                          <span className={cn("rounded-full border px-2.5 py-1 text-xs font-medium", getStatusStyle(row.status))}>
-                            {row.status}
+                      <tr
+                        key={row.id}
+                        className="transition-colors"
+                        style={{ borderTop: "1px solid var(--color-hairline)" }}
+                      >
+                        <TD>
+                          <span className="font-mono text-[13px]" style={{ color: "var(--color-ink)" }}>
+                            {row.order_no}
                           </span>
-                        </td>
-                        <td className="px-4 py-4 text-gray-500">
+                        </TD>
+                        <TD>{row.supplier_name ?? "—"}</TD>
+                        <TD align="center" mono>
+                          {row.total_vehicle_types}
+                        </TD>
+                        <TD align="center" mono>
+                          {row.total_quantity}
+                        </TD>
+                        <TD align="right" mono strong>
+                          ¥{formatPrice(row.total_amount)}
+                        </TD>
+                        <TD align="center">
+                          <span className={statusPill(row.status)}>{row.status}</span>
+                        </TD>
+                        <TD muted mono>
                           {formatDateTime(row.inbound_at ?? row.confirmed_at ?? row.ordered_at)}
-                        </td>
-                        <td className="px-4 py-4">
-                          <div className="flex justify-end gap-2">
+                        </TD>
+                        <TD align="right">
+                          <div className="flex justify-end gap-1.5">
                             <button
                               onClick={() =>
                                 setDialog({
@@ -314,14 +362,15 @@ export default function PurchaseOrderPage() {
                                   orderId: row.id,
                                 })
                               }
-                              className="rounded-lg border border-gray-200 px-3 py-1.5 text-xs text-gray-700 transition hover:bg-gray-50"
+                              className="btn-ghost text-[12px]"
                             >
                               {row.status === "草稿" ? "编辑" : "查看"}
                             </button>
                             {row.status === "已下单" ? (
                               <button
                                 onClick={() => setActionState({ type: "inbound", orderId: row.id, orderNo: row.order_no })}
-                                className="rounded-lg border border-blue-200 px-3 py-1.5 text-xs text-blue-600 transition hover:bg-blue-50"
+                                className="btn-ghost text-[12px]"
+                                style={{ color: "var(--color-accent)" }}
                               >
                                 标记入库
                               </button>
@@ -329,20 +378,22 @@ export default function PurchaseOrderPage() {
                             {row.status === "草稿" ? (
                               <button
                                 onClick={() => setActionState({ type: "delete", orderId: row.id, orderNo: row.order_no })}
-                                className="rounded-lg border border-red-200 px-3 py-1.5 text-xs text-red-600 transition hover:bg-red-50"
+                                className="btn-ghost text-[12px]"
+                                style={{ color: "var(--color-danger)" }}
                               >
                                 删除
                               </button>
                             ) : row.status !== "已作废" ? (
                               <button
                                 onClick={() => setActionState({ type: "void", orderId: row.id, orderNo: row.order_no })}
-                                className="rounded-lg border border-red-200 px-3 py-1.5 text-xs text-red-600 transition hover:bg-red-50"
+                                className="btn-ghost text-[12px]"
+                                style={{ color: "var(--color-danger)" }}
                               >
                                 作废
                               </button>
                             ) : null}
                           </div>
-                        </td>
+                        </TD>
                       </tr>
                     ))
                   )}
@@ -351,25 +402,28 @@ export default function PurchaseOrderPage() {
             </div>
 
             {total > 0 ? (
-              <div className="flex items-center justify-between border-t border-gray-100 px-4 py-3 text-xs text-gray-500">
-                <span>
-                  显示 {page * PAGE_SIZE + 1} 到 {Math.min((page + 1) * PAGE_SIZE, total)}，共 {total} 条
+              <div
+                className="flex items-center justify-between px-5 py-3 text-[12px]"
+                style={{ borderTop: "1px solid var(--color-hairline)", color: "var(--color-ink-muted)" }}
+              >
+                <span className="font-mono tabular-nums">
+                  {page * PAGE_SIZE + 1} – {Math.min((page + 1) * PAGE_SIZE, total)} / {total}
                 </span>
                 <div className="flex items-center gap-2">
                   <button
                     onClick={() => setPage((prev) => Math.max(0, prev - 1))}
                     disabled={page === 0}
-                    className="rounded-lg border border-gray-200 px-3 py-1.5 disabled:opacity-40"
+                    className="btn-outline text-[12px] disabled:opacity-40"
                   >
                     上一页
                   </button>
-                  <span>
+                  <span className="font-mono tabular-nums px-2">
                     {page + 1} / {totalPages}
                   </span>
                   <button
                     onClick={() => setPage((prev) => Math.min(totalPages - 1, prev + 1))}
                     disabled={page >= totalPages - 1}
-                    className="rounded-lg border border-gray-200 px-3 py-1.5 disabled:opacity-40"
+                    className="btn-outline text-[12px] disabled:opacity-40"
                   >
                     下一页
                   </button>
@@ -419,41 +473,61 @@ export default function PurchaseOrderPage() {
       />
 
       {actionState ? (
-        <div className="fixed inset-0 z-50 overflow-y-auto bg-black/40 px-4 py-6">
+        <div
+          className="fixed inset-0 z-50 overflow-y-auto px-4 py-6 animate-fade-in"
+          style={{ backgroundColor: "rgba(10, 10, 10, 0.45)" }}
+        >
           <div className="flex min-h-full items-center justify-center">
-            <div className="w-full max-w-md rounded-3xl bg-white p-6 shadow-2xl">
-            <h3 className="text-center text-lg font-semibold text-gray-900">
-              {actionState.type === "delete"
-                ? "删除下单草稿？"
-                : actionState.type === "inbound"
-                  ? "标记采购单已入库？"
-                  : "作废采购下单？"}
-            </h3>
-            <p className="mt-3 text-center text-sm leading-6 text-gray-500">
-              {actionState.type === "delete"
-                ? `删除后将无法恢复草稿 ${actionState.orderNo}。`
-                : actionState.type === "inbound"
-                  ? `确认后将把采购单 ${actionState.orderNo} 标记为已入库。`
-                : `作废后会回滚该下单对应的未结清应付，单号：${actionState.orderNo}。`}
-            </p>
-            <div className="mt-6 flex justify-center gap-3">
-              <button
-                onClick={() => setActionState(null)}
-                className="rounded-xl border border-gray-200 px-4 py-2 text-sm text-gray-700"
-              >
-                取消
-              </button>
-              <button
-                onClick={() => void handleActionConfirm()}
-                disabled={deleteDraftMutation.isPending || voidMutation.isPending || markInboundMutation.isPending}
-                className={cn(
-                  "inline-flex items-center gap-2 rounded-xl px-4 py-2 text-sm font-medium text-white disabled:opacity-60",
-                  actionState.type === "inbound" ? "bg-blue-600" : "bg-red-600"
+            <div className="card-editorial w-full max-w-md p-8 animate-fade-in-up" style={{ borderRadius: "var(--radius-2xl)" }}>
+              <p className="label-caps mb-2 text-center">
+                {actionState.type === "delete"
+                  ? "Delete · 删除"
+                  : actionState.type === "inbound"
+                    ? "Inbound · 入库"
+                    : "Void · 作废"}
+              </p>
+              <h3 className="text-center font-display text-[22px] tracking-tight" style={{ color: "var(--color-ink)" }}>
+                {actionState.type === "delete"
+                  ? "删除下单草稿？"
+                  : actionState.type === "inbound"
+                    ? "标记采购单已入库？"
+                    : "作废采购下单？"}
+              </h3>
+              <p className="mt-3 text-center text-[13px] leading-6" style={{ color: "var(--color-ink-muted)" }}>
+                {actionState.type === "delete" ? (
+                  <>
+                    删除后将无法恢复草稿 <span className="font-mono">{actionState.orderNo}</span>。
+                  </>
+                ) : actionState.type === "inbound" ? (
+                  <>
+                    确认后将把采购单 <span className="font-mono">{actionState.orderNo}</span> 标记为已入库。
+                  </>
+                ) : (
+                  <>
+                    作废后会回滚该下单对应的未结清应付，单号：
+                    <span className="font-mono">{actionState.orderNo}</span>。
+                  </>
                 )}
-              >
-                {(deleteDraftMutation.isPending || voidMutation.isPending || markInboundMutation.isPending) ? "处理中..." : "确认"}
-              </button>
-            </div>
+              </p>
+              <div className="mt-7 flex justify-center gap-2.5">
+                <button onClick={() => setActionState(null)} className="btn-outline">
+                  取消
+                </button>
+                <button
+                  onClick={() => void handleActionConfirm()}
+                  disabled={deleteDraftMutation.isPending || voidMutation.isPending || markInboundMutation.isPending}
+                  className="btn-ink disabled:opacity-60"
+                  style={
+                    actionState.type !== "inbound"
+                      ? { backgroundColor: "var(--color-danger)", borderColor: "var(--color-danger)" }
+                      : undefined
+                  }
+                >
+                  {deleteDraftMutation.isPending || voidMutation.isPending || markInboundMutation.isPending
+                    ? "处理中…"
+                    : "确认"}
+                </button>
+              </div>
             </div>
           </div>
         </div>
@@ -462,47 +536,103 @@ export default function PurchaseOrderPage() {
   );
 }
 
-function FilterField({ label, children }: { label: string; children: React.ReactNode }) {
+function FilterField({ label, children }: { label: string; children: ReactNode }) {
   return (
     <div className="flex flex-col gap-1.5">
-      <label className="text-xs font-medium text-gray-500">{label}</label>
+      <label className="label-caps">{label}</label>
       {children}
     </div>
   );
 }
 
+function TH({ children, align = "left" }: { children: ReactNode; align?: "left" | "right" | "center" }) {
+  return (
+    <th
+      className="label-caps px-4 py-3"
+      style={{
+        textAlign: align,
+        color: "var(--color-ink-muted)",
+        fontWeight: 500,
+        backgroundColor: "var(--color-surface-muted)",
+      }}
+    >
+      {children}
+    </th>
+  );
+}
+
+function TD({
+  children,
+  align = "left",
+  mono,
+  muted,
+  strong,
+}: {
+  children: ReactNode;
+  align?: "left" | "right" | "center";
+  mono?: boolean;
+  muted?: boolean;
+  strong?: boolean;
+}) {
+  return (
+    <td
+      className={`px-4 py-4 ${mono ? "font-mono tabular-nums" : ""}`}
+      style={{
+        textAlign: align,
+        color: muted ? "var(--color-ink-muted)" : "var(--color-ink)",
+        fontWeight: strong ? 500 : 400,
+      }}
+    >
+      {children}
+    </td>
+  );
+}
+
 function StatCard({
   icon,
+  eyebrow,
   label,
   value,
-  tone,
+  tone = "ink",
+  mono,
 }: {
-  icon: React.ReactNode;
+  icon: ReactNode;
+  eyebrow?: string;
   label: string;
   value: string;
-  tone: "blue" | "green" | "amber" | "rose";
+  tone?: "ink" | "success" | "warning" | "accent" | "danger";
+  mono?: boolean;
 }) {
-  const toneClassName =
-    tone === "blue"
-      ? "bg-blue-50 text-blue-600"
-      : tone === "green"
-        ? "bg-green-50 text-green-600"
-        : tone === "amber"
-          ? "bg-amber-50 text-amber-600"
-          : "bg-rose-50 text-rose-600";
-
+  const toneStyle: Record<string, { bg: string; color: string }> = {
+    ink: { bg: "var(--color-ink-wash)", color: "var(--color-ink)" },
+    success: { bg: "var(--color-success-wash)", color: "var(--color-success)" },
+    warning: { bg: "var(--color-warning-wash)", color: "var(--color-warning)" },
+    accent: { bg: "var(--color-accent-wash)", color: "var(--color-accent)" },
+    danger: { bg: "var(--color-danger-wash)", color: "var(--color-danger)" },
+  };
+  const t = toneStyle[tone];
   return (
-    <div className="rounded-2xl border border-gray-100 bg-white p-5 shadow-sm shadow-gray-100/60">
+    <div className="card-flat p-5">
       <div className="flex items-start justify-between">
         <div>
-          <div className="text-sm text-gray-500">{label}</div>
-          <div className="mt-3 text-2xl font-semibold text-gray-900">{value}</div>
+          {eyebrow ? <p className="label-caps mb-1.5">{eyebrow}</p> : null}
+          <div className="text-[12px]" style={{ color: "var(--color-ink-muted)" }}>
+            {label}
+          </div>
+          <div
+            className={`mt-3 font-display tracking-tight ${mono ? "font-mono" : ""} tabular-nums`}
+            style={{ color: "var(--color-ink)", fontSize: mono ? "22px" : "28px", lineHeight: 1.1 }}
+          >
+            {value}
+          </div>
         </div>
-        <div className={cn("flex h-10 w-10 items-center justify-center rounded-2xl", toneClassName)}>{icon}</div>
+        <div
+          className="flex h-9 w-9 items-center justify-center"
+          style={{ borderRadius: "var(--radius-md)", backgroundColor: t.bg, color: t.color }}
+        >
+          {icon}
+        </div>
       </div>
     </div>
   );
 }
-
-const filterClassName =
-  "h-10 min-w-[160px] rounded-lg border border-gray-200 bg-white px-3 text-sm text-gray-700 outline-none transition focus:border-blue-300 focus:ring-2 focus:ring-blue-100";

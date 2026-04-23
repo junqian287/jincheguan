@@ -33,3 +33,7 @@ yarn-error.log*
 
 # Local backups
 backups/
+
+# Local agent / tooling state
+.omc/
+

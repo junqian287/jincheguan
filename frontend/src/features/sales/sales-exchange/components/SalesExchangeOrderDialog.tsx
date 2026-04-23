@@ -593,44 +593,65 @@ export function SalesExchangeOrderDialog({
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center px-4 py-4">
-      <div className="absolute inset-0 bg-black/40 backdrop-blur-sm" onClick={onClose} />
-      <div className="relative flex h-[88vh] w-full max-w-[1240px] flex-col overflow-hidden rounded-2xl bg-white shadow-2xl">
-        <div className="flex items-center justify-between border-b border-gray-100 px-6 py-4">
-          <h3 className="text-xl font-semibold text-gray-900">
-            {mode === "create"
-              ? `新建${moduleLabel}换货单`
-              : mode === "edit"
-                ? `编辑${moduleLabel}换货单`
-                : `${moduleLabel}换货单详情`}
-          </h3>
+      <div
+        className="absolute inset-0 backdrop-blur-sm"
+        style={{ backgroundColor: "rgba(12, 13, 16, 0.55)" }}
+        onClick={onClose}
+      />
+      <div
+        className="card-editorial relative flex h-[88vh] w-full max-w-[1240px] flex-col overflow-hidden animate-fade-in-up"
+        style={{ borderRadius: "var(--radius-2xl)" }}
+      >
+        <div
+          className="flex items-start justify-between px-6 py-5"
+          style={{ borderBottom: "1px solid var(--color-hairline)" }}
+        >
+          <div>
+            <p className="label-caps mb-1">
+              Sales Exchange · {mode === "create" ? "New · 新建" : mode === "edit" ? "Edit · 编辑" : "View · 详情"}
+            </p>
+            <h3 className="font-display text-[20px] tracking-tight" style={{ color: "var(--color-ink)" }}>
+              {mode === "create"
+                ? `新建${moduleLabel}换货单`
+                : mode === "edit"
+                  ? `编辑${moduleLabel}换货单`
+                  : `${moduleLabel}换货单详情`}
+            </h3>
+          </div>
           <div className="flex items-center gap-2">
             {readonly && order ? (
               <>
-                <button
-                  onClick={onExport}
-                  className="inline-flex items-center gap-2 rounded-xl border border-gray-200 px-3 py-2 text-sm text-gray-700 transition hover:bg-gray-50"
-                >
-                  <FileDown size={15} />
+                <button onClick={onExport} className="btn-outline">
+                  <FileDown size={14} />
                   导出明细
                 </button>
-                <button
-                  onClick={onPrint}
-                  className="inline-flex items-center gap-2 rounded-xl border border-gray-200 px-3 py-2 text-sm text-gray-700 transition hover:bg-gray-50"
-                >
-                  <Printer size={15} />
+                <button onClick={onPrint} className="btn-outline">
+                  <Printer size={14} />
                   打印 / PDF
                 </button>
               </>
             ) : null}
-            <button onClick={onClose} className="flex h-9 w-9 items-center justify-center rounded-full text-gray-400 hover:bg-gray-100 hover:text-gray-600">
-              <X size={18} />
+            <button
+              onClick={onClose}
+              className="btn-ghost p-2"
+              style={{ color: "var(--color-ink-muted)" }}
+              aria-label="关闭"
+            >
+              <X size={16} />
             </button>
           </div>
         </div>
 
         <div className="flex-1 overflow-auto px-6 py-4">
           <div className="space-y-2">
-            <section className="rounded-xl border border-gray-100 bg-gray-50/70 px-4 py-3">
+            <section
+              className="px-4 py-3"
+              style={{
+                borderRadius: "var(--radius-md)",
+                border: "1px solid var(--color-hairline)",
+                backgroundColor: "var(--color-surface-muted)",
+              }}
+            >
               <div className="grid grid-cols-1 gap-2 md:grid-cols-[150px_240px_180px_auto] md:items-end">
                 <InlineField label="换货日期">
                   <input type="date" value={form.exchange_date} onChange={(e) => updateForm("exchange_date", e.target.value)} className={compactInputClassName()} disabled={readonly} />
@@ -657,9 +678,19 @@ export function SalesExchangeOrderDialog({
                       placeholder={`搜索${customerLabel}`}
                     />
                     {!readonly && customerDropdownOpen ? (
-                      <div className="absolute left-0 right-0 top-[calc(100%+4px)] z-20 overflow-hidden rounded-lg border border-gray-200 bg-white shadow-lg">
+                      <div
+                        className="absolute left-0 right-0 top-[calc(100%+4px)] z-20 overflow-hidden"
+                        style={{
+                          borderRadius: "var(--radius-md)",
+                          border: "1px solid var(--color-hairline)",
+                          backgroundColor: "var(--color-surface)",
+                          boxShadow: "var(--shadow-lg)",
+                        }}
+                      >
                         {customerSearchQuery.isLoading ? (
-                          <div className="px-3 py-2 text-sm text-gray-400">搜索中...</div>
+                          <div className="px-3 py-2 text-[12.5px]" style={{ color: "var(--color-ink-faint)" }}>
+                            搜索中...
+                          </div>
                         ) : filteredCustomerOptions.length > 0 ? (
                           filteredCustomerOptions.map((option) => (
                             <button
@@ -676,13 +707,20 @@ export function SalesExchangeOrderDialog({
                                 }));
                                 setValidationError(null);
                               }}
-                              className="block w-full px-3 py-2 text-left text-sm text-gray-700 transition hover:bg-gray-50"
+                              className="block w-full px-3 py-2 text-left text-[13px] transition-colors"
+                              style={{ color: "var(--color-ink)" }}
+                              onMouseEnter={(e) =>
+                                (e.currentTarget.style.backgroundColor = "var(--color-surface-muted)")
+                              }
+                              onMouseLeave={(e) => (e.currentTarget.style.backgroundColor = "transparent")}
                             >
                               {option.label}
                             </button>
                           ))
                         ) : (
-                          <div className="px-3 py-2 text-sm text-gray-400">搜不到{customerLabel}</div>
+                          <div className="px-3 py-2 text-[12.5px]" style={{ color: "var(--color-ink-faint)" }}>
+                            搜不到{customerLabel}
+                          </div>
                         )}
                       </div>
                     ) : null}
@@ -707,7 +745,7 @@ export function SalesExchangeOrderDialog({
                           key: "warehouse",
                           header: "仓库名称",
                           render: (option) => (
-                            <span className="font-medium text-gray-900">{option.label}</span>
+                            <span style={{ color: "var(--color-ink)" }}>{option.label}</span>
                           ),
                         },
                       ],
@@ -718,43 +756,89 @@ export function SalesExchangeOrderDialog({
             </section>
 
             {!readonly && form.customer_name.trim() ? (
-              <section className="overflow-hidden rounded-2xl border border-gray-100 bg-white">
-                <div className="border-b border-gray-100 px-5 py-3">
-                  <h4 className="text-base font-semibold text-gray-900">可换货出库单</h4>
+              <section
+                className="overflow-hidden"
+                style={{
+                  borderRadius: "var(--radius-lg)",
+                  border: "1px solid var(--color-hairline)",
+                  backgroundColor: "var(--color-surface)",
+                }}
+              >
+                <div
+                  className="px-5 py-3"
+                  style={{ borderBottom: "1px solid var(--color-hairline)" }}
+                >
+                  <p className="label-caps">可换货出库单</p>
                 </div>
                 <div className="max-h-56 overflow-auto">
                   {customerOrdersQuery.isLoading ? (
-                    <div className="flex items-center justify-center py-10 text-gray-400">
-                      <Loader2 size={18} className="animate-spin" />
+                    <div
+                      className="flex items-center justify-center py-10"
+                      style={{ color: "var(--color-ink-faint)" }}
+                    >
+                      <Loader2 size={16} className="animate-spin" />
                     </div>
                   ) : customerOrders.length === 0 ? (
-                    <div className="px-5 py-10 text-center text-sm text-gray-400">该{customerLabel}暂无可换货的出库单</div>
+                    <div
+                      className="px-5 py-10 text-center text-[12.5px]"
+                      style={{ color: "var(--color-ink-faint)" }}
+                    >
+                      该{customerLabel}暂无可换货的出库单
+                    </div>
                   ) : (
-                    <table className="w-full min-w-[720px] text-sm">
+                    <table className="w-full min-w-[720px] text-[13px]">
                       <thead>
-                        <tr className="bg-gray-50 text-xs text-gray-500">
-                          <th className="px-5 py-3 text-left font-medium">单据编号</th>
-                          <th className="px-4 py-3 text-left font-medium">出库时间</th>
-                          <th className="px-4 py-3 text-center font-medium">总数量</th>
-                          <th className="px-4 py-3 text-right font-medium">总金额</th>
+                        <tr style={{ backgroundColor: "var(--color-surface-muted)" }}>
+                          <th className="px-5 py-3 text-left label-caps">单据编号</th>
+                          <th className="px-4 py-3 text-left label-caps">出库时间</th>
+                          <th className="px-4 py-3 text-center label-caps">总数量</th>
+                          <th className="px-4 py-3 text-right label-caps">总金额</th>
                         </tr>
                       </thead>
                       <tbody>
-                        {customerOrders.map((stockOutOrder) => (
-                          <tr
-                            key={stockOutOrder.id}
-                            onClick={() => handleSelectStockOutOrder(stockOutOrder)}
-                            className={cn(
-                              "cursor-pointer border-t border-gray-100 transition hover:bg-blue-50/50",
-                              selectedStockOutOrderId === stockOutOrder.id ? "bg-blue-50" : "bg-white"
-                            )}
-                          >
-                            <td className="px-5 py-4 font-medium text-blue-700">{stockOutOrder.order_no}</td>
-                            <td className="px-4 py-4 text-gray-600">{new Date(stockOutOrder.outbound_at).toLocaleString("zh-CN")}</td>
-                            <td className="px-4 py-4 text-center text-gray-700">{stockOutOrder.total_quantity}</td>
-                            <td className="px-4 py-4 text-right font-medium text-gray-900">¥{formatPrice(stockOutOrder.total_amount)}</td>
-                          </tr>
-                        ))}
+                        {customerOrders.map((stockOutOrder) => {
+                          const isSelected = selectedStockOutOrderId === stockOutOrder.id;
+                          return (
+                            <tr
+                              key={stockOutOrder.id}
+                              onClick={() => handleSelectStockOutOrder(stockOutOrder)}
+                              className="cursor-pointer transition-colors"
+                              style={{
+                                borderTop: "1px solid var(--color-hairline)",
+                                backgroundColor: isSelected ? "var(--color-accent-wash)" : "transparent",
+                              }}
+                              onMouseEnter={(e) => {
+                                if (!isSelected) {
+                                  e.currentTarget.style.backgroundColor = "var(--color-surface-muted)";
+                                }
+                              }}
+                              onMouseLeave={(e) => {
+                                if (!isSelected) {
+                                  e.currentTarget.style.backgroundColor = "transparent";
+                                }
+                              }}
+                            >
+                              <td className="px-5 py-3 font-mono tabular-nums" style={{ color: "var(--color-ink)" }}>
+                                {stockOutOrder.order_no}
+                              </td>
+                              <td className="px-4 py-3" style={{ color: "var(--color-ink-muted)" }}>
+                                {new Date(stockOutOrder.outbound_at).toLocaleString("zh-CN")}
+                              </td>
+                              <td
+                                className="px-4 py-3 text-center font-mono tabular-nums"
+                                style={{ color: "var(--color-ink)" }}
+                              >
+                                {stockOutOrder.total_quantity}
+                              </td>
+                              <td
+                                className="px-4 py-3 text-right font-mono tabular-nums"
+                                style={{ color: "var(--color-ink)" }}
+                              >
+                                ¥{formatPrice(stockOutOrder.total_amount)}
+                              </td>
+                            </tr>
+                          );
+                        })}
                       </tbody>
                     </table>
                   )}
@@ -762,14 +846,24 @@ export function SalesExchangeOrderDialog({
               </section>
             ) : null}
 
-            <section className="flex min-h-[520px] flex-col overflow-hidden rounded-2xl border border-gray-100 bg-white">
-              <div className="flex items-center justify-between border-b border-gray-100 px-5 py-3">
-                <h4 className="text-base font-semibold text-gray-900">换货商品明细</h4>
+            <section
+              className="flex min-h-[520px] flex-col overflow-hidden"
+              style={{
+                borderRadius: "var(--radius-lg)",
+                border: "1px solid var(--color-hairline)",
+                backgroundColor: "var(--color-surface)",
+              }}
+            >
+              <div
+                className="flex items-center justify-between px-5 py-3"
+                style={{ borderBottom: "1px solid var(--color-hairline)" }}
+              >
+                <p className="label-caps">换货商品明细</p>
               </div>
               <div className="flex-1 overflow-y-auto px-5 py-4">
                 {!readonly && ((form.customer_name.trim() && customerOrdersQuery.isLoading) || selectedStockOutOrderQuery.isLoading) ? (
-                  <div className="py-16 text-center text-gray-400">
-                    <Loader2 size={18} className="mx-auto animate-spin" />
+                  <div className="py-16 text-center" style={{ color: "var(--color-ink-faint)" }}>
+                    <Loader2 size={16} className="mx-auto animate-spin" />
                   </div>
                 ) : (
                   <div className="space-y-4">
@@ -784,56 +878,101 @@ export function SalesExchangeOrderDialog({
                         label: `${item.label} · 库存${item.current_stock}`,
                       }));
                       return (
-                        <div key={row.tempId} className="overflow-hidden rounded-2xl border border-gray-200 bg-white">
-                          <div className="border-b border-gray-100 bg-gray-50 px-4 py-3">
+                        <div
+                          key={row.tempId}
+                          className="overflow-hidden"
+                          style={{
+                            borderRadius: "var(--radius-lg)",
+                            border: "1px solid var(--color-hairline)",
+                            backgroundColor: "var(--color-surface)",
+                          }}
+                        >
+                          <div
+                            className="px-4 py-3"
+                            style={{
+                              borderBottom: "1px solid var(--color-hairline)",
+                              backgroundColor: "var(--color-surface-muted)",
+                            }}
+                          >
                             <div className="flex items-center justify-between gap-3">
                               <div>
-                                <div className="text-sm font-semibold text-gray-900">第 {index + 1} 项换货</div>
-                                <div className="mt-1 text-xs text-gray-500">上面是原销售单绑定信息，下面是本次换出的新商品</div>
+                                <p className="label-caps">第 {index + 1} 项换货</p>
+                                <div
+                                  className="mt-1 text-[12px]"
+                                  style={{ color: "var(--color-ink-muted)" }}
+                                >
+                                  上面是原销售单绑定信息，下面是本次换出的新商品
+                                </div>
                               </div>
-                              <div className="rounded-full bg-white px-3 py-1 text-xs font-medium text-gray-600 ring-1 ring-gray-200">
-                                已选 {quantity} 台
-                              </div>
+                              <span className="pill font-mono tabular-nums">已选 {quantity} 台</span>
                             </div>
                           </div>
 
-                          <div className="grid gap-4 border-b border-gray-100 bg-gray-50/60 px-4 py-4 lg:grid-cols-[240px_1fr_110px]">
+                          <div
+                            className="grid gap-4 px-4 py-4 lg:grid-cols-[240px_1fr_110px]"
+                            style={{
+                              borderBottom: "1px solid var(--color-hairline)",
+                              backgroundColor: "var(--color-surface-muted)",
+                            }}
+                          >
                             <div>
-                              <div className="mb-2 text-xs font-medium text-gray-500">要换出的原商品</div>
-                              <div className="flex min-h-11 items-center rounded-xl border border-gray-200 bg-white px-3 text-sm font-medium text-gray-800">
+                              <p className="label-caps mb-2">要换出的原商品</p>
+                              <div
+                                className="flex min-h-9 items-center px-3 text-[13px]"
+                                style={{
+                                  borderRadius: "var(--radius-md)",
+                                  border: "1px solid var(--color-hairline)",
+                                  backgroundColor: "var(--color-surface)",
+                                  color: "var(--color-ink)",
+                                }}
+                              >
                                 {row.from_label || "—"}
                               </div>
                             </div>
                             <div>
-                              <div className="mb-2 text-xs font-medium text-gray-500">要换出的车架号</div>
-                              <div className="min-h-[64px] rounded-xl border border-gray-200 bg-white p-3">
+                              <p className="label-caps mb-2">要换出的车架号</p>
+                              <div
+                                className="min-h-[64px] p-3"
+                                style={{
+                                  borderRadius: "var(--radius-md)",
+                                  border: "1px solid var(--color-hairline)",
+                                  backgroundColor: "var(--color-surface)",
+                                }}
+                              >
                                 {row.available_frame_numbers.length === 0 ? (
-                                  <div className="text-sm text-gray-400">暂无车架号</div>
+                                  <div className="text-[12.5px]" style={{ color: "var(--color-ink-faint)" }}>
+                                    暂无车架号
+                                  </div>
                                 ) : (
                                   <div className="flex flex-wrap gap-2">
                                     {row.available_frame_numbers.map((frameNumber) => {
                                       const checked = row.selected_frame_numbers.includes(frameNumber);
                                       return readonly ? (
                                         checked ? (
-                                          <span key={frameNumber} className="rounded-full bg-blue-50 px-3 py-1.5 text-xs font-medium text-blue-700 ring-1 ring-blue-200">
+                                          <span
+                                            key={frameNumber}
+                                            className="pill pill-accent font-mono tabular-nums"
+                                          >
                                             {frameNumber}
                                           </span>
                                         ) : null
                                       ) : (
                                         <label
                                           key={frameNumber}
-                                          className={cn(
-                                            "inline-flex cursor-pointer items-center gap-2 rounded-full px-3 py-1.5 text-xs font-medium ring-1 transition",
-                                            checked
-                                              ? "bg-blue-50 text-blue-700 ring-blue-200"
-                                              : "bg-white text-gray-600 ring-gray-200 hover:bg-gray-50"
-                                          )}
+                                          className="inline-flex cursor-pointer items-center gap-2 px-3 py-1.5 text-[12px] font-mono tabular-nums transition-colors"
+                                          style={{
+                                            borderRadius: "var(--radius-full)",
+                                            border: `1px solid ${checked ? "var(--color-accent)" : "var(--color-hairline)"}`,
+                                            backgroundColor: checked ? "var(--color-accent-wash)" : "var(--color-surface)",
+                                            color: checked ? "var(--color-accent)" : "var(--color-ink-muted)",
+                                          }}
                                         >
                                           <input
                                             type="checkbox"
                                             checked={checked}
                                             onChange={() => toggleFrameSelection(row.tempId, frameNumber)}
-                                            className="h-3.5 w-3.5 rounded border-gray-300 text-blue-600 focus:ring-blue-500"
+                                            className="h-3.5 w-3.5"
+                                            style={{ accentColor: "var(--color-ink)" }}
                                           />
                                           {frameNumber}
                                         </label>
@@ -844,8 +983,16 @@ export function SalesExchangeOrderDialog({
                               </div>
                             </div>
                             <div>
-                              <div className="mb-2 text-xs font-medium text-gray-500">数量</div>
-                              <div className="flex h-11 items-center justify-center rounded-xl border border-gray-200 bg-white text-sm font-semibold text-gray-800">
+                              <p className="label-caps mb-2">数量</p>
+                              <div
+                                className="flex h-9 items-center justify-center text-[13px] font-mono tabular-nums"
+                                style={{
+                                  borderRadius: "var(--radius-md)",
+                                  border: "1px solid var(--color-hairline)",
+                                  backgroundColor: "var(--color-surface)",
+                                  color: "var(--color-ink)",
+                                }}
+                              >
                                 {quantity || "—"}
                               </div>
                             </div>
@@ -853,13 +1000,29 @@ export function SalesExchangeOrderDialog({
 
                           <div className="grid gap-4 px-4 py-4 lg:grid-cols-[280px_1fr_160px_110px]">
                             <div>
-                              <div className="mb-2 text-xs font-medium text-gray-500">被换出的新商品</div>
+                              <p className="label-caps mb-2">被换出的新商品</p>
                               {readonly ? (
                                 <div className="space-y-2">
-                                  <div className="flex min-h-11 items-center rounded-xl border border-gray-200 bg-gray-50 px-3 text-sm font-medium text-gray-800">
+                                  <div
+                                    className="flex min-h-9 items-center px-3 text-[13px]"
+                                    style={{
+                                      borderRadius: "var(--radius-md)",
+                                      border: "1px solid var(--color-hairline)",
+                                      backgroundColor: "var(--color-surface-muted)",
+                                      color: "var(--color-ink)",
+                                    }}
+                                  >
                                     {targetVehicleMap[row.to_vehicle_id]?.label ?? "—"}
                                   </div>
-                                  <div className="flex min-h-11 items-center rounded-xl border border-gray-200 bg-gray-50 px-3 text-sm font-medium text-gray-800">
+                                  <div
+                                    className="flex min-h-9 items-center px-3 text-[13px]"
+                                    style={{
+                                      borderRadius: "var(--radius-md)",
+                                      border: "1px solid var(--color-hairline)",
+                                      backgroundColor: "var(--color-surface-muted)",
+                                      color: "var(--color-ink)",
+                                    }}
+                                  >
                                     {targetProduct?.label ?? (row.to_label || "—")}
                                   </div>
                                 </div>
@@ -886,7 +1049,7 @@ export function SalesExchangeOrderDialog({
                                           key: "model",
                                           header: "车型名称",
                                           render: (option) => (
-                                            <span className="font-medium text-gray-900">{option.label}</span>
+                                            <span style={{ color: "var(--color-ink)" }}>{option.label}</span>
                                           ),
                                         },
                                         {
@@ -919,38 +1082,54 @@ export function SalesExchangeOrderDialog({
                               )}
                             </div>
                             <div>
-                              <div className="mb-2 text-xs font-medium text-gray-500">换出商品序列号</div>
-                              <div className="min-h-[64px] rounded-xl border border-gray-200 bg-white p-3">
+                              <p className="label-caps mb-2">换出商品序列号</p>
+                              <div
+                                className="min-h-[64px] p-3"
+                                style={{
+                                  borderRadius: "var(--radius-md)",
+                                  border: "1px solid var(--color-hairline)",
+                                  backgroundColor: "var(--color-surface)",
+                                }}
+                              >
                                 {!row.to_sku_id ? (
-                                  <div className="text-sm text-gray-400">先选择换入商品</div>
+                                  <div className="text-[12.5px]" style={{ color: "var(--color-ink-faint)" }}>
+                                    先选择换入商品
+                                  </div>
                                 ) : availableTargetFrames.length === 0 ? (
-                                  <div className="text-sm text-gray-400">当前无可用序列号</div>
+                                  <div className="text-[12.5px]" style={{ color: "var(--color-ink-faint)" }}>
+                                    当前无可用序列号
+                                  </div>
                                 ) : (
                                   <div className="flex flex-wrap gap-2">
                                     {availableTargetFrames.map((frameNumber) => {
                                       const checked = (row.selected_to_frame_numbers ?? []).includes(frameNumber);
                                       return readonly ? (
                                         checked ? (
-                                          <span key={frameNumber} className="rounded-full bg-emerald-50 px-3 py-1.5 text-xs font-medium text-emerald-700 ring-1 ring-emerald-200">
+                                          <span
+                                            key={frameNumber}
+                                            className="pill pill-success font-mono tabular-nums"
+                                          >
                                             {frameNumber}
                                           </span>
                                         ) : null
                                       ) : (
                                         <label
                                           key={frameNumber}
-                                          className={cn(
-                                            "inline-flex cursor-pointer items-center gap-2 rounded-full px-3 py-1.5 text-xs font-medium ring-1 transition",
-                                            checked
-                                              ? "bg-emerald-50 text-emerald-700 ring-emerald-200"
-                                              : "bg-white text-gray-600 ring-gray-200 hover:bg-gray-50"
-                                          )}
+                                          className="inline-flex cursor-pointer items-center gap-2 px-3 py-1.5 text-[12px] font-mono tabular-nums transition-colors"
+                                          style={{
+                                            borderRadius: "var(--radius-full)",
+                                            border: `1px solid ${checked ? "var(--color-success)" : "var(--color-hairline)"}`,
+                                            backgroundColor: checked ? "var(--color-success-wash)" : "var(--color-surface)",
+                                            color: checked ? "var(--color-success)" : "var(--color-ink-muted)",
+                                          }}
                                         >
                                           <input
                                             type="checkbox"
                                             checked={checked}
                                             onChange={() => toggleTargetFrameSelection(row.tempId, frameNumber)}
                                             disabled={!checked && (row.selected_to_frame_numbers ?? []).length >= quantity && quantity > 0}
-                                            className="h-3.5 w-3.5 rounded border-gray-300 text-emerald-600 focus:ring-emerald-500"
+                                            className="h-3.5 w-3.5"
+                                            style={{ accentColor: "var(--color-success)" }}
                                           />
                                           {frameNumber}
                                         </label>
@@ -961,25 +1140,58 @@ export function SalesExchangeOrderDialog({
                               </div>
                             </div>
                             <div>
-                              <div className="mb-2 text-xs font-medium text-gray-500">补退差额</div>
+                              <p className="label-caps mb-2">补退差额</p>
                               {readonly ? (
-                                <div className="flex h-11 items-center justify-center rounded-xl border border-gray-200 bg-gray-50 px-3 text-sm font-medium text-gray-800">
+                                <div
+                                  className="flex h-9 items-center justify-center px-3 text-[13px] font-mono tabular-nums"
+                                  style={{
+                                    borderRadius: "var(--radius-md)",
+                                    border: "1px solid var(--color-hairline)",
+                                    backgroundColor: "var(--color-surface-muted)",
+                                    color: "var(--color-ink)",
+                                  }}
+                                >
                                   ¥{formatPrice(differenceAmount)}
                                 </div>
                               ) : (
-                                <input
-                                  value={row.difference_amount}
-                                  onChange={(e) => updateRow(row.tempId, (current) => ({ ...current, difference_amount: e.target.value }))}
-                                  className={compactInputClassName()}
-                                  placeholder="0"
-                                />
+                                <div className="relative">
+                                  <span
+                                    className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-[12.5px]"
+                                    style={{ color: "var(--color-ink-faint)" }}
+                                  >
+                                    ¥
+                                  </span>
+                                  <input
+                                    value={row.difference_amount}
+                                    onChange={(e) => updateRow(row.tempId, (current) => ({ ...current, difference_amount: e.target.value }))}
+                                    className={cn(compactInputClassName(), "pl-7 text-center font-mono tabular-nums")}
+                                    placeholder="0"
+                                  />
+                                </div>
                               )}
                             </div>
                             <div>
-                              <div className="mb-2 text-xs font-medium text-gray-500">当前库存</div>
-                              <div className="rounded-xl border border-gray-200 bg-gray-50 px-3 py-2 text-center">
-                                <div className="text-sm font-semibold text-gray-900">{targetProduct ? targetProduct.current_stock : "—"}</div>
-                                <div className="mt-1 text-xs text-gray-400">{quantity > 0 ? `需选 ${quantity} 个序列号` : ""}</div>
+                              <p className="label-caps mb-2">当前库存</p>
+                              <div
+                                className="px-3 py-2 text-center"
+                                style={{
+                                  borderRadius: "var(--radius-md)",
+                                  border: "1px solid var(--color-hairline)",
+                                  backgroundColor: "var(--color-surface-muted)",
+                                }}
+                              >
+                                <div
+                                  className="font-display tabular-nums"
+                                  style={{ fontSize: "16px", color: "var(--color-ink)" }}
+                                >
+                                  {targetProduct ? targetProduct.current_stock : "—"}
+                                </div>
+                                <div
+                                  className="mt-1 text-[11.5px] font-mono tabular-nums"
+                                  style={{ color: "var(--color-ink-faint)" }}
+                                >
+                                  {quantity > 0 ? `需选 ${quantity} 个序列号` : ""}
+                                </div>
                               </div>
                             </div>
                           </div>
@@ -993,34 +1205,78 @@ export function SalesExchangeOrderDialog({
           </div>
         </div>
 
-        <div className="border-t border-gray-100 bg-white px-6 py-4">
+        <div
+          className="px-6 py-4"
+          style={{
+            borderTop: "1px solid var(--color-hairline)",
+            backgroundColor: "var(--color-surface-muted)",
+          }}
+        >
           {validationError ? (
-            <div className="mb-4 flex items-start gap-2 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-600">
-              <AlertCircle size={16} className="mt-0.5 flex-shrink-0" />
+            <div
+              className="mb-4 flex items-start gap-2 px-4 py-3 text-[12.5px]"
+              style={{
+                borderRadius: "var(--radius-md)",
+                border: "1px solid var(--color-danger)",
+                backgroundColor: "var(--color-danger-wash)",
+                color: "var(--color-danger)",
+              }}
+            >
+              <AlertCircle size={14} className="mt-0.5 flex-shrink-0" />
               <span>{validationError}</span>
             </div>
           ) : null}
 
           <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
-            <div className="rounded-2xl bg-gray-50 px-4 py-3 text-sm text-gray-600">
-              <div className="flex flex-wrap items-center gap-5">
-                <span>明细数：<strong className="text-gray-900">{summary.items}</strong></span>
-                <span>总数量：<strong className="text-gray-900">{summary.quantity}</strong></span>
-                <span>补退差额：<strong className="text-gray-900">¥{formatPrice(summary.amount)}</strong></span>
+            <div
+              className="px-4 py-3"
+              style={{
+                borderRadius: "var(--radius-md)",
+                border: "1px solid var(--color-hairline)",
+                backgroundColor: "var(--color-surface)",
+              }}
+            >
+              <div className="flex flex-wrap items-center gap-5 text-[12.5px]" style={{ color: "var(--color-ink-muted)" }}>
+                <span className="flex items-center gap-1.5">
+                  <span className="label-caps">明细数</span>
+                  <strong className="font-mono tabular-nums" style={{ color: "var(--color-ink)" }}>
+                    {summary.items}
+                  </strong>
+                </span>
+                <span className="flex items-center gap-1.5">
+                  <span className="label-caps">总数量</span>
+                  <strong className="font-mono tabular-nums" style={{ color: "var(--color-ink)" }}>
+                    {summary.quantity}
+                  </strong>
+                </span>
+                <span className="flex items-center gap-1.5">
+                  <span className="label-caps">补退差额</span>
+                  <strong className="font-mono tabular-nums" style={{ color: "var(--color-ink)" }}>
+                    ¥{formatPrice(summary.amount)}
+                  </strong>
+                </span>
               </div>
             </div>
             <div className="flex flex-wrap justify-end gap-3">
-              <button onClick={onClose} className="h-11 rounded-xl border border-gray-200 px-5 text-sm font-medium text-gray-700 hover:bg-gray-50">
+              <button onClick={onClose} className="btn-outline">
                 {readonly ? "关闭" : "取消"}
               </button>
               {readonly ? null : (
                 <>
-                  <button onClick={() => void handleSaveDraft()} disabled={busy} className="inline-flex h-11 items-center gap-2 rounded-xl border border-blue-200 bg-blue-50 px-5 text-sm font-medium text-blue-700 hover:bg-blue-100 disabled:opacity-60">
-                    {busy ? <Loader2 size={15} className="animate-spin" /> : <Save size={15} />}
+                  <button
+                    onClick={() => void handleSaveDraft()}
+                    disabled={busy}
+                    className="btn-outline disabled:opacity-60"
+                  >
+                    {busy ? <Loader2 size={14} className="animate-spin" /> : <Save size={14} />}
                     保存草稿
                   </button>
-                  <button onClick={() => void handleConfirm()} disabled={busy} className="inline-flex h-11 items-center gap-2 rounded-xl bg-blue-600 px-5 text-sm font-medium text-white hover:bg-blue-700 disabled:opacity-60">
-                    {busy ? <Loader2 size={15} className="animate-spin" /> : null}
+                  <button
+                    onClick={() => void handleConfirm()}
+                    disabled={busy}
+                    className="btn-ink disabled:opacity-60"
+                  >
+                    {busy ? <Loader2 size={14} className="animate-spin" /> : null}
                     确认换货
                   </button>
                 </>
@@ -1035,13 +1291,13 @@ export function SalesExchangeOrderDialog({
 
 function InlineField({ label, children }: { label: string; children: React.ReactNode }) {
   return (
-    <div className="flex flex-col gap-1">
-      <span className="text-[11px] font-medium text-gray-500">{label}</span>
+    <div className="flex flex-col gap-1.5">
+      <span className="label-caps">{label}</span>
       {children}
     </div>
   );
 }
 
 function compactInputClassName() {
-  return "h-9 w-full rounded-lg border border-gray-200 bg-white px-3 text-sm text-gray-900 outline-none transition-colors placeholder:text-gray-400 focus:border-blue-400 focus:ring-2 focus:ring-blue-500/20";
+  return "input-ink w-full h-9 px-3";
 }

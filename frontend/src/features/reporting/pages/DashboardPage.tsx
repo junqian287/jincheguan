@@ -4,29 +4,35 @@ import Link from "next/link";
 import { useMemo, useState } from "react";
 import {
   AlertTriangle,
-  BadgeDollarSign,
-  Boxes,
-  ChevronRight,
+  ArrowRight,
+  ArrowUpRight,
   ClipboardList,
   Loader2,
-  PackageCheck,
   TrendingDown,
   TrendingUp,
   Wallet,
 } from "lucide-react";
-import { type DashboardOverview, type DashboardTone, type DashboardTrendPoint, useDashboardOverview } from "@/features/reporting";
+import {
+  type DashboardOverview,
+  type DashboardTone,
+  type DashboardTrendPoint,
+  useDashboardOverview,
+} from "@/features/reporting";
 import { cn, formatPrice } from "@/shared/lib/utils";
 
 type TrendView = "monthly" | "weekly";
 type HoveredBar = { label: string; type: "income" | "expense" } | null;
 
+/* --------------------------------------------------------------
+ *  Utilities
+ * -------------------------------------------------------------- */
 function toNumber(value: number | string | null | undefined) {
   if (value == null) return 0;
   return typeof value === "number" ? value : Number.parseFloat(value);
 }
 
 function formatCurrency(value: number | string | null | undefined) {
-  return `¥ ${formatPrice(value ?? 0)}`;
+  return `¥${formatPrice(value ?? 0)}`;
 }
 
 function formatCompactAmount(value: number) {
@@ -39,74 +45,118 @@ function formatCompactAmount(value: number) {
 }
 
 function formatDateRange(start: string, end: string) {
-  const startDate = new Date(start);
-  const endDate = new Date(end);
-  const format = (value: Date) =>
-    `${value.getFullYear()}.${String(value.getMonth() + 1).padStart(2, "0")}.${String(value.getDate()).padStart(2, "0")}`;
-  return `${format(startDate)} - ${format(endDate)}`;
+  const s = new Date(start);
+  const e = new Date(end);
+  const f = (v: Date) =>
+    `${v.getFullYear()}.${String(v.getMonth() + 1).padStart(2, "0")}.${String(v.getDate()).padStart(2, "0")}`;
+  return `${f(s)} – ${f(e)}`;
 }
 
 function formatShortDate(value: string) {
-  const date = new Date(value);
-  return `${String(date.getMonth() + 1).padStart(2, "0")}/${String(date.getDate()).padStart(2, "0")} ${String(date.getHours()).padStart(2, "0")}:${String(date.getMinutes()).padStart(2, "0")}`;
+  const d = new Date(value);
+  return `${String(d.getMonth() + 1).padStart(2, "0")}/${String(d.getDate()).padStart(2, "0")} ${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
 }
 
-function toneClasses(tone: DashboardTone) {
-  if (tone === "green") return "bg-emerald-50 text-emerald-700";
-  if (tone === "blue") return "bg-blue-50 text-blue-700";
-  if (tone === "amber") return "bg-amber-50 text-amber-700";
-  if (tone === "red") return "bg-rose-50 text-rose-700";
-  return "bg-slate-100 text-slate-700";
+function tonePill(tone: DashboardTone) {
+  switch (tone) {
+    case "green":
+      return "pill pill-success";
+    case "blue":
+      return "pill";
+    case "amber":
+      return "pill pill-warning";
+    case "red":
+      return "pill pill-danger";
+    default:
+      return "pill";
+  }
 }
 
-function statusClasses(status: string) {
-  if (status === "已结清" || status === "已完成" || status === "已入库" || status === "已出库") {
-    return "bg-emerald-50 text-emerald-700 ring-emerald-200";
+function statusPill(status: string) {
+  if (
+    status === "已结清" ||
+    status === "已完成" ||
+    status === "已入库" ||
+    status === "已出库"
+  ) {
+    return "pill pill-success";
   }
   if (status === "未结清" || status === "草稿") {
-    return "bg-amber-50 text-amber-700 ring-amber-200";
+    return "pill pill-warning";
   }
   if (status === "已作废") {
-    return "bg-rose-50 text-rose-700 ring-rose-200";
+    return "pill pill-danger";
   }
-  return "bg-slate-100 text-slate-600 ring-slate-200";
+  return "pill";
 }
 
 function buildChartScale(points: DashboardTrendPoint[]) {
-  const maxValue = points.reduce((max, point) => {
-    return Math.max(max, toNumber(point.income), toNumber(point.expense));
-  }, 0);
+  const maxValue = points.reduce(
+    (max, p) => Math.max(max, toNumber(p.income), toNumber(p.expense)),
+    0
+  );
   if (maxValue <= 0) {
     return {
       chartMax: 1,
-      ticks: Array.from({ length: 7 }, (_, index) => 6 - index),
+      ticks: Array.from({ length: 5 }, (_, i) => 4 - i),
     };
   }
-
-  const roughStep = maxValue / 6;
+  const roughStep = maxValue / 4;
   const magnitude = 10 ** Math.max(0, Math.floor(Math.log10(roughStep)));
   const step = Math.ceil(roughStep / magnitude) * magnitude;
-  const chartMax = step * 6;
+  const chartMax = step * 4;
   return {
     chartMax,
-    ticks: Array.from({ length: 7 }, (_, index) => chartMax - step * index),
+    ticks: Array.from({ length: 5 }, (_, i) => chartMax - step * i),
   };
 }
 
-function DashboardSkeleton() {
+/* --------------------------------------------------------------
+ *  Subcomponents
+ * -------------------------------------------------------------- */
+
+function Eyebrow({ children }: { children: React.ReactNode }) {
   return (
-    <div className="min-h-full bg-[#f7f8fa]">
-      <div className="mx-auto flex w-full max-w-[1440px] flex-col gap-6 px-6 py-6">
-        <div className="h-64 animate-pulse rounded-[28px] bg-white/80" />
-        <div className="h-[380px] animate-pulse rounded-[28px] bg-white/80" />
-        <div className="grid gap-6 xl:grid-cols-3">
-          <div className="h-64 animate-pulse rounded-[24px] bg-white/80" />
-          <div className="h-64 animate-pulse rounded-[24px] bg-white/80" />
-          <div className="h-64 animate-pulse rounded-[24px] bg-white/80" />
-        </div>
-        <div className="h-[320px] animate-pulse rounded-[28px] bg-white/80" />
-      </div>
+    <div className="label-caps flex items-center gap-3 text-[var(--color-ink-subtle)]">
+      <span className="h-px w-6 bg-[var(--color-hairline-strong)]" />
+      {children}
     </div>
+  );
+}
+
+function Section({
+  eyebrow,
+  title,
+  description,
+  actions,
+  children,
+}: {
+  eyebrow?: string;
+  title: string;
+  description?: string;
+  actions?: React.ReactNode;
+  children: React.ReactNode;
+}) {
+  return (
+    <section>
+      <header className="mb-6 flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
+        <div className="max-w-2xl space-y-2">
+          {eyebrow ? <Eyebrow>{eyebrow}</Eyebrow> : null}
+          <h2 className="text-[22px] font-semibold tracking-[-0.01em] text-[var(--color-ink)]">
+            {title}
+          </h2>
+          {description ? (
+            <p className="text-[13px] leading-[1.65] text-[var(--color-ink-muted)] text-pretty">
+              {description}
+            </p>
+          ) : null}
+        </div>
+        {actions ? (
+          <div className="flex flex-wrap items-center gap-2">{actions}</div>
+        ) : null}
+      </header>
+      {children}
+    </section>
   );
 }
 
@@ -122,34 +172,68 @@ function EmptyPanel({
   hrefLabel?: string;
 }) {
   return (
-    <div className="flex min-h-[184px] flex-col items-center justify-center rounded-2xl border border-dashed border-slate-200 bg-slate-50/80 px-6 text-center">
-      <div className="text-sm font-medium text-slate-800">{title}</div>
-      <div className="mt-2 max-w-[260px] text-sm leading-6 text-slate-500">{description}</div>
+    <div className="flex min-h-[180px] flex-col items-center justify-center rounded-[10px] px-6 py-8 text-center shadow-[inset_0_0_0_1px_var(--color-hairline)] [background-image:radial-gradient(circle,var(--color-hairline-strong)_1px,transparent_1px)] [background-size:14px_14px]">
+      <div className="text-[13px] font-medium text-[var(--color-ink)]">
+        {title}
+      </div>
+      <div className="mt-2 max-w-[320px] text-[12.5px] leading-[1.6] text-[var(--color-ink-muted)] text-balance">
+        {description}
+      </div>
       {href && hrefLabel ? (
         <Link
           href={href}
-          className="mt-4 inline-flex items-center gap-1 text-sm font-medium text-slate-700 transition hover:text-slate-900"
+          className="group mt-4 inline-flex items-center gap-1 text-[12px] font-medium text-[var(--color-ink)] transition hover:text-[var(--color-accent)]"
         >
           {hrefLabel}
-          <ChevronRight className="h-4 w-4" />
+          <ArrowRight className="h-3.5 w-3.5 transition-transform duration-200 group-hover:translate-x-0.5" />
         </Link>
       ) : null}
     </div>
   );
 }
 
+function DashboardSkeleton() {
+  return (
+    <div className="min-h-full bg-[var(--color-canvas)]">
+      <div className="mx-auto flex w-full max-w-[1440px] flex-col gap-10 px-6 py-10 lg:px-12">
+        <div className="skeleton h-12 w-80" />
+        <div className="skeleton h-56 rounded-[20px]" />
+        <div className="grid gap-4 xl:grid-cols-4">
+          {Array.from({ length: 4 }).map((_, i) => (
+            <div key={i} className="skeleton h-32 rounded-[10px]" />
+          ))}
+        </div>
+        <div className="skeleton h-[420px] rounded-[10px]" />
+        <div className="grid gap-5 xl:grid-cols-3">
+          {Array.from({ length: 3 }).map((_, i) => (
+            <div key={i} className="skeleton h-64 rounded-[10px]" />
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/* --------------------------------------------------------------
+ *  Page
+ * -------------------------------------------------------------- */
+
 export default function DashboardPage() {
   const [trendView, setTrendView] = useState<TrendView>("monthly");
   const [hoveredBar, setHoveredBar] = useState<HoveredBar>(null);
-  const { data, isLoading, isError, refetch, isFetching } = useDashboardOverview();
+  const { data, isLoading, isError, refetch, isFetching } =
+    useDashboardOverview();
 
   const activeTrend = useMemo(
-    () => (trendView === "monthly" ? data?.monthly_trend ?? [] : data?.weekly_trend ?? []),
+    () =>
+      trendView === "monthly"
+        ? (data?.monthly_trend ?? [])
+        : (data?.weekly_trend ?? []),
     [data?.monthly_trend, data?.weekly_trend, trendView]
   );
   const chart = useMemo(() => buildChartScale(activeTrend), [activeTrend]);
   const activeNet = useMemo(
-    () => activeTrend.reduce((sum, point) => sum + toNumber(point.net), 0),
+    () => activeTrend.reduce((sum, p) => sum + toNumber(p.net), 0),
     [activeTrend]
   );
 
@@ -157,16 +241,19 @@ export default function DashboardPage() {
 
   if (isError || !data) {
     return (
-      <div className="flex h-full items-center justify-center bg-[#f7f8fa] px-6 py-10">
-        <div className="w-full max-w-xl rounded-[28px] border border-slate-200 bg-white p-8 text-center shadow-[0_18px_60px_rgba(15,23,42,0.04)]">
-          <div className="text-lg font-semibold text-slate-900">Dashboard 数据加载失败</div>
-          <div className="mt-2 text-sm leading-6 text-slate-500">
-            首页已经改成读取真实经营数据。当前请求失败，优先检查后端接口和登录态。
-          </div>
+      <div className="flex h-full items-center justify-center bg-[var(--color-canvas)] px-6 py-16">
+        <div className="card-editorial max-w-xl p-10 text-center">
+          <Eyebrow>Dashboard · error</Eyebrow>
+          <h1 className="mt-4 text-[28px] leading-tight tracking-[-0.015em] text-[var(--color-ink)]">
+            加载失败
+          </h1>
+          <p className="mx-auto mt-3 max-w-sm text-[13px] leading-[1.65] text-[var(--color-ink-muted)] text-balance">
+            首页读取真实经营数据。当前请求失败，优先检查后端接口与登录态。
+          </p>
           <button
             type="button"
             onClick={() => void refetch()}
-            className="mt-6 inline-flex items-center gap-2 rounded-xl bg-slate-900 px-4 py-2.5 text-sm font-medium text-white transition hover:bg-black"
+            className="btn-ink mt-8 mx-auto"
           >
             {isFetching ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
             重新加载
@@ -221,340 +308,399 @@ function DashboardContent({
     data.hero.net_change_rate == null
       ? "暂无可比上月数据"
       : `${heroChangePositive ? "+" : ""}${data.hero.net_change_rate.toFixed(1)}%`;
+
   const kpiCards = [
     {
-      label: "当前库存总量",
-      value: `${data.kpis.total_stock} 台`,
-      detail: `低库存 ${data.kpis.low_stock_models} 个车型，缺货 ${data.kpis.out_of_stock_models} 个车型`,
-      icon: Boxes,
-      tone: "slate" as const,
+      label: "库存总量",
+      unit: "台",
+      value: `${data.kpis.total_stock}`,
+      detail: `低库存 ${data.kpis.low_stock_models} · 缺货 ${data.kpis.out_of_stock_models}`,
+      key: "I",
     },
     {
       label: "库存货值",
+      unit: "",
       value: formatCurrency(data.kpis.inventory_value),
-      detail: "按车型成本价估算当前库存货值",
-      icon: PackageCheck,
-      tone: "green" as const,
+      detail: "按车型成本价估算",
+      key: "V",
     },
     {
       label: "待处理单据",
-      value: `${data.kpis.pending_documents} 笔`,
-      detail: "草稿单据会集中显示在下方待处理面板",
-      icon: ClipboardList,
-      tone: "blue" as const,
+      unit: "笔",
+      value: `${data.kpis.pending_documents}`,
+      detail: "草稿集中在待处理面板",
+      key: "P",
     },
     {
       label: "未结清金额",
+      unit: "",
       value: formatCurrency(data.kpis.unsettled_amount),
-      detail: `共 ${data.kpis.unsettled_record_count} 笔收支待跟进`,
-      icon: BadgeDollarSign,
-      tone: "amber" as const,
+      detail: `${data.kpis.unsettled_record_count} 笔待跟进`,
+      key: "D",
     },
   ];
 
   return (
-    <div className="min-h-full bg-[#f7f8fa]">
-      <div className="mx-auto flex w-full max-w-[1440px] flex-col gap-6 px-6 py-6">
-        <section className="overflow-hidden rounded-[28px] border border-white/70 bg-gradient-to-r from-[#fff6ed] via-white to-[#f8fafc] p-6 shadow-[0_18px_60px_rgba(15,23,42,0.06)]">
-          <div className="flex flex-col gap-5 xl:flex-row xl:items-start xl:justify-between">
-            <div className="space-y-3">
-              <div className="inline-flex items-center rounded-full bg-[#fff0df] px-3 py-1 text-xs font-medium text-[#b45309]">
-                本月经营净额
-              </div>
-              <div className="text-4xl font-semibold tracking-[-0.04em] text-slate-900">
-                {formatCurrency(data.hero.month_net)}
-              </div>
-              <div className="flex flex-wrap items-center gap-3 text-sm text-slate-500">
-                <span>
-                  {heroChangePositive ? "较上月净增" : "较上月回落"} {formatCurrency(Math.abs(heroChangeAmount))}
+    <div className="min-h-full bg-[var(--color-canvas)]">
+      <div className="mx-auto flex w-full max-w-[1440px] flex-col gap-14 px-6 pt-10 pb-14 lg:px-12 lg:pt-12">
+        {/* —————————————————— Page Header —————————————————— */}
+        <header className="flex flex-col gap-6 md:flex-row md:items-end md:justify-between">
+          <div className="space-y-4">
+            <Eyebrow>
+              <span className="dot-pulse text-[var(--color-accent)]" />
+              Overview · live
+            </Eyebrow>
+            <h1 className="text-[48px] leading-[1.05] tracking-[-0.02em] text-[var(--color-ink)]">
+              经营总览
+            </h1>
+            <p className="max-w-[560px] text-[13.5px] leading-[1.65] text-[var(--color-ink-muted)] text-pretty">
+              实时汇总本月关键经营指标、库存健康度与待处理事项。所有数字基于真实业务单据与收支记录生成。
+            </p>
+          </div>
+          <div className="flex items-center gap-2">
+            <span className="pill font-mono text-[11px] !px-3">
+              <span className="text-[var(--color-ink-subtle)]">Period</span>
+              <span className="text-[var(--color-ink)]">
+                {formatDateRange(
+                  data.hero.current_period_start,
+                  data.hero.current_period_end
+                )}
+              </span>
+            </span>
+            {isRefreshing ? (
+              <span className="pill">
+                <Loader2 className="h-3 w-3 animate-spin" />
+                同步中
+              </span>
+            ) : null}
+          </div>
+        </header>
+
+        {/* —————————————————— Hero: Net Amount —————————————————— */}
+        <section className="card-editorial relative overflow-hidden grain">
+          <div className="relative grid gap-10 p-8 lg:grid-cols-[1.3fr_1fr] lg:p-12">
+            <div className="space-y-6">
+              <Eyebrow>本月经营净额 · Month Net</Eyebrow>
+              <div className="flex items-baseline gap-3">
+                <span className="font-mono text-[64px] font-medium leading-none tracking-[-0.02em] tabular-nums text-[var(--color-ink)] lg:text-[80px]">
+                  {formatCurrency(data.hero.month_net)}
                 </span>
+              </div>
+              <div className="flex flex-wrap items-center gap-3 text-[13px]">
                 <span
                   className={cn(
-                    "inline-flex items-center gap-1 rounded-full px-2.5 py-1 font-medium",
-                    heroChangePositive
-                      ? "bg-emerald-50 text-emerald-700"
-                      : "bg-rose-50 text-rose-700"
+                    "pill",
+                    heroChangePositive ? "pill-success" : "pill-danger"
                   )}
                 >
                   {heroChangePositive ? (
-                    <TrendingUp className="h-3.5 w-3.5" />
+                    <TrendingUp className="h-3 w-3" />
                   ) : (
-                    <TrendingDown className="h-3.5 w-3.5" />
+                    <TrendingDown className="h-3 w-3" />
                   )}
-                  {growthLabel}
+                  <span className="font-mono tabular-nums">{growthLabel}</span>
+                </span>
+                <span className="text-[var(--color-ink-muted)]">
+                  {heroChangePositive ? "较上月净增" : "较上月回落"}{" "}
+                  <span className="font-mono tabular-nums font-medium text-[var(--color-ink)]">
+                    {formatCurrency(Math.abs(heroChangeAmount))}
+                  </span>
                 </span>
               </div>
             </div>
 
-            <div className="flex flex-wrap items-center gap-3">
-              <div className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs text-slate-600">
-                {formatDateRange(data.hero.current_period_start, data.hero.current_period_end)}
-              </div>
-              {isRefreshing ? (
-                <div className="inline-flex items-center gap-2 rounded-xl bg-white px-3 py-2 text-xs text-slate-500 shadow-sm">
-                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                  刷新中
-                </div>
-              ) : null}
+            <div className="grid grid-cols-2 gap-[1px] overflow-hidden rounded-[10px] bg-[var(--color-hairline)] shadow-[inset_0_0_0_1px_var(--color-hairline)]">
+              <MiniMetric
+                label="本月收入"
+                value={formatCurrency(data.hero.month_income)}
+                accent
+              />
+              <MiniMetric
+                label="本月支出"
+                value={formatCurrency(data.hero.month_expense)}
+              />
+              <MiniMetric
+                label="上月净额"
+                value={formatCurrency(data.hero.previous_month_net)}
+              />
+              <MiniMetric
+                label="当前周期"
+                value={formatCurrency(activeNet)}
+                hint={trendView === "monthly" ? "近 6 个月" : "近 7 天"}
+              />
             </div>
-          </div>
-
-          <div className="mt-6 grid gap-4 xl:grid-cols-4">
-            {kpiCards.map((card) => {
-              const Icon = card.icon;
-              return (
-                <article
-                  key={card.label}
-                  className={cn(
-                    "rounded-[22px] border bg-white p-5 shadow-[0_8px_30px_rgba(15,23,42,0.03)]",
-                    card.tone === "amber" ? "border-amber-200" : "border-slate-100"
-                  )}
-                >
-                  <div className="flex items-start justify-between gap-4">
-                    <div className="space-y-2">
-                      <div className="text-sm font-medium text-slate-500">{card.label}</div>
-                      <div className="text-[30px] font-semibold tracking-[-0.04em] text-slate-900">
-                        {card.value}
-                      </div>
-                    </div>
-                    <div className={cn("rounded-2xl p-3", toneClasses(card.tone))}>
-                      <Icon className="h-5 w-5" />
-                    </div>
-                  </div>
-                  <div
-                    className={cn(
-                      "mt-4 text-xs",
-                      card.tone === "green"
-                        ? "text-emerald-600"
-                        : card.tone === "amber"
-                          ? "text-amber-700"
-                          : "text-slate-400"
-                    )}
-                  >
-                    {card.detail}
-                  </div>
-                </article>
-              );
-            })}
           </div>
         </section>
 
-        <section className="rounded-[28px] border border-slate-100 bg-white p-6 shadow-[0_18px_60px_rgba(15,23,42,0.04)]">
-          <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
-            <div>
-              <h2 className="text-lg font-semibold text-slate-900">
-                {trendView === "monthly" ? "近 6 个月经营走势" : "近 7 天经营走势"}
-              </h2>
-              <p className="mt-1 text-sm text-slate-500">
-                {trendView === "monthly"
-                  ? "直接对比收入和支出，判断本月净额是否建立在健康的收支结构上。"
-                  : "按天观察经营收支节奏，快速看出本周哪几天出现大额收款或付款。"}
-              </p>
-            </div>
-            <div className="flex flex-wrap items-center gap-3 text-xs text-slate-500">
-              <div className="inline-flex rounded-xl bg-slate-100 p-1">
-                <button
-                  type="button"
-                  onClick={() => {
-                    onHoveredBarChange(null);
-                    onTrendViewChange("monthly");
-                  }}
-                  className={cn(
-                    "rounded-lg px-3 py-1.5 font-medium transition",
-                    trendView === "monthly" ? "bg-slate-900 text-white" : "text-slate-500 hover:text-slate-700"
-                  )}
-                >
-                  月度趋势
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    onHoveredBarChange(null);
-                    onTrendViewChange("weekly");
-                  }}
-                  className={cn(
-                    "rounded-lg px-3 py-1.5 font-medium transition",
-                    trendView === "weekly" ? "bg-slate-900 text-white" : "text-slate-500 hover:text-slate-700"
-                  )}
-                >
-                  本周趋势
-                </button>
+        {/* —————————————————— KPI Cards —————————————————— */}
+        <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+          {kpiCards.map((card) => (
+            <article
+              key={card.label}
+              className="card-flat p-6 transition hover:shadow-[inset_0_0_0_1px_var(--color-hairline-strong)]"
+            >
+              <div className="flex items-start justify-between gap-3">
+                <div className="min-w-0 space-y-3">
+                  <div className="label-caps">{card.label}</div>
+                  <div className="flex items-baseline gap-1">
+                    <span className="font-mono text-[30px] font-medium leading-none tracking-[-0.015em] tabular-nums text-[var(--color-ink)]">
+                      {card.value}
+                    </span>
+                    {card.unit ? (
+                      <span className="text-[12px] font-medium text-[var(--color-ink-subtle)]">
+                        {card.unit}
+                      </span>
+                    ) : null}
+                  </div>
+                </div>
+                <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-[6px] bg-[var(--color-surface-muted)] font-mono text-[11px] font-medium text-[var(--color-ink-subtle)] shadow-[inset_0_0_0_1px_var(--color-hairline)]">
+                  {card.key}
+                </span>
               </div>
-              <div className="inline-flex items-center gap-2">
-                <span className="h-2.5 w-2.5 rounded-full bg-emerald-500" />
-                收入
+              <div className="mt-5 text-[12px] leading-[1.5] text-[var(--color-ink-muted)]">
+                {card.detail}
               </div>
-              <div className="inline-flex items-center gap-2">
-                <span className="h-2.5 w-2.5 rounded-full bg-slate-900" />
-                支出
-              </div>
-              <div className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-[11px] font-medium text-slate-600">
-                当前周期净额 {formatCurrency(activeNet)}
-              </div>
-            </div>
-          </div>
+            </article>
+          ))}
+        </div>
 
-          {activeTrend.length === 0 ? (
-            <div className="mt-8">
+        {/* —————————————————— Trend Chart —————————————————— */}
+        <Section
+          eyebrow="Trend"
+          title={
+            trendView === "monthly" ? "近 6 个月经营走势" : "近 7 天经营走势"
+          }
+          description={
+            trendView === "monthly"
+              ? "直接对比收入和支出，判断本月净额是否建立在健康的收支结构上。"
+              : "按天观察经营收支节奏，快速看出本周哪几天出现大额收款或付款。"
+          }
+          actions={
+            <>
+              <div
+                role="tablist"
+                className="inline-flex rounded-[6px] bg-[var(--color-surface-muted)] p-0.5 shadow-[inset_0_0_0_1px_var(--color-hairline)]"
+              >
+                {(
+                  [
+                    { id: "monthly", label: "月度" },
+                    { id: "weekly", label: "本周" },
+                  ] as const
+                ).map((opt) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={trendView === opt.id}
+                    onClick={() => {
+                      onHoveredBarChange(null);
+                      onTrendViewChange(opt.id);
+                    }}
+                    className={cn(
+                      "h-7 rounded-[4px] px-3 text-[12px] font-medium transition",
+                      trendView === opt.id
+                        ? "bg-[var(--color-ink)] text-white shadow-[inset_0_1px_0_rgb(255_255_255_/_0.08)]"
+                        : "text-[var(--color-ink-muted)] hover:text-[var(--color-ink)]"
+                    )}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+              <div className="pill">
+                <span className="flex items-center gap-1.5">
+                  <span className="h-2 w-2 rounded-full bg-[var(--color-accent)]" />
+                  收入
+                </span>
+                <span className="mx-1 h-3 w-px bg-[var(--color-hairline)]" />
+                <span className="flex items-center gap-1.5">
+                  <span className="h-2 w-2 rounded-full bg-[var(--color-ink)]" />
+                  支出
+                </span>
+              </div>
+            </>
+          }
+        >
+          <article className="card-flat overflow-hidden p-6 lg:p-8">
+            {activeTrend.length === 0 ? (
               <EmptyPanel
                 title="当前没有经营收支记录"
                 description="先去经营收支里录入收入、支出或确认采购付款，Dashboard 才会形成真实趋势。"
                 href="/finance"
                 hrefLabel="去登记收支"
               />
-            </div>
-          ) : (
-            <div className="mt-8">
-              <div className="flex gap-4 overflow-x-auto pb-2">
-                <div className="flex h-[280px] w-12 flex-none flex-col justify-between pb-[60px] text-right text-[11px] text-slate-400">
-                  {ticks.map((tick, index) => (
-                    <span key={`${tick}-${index}`}>{formatCompactAmount(tick)}</span>
-                  ))}
-                </div>
-
-                <div className="min-w-[820px] flex-1">
-                  <div className="relative flex h-[220px] items-end gap-3 border-b-2 border-slate-200">
-                    {ticks.slice(0, -1).map((tick, index) => (
-                      <div
-                        key={`${tick}-${index}`}
-                        className="pointer-events-none absolute left-0 right-0 border-t border-dashed border-slate-100"
-                        style={{ bottom: `${(index + 1) * (220 / 6)}px` }}
-                      />
+            ) : (
+              <div className="overflow-x-auto">
+                <div className="flex gap-5">
+                  <div className="flex h-[260px] w-14 flex-none flex-col justify-between pb-[52px] text-right font-mono text-[10.5px] tabular-nums text-[var(--color-ink-subtle)]">
+                    {ticks.map((t, i) => (
+                      <span key={`${t}-${i}`}>{formatCompactAmount(t)}</span>
                     ))}
+                  </div>
 
-                    {activeTrend.map((item, index) => {
-                      const income = toNumber(item.income);
-                      const expense = toNumber(item.expense);
-                      return (
+                  <div className="min-w-[820px] flex-1">
+                    <div className="relative flex h-[208px] items-end gap-3 border-b border-[var(--color-hairline)]">
+                      {ticks.slice(0, -1).map((t, i) => (
                         <div
-                          key={item.label}
-                          className="relative z-10 flex min-w-[68px] flex-1 flex-col items-center gap-3"
-                        >
-                          <div className="flex h-[220px] items-end gap-2">
-                            <div className="relative flex h-full items-end">
-                              {hoveredBar?.label === item.label && hoveredBar.type === "income" ? (
-                                <div className="absolute -top-8 left-1/2 -translate-x-1/2 whitespace-nowrap rounded-md bg-slate-900 px-2 py-1 text-[11px] font-medium text-white shadow-lg">
-                                  收入 {formatCompactAmount(income)}
-                                </div>
-                              ) : null}
-                              <div
-                                onMouseEnter={() => onHoveredBarChange({ label: item.label, type: "income" })}
-                                onMouseLeave={() => {
-                                  if (hoveredBar?.label === item.label && hoveredBar.type === "income") {
+                          key={`${t}-${i}`}
+                          aria-hidden
+                          className="pointer-events-none absolute left-0 right-0 border-t border-dashed border-[var(--color-hairline)]"
+                          style={{
+                            bottom: `${(i + 1) * (208 / (ticks.length - 1))}px`,
+                          }}
+                        />
+                      ))}
+
+                      {activeTrend.map((item, index) => {
+                        const income = toNumber(item.income);
+                        const expense = toNumber(item.expense);
+                        return (
+                          <div
+                            key={item.label}
+                            className="relative z-10 flex min-w-[68px] flex-1 flex-col items-center gap-2"
+                          >
+                            <div className="flex h-[208px] items-end gap-[6px]">
+                              <BarPill
+                                kind="income"
+                                hovered={
+                                  hoveredBar?.label === item.label &&
+                                  hoveredBar.type === "income"
+                                }
+                                height={(income / chartMax) * 100}
+                                delay={index * 45}
+                                label={item.label}
+                                value={income}
+                                onEnter={() =>
+                                  onHoveredBarChange({
+                                    label: item.label,
+                                    type: "income",
+                                  })
+                                }
+                                onLeave={() => {
+                                  if (
+                                    hoveredBar?.label === item.label &&
+                                    hoveredBar.type === "income"
+                                  ) {
                                     onHoveredBarChange(null);
                                   }
-                                }}
-                                className={cn(
-                                  "chart-rise rounded-t-[6px] bg-emerald-500 transition-all duration-150",
-                                  hoveredBar?.label === item.label && hoveredBar.type === "income"
-                                    ? "w-4 shadow-[0_0_0_4px_rgba(16,185,129,0.14)]"
-                                    : "w-3"
-                                )}
-                                style={{
-                                  height: `${Math.max(0, (income / chartMax) * 100)}%`,
-                                  animationDelay: `${index * 45}ms`,
                                 }}
                               />
-                            </div>
-                            <div className="relative flex h-full items-end">
-                              {hoveredBar?.label === item.label && hoveredBar.type === "expense" ? (
-                                <div className="absolute -top-8 left-1/2 -translate-x-1/2 whitespace-nowrap rounded-md bg-slate-900 px-2 py-1 text-[11px] font-medium text-white shadow-lg">
-                                  支出 {formatCompactAmount(expense)}
-                                </div>
-                              ) : null}
-                              <div
-                                onMouseEnter={() => onHoveredBarChange({ label: item.label, type: "expense" })}
-                                onMouseLeave={() => {
-                                  if (hoveredBar?.label === item.label && hoveredBar.type === "expense") {
+                              <BarPill
+                                kind="expense"
+                                hovered={
+                                  hoveredBar?.label === item.label &&
+                                  hoveredBar.type === "expense"
+                                }
+                                height={(expense / chartMax) * 100}
+                                delay={index * 45 + 60}
+                                label={item.label}
+                                value={expense}
+                                onEnter={() =>
+                                  onHoveredBarChange({
+                                    label: item.label,
+                                    type: "expense",
+                                  })
+                                }
+                                onLeave={() => {
+                                  if (
+                                    hoveredBar?.label === item.label &&
+                                    hoveredBar.type === "expense"
+                                  ) {
                                     onHoveredBarChange(null);
                                   }
-                                }}
-                                className={cn(
-                                  "chart-rise rounded-t-[6px] bg-slate-900 transition-all duration-150",
-                                  hoveredBar?.label === item.label && hoveredBar.type === "expense"
-                                    ? "w-4 shadow-[0_0_0_4px_rgba(15,23,42,0.14)]"
-                                    : "w-3"
-                                )}
-                                style={{
-                                  height: `${Math.max(0, (expense / chartMax) * 100)}%`,
-                                  animationDelay: `${index * 45 + 60}ms`,
                                 }}
                               />
                             </div>
                           </div>
-                        </div>
-                      );
-                    })}
-                  </div>
+                        );
+                      })}
+                    </div>
 
-                  <div className="mt-4 flex gap-3">
-                    {activeTrend.map((item) => (
-                      <div key={item.label} className="flex min-w-[68px] flex-1 flex-col items-center gap-1 text-xs">
-                        <span className="text-slate-500">{item.label}</span>
-                        <span className="text-emerald-600">收 {formatCompactAmount(toNumber(item.income))}</span>
-                        <span className="text-slate-600">支 {formatCompactAmount(toNumber(item.expense))}</span>
-                      </div>
-                    ))}
+                    <div className="mt-3 flex gap-3">
+                      {activeTrend.map((item) => (
+                        <div
+                          key={item.label}
+                          className="flex min-w-[68px] flex-1 flex-col items-center gap-0.5 font-mono text-[11px] tabular-nums"
+                        >
+                          <span className="text-[var(--color-ink-muted)]">
+                            {item.label}
+                          </span>
+                          <span className="text-[var(--color-accent)]">
+                            {formatCompactAmount(toNumber(item.income))}
+                          </span>
+                          <span className="text-[var(--color-ink)]">
+                            {formatCompactAmount(toNumber(item.expense))}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
                   </div>
                 </div>
               </div>
-            </div>
-          )}
-        </section>
+            )}
+          </article>
+        </Section>
 
-        <style jsx>{`
-          .chart-rise {
-            animation: chart-rise 480ms cubic-bezier(0.2, 0.75, 0.25, 1) both;
-            transform-origin: bottom center;
-          }
-
-          @keyframes chart-rise {
-            from {
-              opacity: 0.35;
-              transform: scaleY(0.001);
-            }
-            to {
-              opacity: 1;
-              transform: scaleY(1);
-            }
-          }
-        `}</style>
-
-        <section className="grid gap-6 xl:grid-cols-[1.1fr_1.1fr_1fr]">
-          <article className="rounded-[24px] border border-slate-100 bg-white p-5 shadow-[0_12px_40px_rgba(15,23,42,0.04)]">
-            <div className="flex items-center gap-2 text-slate-900">
-              <ClipboardList className="h-5 w-5" />
-              <h3 className="text-base font-semibold">今日待处理</h3>
-            </div>
-            <div className="mt-5 space-y-3">
+        {/* —————————————————— Three Columns —————————————————— */}
+        <div className="grid gap-5 xl:grid-cols-[1.1fr_1.1fr_1fr]">
+          {/* Todo */}
+          <article className="card-flat p-6">
+            <header className="flex items-center justify-between">
+              <div className="flex items-center gap-3">
+                <span className="flex h-8 w-8 items-center justify-center rounded-[6px] bg-[var(--color-surface-muted)] text-[var(--color-ink)] shadow-[inset_0_0_0_1px_var(--color-hairline)]">
+                  <ClipboardList className="h-3.5 w-3.5" />
+                </span>
+                <h3 className="text-[15px] font-semibold tracking-[-0.005em] text-[var(--color-ink)]">
+                  今日待处理
+                </h3>
+              </div>
+              <span className="pill font-mono">
+                {data.todo_items.length}
+              </span>
+            </header>
+            <div className="mt-5 space-y-1.5">
               {data.todo_items.length === 0 ? (
-                <EmptyPanel title="当前没有待处理事项" description="所有草稿单和未结清收支都已经处理完，这一块会自动恢复成空面板。" />
+                <EmptyPanel
+                  title="当前没有待处理事项"
+                  description="所有草稿单和未结清收支都已经处理完，这一块会自动恢复成空面板。"
+                />
               ) : (
                 data.todo_items.map((item) => (
                   <Link
                     key={item.key}
                     href={item.href}
-                    className="flex items-center justify-between rounded-2xl bg-slate-50 px-4 py-3 text-sm text-slate-600 transition hover:bg-slate-100"
+                    className="group flex items-center justify-between rounded-[6px] px-3 py-2.5 text-[13px] text-[var(--color-ink)] transition hover:bg-[var(--color-surface-muted)]"
                   >
                     <div className="flex items-center gap-3">
-                      <span className={cn("inline-flex rounded-full px-2 py-1 text-[11px] font-medium", toneClasses(item.tone))}>
+                      <span
+                        className={cn(
+                          "font-mono",
+                          tonePill(item.tone),
+                          "!min-w-[2rem] !justify-center"
+                        )}
+                      >
                         {item.count}
                       </span>
                       <span>{item.label}</span>
                     </div>
-                    <ChevronRight className="h-4 w-4 text-slate-400" />
+                    <ArrowRight className="h-3.5 w-3.5 text-[var(--color-ink-faint)] transition-all duration-200 group-hover:translate-x-0.5 group-hover:text-[var(--color-ink-muted)]" />
                   </Link>
                 ))
               )}
             </div>
           </article>
 
-          <article className="rounded-[24px] border border-slate-100 bg-white p-5 shadow-[0_12px_40px_rgba(15,23,42,0.04)]">
-            <div className="flex items-center gap-2 text-slate-900">
-              <AlertTriangle className="h-5 w-5" />
-              <h3 className="text-base font-semibold">库存风险 TOP</h3>
-            </div>
-            <div className="mt-5 space-y-5">
+          {/* Risk */}
+          <article className="card-flat p-6">
+            <header className="flex items-center gap-3">
+              <span className="flex h-8 w-8 items-center justify-center rounded-[6px] bg-[var(--color-danger-wash)] text-[var(--color-danger)] shadow-[inset_0_0_0_1px_hsl(2_70%_90%)]">
+                <AlertTriangle className="h-3.5 w-3.5" />
+              </span>
+              <h3 className="text-[15px] font-semibold tracking-[-0.005em] text-[var(--color-ink)]">
+                库存风险 TOP
+              </h3>
+            </header>
+            <div className="mt-5 space-y-4">
               {data.risk_items.length === 0 ? (
                 <EmptyPanel
                   title="当前库存健康"
@@ -564,23 +710,33 @@ function DashboardContent({
                 />
               ) : (
                 data.risk_items.map((item) => (
-                  <Link key={item.vehicle_id} href={item.href} className="block space-y-2 rounded-2xl px-1 py-1 transition hover:bg-slate-50">
-                    <div className="flex items-center justify-between gap-4 text-sm">
+                  <Link
+                    key={item.vehicle_id}
+                    href={item.href}
+                    className="group block space-y-2 rounded-[6px] px-2 py-2 transition hover:bg-[var(--color-surface-muted)]"
+                  >
+                    <div className="flex items-center justify-between gap-3 text-[13px]">
                       <div className="min-w-0">
-                        <div className="truncate text-slate-700">{item.brand} {item.vehicle_name}</div>
-                        <div className="mt-1 text-xs text-slate-400">预警阈值 {item.stock_warning} 台</div>
+                        <div className="truncate font-medium text-[var(--color-ink)]">
+                          {item.brand} {item.vehicle_name}
+                        </div>
+                        <div className="mt-0.5 font-mono text-[11px] tabular-nums text-[var(--color-ink-subtle)]">
+                          预警阈值 {item.stock_warning} 台
+                        </div>
                       </div>
-                      <span className={cn("shrink-0 rounded-full px-2.5 py-1 text-xs font-medium", toneClasses(item.tone))}>
+                      <span className={cn(tonePill(item.tone), "shrink-0")}>
                         {item.status_label}
                       </span>
                     </div>
-                    <div className="h-2.5 rounded-full bg-slate-100">
+                    <div className="relative h-1 overflow-hidden rounded-full bg-[var(--color-surface-muted)] shadow-[inset_0_0_0_1px_var(--color-hairline)]">
                       <div
                         className={cn(
-                          "h-2.5 rounded-full",
-                          item.tone === "red" ? "bg-rose-500" : "bg-amber-500"
+                          "absolute inset-y-0 left-0 transition-all duration-500",
+                          item.tone === "red"
+                            ? "bg-[var(--color-danger)]"
+                            : "bg-[var(--color-warning)]"
                         )}
-                        style={{ width: `${item.progress}%` }}
+                        style={{ width: `${Math.max(item.progress, 2)}%` }}
                       />
                     </div>
                   </Link>
@@ -589,112 +745,283 @@ function DashboardContent({
             </div>
           </article>
 
-          <article className="rounded-[24px] border border-slate-100 bg-white p-5 shadow-[0_12px_40px_rgba(15,23,42,0.04)]">
-            <div className="flex items-center gap-2 text-slate-900">
-              <Wallet className="h-5 w-5" />
-              <h3 className="text-base font-semibold">经营提醒</h3>
-            </div>
-            <div className="mt-5 rounded-[22px] border border-slate-200 bg-slate-50 p-4">
-              <div className="text-lg font-semibold text-slate-900">
-                本月收入 {formatCurrency(data.hero.month_income)}
+          {/* Financial brief */}
+          <article className="card-flat p-6">
+            <header className="flex items-center gap-3">
+              <span className="flex h-8 w-8 items-center justify-center rounded-[6px] bg-[var(--color-accent-wash)] text-[var(--color-accent-pressed)] shadow-[inset_0_0_0_1px_var(--color-accent-wash-strong)]">
+                <Wallet className="h-3.5 w-3.5" />
+              </span>
+              <h3 className="text-[15px] font-semibold tracking-[-0.005em] text-[var(--color-ink)]">
+                经营提醒
+              </h3>
+            </header>
+
+            <div className="mt-5 rounded-[10px] bg-[var(--color-surface-muted)] p-4 shadow-[inset_0_0_0_1px_var(--color-hairline)]">
+              <div className="label-caps">本月</div>
+              <div className="mt-1.5 font-mono text-[24px] font-medium leading-none tracking-[-0.01em] tabular-nums text-[var(--color-ink)]">
+                {formatCurrency(data.hero.month_income)}
               </div>
-              <div className="mt-1 text-xs text-slate-400">
-                支出 {formatCurrency(data.hero.month_expense)}，净额 {formatCurrency(data.hero.month_net)}
-              </div>
-              <div className="mt-4 grid gap-2">
-                <div className="flex items-center justify-between rounded-xl bg-white px-3 py-2 text-sm text-slate-600">
-                  <span>待处理草稿单</span>
-                  <span className="font-medium text-slate-900">{data.kpis.pending_documents} 笔</span>
-                </div>
-                <div className="flex items-center justify-between rounded-xl bg-white px-3 py-2 text-sm text-slate-600">
-                  <span>未结清收支</span>
-                  <span className="font-medium text-slate-900">{data.kpis.unsettled_record_count} 笔</span>
-                </div>
-                <div className="flex items-center justify-between rounded-xl bg-white px-3 py-2 text-sm text-slate-600">
-                  <span>资料待补充</span>
-                  <span className="font-medium text-slate-900">{data.kpis.missing_vehicle_profile_count} 个车型</span>
-                </div>
+              <div className="mt-2 font-mono text-[11px] tabular-nums text-[var(--color-ink-subtle)]">
+                支出 {formatCurrency(data.hero.month_expense)} · 净额{" "}
+                {formatCurrency(data.hero.month_net)}
               </div>
             </div>
-            <div className="mt-4 flex items-center justify-between text-sm">
-              <span className="text-slate-400">最近刷新 {formatShortDate(data.generated_at)}</span>
-              <span className="font-medium text-amber-600">
-                {data.kpis.low_stock_models + data.kpis.out_of_stock_models} 个车型存在补货压力
+
+            <dl className="mt-4 space-y-0">
+              <BriefRow
+                label="待处理草稿单"
+                value={`${data.kpis.pending_documents} 笔`}
+              />
+              <BriefRow
+                label="未结清收支"
+                value={`${data.kpis.unsettled_record_count} 笔`}
+              />
+              <BriefRow
+                label="资料待补充"
+                value={`${data.kpis.missing_vehicle_profile_count} 个车型`}
+              />
+            </dl>
+
+            <div className="mt-5 flex items-center justify-between text-[11px]">
+              <span className="text-[var(--color-ink-subtle)]">
+                最近刷新{" "}
+                <span className="font-mono tabular-nums text-[var(--color-ink-muted)]">
+                  {formatShortDate(data.generated_at)}
+                </span>
+              </span>
+              <span className="font-mono tabular-nums font-medium text-[var(--color-accent)]">
+                {data.kpis.low_stock_models + data.kpis.out_of_stock_models}{" "}
+                补货
               </span>
             </div>
           </article>
-        </section>
+        </div>
 
-        <section className="rounded-[28px] border border-slate-100 bg-white p-6 shadow-[0_18px_60px_rgba(15,23,42,0.04)]">
-          <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
-            <div>
-              <h2 className="text-lg font-semibold text-slate-900">最近业务单据</h2>
-              <p className="mt-1 text-sm text-slate-500">这里展示最近发生或最近更新的单据，方便继续追踪处理。</p>
-            </div>
-            <div className="flex flex-wrap gap-3">
-              <Link
-                href="/stock-in"
-                className="rounded-xl border border-slate-200 px-4 py-2 text-sm font-medium text-slate-600 transition hover:bg-slate-50"
-              >
+        {/* —————————————————— Recent documents —————————————————— */}
+        <Section
+          eyebrow="Activity"
+          title="最近业务单据"
+          description="这里展示最近发生或最近更新的单据，方便继续追踪处理。"
+          actions={
+            <>
+              <Link href="/stock-in" className="btn-outline">
                 新建入库单
               </Link>
-              <Link
-                href="/stock-out"
-                className="rounded-xl bg-slate-900 px-4 py-2 text-sm font-medium text-white transition hover:bg-black"
-              >
+              <Link href="/stock-out" className="btn-ink">
                 新建出库单
+                <ArrowUpRight className="h-3.5 w-3.5" />
               </Link>
-            </div>
-          </div>
-
-          {data.recent_documents.length === 0 ? (
-            <div className="mt-6">
-              <EmptyPanel
-                title="暂时还没有业务单据"
-                description="当你开始录入采购、出库、退换货或经营收支后，这里会自动汇总最近的业务流转。"
-              />
-            </div>
-          ) : (
-            <div className="mt-6 overflow-x-auto">
-              <table className="w-full min-w-[860px] border-separate border-spacing-0 text-sm">
-                <thead>
-                  <tr className="text-left text-xs text-slate-400">
-                    <th className="border-b border-slate-100 px-4 py-3 font-medium">单号</th>
-                    <th className="border-b border-slate-100 px-4 py-3 font-medium">类型</th>
-                    <th className="border-b border-slate-100 px-4 py-3 font-medium">往来对象</th>
-                    <th className="border-b border-slate-100 px-4 py-3 text-right font-medium">金额</th>
-                    <th className="border-b border-slate-100 px-4 py-3 text-right font-medium">状态</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {data.recent_documents.map((doc) => (
-                    <tr key={doc.id} className="text-slate-700">
-                      <td className="border-b border-slate-100 px-4 py-4 font-medium text-slate-900">
-                        <Link href={doc.href} className="transition hover:text-slate-600">
-                          {doc.document_no}
-                        </Link>
-                      </td>
-                      <td className="border-b border-slate-100 px-4 py-4">
-                        <div>{doc.document_type}</div>
-                        <div className="mt-1 text-xs text-slate-400">{formatShortDate(doc.happened_at)}</div>
-                      </td>
-                      <td className="border-b border-slate-100 px-4 py-4">{doc.counterparty_name || "—"}</td>
-                      <td className="border-b border-slate-100 px-4 py-4 text-right">
-                        {formatCurrency(doc.amount)}
-                      </td>
-                      <td className="border-b border-slate-100 px-4 py-4 text-right">
-                        <span className={cn("inline-flex rounded-full px-3 py-1 text-xs font-medium ring-1", statusClasses(doc.status))}>
-                          {doc.status}
-                        </span>
-                      </td>
+            </>
+          }
+        >
+          <article className="card-flat overflow-hidden !p-0">
+            {data.recent_documents.length === 0 ? (
+              <div className="p-8">
+                <EmptyPanel
+                  title="暂时还没有业务单据"
+                  description="当你开始录入采购、出库、退换货或经营收支后，这里会自动汇总最近的业务流转。"
+                />
+              </div>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full min-w-[860px] border-separate border-spacing-0 text-[13px]">
+                  <thead className="bg-[var(--color-surface-muted)]">
+                    <tr>
+                      {[
+                        { label: "单号", align: "left" },
+                        { label: "类型", align: "left" },
+                        { label: "往来对象", align: "left" },
+                        { label: "金额", align: "right" },
+                        { label: "状态", align: "right" },
+                        { label: "", align: "right" },
+                      ].map((col, i) => (
+                        <th
+                          key={i}
+                          className={cn(
+                            "label-caps border-b border-[var(--color-hairline)] px-6 py-3",
+                            col.align === "right" ? "text-right" : "text-left"
+                          )}
+                        >
+                          {col.label}
+                        </th>
+                      ))}
                     </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
-        </section>
+                  </thead>
+                  <tbody>
+                    {data.recent_documents.map((doc) => (
+                      <tr
+                        key={doc.id}
+                        className="group text-[var(--color-ink)] transition-colors hover:bg-[var(--color-surface-muted)]/60"
+                      >
+                        <td className="border-b border-[var(--color-hairline)] px-6 py-4 font-mono font-medium tabular-nums">
+                          <Link
+                            href={doc.href}
+                            className="transition hover:text-[var(--color-accent)]"
+                          >
+                            {doc.document_no}
+                          </Link>
+                        </td>
+                        <td className="border-b border-[var(--color-hairline)] px-6 py-4">
+                          <div>{doc.document_type}</div>
+                          <div className="mt-0.5 font-mono text-[11px] tabular-nums text-[var(--color-ink-subtle)]">
+                            {formatShortDate(doc.happened_at)}
+                          </div>
+                        </td>
+                        <td className="border-b border-[var(--color-hairline)] px-6 py-4 text-[var(--color-ink-muted)]">
+                          {doc.counterparty_name || (
+                            <span className="text-[var(--color-ink-faint)]">
+                              —
+                            </span>
+                          )}
+                        </td>
+                        <td className="border-b border-[var(--color-hairline)] px-6 py-4 text-right font-mono font-medium tabular-nums text-[var(--color-ink)]">
+                          {formatCurrency(doc.amount)}
+                        </td>
+                        <td className="border-b border-[var(--color-hairline)] px-6 py-4 text-right">
+                          <span className={statusPill(doc.status)}>
+                            {doc.status}
+                          </span>
+                        </td>
+                        <td className="border-b border-[var(--color-hairline)] px-6 py-4 text-right">
+                          <Link
+                            href={doc.href}
+                            className="inline-flex h-7 w-7 items-center justify-center rounded-[6px] text-[var(--color-ink-faint)] opacity-0 transition-all duration-200 group-hover:bg-[var(--color-surface-muted)] group-hover:opacity-100 group-hover:text-[var(--color-ink)]"
+                          >
+                            <ArrowRight className="h-3.5 w-3.5" />
+                          </Link>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </article>
+        </Section>
       </div>
+
+      <style jsx global>{`
+        .chart-rise {
+          animation: chart-rise 560ms cubic-bezier(0.2, 0.75, 0.25, 1) both;
+          transform-origin: bottom center;
+        }
+        @keyframes chart-rise {
+          from {
+            opacity: 0.35;
+            transform: scaleY(0.001);
+          }
+          to {
+            opacity: 1;
+            transform: scaleY(1);
+          }
+        }
+      `}</style>
+    </div>
+  );
+}
+
+/* --------------------------------------------------------------
+ *  Tiny cells
+ * -------------------------------------------------------------- */
+
+function MiniMetric({
+  label,
+  value,
+  hint,
+  accent,
+}: {
+  label: string;
+  value: string;
+  hint?: string;
+  accent?: boolean;
+}) {
+  return (
+    <div className="flex flex-col justify-between gap-3 bg-[var(--color-surface)] p-4">
+      <div className="flex items-center justify-between">
+        <span className="label-caps">{label}</span>
+        {hint ? (
+          <span className="font-mono text-[10px] tabular-nums text-[var(--color-ink-subtle)]">
+            {hint}
+          </span>
+        ) : null}
+      </div>
+      <div
+        className={cn(
+          "font-mono text-[18px] font-medium leading-tight tracking-[-0.01em] tabular-nums",
+          accent ? "text-[var(--color-accent)]" : "text-[var(--color-ink)]"
+        )}
+      >
+        {value}
+      </div>
+    </div>
+  );
+}
+
+function BriefRow({ label, value }: { label: string; value: string }) {
+  return (
+    <div className="flex items-center justify-between border-b border-[var(--color-hairline)] py-3 text-[13px] text-[var(--color-ink-muted)] last:border-0">
+      <span>{label}</span>
+      <span className="font-mono tabular-nums font-medium text-[var(--color-ink)]">
+        {value}
+      </span>
+    </div>
+  );
+}
+
+function BarPill({
+  kind,
+  hovered,
+  height,
+  delay,
+  value,
+  onEnter,
+  onLeave,
+}: {
+  kind: "income" | "expense";
+  hovered: boolean;
+  height: number;
+  delay: number;
+  label: string;
+  value: number;
+  onEnter: () => void;
+  onLeave: () => void;
+}) {
+  const base =
+    kind === "income"
+      ? "bg-[var(--color-accent)]"
+      : "bg-[var(--color-ink)]";
+  const ringColor =
+    kind === "income"
+      ? "shadow-[0_0_0_3px_hsl(14_65%_52%_/_0.18)]"
+      : "shadow-[0_0_0_3px_hsl(220_14%_10%_/_0.14)]";
+  const tipLabel = kind === "income" ? "收入" : "支出";
+  return (
+    <div className="relative flex h-full items-end">
+      {hovered ? (
+        <div className="pointer-events-none absolute -top-9 left-1/2 z-10 -translate-x-1/2 whitespace-nowrap rounded-[6px] bg-[var(--color-ink)] px-2.5 py-1 text-[11px] font-medium text-white shadow-md">
+          <span className="text-[var(--color-ink-subtle)]">{tipLabel}</span>{" "}
+          <span className="font-mono tabular-nums">
+            {formatCompactAmount(value)}
+          </span>
+          <span
+            aria-hidden
+            className="absolute left-1/2 top-full -translate-x-1/2 border-4 border-transparent border-t-[var(--color-ink)]"
+          />
+        </div>
+      ) : null}
+      <div
+        onMouseEnter={onEnter}
+        onMouseLeave={onLeave}
+        className={cn(
+          "chart-rise rounded-t-[2px] transition-all duration-200 cursor-pointer",
+          base,
+          hovered ? cn("w-[12px]", ringColor) : "w-[9px] opacity-90 hover:opacity-100"
+        )}
+        style={{
+          height: `${Math.max(0, height)}%`,
+          animationDelay: `${delay}ms`,
+        }}
+      />
     </div>
   );
 }

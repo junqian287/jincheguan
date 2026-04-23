@@ -1,9 +1,18 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
-  Package, Boxes, AlertTriangle, XCircle,
-  Search, RotateCcw, ChevronLeft, ChevronRight, ChevronDown, Check, CircleAlert,
+  Package,
+  Boxes,
+  AlertTriangle,
+  XCircle,
+  Search,
+  RotateCcw,
+  ChevronLeft,
+  ChevronRight,
+  ChevronDown,
+  Check,
+  CircleAlert,
 } from "lucide-react";
 import Image from "next/image";
 import { cn } from "@/shared/lib/utils";
@@ -61,35 +70,57 @@ function StockStatusHelp() {
         type="button"
         aria-label="查看库存状态说明"
         onClick={() => setOpen((value) => !value)}
-        className={cn(
-          "inline-flex h-4 w-4 items-center justify-center rounded-full border transition-colors",
-          open
-            ? "border-blue-300 bg-blue-50 text-blue-600"
-            : "border-gray-300 bg-white text-gray-400 hover:border-blue-300 hover:text-blue-600"
-        )}
+        className="inline-flex h-4 w-4 items-center justify-center rounded-full transition-colors"
+        style={{
+          backgroundColor: open ? "var(--color-accent-wash)" : "var(--color-surface)",
+          color: open ? "var(--color-accent-pressed)" : "var(--color-ink-subtle)",
+          boxShadow: "inset 0 0 0 1px var(--color-hairline)",
+        }}
       >
-        <CircleAlert size={11} strokeWidth={2.1} />
+        <CircleAlert size={10} strokeWidth={2.1} />
       </button>
 
       {open && (
-        <div className="absolute left-1/2 top-6 z-20 w-64 -translate-x-1/2 rounded-xl border border-gray-200 bg-white p-3 text-left shadow-xl">
-          <p className="text-sm font-semibold text-gray-900">库存状态说明</p>
-          <div className="mt-2 space-y-2 text-xs text-gray-600">
-            <div className="rounded-lg bg-gray-50 px-3 py-2">
-              <span className="font-medium text-red-600">缺货</span>
-              <span>：当前库存 = 0</span>
-            </div>
-            <div className="rounded-lg bg-gray-50 px-3 py-2">
-              <span className="font-medium text-amber-600">低库存</span>
-              <span>：0 &lt; 当前库存 ≤ 3</span>
-            </div>
-            <div className="rounded-lg bg-gray-50 px-3 py-2">
-              <span className="font-medium text-green-600">库存正常</span>
-              <span>：当前库存 &gt; 3</span>
-            </div>
+        <div
+          className="absolute left-1/2 top-6 z-20 w-72 -translate-x-1/2 animate-fade-in-up card-editorial p-4 text-left"
+          style={{ borderRadius: "var(--radius-lg)" }}
+        >
+          <p className="label-caps mb-3">库存状态说明</p>
+          <div className="space-y-2 text-[12px]">
+            <HelpRow dot="var(--color-danger)" name="缺货" rule="当前库存 = 0" />
+            <HelpRow dot="hsl(35 85% 50%)" name="低库存" rule="0 < 库存 ≤ 预警值" />
+            <HelpRow dot="var(--color-success)" name="库存正常" rule="当前库存 > 预警值" />
           </div>
         </div>
       )}
+    </div>
+  );
+}
+
+function HelpRow({
+  dot,
+  name,
+  rule,
+}: {
+  dot: string;
+  name: string;
+  rule: string;
+}) {
+  return (
+    <div
+      className="flex items-center gap-2 rounded-md px-2.5 py-1.5"
+      style={{ backgroundColor: "var(--color-surface-muted)" }}
+    >
+      <span
+        className="h-1.5 w-1.5 rounded-full shrink-0"
+        style={{ backgroundColor: dot }}
+      />
+      <span className="font-medium" style={{ color: "var(--color-ink)" }}>
+        {name}
+      </span>
+      <span className="font-mono text-[11px]" style={{ color: "var(--color-ink-muted)" }}>
+        {rule}
+      </span>
     </div>
   );
 }
@@ -183,65 +214,74 @@ export default function StockPage() {
     setPage(0);
   }
 
-  const statCards = [
+  const statCards: Array<{
+    label: string;
+    value: number | string;
+    icon: ReactNode;
+    tone: "ink" | "success" | "warning" | "danger";
+  }> = [
     {
       label: "商品总数",
       value: stats?.total_models ?? "—",
-      icon: Package,
-      color: "bg-blue-50 text-blue-600",
+      icon: <Package size={12} />,
+      tone: "ink",
     },
     {
       label: "库存总量",
       value: stats?.total_stock ?? "—",
-      icon: Boxes,
-      color: "bg-green-50 text-green-600",
+      icon: <Boxes size={12} />,
+      tone: "success",
     },
     {
       label: "低库存商品数",
       value: stats?.low_stock_models ?? "—",
-      icon: AlertTriangle,
-      color: "bg-amber-50 text-amber-600",
+      icon: <AlertTriangle size={12} />,
+      tone: "warning",
     },
     {
       label: "缺货商品数",
       value: stats?.out_of_stock_models ?? "—",
-      icon: XCircle,
-      color: "bg-red-50 text-red-600",
+      icon: <XCircle size={12} />,
+      tone: "danger",
     },
   ];
 
   return (
-    <div className="flex flex-col h-full bg-gray-50">
-      {/* 顶部标题栏 */}
-      <header className="bg-white border-b border-gray-100 px-8 h-14 flex items-center justify-between flex-shrink-0">
-        <h1 className="text-sm font-semibold text-gray-900">库存查看中心</h1>
+    <div className="flex h-full flex-col" style={{ backgroundColor: "var(--color-canvas)" }}>
+      {/* Editorial header ---------------------------------------------- */}
+      <header
+        className="flex flex-col gap-3 px-6 pt-8 pb-6 sm:flex-row sm:items-end sm:justify-between sm:px-10 lg:px-14"
+        style={{ borderBottom: "1px solid var(--color-hairline)" }}
+      >
+        <div>
+          <p className="label-caps mb-2.5">Stock · 库存</p>
+          <h1 className="text-4xl tracking-tight">库存查看中心</h1>
+          <p className="mt-2 max-w-xl text-[13px]" style={{ color: "var(--color-ink-muted)" }}>
+            查看当前所有商品、整车、配件的库存与状态。点击整车行可查看具体车辆。
+          </p>
+        </div>
+        <div
+          className="hidden items-center gap-2 text-[11px] sm:flex"
+          style={{ color: "var(--color-ink-subtle)" }}
+        >
+          <span className="kbd">⌘</span>
+          <span className="kbd">K</span>
+          <span>搜索</span>
+        </div>
       </header>
 
       <div className="flex-1 overflow-auto">
-        <div className="px-8 py-5 space-y-5">
-          {/* ── 统计卡片 ── */}
-          <div className="grid grid-cols-4 gap-4">
+        <div className="space-y-6 px-6 py-8 sm:px-10 lg:px-14">
+          {/* Stats --------------------------------------------------- */}
+          <section className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
             {statCards.map((card) => (
-              <div
-                key={card.label}
-                className="bg-white rounded-xl border border-gray-100 p-5 flex items-center gap-4"
-              >
-                <div className={cn("w-11 h-11 rounded-xl flex items-center justify-center", card.color)}>
-                  <card.icon size={20} />
-                </div>
-                <div>
-                  <p className="text-xs text-gray-400">{card.label}</p>
-                  <p className="text-2xl font-bold text-gray-900 mt-0.5">
-                    {typeof card.value === "number" ? card.value.toLocaleString() : card.value}
-                  </p>
-                </div>
-              </div>
+              <StatCard key={card.label} {...card} />
             ))}
-          </div>
+          </section>
 
-          {/* ── 筛选栏 ── */}
-          <div className="bg-white rounded-xl border border-gray-100 px-5 py-4">
-            <div className="flex items-end gap-3 flex-wrap">
+          {/* Filter bar ---------------------------------------------- */}
+          <section className="card-flat p-5">
+            <div className="flex flex-wrap items-end gap-3">
               <FilterSelect
                 label="商品类型"
                 value={filters.product_type ?? "全部"}
@@ -260,14 +300,20 @@ export default function StockPage() {
                 label="品牌"
                 value={filters.brand ?? "全部"}
                 options={["全部", ...brandsData]}
-                onChange={(v) => { setFilters((f) => ({ ...f, brand: v })); setPage(0); }}
+                onChange={(v) => {
+                  setFilters((f) => ({ ...f, brand: v }));
+                  setPage(0);
+                }}
               />
               {filters.product_type === "整车" && (
                 <FilterSelect
                   label="车型分类"
                   value={filters.vehicle_category}
                   options={["全部", ...VEHICLE_CATEGORIES]}
-                  onChange={(v) => { setFilters((f) => ({ ...f, vehicle_category: v, vehicle_type: "全部" })); setPage(0); }}
+                  onChange={(v) => {
+                    setFilters((f) => ({ ...f, vehicle_category: v, vehicle_type: "全部" }));
+                    setPage(0);
+                  }}
                 />
               )}
               {filters.product_type === "整车" && filters.vehicle_category === "三轮车" && (
@@ -275,116 +321,157 @@ export default function StockPage() {
                   label="子类型"
                   value={filters.vehicle_type}
                   options={["全部", ...VEHICLE_TYPES]}
-                  onChange={(v) => { setFilters((f) => ({ ...f, vehicle_type: v })); setPage(0); }}
+                  onChange={(v) => {
+                    setFilters((f) => ({ ...f, vehicle_type: v }));
+                    setPage(0);
+                  }}
                 />
               )}
               <FilterSelect
                 label="库存状态"
                 value={filters.stock_status}
                 options={STOCK_STATUSES}
-                onChange={(v) => { setFilters((f) => ({ ...f, stock_status: v })); setPage(0); }}
+                onChange={(v) => {
+                  setFilters((f) => ({ ...f, stock_status: v }));
+                  setPage(0);
+                }}
               />
 
-              {/* 搜索 */}
               <div className="flex flex-col gap-1.5">
-                <label className="text-xs font-medium text-gray-500">搜索</label>
+                <label className="label-caps">搜索</label>
                 <div className="relative">
-                  <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 pointer-events-none" />
+                  <Search
+                    size={13}
+                    className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2"
+                    style={{ color: "var(--color-ink-subtle)" }}
+                  />
                   <input
                     type="text"
-                    placeholder="搜索商品名称、规格或适配车型"
+                    placeholder="商品名称 / 规格 / 适配车型"
                     value={searchInput}
                     onChange={(e) => setSearchInput(e.target.value)}
                     onKeyDown={(e) => e.key === "Enter" && handleSearch()}
-                    className="h-9 pl-8 pr-3 text-sm border border-gray-200 rounded-lg w-48 bg-white focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-400 placeholder:text-gray-400"
+                    className="input-ink w-60 pl-8"
                   />
                 </div>
               </div>
 
               <button
                 onClick={handleReset}
-                className="flex items-center gap-1.5 h-9 px-3 text-sm text-gray-500 border border-gray-200 rounded-lg hover:bg-gray-50 transition-colors whitespace-nowrap flex-shrink-0 self-end"
+                className="btn-outline self-end"
+                title="重置筛选"
               >
                 <RotateCcw size={13} />
                 重置
               </button>
+              <button onClick={handleSearch} className="btn-ink self-end">
+                <Search size={13} />
+                搜索
+              </button>
             </div>
-          </div>
+          </section>
 
-          {/* ── 表格 ── */}
-          <div className="bg-white rounded-xl border border-gray-100 overflow-hidden">
+          {/* Table --------------------------------------------------- */}
+          <section className="card-flat overflow-hidden">
             <div className="overflow-x-auto">
-              <table className="w-full text-sm">
+              <table className="w-full text-[13px]">
                 <thead>
-                  <tr className="border-b border-gray-100 bg-gray-50/60">
-                    <th className="text-left py-3 px-4 font-medium text-gray-500 text-xs">商品图片</th>
-                    <th className="text-left py-3 px-4 font-medium text-gray-500 text-xs">商品名称</th>
-                    <th className="text-left py-3 px-4 font-medium text-gray-500 text-xs">品牌</th>
-                    <th className="text-left py-3 px-4 font-medium text-gray-500 text-xs">分类</th>
-                    <th className="text-left py-3 px-4 font-medium text-gray-500 text-xs">规格/适配</th>
-                    <th className="text-center py-3 px-4 font-medium text-gray-500 text-xs">当前库存</th>
-                    <th className="text-center py-3 px-4 font-medium text-gray-500 text-xs">
-                      <div className="inline-flex items-center justify-center gap-1.5">
-                        <span>状态</span>
+                  <tr style={{ borderBottom: "1px solid var(--color-hairline)" }}>
+                    <TH>图片</TH>
+                    <TH>商品名称</TH>
+                    <TH>品牌</TH>
+                    <TH>分类</TH>
+                    <TH>规格/适配</TH>
+                    <TH align="center">当前库存</TH>
+                    <TH align="center">
+                      <span className="inline-flex items-center gap-1.5">
+                        状态
                         <StockStatusHelp />
-                      </div>
-                    </th>
-                    <th className="text-right py-3 px-4 font-medium text-gray-500 text-xs">售价</th>
-                    <th className="text-center py-3 px-4 font-medium text-gray-500 text-xs">最后更新</th>
+                      </span>
+                    </TH>
+                    <TH align="right">售价</TH>
+                    <TH align="center">最后更新</TH>
                   </tr>
                 </thead>
                 <tbody>
                   {isLoading ? (
                     <tr>
-                      <td colSpan={9} className="py-20 text-center text-gray-400">
-                        <div className="w-6 h-6 border-2 border-blue-600 border-t-transparent rounded-full animate-spin inline-block" />
+                      <td colSpan={9} className="py-20 text-center">
+                        <div
+                          className="mx-auto h-5 w-5 animate-spin rounded-full"
+                          style={{
+                            border: "2px solid var(--color-hairline)",
+                            borderTopColor: "var(--color-ink)",
+                          }}
+                        />
                       </td>
                     </tr>
                   ) : pagedVehicles.length === 0 ? (
                     <tr>
-                      <td colSpan={9} className="py-20 text-center text-gray-400 text-sm">
+                      <td
+                        colSpan={9}
+                        className="py-20 text-center text-[13px]"
+                        style={{ color: "var(--color-ink-subtle)" }}
+                      >
                         暂无匹配数据
                       </td>
                     </tr>
                   ) : (
                     pagedVehicles.map((v) => (
-                      <StockRow
-                        key={v.id}
-                        vehicle={v}
-                        onOpenUnits={setSelectedVehicle}
-                      />
+                      <StockRow key={v.id} vehicle={v} onOpenUnits={setSelectedVehicle} />
                     ))
                   )}
                 </tbody>
               </table>
             </div>
 
-            {/* ── 分页 ── */}
+            {/* Pagination ----------------------------------------- */}
             {totalFiltered > 0 && (
-              <div className="flex items-center justify-between px-4 py-3 border-t border-gray-100 text-xs text-gray-500">
+              <div
+                className="flex items-center justify-between px-5 py-3 text-[12px]"
+                style={{
+                  borderTop: "1px solid var(--color-hairline)",
+                  color: "var(--color-ink-muted)",
+                }}
+              >
                 <span>
-                  显示 {page * PAGE_SIZE + 1} 到{" "}
-                  {Math.min((page + 1) * PAGE_SIZE, totalFiltered)} 共{" "}
-                  {totalFiltered} 条记录
+                  显示 <span className="font-mono">{page * PAGE_SIZE + 1}</span>
+                  <span className="mx-1" style={{ color: "var(--color-ink-faint)" }}>
+                    –
+                  </span>
+                  <span className="font-mono">
+                    {Math.min((page + 1) * PAGE_SIZE, totalFiltered)}
+                  </span>
+                  <span className="mx-1.5" style={{ color: "var(--color-ink-faint)" }}>
+                    ·
+                  </span>
+                  共 <span className="font-mono">{totalFiltered}</span> 条
                 </span>
                 <div className="flex items-center gap-1">
                   <button
                     onClick={() => setPage((p) => Math.max(0, p - 1))}
                     disabled={page === 0}
-                    className="w-8 h-8 flex items-center justify-center rounded-lg border border-gray-200 hover:bg-gray-50 disabled:opacity-40 disabled:cursor-not-allowed"
+                    className="btn-outline h-7 w-7 p-0 disabled:opacity-40"
+                    aria-label="上一页"
                   >
-                    <ChevronLeft size={14} />
+                    <ChevronLeft size={13} />
                   </button>
                   {Array.from({ length: totalPages }, (_, i) => (
                     <button
                       key={i}
                       onClick={() => setPage(i)}
-                      className={cn(
-                        "w-8 h-8 flex items-center justify-center rounded-lg text-xs font-medium transition-colors",
+                      className="h-7 min-w-7 rounded-md px-2 text-[12px] font-mono font-medium transition-colors"
+                      style={
                         i === page
-                          ? "bg-blue-600 text-white"
-                          : "border border-gray-200 text-gray-600 hover:bg-gray-50"
-                      )}
+                          ? {
+                              backgroundColor: "var(--color-ink)",
+                              color: "hsl(0 0% 100%)",
+                            }
+                          : {
+                              backgroundColor: "transparent",
+                              color: "var(--color-ink-muted)",
+                            }
+                      }
                     >
                       {i + 1}
                     </button>
@@ -392,16 +479,18 @@ export default function StockPage() {
                   <button
                     onClick={() => setPage((p) => Math.min(totalPages - 1, p + 1))}
                     disabled={page >= totalPages - 1}
-                    className="w-8 h-8 flex items-center justify-center rounded-lg border border-gray-200 hover:bg-gray-50 disabled:opacity-40 disabled:cursor-not-allowed"
+                    className="btn-outline h-7 w-7 p-0 disabled:opacity-40"
+                    aria-label="下一页"
                   >
-                    <ChevronRight size={14} />
+                    <ChevronRight size={13} />
                   </button>
                 </div>
               </div>
             )}
-          </div>
+          </section>
         </div>
       </div>
+
       <VehicleUnitsModal
         vehicle={selectedVehicle}
         open={Boolean(selectedVehicle)}
@@ -411,7 +500,44 @@ export default function StockPage() {
   );
 }
 
-/* ─── 表格行 ─── */
+/* ──────────────────────────────────────────────────────────────────────────
+   Subcomponents
+   ──────────────────────────────────────────────────────────────────────── */
+
+function StatCard({
+  label,
+  value,
+  icon,
+  tone,
+}: {
+  label: string;
+  value: number | string;
+  icon: ReactNode;
+  tone: "ink" | "success" | "warning" | "danger";
+}) {
+  const color =
+    tone === "success"
+      ? "var(--color-success)"
+      : tone === "warning"
+        ? "hsl(35 85% 36%)"
+        : tone === "danger"
+          ? "var(--color-danger)"
+          : "var(--color-ink)";
+  return (
+    <div className="card-flat p-5">
+      <div className="flex items-center gap-1.5">
+        <span style={{ color }}>{icon}</span>
+        <p className="label-caps">{label}</p>
+      </div>
+      <p
+        className="mt-3 font-display text-[32px] tabular-nums tracking-tight"
+        style={{ color, lineHeight: 1 }}
+      >
+        {typeof value === "number" ? value.toLocaleString() : value}
+      </p>
+    </div>
+  );
+}
 
 function StockRow({
   vehicle,
@@ -428,11 +554,9 @@ function StockRow({
   const isBatteryProduct = vehicle.product_type === "电池";
   const vehicleCategory = vehicle.vehicle_category ?? "未分类";
   const category = isVehicleProduct
-    ? (
-      vehicle.vehicle_type
-        ? `${vehicleCategory === "三轮车" ? "" : `${vehicleCategory} `}${vehicle.vehicle_type}`
-        : vehicleCategory
-    )
+    ? vehicle.vehicle_type
+      ? `${vehicleCategory === "三轮车" ? "" : `${vehicleCategory} `}${vehicle.vehicle_type}`
+      : vehicleCategory
     : vehicle.product_type;
   const detail = isVehicleProduct
     ? vehicle.battery_spec ?? "—"
@@ -440,76 +564,106 @@ function StockRow({
       ? vehicle.battery_spec ?? "—"
       : vehicle.compatible_model ?? "—";
 
-  const statusStyles: Record<string, string> = {
-    库存正常: "bg-green-50 text-green-700 border-green-200",
-    低库存: "bg-amber-50 text-amber-700 border-amber-200",
-    缺货: "bg-red-50 text-red-700 border-red-200",
-  };
+  const stockColor =
+    totalStock === 0
+      ? "var(--color-danger)"
+      : totalStock <= vehicle.stock_warning
+        ? "hsl(35 85% 36%)"
+        : "var(--color-ink)";
+
+  const statusPillClass =
+    statusLabel === "库存正常"
+      ? "pill pill-success"
+      : statusLabel === "低库存"
+        ? "pill pill-warning"
+        : statusLabel === "缺货"
+          ? "pill pill-danger"
+          : "pill";
 
   return (
     <tr
       className={cn(
-        "border-b border-gray-50 transition-colors",
-        isVehicleProduct ? "cursor-pointer hover:bg-blue-50/40" : "cursor-default"
+        "transition-colors",
+        isVehicleProduct ? "cursor-pointer" : "cursor-default"
       )}
+      style={{ borderTop: "1px solid var(--color-hairline)" }}
       onClick={() => {
         if (isVehicleProduct) onOpenUnits(vehicle);
       }}
+      onMouseEnter={(e) => {
+        if (isVehicleProduct) e.currentTarget.style.backgroundColor = "var(--color-surface-muted)";
+      }}
+      onMouseLeave={(e) => {
+        e.currentTarget.style.backgroundColor = "";
+      }}
     >
-      {/* 图片 */}
-      <td className="py-3 px-4">
-        <div className="w-12 h-12 rounded-lg bg-gray-100 overflow-hidden relative flex-shrink-0">
+      <td className="px-4 py-3">
+        <div
+          className="relative h-11 w-11 shrink-0 overflow-hidden rounded-md"
+          style={{
+            backgroundColor: "var(--color-surface-muted)",
+            boxShadow: "inset 0 0 0 1px var(--color-hairline)",
+          }}
+        >
           {imgUrl ? (
-            <Image src={imgUrl} alt={vehicle.model_name} fill className="object-cover" unoptimized />
+            <Image
+              src={imgUrl}
+              alt={vehicle.model_name}
+              fill
+              className="object-cover"
+              unoptimized
+            />
           ) : (
-            <div className="w-full h-full flex items-center justify-center text-gray-300">
-              <Package size={16} />
+            <div
+              className="flex h-full w-full items-center justify-center"
+              style={{ color: "var(--color-ink-faint)" }}
+            >
+              <Package size={14} />
             </div>
           )}
         </div>
       </td>
-      {/* 名称 */}
-      <td className="py-3 px-4 max-w-[180px]">
-        <div className="truncate font-medium text-gray-900">{vehicle.model_name}</div>
+      <td className="px-4 py-3 max-w-[200px]">
+        <div
+          className="truncate"
+          style={{ color: "var(--color-ink)", fontWeight: 500 }}
+        >
+          {vehicle.model_name}
+        </div>
       </td>
-      {/* 品牌 */}
-      <td className="py-3 px-4 text-gray-600">{vehicle.brand}</td>
-      {/* 分类 */}
-      <td className="py-3 px-4 text-gray-600">{category}</td>
-      {/* 电池 */}
-      <td className="py-3 px-4 text-gray-600">{detail}</td>
-      {/* 当前库存 */}
-      <td className="py-3 px-4 text-center">
+      <td className="px-4 py-3" style={{ color: "var(--color-ink-muted)" }}>
+        {vehicle.brand}
+      </td>
+      <td className="px-4 py-3" style={{ color: "var(--color-ink-muted)" }}>
+        {category}
+      </td>
+      <td className="px-4 py-3" style={{ color: "var(--color-ink-muted)" }}>
+        {detail}
+      </td>
+      <td className="px-4 py-3 text-center">
         <span
-          className={cn(
-            "text-lg font-bold",
-            totalStock === 0
-              ? "text-red-500"
-              : totalStock <= vehicle.stock_warning
-                ? "text-amber-500"
-                : "text-blue-600"
-          )}
+          className="font-mono text-[18px] tabular-nums"
+          style={{ color: stockColor, fontWeight: 500 }}
         >
           {totalStock}
         </span>
       </td>
-      {/* 状态 */}
-      <td className="py-3 px-4 text-center">
-        <span
-          className={cn(
-            "inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium border",
-            statusStyles[statusLabel] ?? "bg-gray-50 text-gray-600 border-gray-200"
-          )}
-        >
+      <td className="px-4 py-3 text-center">
+        <span className={statusPillClass}>
+          <span className="dot" />
           {statusLabel}
         </span>
       </td>
-      {/* 售价 */}
-      <td className="py-3 px-4 text-right text-gray-700 font-medium">
+      <td
+        className="px-4 py-3 text-right font-mono tabular-nums"
+        style={{ color: "var(--color-ink)", fontWeight: 500 }}
+      >
         {salePrice !== null ? `¥${formatPrice(salePrice)}` : "—"}
       </td>
-      {/* 最后更新 */}
-      <td className="py-3 px-4 text-center text-gray-400 text-xs">
+      <td
+        className="px-4 py-3 text-center text-[11px] font-mono"
+        style={{ color: "var(--color-ink-subtle)" }}
+      >
         {new Date(vehicle.updated_at).toLocaleDateString("zh-CN", {
           year: "numeric",
           month: "2-digit",
@@ -520,7 +674,25 @@ function StockRow({
   );
 }
 
-/* ─── 筛选下拉 ─── */
+function TH({
+  children,
+  align = "left",
+}: {
+  children: ReactNode;
+  align?: "left" | "right" | "center";
+}) {
+  return (
+    <th
+      className="label-caps px-4 py-3"
+      style={{
+        textAlign: align,
+        backgroundColor: "var(--color-surface-muted)",
+      }}
+    >
+      {children}
+    </th>
+  );
+}
 
 function FilterSelect({
   label,
@@ -584,27 +756,32 @@ function FilterSelect({
   }, [open]);
 
   return (
-    <div className="flex flex-col gap-1.5 w-[140px] flex-shrink-0">
-      <label className="text-xs font-medium text-gray-500 leading-none select-none">
-        {label}
-      </label>
+    <div className="flex w-[148px] shrink-0 flex-col gap-1.5">
+      <label className="label-caps select-none">{label}</label>
       <button
         ref={triggerRef}
         type="button"
         onClick={() => (open ? setOpen(false) : handleOpen())}
-        className={cn(
-          "flex items-center justify-between h-10 px-3 text-sm border rounded-xl bg-white",
-          "focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-400 transition-colors",
-          open ? "border-blue-400 ring-2 ring-blue-500/20" : "border-gray-200 hover:border-gray-300"
-        )}
+        className="input-ink flex items-center justify-between"
+        style={
+          open
+            ? {
+                boxShadow:
+                  "inset 0 0 0 1px var(--color-ink), 0 0 0 3px hsl(14 65% 52% / 0.12)",
+              }
+            : undefined
+        }
       >
-        <span className="text-gray-800 truncate">{value || "全部"}</span>
+        <span className="truncate" style={{ color: "var(--color-ink)" }}>
+          {value || "全部"}
+        </span>
         <ChevronDown
           size={13}
           className={cn(
-            "text-gray-400 flex-shrink-0 ml-1 transition-transform duration-150",
+            "ml-1 shrink-0 transition-transform duration-150",
             open && "rotate-180"
           )}
+          style={{ color: "var(--color-ink-subtle)" }}
         />
       </button>
 
@@ -612,27 +789,46 @@ function FilterSelect({
         <div
           ref={panelRef}
           style={panelStyle}
-          className="bg-white border border-gray-200 rounded-lg shadow-lg py-1 overflow-hidden"
+          className="animate-fade-in-up overflow-hidden rounded-md"
         >
-          {options.map((opt) => (
-            <button
-              key={opt}
-              type="button"
-              onClick={() => {
-                onChange(opt);
-                setOpen(false);
-              }}
-              className={cn(
-                "flex items-center justify-between w-full px-3 py-2 text-sm text-left transition-colors",
-                opt === value
-                  ? "text-blue-600 bg-blue-50"
-                  : "text-gray-700 hover:bg-gray-50"
-              )}
-            >
-              {opt}
-              {opt === value && <Check size={13} className="flex-shrink-0 ml-1" />}
-            </button>
-          ))}
+          <div
+            className="overflow-y-auto py-1"
+            style={{
+              maxHeight: "280px",
+              backgroundColor: "var(--color-surface)",
+              boxShadow:
+                "inset 0 0 0 1px var(--color-hairline), 0 12px 32px -12px rgb(0 0 0 / 0.15)",
+            }}
+          >
+            {options.map((opt) => {
+              const active = opt === value;
+              return (
+                <button
+                  key={opt}
+                  type="button"
+                  onClick={() => {
+                    onChange(opt);
+                    setOpen(false);
+                  }}
+                  className="flex w-full items-center justify-between px-3 py-2 text-left text-[13px] transition-colors"
+                  style={{
+                    backgroundColor: active ? "var(--color-surface-muted)" : "transparent",
+                    color: active ? "var(--color-ink)" : "var(--color-ink-muted)",
+                  }}
+                  onMouseEnter={(e) => {
+                    if (!active)
+                      e.currentTarget.style.backgroundColor = "var(--color-surface-muted)";
+                  }}
+                  onMouseLeave={(e) => {
+                    if (!active) e.currentTarget.style.backgroundColor = "transparent";
+                  }}
+                >
+                  {opt}
+                  {active && <Check size={13} className="ml-1 shrink-0" />}
+                </button>
+              );
+            })}
+          </div>
         </div>
       )}
     </div>

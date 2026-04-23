@@ -2,7 +2,6 @@
 
 import { useEffect, useState } from "react";
 import { ArrowDown, ArrowUp, GripVertical, Loader2, X } from "lucide-react";
-import { cn } from "@/shared/lib/utils";
 import type { NavigationItem } from "@/shared/layout/types/navigation";
 
 interface NavigationOrderDialogProps {
@@ -41,19 +40,36 @@ export function NavigationOrderDialog({
 
   return (
     <div className="fixed inset-0 z-50 overflow-y-auto px-4 py-6">
-      <div className="absolute inset-0 bg-black/40 backdrop-blur-sm" onClick={() => !isSaving && onClose()} />
+      <div
+        className="absolute inset-0 backdrop-blur-sm"
+        style={{ backgroundColor: "rgba(12, 13, 16, 0.55)" }}
+        onClick={() => !isSaving && onClose()}
+      />
       <div className="relative flex min-h-full items-center justify-center">
-        <div className="flex max-h-[92vh] w-[460px] max-w-[calc(100vw-2rem)] flex-col overflow-hidden rounded-2xl border border-gray-100 bg-white shadow-2xl">
-          <div className="flex items-center justify-between border-b border-gray-100 px-6 py-4">
+        <div
+          className="card-editorial flex max-h-[92vh] w-[460px] max-w-[calc(100vw-2rem)] flex-col overflow-hidden animate-fade-in-up"
+          style={{ borderRadius: "var(--radius-2xl)" }}
+        >
+          <div
+            className="flex items-start justify-between px-6 py-5"
+            style={{ borderBottom: "1px solid var(--color-hairline)" }}
+          >
             <div>
-              <h3 className="text-base font-semibold text-gray-900">导航顺序</h3>
-              <p className="mt-1 text-sm text-gray-500">保存后左侧导航栏会按新的顺序显示。</p>
+              <p className="label-caps mb-1">Navigation · 排序</p>
+              <h3 className="font-display text-[18px] tracking-tight" style={{ color: "var(--color-ink)" }}>
+                导航顺序
+              </h3>
+              <p className="mt-1 text-[12.5px]" style={{ color: "var(--color-ink-muted)" }}>
+                保存后左侧导航栏会按新的顺序显示。
+              </p>
             </div>
             <button
               type="button"
               onClick={onClose}
               disabled={isSaving}
-              className="flex h-8 w-8 items-center justify-center rounded-full text-gray-400 hover:bg-gray-100"
+              className="btn-ghost p-2"
+              style={{ color: "var(--color-ink-muted)" }}
+              aria-label="关闭"
             >
               <X size={16} />
             </button>
@@ -63,53 +79,72 @@ export function NavigationOrderDialog({
             {draftItems.map((item, index) => (
               <div
                 key={item.key}
-                className="flex items-center gap-3 rounded-xl border border-gray-200 bg-gray-50/70 px-4 py-3"
+                className="flex items-center gap-3 px-4 py-3"
+                style={{
+                  borderRadius: "var(--radius-md)",
+                  border: "1px solid var(--color-hairline)",
+                  backgroundColor: "var(--color-surface-muted)",
+                }}
               >
-                <div className="text-gray-300">
-                  <GripVertical size={16} />
+                <div style={{ color: "var(--color-ink-faint)" }}>
+                  <GripVertical size={14} />
                 </div>
                 <div className="min-w-0 flex-1">
-                  <div className="text-sm font-medium text-gray-800">{item.label}</div>
-                  <div className="mt-1 text-xs text-gray-400">当前第 {index + 1} 位</div>
+                  <div className="text-[13px]" style={{ color: "var(--color-ink)" }}>
+                    {item.label}
+                  </div>
+                  <div className="mt-1 text-[11px] font-mono tabular-nums" style={{ color: "var(--color-ink-faint)" }}>
+                    当前第 {String(index + 1).padStart(2, "0")} 位
+                  </div>
                 </div>
                 <div className="flex items-center gap-2">
                   <button
                     type="button"
                     onClick={() => moveItem(index, -1)}
                     disabled={isSaving || index === 0}
-                    className={cn(
-                      "flex h-9 w-9 items-center justify-center rounded-xl border transition-colors",
-                      index === 0 || isSaving
-                        ? "cursor-not-allowed border-gray-200 bg-white text-gray-300"
-                        : "border-gray-200 bg-white text-gray-600 hover:bg-gray-100"
-                    )}
+                    className="flex h-8 w-8 items-center justify-center transition-colors disabled:cursor-not-allowed"
+                    style={{
+                      borderRadius: "var(--radius-md)",
+                      border: "1px solid var(--color-hairline)",
+                      backgroundColor: "var(--color-surface)",
+                      color: index === 0 || isSaving ? "var(--color-ink-faint)" : "var(--color-ink)",
+                      opacity: index === 0 || isSaving ? 0.5 : 1,
+                    }}
                   >
-                    <ArrowUp size={14} />
+                    <ArrowUp size={13} />
                   </button>
                   <button
                     type="button"
                     onClick={() => moveItem(index, 1)}
                     disabled={isSaving || index === draftItems.length - 1}
-                    className={cn(
-                      "flex h-9 w-9 items-center justify-center rounded-xl border transition-colors",
-                      index === draftItems.length - 1 || isSaving
-                        ? "cursor-not-allowed border-gray-200 bg-white text-gray-300"
-                        : "border-gray-200 bg-white text-gray-600 hover:bg-gray-100"
-                    )}
+                    className="flex h-8 w-8 items-center justify-center transition-colors disabled:cursor-not-allowed"
+                    style={{
+                      borderRadius: "var(--radius-md)",
+                      border: "1px solid var(--color-hairline)",
+                      backgroundColor: "var(--color-surface)",
+                      color: index === draftItems.length - 1 || isSaving ? "var(--color-ink-faint)" : "var(--color-ink)",
+                      opacity: index === draftItems.length - 1 || isSaving ? 0.5 : 1,
+                    }}
                   >
-                    <ArrowDown size={14} />
+                    <ArrowDown size={13} />
                   </button>
                 </div>
               </div>
             ))}
           </div>
 
-          <div className="flex justify-end gap-3 border-t border-gray-100 bg-gray-50/70 px-6 py-4">
+          <div
+            className="flex justify-end gap-3 px-6 py-4"
+            style={{
+              borderTop: "1px solid var(--color-hairline)",
+              backgroundColor: "var(--color-surface-muted)",
+            }}
+          >
             <button
               type="button"
               onClick={onClose}
               disabled={isSaving}
-              className="h-10 rounded-xl border border-gray-200 bg-white px-4 text-sm text-gray-600 hover:bg-gray-50 disabled:opacity-50"
+              className="btn-outline disabled:opacity-50"
             >
               取消
             </button>
@@ -117,7 +152,7 @@ export function NavigationOrderDialog({
               type="button"
               onClick={() => onSave(draftItems.map((item, index) => ({ ...item, sort_order: index })))}
               disabled={isSaving}
-              className="h-10 rounded-xl bg-blue-600 px-4 text-sm font-medium text-white hover:bg-blue-700 disabled:opacity-60"
+              className="btn-ink disabled:opacity-60"
             >
               {isSaving ? (
                 <span className="flex items-center gap-2">

@@ -5,9 +5,8 @@ import { useState, type FormEvent } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { ArrowLeft } from "lucide-react";
 import { toast } from "sonner";
-import { useAuth } from "@/shared/auth";
-import { SignInPageDemo } from "@/shared/ui";
-import { DEFAULT_AUTHENTICATED_PATH, REGISTER_PATH } from "@/shared/auth";
+import { useAuth, DEFAULT_AUTHENTICATED_PATH, REGISTER_PATH } from "@/shared/auth";
+import { SignInPage } from "@/shared/ui/SignInPage";
 
 function buildRegisterHref(search: { toString(): string }) {
   const params = new URLSearchParams(search.toString());
@@ -46,43 +45,37 @@ export default function LoginPage() {
 
   return (
     <div className="relative">
-      <div
-        className="pointer-events-none animate-element absolute left-4 top-4 z-20 md:left-6 md:top-6"
-        style={{ animationDelay: "120ms" }}
-      >
+      {/* back-to-home pill — editorial style */}
+      <div className="pointer-events-none absolute left-6 top-6 z-20 md:left-10 md:top-10">
         <Link
           href="/"
-          className="pointer-events-auto inline-flex items-center gap-2 rounded-full border border-border/70 bg-background/85 px-4 py-2 text-sm font-medium text-foreground shadow-sm backdrop-blur-md transition hover:border-border hover:bg-background"
+          className="pointer-events-auto inline-flex h-8 items-center gap-1.5 rounded-full bg-[var(--color-surface)]/90 px-3 text-[12px] font-medium text-[var(--color-ink-muted)] shadow-[inset_0_0_0_1px_var(--color-hairline)] backdrop-blur transition hover:text-[var(--color-ink)] hover:shadow-[inset_0_0_0_1px_var(--color-hairline-strong)]"
         >
-          <ArrowLeft className="size-4" />
+          <ArrowLeft className="h-3.5 w-3.5" />
           返回首页
         </Link>
       </div>
 
-      <SignInPageDemo
-        title={
-          <span className="font-light tracking-tighter text-foreground">
-            欢迎回来
-          </span>
-        }
+      <SignInPage
+        title="欢迎回来"
         description={
-          <span>
-            输入你的账号信息，继续进入 ComeBike 门店经营系统。
+          <>
+            输入账号信息，继续进入 ComeBike 门店经营系统。
             {isTrialMode ? (
-              <span className="ml-1 text-amber-600">
+              <span className="ml-1 text-[var(--color-accent)]">
                 登录后可继续你的 7 天免费试用。
               </span>
             ) : null}
-          </span>
+          </>
         }
         accountLabel="登录账号"
-        accountPlaceholder="请输入用户名或手机号"
+        accountPlaceholder="用户名或手机号"
         accountInputType="text"
         accountName="username"
         passwordLabel="登录密码"
-        passwordPlaceholder="请输入你的密码"
+        passwordPlaceholder="你的密码"
         rememberMeLabel="保持登录状态"
-        resetPasswordLabel="重置密码"
+        resetPasswordLabel="忘记密码?"
         submitLabel="登录"
         dividerLabel="或使用以下方式继续"
         googleLabel="使用 Google 继续"

@@ -1,11 +1,15 @@
 "use client";
 
 import Link from "next/link";
-import { useMemo, useState } from "react";
-import { ArrowRight, Loader2 } from "lucide-react";
+import { useMemo, useState, type FormEvent } from "react";
+import { ArrowLeft, ArrowUpRight, Check, Loader2 } from "lucide-react";
 import { useSearchParams } from "next/navigation";
-import { useAuth } from "@/shared/auth";
-import { DEFAULT_AUTHENTICATED_PATH, LOGIN_PATH, PRICING_PATH } from "@/shared/auth";
+import {
+  useAuth,
+  DEFAULT_AUTHENTICATED_PATH,
+  LOGIN_PATH,
+  PRICING_PATH,
+} from "@/shared/auth";
 
 const planLabels: Record<string, string> = {
   basic: "基础版",
@@ -38,7 +42,7 @@ export default function RegisterPage() {
   }, [searchParams]);
   const isTrialMode = searchParams.get("mode") === "trial";
 
-  async function handleSubmit(e: React.FormEvent<HTMLFormElement>) {
+  async function handleSubmit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     if (password !== confirmPassword) {
       setError("两次输入的密码不一致");
@@ -65,161 +69,258 @@ export default function RegisterPage() {
     }
   }
 
+  const benefits = [
+    "注册成功后直接进入 Dashboard",
+    "试用期间完整体验库存、采购、销售与财务模块",
+    "后续付费开通时，可继续沿用现在录入的数据",
+  ];
+
   return (
-    <div className="min-h-screen bg-[#fafaf8] px-6 py-6 text-neutral-950">
-      <div className="mx-auto grid min-h-[calc(100vh-48px)] max-w-6xl gap-6 lg:grid-cols-[1.1fr_0.9fr]">
-        <section className="rounded-[28px] border border-neutral-200 bg-white px-6 py-7 shadow-[0_24px_70px_rgba(15,23,42,0.06)] md:px-8 md:py-8">
-          <div className="flex items-center justify-between gap-4">
-            <Link href={PRICING_PATH} className="text-sm font-medium text-neutral-500 transition hover:text-neutral-800">
-              返回订阅方案
-            </Link>
-            {isTrialMode ? (
-              <div className="rounded-full bg-amber-50 px-3 py-1 text-sm font-medium text-amber-800">
-                免费试用 7 天
-              </div>
-            ) : null}
-          </div>
-
-          <div className="mt-8 max-w-xl">
-            <h1 className="text-[34px] font-semibold tracking-[-0.05em] text-neutral-950">
-              创建你的 ComeBike 账户
-            </h1>
-            <p className="mt-4 text-[15px] leading-7 text-neutral-500">
-              注册完成后将直接进入系统。当前选择：{planLabel}。
-            </p>
-          </div>
-
-          <form className="mt-8 space-y-4" onSubmit={handleSubmit}>
-            <div className="grid gap-4 md:grid-cols-2">
-              <label className="block">
-                <span className="mb-2 block text-sm font-medium text-neutral-800">公司名称</span>
-                <input
-                  value={companyName}
-                  onChange={(e) => setCompanyName(e.target.value)}
-                  className="h-12 w-full rounded-2xl border border-neutral-200 bg-white px-4 text-[15px] outline-none transition focus:border-neutral-400"
-                  placeholder="例如：闪行电动车"
-                  autoComplete="organization"
-                  required
-                />
-              </label>
-              <label className="block">
-                <span className="mb-2 block text-sm font-medium text-neutral-800">联系人</span>
-                <input
-                  value={realName}
-                  onChange={(e) => setRealName(e.target.value)}
-                  className="h-12 w-full rounded-2xl border border-neutral-200 bg-white px-4 text-[15px] outline-none transition focus:border-neutral-400"
-                  placeholder="请输入姓名"
-                  autoComplete="name"
-                  required
-                />
-              </label>
-            </div>
-
-            <div className="grid gap-4 md:grid-cols-2">
-              <label className="block">
-                <span className="mb-2 block text-sm font-medium text-neutral-800">登录邮箱</span>
-                <input
-                  type="email"
-                  value={username}
-                  onChange={(e) => setUsername(e.target.value)}
-                  className="h-12 w-full rounded-2xl border border-neutral-200 bg-white px-4 text-[15px] outline-none transition focus:border-neutral-400"
-                  placeholder="you@example.com"
-                  autoComplete="username"
-                  required
-                />
-              </label>
-              <label className="block">
-                <span className="mb-2 block text-sm font-medium text-neutral-800">手机号</span>
-                <input
-                  value={phone}
-                  onChange={(e) => setPhone(e.target.value)}
-                  className="h-12 w-full rounded-2xl border border-neutral-200 bg-white px-4 text-[15px] outline-none transition focus:border-neutral-400"
-                  placeholder="选填，用于联系"
-                  autoComplete="tel"
-                />
-              </label>
-            </div>
-
-            <div className="grid gap-4 md:grid-cols-2">
-              <label className="block">
-                <span className="mb-2 block text-sm font-medium text-neutral-800">密码</span>
-                <input
-                  type="password"
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  className="h-12 w-full rounded-2xl border border-neutral-200 bg-white px-4 text-[15px] outline-none transition focus:border-neutral-400"
-                  placeholder="至少 6 位"
-                  autoComplete="new-password"
-                  required
-                />
-              </label>
-              <label className="block">
-                <span className="mb-2 block text-sm font-medium text-neutral-800">确认密码</span>
-                <input
-                  type="password"
-                  value={confirmPassword}
-                  onChange={(e) => setConfirmPassword(e.target.value)}
-                  className="h-12 w-full rounded-2xl border border-neutral-200 bg-white px-4 text-[15px] outline-none transition focus:border-neutral-400"
-                  placeholder="再次输入密码"
-                  autoComplete="new-password"
-                  required
-                />
-              </label>
-            </div>
-
-            {error ? (
-              <div className="rounded-2xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
-                {error}
-              </div>
-            ) : null}
-
-            <button
-              type="submit"
-              disabled={busy}
-              className="inline-flex h-12 w-full items-center justify-center gap-2 rounded-2xl bg-neutral-950 text-[15px] font-medium text-white transition hover:bg-black disabled:cursor-not-allowed disabled:opacity-60"
-            >
-              {busy ? <Loader2 size={18} className="animate-spin" /> : null}
-              注册并进入系统
-            </button>
-          </form>
-
-          <div className="mt-6 text-sm text-neutral-500">
-            已有账号？{" "}
-            <Link href={buildLoginHref(searchParams)} className="font-semibold text-neutral-900">
-              去登录
-            </Link>
-          </div>
-        </section>
-
-        <aside className="flex flex-col justify-between rounded-[28px] bg-neutral-950 p-7 text-white shadow-[0_24px_70px_rgba(15,23,42,0.14)]">
-          <div>
-            <div className="inline-flex items-center rounded-full bg-white/10 px-3 py-1 text-sm font-medium text-white/90">
-              注册完成即可开用
-            </div>
-            <h2 className="mt-6 text-3xl font-semibold tracking-tight">
-              先跑经营，再决定是否付费。
-            </h2>
-            <p className="mt-4 max-w-md text-sm leading-7 text-white/70">
-              你创建的是首个公司管理员账号。进入系统后，会自动开启 7 天试用，并保留当前选择的开通意向。
-            </p>
-          </div>
-
-          <div className="mt-8 space-y-3 rounded-[24px] border border-white/10 bg-white/5 p-5">
-            {[
-              "注册成功后直接进入 Dashboard",
-              "试用期间可完整体验库存、采购、销售与财务模块",
-              "后续付费开通时，可继续沿用现在录入的数据",
-            ].map((item) => (
-              <div key={item} className="flex items-start gap-3 text-sm text-white/80">
-                <span className="mt-1 inline-flex h-5 w-5 items-center justify-center rounded-full bg-white text-neutral-950">
-                  <ArrowRight size={12} />
-                </span>
-                <span>{item}</span>
-              </div>
-            ))}
-          </div>
-        </aside>
+    <div className="relative flex min-h-[100dvh] w-full bg-[var(--color-canvas)]">
+      {/* Back link */}
+      <div className="pointer-events-none absolute left-6 top-6 z-20 md:left-10 md:top-10">
+        <Link
+          href={PRICING_PATH}
+          className="pointer-events-auto inline-flex h-8 items-center gap-1.5 rounded-full bg-[var(--color-surface)]/90 px-3 text-[12px] font-medium text-[var(--color-ink-muted)] shadow-[inset_0_0_0_1px_var(--color-hairline)] backdrop-blur transition hover:text-[var(--color-ink)] hover:shadow-[inset_0_0_0_1px_var(--color-hairline-strong)]"
+        >
+          <ArrowLeft className="h-3.5 w-3.5" />
+          返回订阅方案
+        </Link>
       </div>
+
+      {/* LEFT — form */}
+      <section className="relative flex flex-1 flex-col">
+        <div className="flex flex-1 items-center justify-center px-6 py-16 md:px-10 lg:px-14">
+          <div className="w-full max-w-[520px]">
+            <div className="space-y-4">
+              <div className="flex items-center gap-3 text-[10.5px] font-medium uppercase tracking-[0.22em] text-[var(--color-ink-subtle)]">
+                <span className="h-px w-6 bg-[var(--color-hairline-strong)]" />
+                Create account
+                {isTrialMode ? (
+                  <span className="pill pill-accent ml-1 !tracking-normal !text-[10px]">
+                    免费试用 7 天
+                  </span>
+                ) : null}
+              </div>
+              <h1 className="text-[44px] leading-[1.05] tracking-[-0.02em] text-[var(--color-ink)]">
+                创建你的 ComeBike 账户
+              </h1>
+              <p className="text-[13.5px] leading-[1.65] text-[var(--color-ink-muted)] text-pretty">
+                注册完成后将直接进入系统。当前选择：
+                <span className="font-medium text-[var(--color-ink)]">
+                  {planLabel}
+                </span>
+                。
+              </p>
+            </div>
+
+            <form className="mt-10 space-y-6" onSubmit={handleSubmit}>
+              <div className="grid gap-5 md:grid-cols-2">
+                <Field label="公司名称">
+                  <input
+                    value={companyName}
+                    onChange={(e) => setCompanyName(e.target.value)}
+                    className="input-ink"
+                    placeholder="例如：闪行电动车"
+                    autoComplete="organization"
+                    required
+                  />
+                </Field>
+                <Field label="联系人">
+                  <input
+                    value={realName}
+                    onChange={(e) => setRealName(e.target.value)}
+                    className="input-ink"
+                    placeholder="请输入姓名"
+                    autoComplete="name"
+                    required
+                  />
+                </Field>
+              </div>
+
+              <div className="grid gap-5 md:grid-cols-2">
+                <Field label="登录邮箱">
+                  <input
+                    type="email"
+                    value={username}
+                    onChange={(e) => setUsername(e.target.value)}
+                    className="input-ink"
+                    placeholder="you@example.com"
+                    autoComplete="username"
+                    required
+                  />
+                </Field>
+                <Field label="手机号 · 选填">
+                  <input
+                    value={phone}
+                    onChange={(e) => setPhone(e.target.value)}
+                    className="input-ink"
+                    placeholder="用于紧急联系"
+                    autoComplete="tel"
+                  />
+                </Field>
+              </div>
+
+              <div className="grid gap-5 md:grid-cols-2">
+                <Field label="密码">
+                  <input
+                    type="password"
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    className="input-ink"
+                    placeholder="至少 6 位"
+                    autoComplete="new-password"
+                    required
+                  />
+                </Field>
+                <Field label="确认密码">
+                  <input
+                    type="password"
+                    value={confirmPassword}
+                    onChange={(e) => setConfirmPassword(e.target.value)}
+                    className="input-ink"
+                    placeholder="再次输入密码"
+                    autoComplete="new-password"
+                    required
+                  />
+                </Field>
+              </div>
+
+              {error ? (
+                <div
+                  role="alert"
+                  className="flex items-start gap-2 rounded-[6px] bg-[var(--color-danger-wash)] px-3 py-2.5 text-[12.5px] leading-relaxed text-[var(--color-danger)] shadow-[inset_0_0_0_1px_hsl(2_70%_90%)]"
+                >
+                  <span className="mt-[5px] h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--color-danger)]" />
+                  <span>{error}</span>
+                </div>
+              ) : null}
+
+              <button
+                type="submit"
+                disabled={busy}
+                className="btn-ink w-full !h-11 !text-[14px] disabled:cursor-not-allowed disabled:opacity-70"
+              >
+                {busy ? (
+                  <>
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                    注册中…
+                  </>
+                ) : (
+                  <>
+                    注册并进入系统
+                    <ArrowUpRight className="h-4 w-4 opacity-70" />
+                  </>
+                )}
+              </button>
+            </form>
+
+            <p className="mt-8 text-center text-[12.5px] text-[var(--color-ink-muted)]">
+              已有账号？{" "}
+              <Link
+                href={buildLoginHref(searchParams)}
+                className="font-medium text-[var(--color-ink)] underline underline-offset-[5px] decoration-[var(--color-hairline-strong)] transition hover:decoration-[var(--color-accent)] hover:text-[var(--color-accent)]"
+              >
+                去登录
+              </Link>
+            </p>
+          </div>
+        </div>
+      </section>
+
+      {/* RIGHT — editorial dark aside */}
+      <aside className="relative hidden overflow-hidden bg-[var(--color-rail)] text-[var(--color-rail-ink)] lg:flex lg:w-[42%] lg:flex-col lg:justify-between">
+        <div
+          className="pointer-events-none absolute inset-0 opacity-[0.5]"
+          style={{
+            backgroundImage:
+              "radial-gradient(640px 360px at 10% -10%, hsl(14 65% 52% / 0.20), transparent 60%), radial-gradient(520px 300px at 95% 110%, hsl(14 65% 52% / 0.10), transparent 60%)",
+          }}
+          aria-hidden
+        />
+        <div
+          className="pointer-events-none absolute inset-0 opacity-[0.35] mix-blend-overlay"
+          style={{
+            backgroundImage:
+              "url(\"data:image/svg+xml;utf8,<svg viewBox='0 0 200 200' xmlns='http://www.w3.org/2000/svg'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='0.85' stitchTiles='stitch'/><feColorMatrix values='0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0.08 0'/></filter><rect width='100%25' height='100%25' filter='url(%23n)'/></svg>\")",
+          }}
+          aria-hidden
+        />
+
+        <div className="relative z-10 flex items-center gap-3 px-12 pt-12">
+          <div className="flex h-8 w-8 items-center justify-center rounded-[6px] bg-[var(--color-accent)] text-[var(--color-accent-ink)] font-mono text-[13px] font-medium shadow-[inset_0_1px_0_rgb(255_255_255_/_0.18)]">
+            C
+          </div>
+          <span className="font-display text-[22px] leading-none tracking-[-0.01em]">
+            ComeBike
+          </span>
+        </div>
+
+        <div className="relative z-10 max-w-[440px] px-12">
+          <div className="flex items-center gap-3 text-[10.5px] font-medium uppercase tracking-[0.22em] text-[var(--color-rail-ink-subtle)]">
+            <span className="h-px w-8 bg-[var(--color-rail-ink-subtle)]/60" />
+            注册完成即可开用
+          </div>
+          <h2 className="mt-5 font-display text-[44px] leading-[1.08] tracking-[-0.02em]">
+            先跑经营，
+            <br />
+            再决定
+            <span className="font-display-italic text-[var(--color-accent)]">
+              {" "}
+              是否付费
+            </span>
+            。
+          </h2>
+          <p className="mt-6 max-w-[400px] text-[13px] leading-[1.7] text-[var(--color-rail-ink-muted)]">
+            你创建的是首个公司管理员账号。进入系统后，会自动开启 7
+            天试用，并保留当前选择的开通意向。
+          </p>
+
+          <ul className="mt-8 space-y-3">
+            {benefits.map((item, i) => (
+              <li
+                key={item}
+                className="flex items-start gap-3 text-[13px] leading-[1.6] text-[var(--color-rail-ink)]"
+              >
+                <span className="mt-[3px] flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-[var(--color-accent)] text-[var(--color-accent-ink)]">
+                  <Check className="h-2.5 w-2.5" strokeWidth={3} />
+                </span>
+                <div>
+                  <span className="font-mono text-[10px] tracking-wide text-[var(--color-rail-ink-subtle)]">
+                    0{i + 1}
+                  </span>
+                  <span className="ml-3">{item}</span>
+                </div>
+              </li>
+            ))}
+          </ul>
+        </div>
+
+        <div className="relative z-10 flex items-end justify-between px-12 pb-12">
+          <div className="space-y-3">
+            <div className="h-px w-12 bg-[var(--color-rail-ink-subtle)]/40" />
+            <div className="font-mono text-[11px] leading-tight tracking-wide text-[var(--color-rail-ink-subtle)]">
+              © {new Date().getFullYear()} ComeBike.
+              <br />A quiet engine for merchants.
+            </div>
+          </div>
+        </div>
+      </aside>
     </div>
+  );
+}
+
+function Field({
+  label,
+  children,
+}: {
+  label: string;
+  children: React.ReactNode;
+}) {
+  return (
+    <label className="block space-y-2">
+      <span className="label-caps">{label}</span>
+      {children}
+    </label>
   );
 }

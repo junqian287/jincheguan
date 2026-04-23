@@ -1,13 +1,13 @@
 "use client";
 
 import Link from "next/link";
-import { useMemo, useState } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import { ArchiveX, Boxes, CalendarRange, FileDown, FileText, Search } from "lucide-react";
 import { PortalDropdown } from "@/shared/ui";
 import { getCounterpartyLabelForBusiness } from "@/features/sales/lib/business";
 import { useSalesReturnMeta, useSalesReturnOrders, useSalesReturnStats } from "@/features/sales/sales-return/hooks/useSalesReturnOrders";
 import { useStockOutMeta, useStockOutOrders, useStockOutStats } from "@/features/sales/stock-out/hooks/useStockOutOrders";
-import { cn, formatPrice } from "@/shared/lib/utils";
+import { formatPrice } from "@/shared/lib/utils";
 
 const PAGE_SIZE = 10;
 const FETCH_LIMIT = 200;
@@ -48,47 +48,19 @@ function formatDateTime(value: string | null | undefined) {
   });
 }
 
-function getStatusStyle(status: string) {
-  if (status === "已出库" || status === "已退货") return "bg-green-50 text-green-700 border-green-200";
-  if (status === "已作废") return "bg-red-50 text-red-600 border-red-200";
-  return "bg-gray-100 text-gray-600 border-gray-200";
+function statusPill(status: string) {
+  if (status === "已出库" || status === "已退货" || status === "已完成") return "pill pill-success";
+  if (status === "已作废") return "pill pill-danger";
+  if (status === "草稿") return "pill pill-warning";
+  return "pill";
 }
 
-function StatCard({
-  icon,
-  label,
-  value,
-}: {
-  icon: React.ReactNode;
-  label: string;
-  value: string;
-}) {
-  return (
-    <div className="rounded-2xl border border-gray-100 bg-white p-5 shadow-sm shadow-gray-100/60">
-      <div className="flex items-start justify-between">
-        <div>
-          <div className="text-sm text-gray-500">{label}</div>
-          <div className="mt-3 text-2xl font-semibold text-gray-900">{value}</div>
-        </div>
-        <div className="flex h-10 w-10 items-center justify-center rounded-2xl bg-blue-50 text-blue-600">
-          {icon}
-        </div>
-      </div>
-    </div>
-  );
+function documentTypePill(type: string) {
+  if (type === "销售出库") return "pill pill-accent";
+  if (type === "销售退货") return "pill pill-warning";
+  if (type === "销售换货") return "pill";
+  return "pill";
 }
-
-function FilterField({ label, children }: { label: string; children: React.ReactNode }) {
-  return (
-    <div className="flex flex-col gap-1.5">
-      <label className="text-xs font-medium text-gray-500">{label}</label>
-      {children}
-    </div>
-  );
-}
-
-const filterClassName =
-  "h-10 min-w-[160px] rounded-lg border border-gray-200 bg-white px-3 text-sm text-gray-700 outline-none transition focus:border-blue-300 focus:ring-2 focus:ring-blue-100";
 
 export default function SalesDocumentsPage() {
   const customerLabel = getCounterpartyLabelForBusiness("零售");
@@ -273,47 +245,56 @@ export default function SalesDocumentsPage() {
   }
 
   return (
-    <div className="flex h-full flex-col bg-gray-50">
-      <header className="flex flex-col gap-3 border-b border-gray-100 bg-white px-4 py-3 sm:h-14 sm:flex-row sm:items-center sm:justify-between sm:px-6 sm:py-0 lg:px-8">
-        <h1 className="text-sm font-semibold text-gray-900">销售单据</h1>
-        <button
-          onClick={exportCurrentPage}
-          disabled={rows.length === 0}
-          className="inline-flex h-10 items-center gap-2 rounded-lg border border-gray-200 bg-white px-4 text-sm font-medium text-gray-600 hover:bg-gray-50 disabled:opacity-50"
-        >
-          <FileDown size={15} />
+    <div className="flex h-full flex-col" style={{ backgroundColor: "var(--color-canvas)" }}>
+      <header
+        className="flex flex-col gap-4 px-6 pt-8 pb-6 sm:flex-row sm:items-end sm:justify-between sm:px-10 lg:px-14"
+        style={{ borderBottom: "1px solid var(--color-hairline)" }}
+      >
+        <div>
+          <p className="label-caps mb-2.5">Sales · 单据</p>
+          <h1 className="text-4xl tracking-tight">销售单据汇总</h1>
+          <p className="mt-2 max-w-xl text-[13px]" style={{ color: "var(--color-ink-muted)" }}>
+            一站汇总出库、退货与换货单据，按时间线统一审阅与导出。
+          </p>
+        </div>
+        <button onClick={exportCurrentPage} disabled={rows.length === 0} className="btn-outline disabled:opacity-50">
+          <FileDown size={14} />
           导出当前页
         </button>
       </header>
 
-      <div className="flex-1 overflow-auto px-8 py-5">
-        <div className="space-y-5">
+      <div className="flex-1 overflow-auto px-6 py-8 sm:px-10 lg:px-14">
+        <div className="space-y-6">
           <section className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
-            <StatCard icon={<FileText size={18} />} label="今日销售单据" value={String(stats.todayCount)} />
-            <StatCard icon={<Boxes size={18} />} label="本月销售数量" value={String(stats.monthQuantity)} />
-            <StatCard icon={<ArchiveX size={18} />} label="当前草稿单" value={String(stats.draftCount)} />
-            <StatCard icon={<CalendarRange size={18} />} label="本月销售金额" value={`¥${formatPrice(stats.monthAmount)}`} />
+            <StatCard icon={<FileText size={16} />} eyebrow="Today · 今日" label="今日销售单据" value={String(stats.todayCount)} tone="ink" />
+            <StatCard icon={<Boxes size={16} />} eyebrow="Month · 本月" label="本月销售数量" value={String(stats.monthQuantity)} tone="success" />
+            <StatCard icon={<ArchiveX size={16} />} eyebrow="Drafts · 草稿" label="当前草稿单" value={String(stats.draftCount)} tone="warning" />
+            <StatCard
+              icon={<CalendarRange size={16} />}
+              eyebrow="Amount · 金额"
+              label="本月销售金额"
+              value={`¥${formatPrice(stats.monthAmount)}`}
+              tone="accent"
+              mono
+            />
           </section>
 
-          <section className="rounded-2xl border border-gray-100 bg-white p-5 shadow-sm shadow-gray-100/60">
+          <section className="card-flat p-5">
             <div className="flex flex-wrap items-end gap-3">
               <FilterField label="单据类型">
                 <PortalDropdown
                   value={filters.document_type}
                   onChange={(value) => updateFilters({ document_type: value })}
                   options={DOCUMENT_TYPE_OPTIONS.map((item) => ({ value: item, label: item }))}
-                  className={filterClassName}
+                  className="input-ink min-w-[160px]"
                 />
               </FilterField>
               <FilterField label="业务类型">
                 <PortalDropdown
                   value={filters.outbound_type}
                   onChange={(value) => updateFilters({ outbound_type: value })}
-                  options={["全部", ...(outboundMeta?.outbound_types ?? ["零售"])].map((item) => ({
-                    value: item,
-                    label: item,
-                  }))}
-                  className={filterClassName}
+                  options={["全部", ...(outboundMeta?.outbound_types ?? ["零售"])].map((item) => ({ value: item, label: item }))}
+                  className="input-ink min-w-[140px]"
                 />
               </FilterField>
               <FilterField label={customerLabel}>
@@ -321,18 +302,15 @@ export default function SalesDocumentsPage() {
                   value={filters.customer_name}
                   onChange={(value) => updateFilters({ customer_name: value })}
                   options={customerOptions.map((item) => ({ value: item, label: item }))}
-                  className={filterClassName}
+                  className="input-ink min-w-[180px]"
                 />
               </FilterField>
               <FilterField label="状态">
                 <PortalDropdown
                   value={filters.status}
                   onChange={(value) => updateFilters({ status: value })}
-                  options={["全部", "草稿", "已出库", "已退货", "已作废"].map((item) => ({
-                    value: item,
-                    label: item,
-                  }))}
-                  className={filterClassName}
+                  options={["全部", "草稿", "已出库", "已退货", "已作废"].map((item) => ({ value: item, label: item }))}
+                  className="input-ink min-w-[140px]"
                 />
               </FilterField>
               <FilterField label="开始日期">
@@ -340,7 +318,7 @@ export default function SalesDocumentsPage() {
                   type="date"
                   value={filters.start_date}
                   onChange={(e) => updateFilters({ start_date: e.target.value })}
-                  className={filterClassName}
+                  className="input-ink font-mono min-w-[160px]"
                 />
               </FilterField>
               <FilterField label="结束日期">
@@ -348,98 +326,123 @@ export default function SalesDocumentsPage() {
                   type="date"
                   value={filters.end_date}
                   onChange={(e) => updateFilters({ end_date: e.target.value })}
-                  className={filterClassName}
+                  className="input-ink font-mono min-w-[160px]"
                 />
               </FilterField>
               <FilterField label="搜索">
                 <div className="relative">
-                  <Search size={14} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
+                  <Search
+                    size={13}
+                    className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2"
+                    style={{ color: "var(--color-ink-faint)" }}
+                  />
                   <input
                     type="text"
                     value={searchInput}
                     onChange={(e) => setSearchInput(e.target.value)}
                     onKeyDown={(e) => e.key === "Enter" && handleSearch()}
-                    placeholder={`搜索单号或${customerLabel}`}
-                    className={cn(filterClassName, "pl-9")}
+                    placeholder={`单号 / ${customerLabel}`}
+                    className="input-ink min-w-[220px] pl-8"
                   />
                 </div>
               </FilterField>
-              <button
-                onClick={handleSearch}
-                className="h-10 rounded-lg bg-blue-600 px-4 text-sm font-medium text-white hover:bg-blue-700"
-              >
+              <button onClick={handleSearch} className="btn-ink">
                 查询
               </button>
-              <button
-                onClick={handleReset}
-                className="h-10 rounded-lg border border-gray-200 px-4 text-sm font-medium text-gray-600 hover:bg-gray-50"
-              >
+              <button onClick={handleReset} className="btn-outline">
                 重置
               </button>
             </div>
 
             {onlyExchangeSelected ? (
-              <div className="mt-4 rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-700">
-                当前“销售换货”还未接入真实业务数据，销售单据现已支持汇总查询销售出库和销售退货。
+              <div
+                className="mt-4 px-4 py-3 text-[13px]"
+                style={{
+                  borderRadius: "var(--radius-lg)",
+                  border: "1px solid var(--color-warning-wash)",
+                  backgroundColor: "var(--color-warning-wash)",
+                  color: "var(--color-warning)",
+                }}
+              >
+                当前"销售换货"还未接入真实业务数据；汇总表暂支持出库与退货。
               </div>
             ) : null}
           </section>
 
-          <section className="overflow-hidden rounded-2xl border border-gray-100 bg-white shadow-sm shadow-gray-100/60">
+          <section className="card-flat overflow-hidden">
+            <div className="flex items-center justify-between px-5 py-4" style={{ borderBottom: "1px solid var(--color-hairline)" }}>
+              <div>
+                <p className="label-caps mb-0.5">Documents · 单据流水</p>
+                <p className="text-[13px]" style={{ color: "var(--color-ink-muted)" }}>
+                  共 <span className="font-mono tabular-nums">{total}</span> 条记录
+                </p>
+              </div>
+            </div>
             <div className="overflow-x-auto">
-              <table className="w-full min-w-[1160px] text-sm">
+              <table className="w-full min-w-[1160px] text-[13px]">
                 <thead>
-                  <tr className="bg-gray-50 text-xs text-gray-500">
-                    <th className="px-4 py-3 text-left font-medium">单据类型</th>
-                    <th className="px-4 py-3 text-left font-medium">单据编号</th>
-                    <th className="px-4 py-3 text-left font-medium">业务类型</th>
-                    <th className="px-4 py-3 text-left font-medium">客户</th>
-                    <th className="px-4 py-3 text-center font-medium">商品种类数</th>
-                    <th className="px-4 py-3 text-center font-medium">总数量</th>
-                    <th className="px-4 py-3 text-right font-medium">总金额</th>
-                    <th className="px-4 py-3 text-center font-medium">状态</th>
-                    <th className="px-4 py-3 text-left font-medium">业务时间</th>
-                    <th className="px-4 py-3 text-right font-medium">来源</th>
+                  <tr>
+                    <TH>单据类型</TH>
+                    <TH>单据编号</TH>
+                    <TH>业务类型</TH>
+                    <TH>客户</TH>
+                    <TH align="center">车型数</TH>
+                    <TH align="center">总数量</TH>
+                    <TH align="right">总金额</TH>
+                    <TH align="center">状态</TH>
+                    <TH>业务时间</TH>
+                    <TH align="right">来源</TH>
                   </tr>
                 </thead>
                 <tbody>
                   {isLoading && !onlyExchangeSelected ? (
                     <tr>
-                      <td colSpan={10} className="py-20 text-center text-gray-400">
-                        <div className="inline-block h-6 w-6 animate-spin rounded-full border-2 border-blue-600 border-t-transparent" />
+                      <td colSpan={10} className="py-20 text-center">
+                        <div
+                          className="inline-block h-5 w-5 animate-spin rounded-full border-2"
+                          style={{ borderColor: "var(--color-hairline-strong)", borderTopColor: "transparent" }}
+                        />
                       </td>
                     </tr>
                   ) : rows.length === 0 ? (
                     <tr>
-                      <td colSpan={10} className="py-20 text-center text-sm text-gray-400">
+                      <td colSpan={10} className="py-20 text-center text-[13px]" style={{ color: "var(--color-ink-faint)" }}>
                         {onlyExchangeSelected ? "所选单据类型暂未接入数据" : "暂无匹配销售单据"}
                       </td>
                     </tr>
                   ) : (
                     rows.map((row) => (
-                      <tr key={`${row.document_type}-${row.id}`} className="border-t border-gray-100">
-                        <td className="px-4 py-4">
-                          <span className="inline-flex rounded-full bg-blue-50 px-3 py-1 text-xs font-medium text-blue-600">
-                            {row.document_type}
+                      <tr key={`${row.document_type}-${row.id}`} style={{ borderTop: "1px solid var(--color-hairline)" }}>
+                        <TD>
+                          <span className={documentTypePill(row.document_type)}>{row.document_type}</span>
+                        </TD>
+                        <TD>
+                          <span className="font-mono text-[13px]" style={{ color: "var(--color-ink)" }}>
+                            {row.order_no}
                           </span>
-                        </td>
-                        <td className="px-4 py-4 font-medium text-blue-700">{row.order_no}</td>
-                        <td className="px-4 py-4 text-gray-700">{row.outbound_type}</td>
-                        <td className="px-4 py-4 text-gray-700">{row.customer_name ?? "—"}</td>
-                        <td className="px-4 py-4 text-center text-gray-700">{row.total_vehicle_types}</td>
-                        <td className="px-4 py-4 text-center text-gray-700">{row.total_quantity}</td>
-                        <td className="px-4 py-4 text-right font-medium text-gray-900">¥{formatPrice(row.total_amount)}</td>
-                        <td className="px-4 py-4 text-center">
-                          <span className={cn("inline-flex rounded-full border px-3 py-1 text-xs font-medium", getStatusStyle(row.status))}>
-                            {row.status}
-                          </span>
-                        </td>
-                        <td className="px-4 py-4 text-gray-600">{formatDateTime(row.business_at)}</td>
-                        <td className="px-4 py-4 text-right">
-                          <Link href={row.source_href} className="text-sm font-medium text-blue-600 hover:text-blue-700">
+                        </TD>
+                        <TD muted>{row.outbound_type}</TD>
+                        <TD>{row.customer_name ?? "—"}</TD>
+                        <TD align="center" mono>
+                          {row.total_vehicle_types}
+                        </TD>
+                        <TD align="center" mono>
+                          {row.total_quantity}
+                        </TD>
+                        <TD align="right" mono strong>
+                          ¥{formatPrice(row.total_amount)}
+                        </TD>
+                        <TD align="center">
+                          <span className={statusPill(row.status)}>{row.status}</span>
+                        </TD>
+                        <TD muted mono>
+                          {formatDateTime(row.business_at)}
+                        </TD>
+                        <TD align="right">
+                          <Link href={row.source_href} className="btn-ghost text-[12px]">
                             {row.source_label}
                           </Link>
-                        </td>
+                        </TD>
                       </tr>
                     ))
                   )}
@@ -448,25 +451,28 @@ export default function SalesDocumentsPage() {
             </div>
 
             {total > 0 && !onlyExchangeSelected ? (
-              <div className="flex items-center justify-between border-t border-gray-100 px-4 py-3 text-xs text-gray-500">
-                <span>
-                  显示 {page * PAGE_SIZE + 1} 到 {Math.min((page + 1) * PAGE_SIZE, total)}，共 {total} 条记录
+              <div
+                className="flex items-center justify-between px-5 py-3 text-[12px]"
+                style={{ borderTop: "1px solid var(--color-hairline)", color: "var(--color-ink-muted)" }}
+              >
+                <span className="font-mono tabular-nums">
+                  {page * PAGE_SIZE + 1} – {Math.min((page + 1) * PAGE_SIZE, total)} / {total}
                 </span>
                 <div className="flex items-center gap-2">
                   <button
                     onClick={() => setPage((prev) => Math.max(0, prev - 1))}
                     disabled={page === 0}
-                    className="h-8 rounded-lg border border-gray-200 px-3 disabled:opacity-40"
+                    className="btn-outline text-[12px] disabled:opacity-40"
                   >
                     上一页
                   </button>
-                  <span>
+                  <span className="font-mono tabular-nums px-2">
                     {page + 1} / {totalPages}
                   </span>
                   <button
                     onClick={() => setPage((prev) => Math.min(totalPages - 1, prev + 1))}
                     disabled={page >= totalPages - 1}
-                    className="h-8 rounded-lg border border-gray-200 px-3 disabled:opacity-40"
+                    className="btn-outline text-[12px] disabled:opacity-40"
                   >
                     下一页
                   </button>
@@ -474,6 +480,107 @@ export default function SalesDocumentsPage() {
               </div>
             ) : null}
           </section>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function FilterField({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <div className="flex flex-col gap-1.5">
+      <label className="label-caps">{label}</label>
+      {children}
+    </div>
+  );
+}
+
+function TH({ children, align = "left" }: { children: ReactNode; align?: "left" | "right" | "center" }) {
+  return (
+    <th
+      className="label-caps px-4 py-3"
+      style={{
+        textAlign: align,
+        color: "var(--color-ink-muted)",
+        fontWeight: 500,
+        backgroundColor: "var(--color-surface-muted)",
+      }}
+    >
+      {children}
+    </th>
+  );
+}
+
+function TD({
+  children,
+  align = "left",
+  mono,
+  muted,
+  strong,
+}: {
+  children: ReactNode;
+  align?: "left" | "right" | "center";
+  mono?: boolean;
+  muted?: boolean;
+  strong?: boolean;
+}) {
+  return (
+    <td
+      className={`px-4 py-4 ${mono ? "font-mono tabular-nums" : ""}`}
+      style={{
+        textAlign: align,
+        color: muted ? "var(--color-ink-muted)" : "var(--color-ink)",
+        fontWeight: strong ? 500 : 400,
+      }}
+    >
+      {children}
+    </td>
+  );
+}
+
+function StatCard({
+  icon,
+  eyebrow,
+  label,
+  value,
+  tone = "ink",
+  mono,
+}: {
+  icon: ReactNode;
+  eyebrow?: string;
+  label: string;
+  value: string;
+  tone?: "ink" | "success" | "warning" | "accent" | "danger";
+  mono?: boolean;
+}) {
+  const toneStyle: Record<string, { bg: string; color: string }> = {
+    ink: { bg: "var(--color-ink-wash)", color: "var(--color-ink)" },
+    success: { bg: "var(--color-success-wash)", color: "var(--color-success)" },
+    warning: { bg: "var(--color-warning-wash)", color: "var(--color-warning)" },
+    accent: { bg: "var(--color-accent-wash)", color: "var(--color-accent)" },
+    danger: { bg: "var(--color-danger-wash)", color: "var(--color-danger)" },
+  };
+  const t = toneStyle[tone];
+  return (
+    <div className="card-flat p-5">
+      <div className="flex items-start justify-between">
+        <div>
+          {eyebrow ? <p className="label-caps mb-1.5">{eyebrow}</p> : null}
+          <div className="text-[12px]" style={{ color: "var(--color-ink-muted)" }}>
+            {label}
+          </div>
+          <div
+            className={`mt-3 font-display tracking-tight ${mono ? "font-mono" : ""} tabular-nums`}
+            style={{ color: "var(--color-ink)", fontSize: mono ? "22px" : "28px", lineHeight: 1.1 }}
+          >
+            {value}
+          </div>
+        </div>
+        <div
+          className="flex h-9 w-9 items-center justify-center"
+          style={{ borderRadius: "var(--radius-md)", backgroundColor: t.bg, color: t.color }}
+        >
+          {icon}
         </div>
       </div>
     </div>

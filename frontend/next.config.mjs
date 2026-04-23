@@ -2,6 +2,13 @@ const nextConfig = {
   eslint: {
     ignoreDuringBuilds: true,
   },
+  async rewrites() {
+    if (process.env.NODE_ENV !== "development") return [];
+    const target = process.env.DEV_API_PROXY_TARGET || "http://localhost:8001";
+    return [
+      { source: "/api/:path*", destination: `${target}/api/:path*` },
+    ];
+  },
   images: {
     remotePatterns: [
       {

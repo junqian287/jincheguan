@@ -86,9 +86,9 @@ export function getStockStatusLabel(vehicle: Vehicle): string {
 }
 
 export function getStockBadgeStyle(total: number, warning = LOW_STOCK_THRESHOLD): string {
-  if (total === 0) return "text-red-500";
-  if (total <= warning) return "text-orange-500";
-  return "text-blue-600";
+  if (total === 0) return "text-[var(--color-danger)]";
+  if (total <= warning) return "text-[var(--color-warning)]";
+  return "text-[var(--color-ink)]";
 }
 
 export interface StockStats {

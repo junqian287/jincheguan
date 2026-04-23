@@ -372,33 +372,39 @@ export function VehicleDrawer({
 
   return (
     <>
-      {/* 遮罩：淡入淡出 */}
       <div
         onClick={onClose}
         className={cn(
-          "fixed inset-0 bg-black/40 z-40 backdrop-blur-sm transition-opacity duration-300",
+          "fixed inset-0 z-40 transition-opacity duration-300",
           open ? "opacity-100 pointer-events-auto" : "opacity-0 pointer-events-none"
         )}
+        style={{ backgroundColor: "rgba(12, 13, 16, 0.55)" }}
       />
 
-      {/* 抽屉：从右侧滑入 */}
       <aside
         className={cn(
-          "fixed right-0 top-0 h-full w-[520px] bg-white shadow-2xl z-50 flex flex-col",
+          "fixed right-0 top-0 h-full w-[540px] z-50 flex flex-col",
           "transition-transform duration-300 ease-out",
           open ? "translate-x-0" : "translate-x-full"
         )}
+        style={{ backgroundColor: "var(--color-surface)", boxShadow: "var(--shadow-lg)" }}
       >
-        {/* 仅在客户端首次打开后渲染表单，避免 SSR hydration 不一致 */}
         {hasOpened && <>
-        {/* 头部 */}
-        <header className="flex items-center justify-between px-6 py-4 border-b border-gray-100 flex-shrink-0">
-          <h2 className="text-base font-semibold text-gray-900">
-            {isEdit ? "修改商品信息" : "新增商品"}
-          </h2>
+        <header
+          className="flex items-center justify-between px-6 py-5 flex-shrink-0"
+          style={{ borderBottom: "1px solid var(--color-hairline)" }}
+        >
+          <div>
+            <p className="label-caps mb-1">{isEdit ? "Edit · 编辑" : "New · 新建"}</p>
+            <h2 className="font-display text-[20px] tracking-tight" style={{ color: "var(--color-ink)" }}>
+              {isEdit ? "修改商品信息" : "新增商品"}
+            </h2>
+          </div>
           <button
             onClick={onClose}
-            className="w-8 h-8 rounded-full hover:bg-gray-100 flex items-center justify-center text-gray-400"
+            className="btn-ghost p-2"
+            style={{ color: "var(--color-ink-muted)" }}
+            aria-label="关闭"
           >
             <X size={16} />
           </button>
@@ -510,7 +516,13 @@ export function VehicleDrawer({
                   <button
                     type="button"
                     onClick={() => setAccessoryVehiclePickerOpen(true)}
-                    className="absolute right-2 top-1/2 flex h-6 w-6 -translate-y-1/2 items-center justify-center rounded-full border border-gray-200 bg-white text-gray-400 transition-colors hover:border-blue-200 hover:text-blue-600"
+                    className="absolute right-2 top-1/2 flex h-5 w-5 -translate-y-1/2 items-center justify-center transition-colors"
+                    style={{
+                      borderRadius: "var(--radius-full)",
+                      border: "1px solid var(--color-hairline)",
+                      backgroundColor: "var(--color-surface)",
+                      color: "var(--color-ink-muted)",
+                    }}
                     aria-label="选择所属车型"
                   >
                     <Plus size={13} />
@@ -627,16 +639,27 @@ export function VehicleDrawer({
           {isVehicleProduct && (
           <Section icon={<Layers size={14} />} title="颜色款式">
             {typeof errors.skus?.root?.message === "string" && (
-              <p className="text-xs text-red-500 -mt-1">{errors.skus.root.message}</p>
+              <p className="text-[11.5px] -mt-1" style={{ color: "var(--color-danger)" }}>
+                {errors.skus.root.message}
+              </p>
             )}
-            <p className="text-xs text-gray-500 -mt-1">
+            <p className="text-[11.5px] -mt-1" style={{ color: "var(--color-ink-muted)" }}>
               这里只维护颜色款式，不维护库存数量。库存只能通过入库管理和出库管理变更。
             </p>
 
-            <div className="rounded-xl border border-gray-100 bg-gray-50/70 p-4 space-y-3">
+            <div
+              className="p-4 space-y-3"
+              style={{
+                borderRadius: "var(--radius-lg)",
+                border: "1px solid var(--color-hairline)",
+                backgroundColor: "var(--color-surface-muted)",
+              }}
+            >
               <div className="space-y-1">
-                <p className="text-sm font-medium text-gray-700">颜色配置</p>
-                <p className="text-xs text-gray-500">
+                <p className="label-caps" style={{ color: "var(--color-ink)" }}>
+                  颜色配置
+                </p>
+                <p className="text-[12px]" style={{ color: "var(--color-ink-muted)" }}>
                   请输入中文颜色名称，支持回车添加，也支持用逗号一次输入多个颜色。
                 </p>
               </div>
@@ -650,61 +673,76 @@ export function VehicleDrawer({
                   }}
                   onKeyDown={handleColorInputKeyDown}
                   list="vehicle-common-colors"
-                  placeholder="输入颜色，例如：白色 或 冰沙绿，冰川蓝，炫酷灰"
-                  className={cn(
-                    "flex-1 w-full px-3 py-2 text-sm border rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-400",
-                    colorInputError ? "border-red-300 bg-red-50" : "border-gray-200"
-                  )}
+                  placeholder="例如：白色 或 冰沙绿，冰川蓝，炫酷灰"
+                  className={cn("input-ink flex-1 w-full", colorInputError && "input-ink-error")}
                 />
                 <button
                   type="button"
                   onClick={() => handleAddColors(colorInput)}
                   disabled={!colorInput.trim()}
-                  className={cn(
-                    "px-4 py-2 text-sm rounded-lg font-medium transition-colors",
-                    colorInput.trim()
-                      ? "bg-blue-600 text-white hover:bg-blue-700"
-                      : "bg-gray-100 text-gray-400 cursor-not-allowed"
-                  )}
+                  className={cn("btn-ink", !colorInput.trim() && "opacity-40 cursor-not-allowed")}
                 >
                   添加
                 </button>
               </div>
 
               {colorInputError && (
-                <p className="text-xs text-red-500 -mt-1">{colorInputError}</p>
+                <p className="text-[11.5px] -mt-1" style={{ color: "var(--color-danger)" }}>
+                  {colorInputError}
+                </p>
               )}
 
               {shouldLoadSuggestedColors && suggestedColors.length > 0 && (
-                <div className="rounded-xl border border-gray-200 bg-white px-3 py-3 space-y-2">
+                <div
+                  className="px-3 py-3 space-y-2"
+                  style={{
+                    borderRadius: "var(--radius-md)",
+                    border: "1px solid var(--color-hairline)",
+                    backgroundColor: "var(--color-surface)",
+                  }}
+                >
                   <div className="flex items-center justify-between gap-3">
-                    <p className="text-sm font-medium text-gray-700">已有颜色</p>
-                    <p className="text-xs text-gray-400">
+                    <p className="label-caps" style={{ color: "var(--color-ink)" }}>
+                      已有颜色
+                    </p>
+                    <p className="text-[11px]" style={{ color: "var(--color-ink-faint)" }}>
                       同品牌、同车辆大类{watchedCategory === "三轮车" && watchedVehicleType ? "、同车型分类" : ""}
                     </p>
                   </div>
                   <div className="flex flex-wrap gap-2">
-                    {suggestedColors.map((color) => (
-                      <button
-                        key={color}
-                        type="button"
-                        onClick={() => handleAddSuggestedColor(color)}
-                        disabled={usedColorKeys.has(color.toLocaleLowerCase())}
-                        className={cn(
-                          "rounded-full border px-3 py-1.5 text-sm font-medium transition-colors",
-                          usedColorKeys.has(color.toLocaleLowerCase())
-                            ? "cursor-default border-gray-200 bg-gray-100 text-gray-400"
-                            : "border-blue-200 bg-blue-50 text-blue-700 hover:border-blue-300 hover:bg-blue-100"
-                        )}
-                      >
-                        {color}
-                      </button>
-                    ))}
+                    {suggestedColors.map((color) => {
+                      const used = usedColorKeys.has(color.toLocaleLowerCase());
+                      return (
+                        <button
+                          key={color}
+                          type="button"
+                          onClick={() => handleAddSuggestedColor(color)}
+                          disabled={used}
+                          className="px-3 py-1 text-[12px] transition-colors"
+                          style={{
+                            borderRadius: "var(--radius-full)",
+                            border: `1px solid ${used ? "var(--color-hairline)" : "var(--color-ink)"}`,
+                            backgroundColor: used ? "var(--color-surface-muted)" : "var(--color-surface)",
+                            color: used ? "var(--color-ink-faint)" : "var(--color-ink)",
+                            cursor: used ? "default" : "pointer",
+                          }}
+                        >
+                          {color}
+                        </button>
+                      );
+                    })}
                   </div>
                 </div>
               )}
 
-              <div className="rounded-xl border border-dashed border-gray-200 bg-white px-3 py-3 min-h-16">
+              <div
+                className="px-3 py-3 min-h-16"
+                style={{
+                  borderRadius: "var(--radius-md)",
+                  border: "1px dashed var(--color-hairline)",
+                  backgroundColor: "var(--color-surface)",
+                }}
+              >
                 {fields.length > 0 && watchedSkus.some((sku) => normalizeColor(sku?.color)) ? (
                   <div className="flex flex-wrap gap-2">
                     {fields.map((field, index) => (
@@ -718,7 +756,9 @@ export function VehicleDrawer({
                     ))}
                   </div>
                 ) : (
-                  <p className="text-sm text-gray-400">暂未添加颜色，先从上方输入颜色后点击添加。</p>
+                  <p className="text-[12.5px]" style={{ color: "var(--color-ink-faint)" }}>
+                    暂未添加颜色，先从上方输入颜色后点击添加。
+                  </p>
                 )}
               </div>
             </div>
@@ -726,30 +766,30 @@ export function VehicleDrawer({
           )}
         </form>
 
-        {/* 底部 */}
-        <footer className="px-6 py-4 border-t border-gray-100 flex gap-3 flex-shrink-0">
-          <button
-            type="button"
-            onClick={onClose}
-            className="flex-1 py-2.5 text-sm text-gray-700 border border-gray-200 rounded-lg hover:bg-gray-50 transition-colors font-medium"
-          >
+        <footer
+          className="px-6 py-4 flex gap-3 flex-shrink-0"
+          style={{
+            borderTop: "1px solid var(--color-hairline)",
+            backgroundColor: "var(--color-surface-muted)",
+          }}
+        >
+          <button type="button" onClick={onClose} className="btn-outline flex-1 justify-center">
             取消
           </button>
           <button
             type="submit"
             form="vehicle-form"
             disabled={isLoading}
-            className={cn(
-              "flex-1 py-2.5 text-sm text-white bg-blue-600 rounded-lg font-medium transition-colors",
-              isLoading ? "opacity-60 cursor-not-allowed" : "hover:bg-blue-700"
-            )}
+            className={cn("btn-ink flex-1 justify-center", isLoading && "opacity-60 cursor-not-allowed")}
           >
             {isLoading ? (
-              <span className="flex items-center justify-center gap-2">
+              <>
                 <Loader2 size={14} className="animate-spin" />
                 保存中...
-              </span>
-            ) : "保存"}
+              </>
+            ) : (
+              "保存"
+            )}
           </button>
         </footer>
         </>}
@@ -789,22 +829,28 @@ function ColorTag({ index, errors, colorValue, onRemove }: ColorTagProps) {
   const skuErrors = errors.skus?.[index];
   const normalizedColor = normalizeColor(colorValue);
 
+  const hasError = Boolean(skuErrors?.color);
   return (
     <div className="inline-flex flex-col gap-1">
       <div
-        className={cn(
-          "inline-flex items-center gap-2 rounded-full border px-3 py-2 bg-gray-50",
-          skuErrors?.color ? "border-red-300 bg-red-50" : "border-gray-200"
-        )}
+        className="inline-flex items-center gap-2 px-3 py-1.5"
+        style={{
+          borderRadius: "var(--radius-full)",
+          border: `1px solid ${hasError ? "var(--color-danger)" : "var(--color-hairline)"}`,
+          backgroundColor: hasError ? "var(--color-danger-wash)" : "var(--color-surface-muted)",
+        }}
       >
-        <span className="text-sm text-gray-700 whitespace-nowrap">
+        <span className="text-[12.5px] whitespace-nowrap" style={{ color: "var(--color-ink)" }}>
           {normalizedColor || `颜色${index + 1}`}
         </span>
         {onRemove && (
           <button
             type="button"
             onClick={onRemove}
-            className="text-red-400 hover:text-red-600 transition-colors"
+            className="transition-colors"
+            style={{ color: "var(--color-ink-faint)" }}
+            onMouseEnter={(e) => (e.currentTarget.style.color = "var(--color-danger)")}
+            onMouseLeave={(e) => (e.currentTarget.style.color = "var(--color-ink-faint)")}
             aria-label={`删除颜色 ${normalizedColor || index + 1}`}
           >
             <Trash2 size={13} />
@@ -812,7 +858,9 @@ function ColorTag({ index, errors, colorValue, onRemove }: ColorTagProps) {
         )}
       </div>
       {skuErrors?.color?.message && (
-        <p className="text-xs text-red-500 px-1">{skuErrors.color.message}</p>
+        <p className="text-[11px] px-1" style={{ color: "var(--color-danger)" }}>
+          {skuErrors.color.message}
+        </p>
       )}
     </div>
   );
@@ -851,11 +899,17 @@ function ImageUploader({
       <div
         onClick={handlePickerOpen}
         className={cn(
-          "relative border-2 border-dashed border-gray-200 rounded-xl overflow-hidden cursor-pointer bg-gradient-to-br from-slate-100 via-white to-slate-100",
-          "hover:border-blue-400 transition-colors",
+          "relative overflow-hidden cursor-pointer transition-colors",
           uploading && "pointer-events-none opacity-90",
           preview ? "h-48" : "h-32"
         )}
+        style={{
+          border: "1px dashed var(--color-hairline)",
+          borderRadius: "var(--radius-lg)",
+          backgroundColor: "var(--color-surface-muted)",
+        }}
+        onMouseEnter={(e) => (e.currentTarget.style.borderColor = "var(--color-ink)")}
+        onMouseLeave={(e) => (e.currentTarget.style.borderColor = "var(--color-hairline)")}
       >
         {preview ? (
           <>
@@ -864,7 +918,7 @@ function ImageUploader({
               alt=""
               fill
               aria-hidden="true"
-              className="object-cover scale-110 blur-xl opacity-20"
+              className="object-cover scale-110 blur-xl opacity-15"
               unoptimized
             />
             <Image
@@ -875,16 +929,25 @@ function ImageUploader({
               unoptimized
             />
             {uploading && (
-              <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-white/70 backdrop-blur-sm text-gray-700">
-                <Loader2 size={22} className="animate-spin" />
-                <span className="text-xs">上传中...</span>
+              <div
+                className="absolute inset-0 flex flex-col items-center justify-center gap-2 backdrop-blur-sm"
+                style={{
+                  backgroundColor: "rgba(253, 253, 252, 0.75)",
+                  color: "var(--color-ink-muted)",
+                }}
+              >
+                <Loader2 size={20} className="animate-spin" />
+                <span className="text-[11.5px]">上传中...</span>
               </div>
             )}
           </>
         ) : (
-          <div className="h-full flex flex-col items-center justify-center text-gray-400 gap-2">
-            {uploading ? <Loader2 size={22} className="animate-spin" /> : <Upload size={22} />}
-            <span className="text-xs">{uploading ? "上传中..." : "点击或拖拽图片到此区域"}</span>
+          <div
+            className="h-full flex flex-col items-center justify-center gap-2"
+            style={{ color: "var(--color-ink-faint)" }}
+          >
+            {uploading ? <Loader2 size={20} className="animate-spin" /> : <Upload size={20} />}
+            <span className="text-[11.5px]">{uploading ? "上传中..." : "点击或拖拽图片到此区域"}</span>
           </div>
         )}
       </div>
@@ -897,9 +960,20 @@ function ImageUploader({
 function Section({ icon, title, children }: { icon: React.ReactNode; title: string; children: React.ReactNode }) {
   return (
     <div>
-      <div className="flex items-center gap-1.5 mb-3">
-        <span className="text-blue-600">{icon}</span>
-        <h3 className="text-sm font-semibold text-gray-700">{title}</h3>
+      <div className="flex items-center gap-2 mb-3">
+        <span
+          className="flex h-6 w-6 items-center justify-center"
+          style={{
+            borderRadius: "var(--radius-sm)",
+            backgroundColor: "var(--color-ink-wash)",
+            color: "var(--color-ink)",
+          }}
+        >
+          {icon}
+        </span>
+        <h3 className="label-caps" style={{ color: "var(--color-ink)" }}>
+          {title}
+        </h3>
       </div>
       <div className="space-y-3">{children}</div>
     </div>
@@ -909,16 +983,28 @@ function Section({ icon, title, children }: { icon: React.ReactNode; title: stri
 function Field({ label, error, children }: { label: string; error?: string; children: React.ReactNode }) {
   return (
     <div>
-      <label className="block text-xs text-gray-500 mb-1.5">{label}</label>
+      <label className="label-caps block mb-1.5">{label}</label>
       {children}
-      {error && <p className="text-xs text-red-500 mt-1">{error}</p>}
+      {error && (
+        <p className="text-[11.5px] mt-1" style={{ color: "var(--color-danger)" }}>
+          {error}
+        </p>
+      )}
     </div>
   );
 }
 
 function StaticValue({ value }: { value: string }) {
   return (
-    <div className="flex h-9 items-center rounded-lg border border-gray-200 bg-gray-50 px-3 text-sm text-gray-700">
+    <div
+      className="flex h-9 items-center px-3 text-[13px]"
+      style={{
+        borderRadius: "var(--radius)",
+        border: "1px solid var(--color-hairline)",
+        backgroundColor: "var(--color-surface-muted)",
+        color: "var(--color-ink-muted)",
+      }}
+    >
       {value}
     </div>
   );
@@ -935,18 +1021,22 @@ function PriceInput({
 }) {
   return (
     <div className="relative">
-      <span className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 text-sm select-none">¥</span>
+      <span
+        className="absolute left-3 top-1/2 -translate-y-1/2 text-[13px] select-none font-mono"
+        style={{ color: "var(--color-ink-faint)" }}
+      >
+        ¥
+      </span>
       <input
         type="text"
         inputMode="decimal"
         {...registration}
         className={cn(
-          "w-full pl-7 pr-3 py-2 text-sm border rounded-lg transition-colors",
-          "focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-400",
-          "[appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none",
-          hasError ? "border-red-300 bg-red-50" : "border-gray-200 bg-white",
-          highlight && "text-blue-600 font-medium"
+          "input-ink w-full pl-7 font-mono tabular-nums",
+          hasError && "input-ink-error",
+          "[appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
         )}
+        style={highlight ? { color: "var(--color-accent)", fontWeight: 500 } : undefined}
       />
     </div>
   );
@@ -954,10 +1044,9 @@ function PriceInput({
 
 function inputCls(hasError: boolean, readOnly = false) {
   return cn(
-    "w-full px-3 py-2 text-sm border rounded-lg transition-colors",
-    "focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-400",
-    hasError ? "border-red-300 bg-red-50" : "border-gray-200",
-    readOnly ? "bg-gray-50 text-gray-500 cursor-default" : "bg-white"
+    "input-ink w-full",
+    hasError && "input-ink-error",
+    readOnly && "cursor-default"
   );
 }
 
@@ -1032,42 +1121,53 @@ function PortalSelect({
         ref={triggerRef}
         type="button"
         onClick={handleToggle}
-        className={cn(
-          "w-full flex items-center justify-between h-9 px-3 text-sm border rounded-lg bg-white transition-colors",
-          "focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-400",
-          open ? "border-blue-400 ring-2 ring-blue-500/20" : hasError ? "border-red-300 bg-red-50" : "border-gray-200 hover:border-gray-300"
-        )}
+        className={cn("input-ink flex items-center justify-between text-left", hasError && "input-ink-error")}
       >
-        <span className={value ? "text-gray-800" : "text-gray-400"}>{label}</span>
+        <span style={{ color: value ? "var(--color-ink)" : "var(--color-ink-faint)" }}>{label}</span>
         <ChevronDown
-          size={13}
-          className={cn(
-            "text-gray-400 flex-shrink-0 ml-1 transition-transform duration-150",
-            open && "rotate-180"
-          )}
+          size={12}
+          className={cn("flex-shrink-0 ml-1 transition-transform duration-150", open && "rotate-180")}
+          style={{ color: "var(--color-ink-faint)" }}
         />
       </button>
 
       {open && createPortal(
         <div
           ref={panelRef}
-          style={panelStyle}
-          className="bg-white border border-gray-200 rounded-lg shadow-lg py-1 overflow-hidden"
+          style={{
+            ...panelStyle,
+            backgroundColor: "var(--color-surface)",
+            border: "1px solid var(--color-hairline)",
+            borderRadius: "var(--radius-md)",
+            boxShadow: "var(--shadow-md)",
+          }}
+          className="py-1 overflow-hidden"
         >
-          {options.map((opt) => (
-            <button
-              key={opt}
-              type="button"
-              onMouseDown={() => { onChange(opt); setOpen(false); }}
-              className={cn(
-                "flex items-center justify-between w-full px-3 py-2 text-sm text-left transition-colors",
-                opt === value ? "text-blue-600 bg-blue-50 font-medium" : "text-gray-700 hover:bg-gray-50"
-              )}
-            >
-              {opt}
-              {opt === value && <Check size={13} className="flex-shrink-0 ml-1 text-blue-500" />}
-            </button>
-          ))}
+          {options.map((opt) => {
+            const isActive = opt === value;
+            return (
+              <button
+                key={opt}
+                type="button"
+                onMouseDown={() => { onChange(opt); setOpen(false); }}
+                className="flex items-center justify-between w-full px-3 py-2 text-[13px] text-left transition-colors"
+                style={{
+                  color: isActive ? "var(--color-ink)" : "var(--color-ink-muted)",
+                  backgroundColor: isActive ? "var(--color-surface-muted)" : "transparent",
+                  fontWeight: isActive ? 500 : 400,
+                }}
+                onMouseEnter={(e) => {
+                  if (!isActive) e.currentTarget.style.backgroundColor = "var(--color-surface-muted)";
+                }}
+                onMouseLeave={(e) => {
+                  if (!isActive) e.currentTarget.style.backgroundColor = "transparent";
+                }}
+              >
+                {opt}
+                {isActive && <Check size={12} className="flex-shrink-0 ml-1" style={{ color: "var(--color-ink)" }} />}
+              </button>
+            );
+          })}
         </div>,
         document.body
       )}
@@ -1093,10 +1193,12 @@ function CategoryToggle({
 
   return (
     <div
-      className={cn(
-        "flex h-9 rounded-lg border overflow-hidden",
-        hasError ? "border-red-300" : "border-gray-200"
-      )}
+      className="flex h-9 overflow-hidden"
+      style={{
+        borderRadius: "var(--radius)",
+        border: `1px solid ${hasError ? "var(--color-danger)" : "var(--color-hairline)"}`,
+        backgroundColor: hasError ? "var(--color-danger-wash)" : "var(--color-surface)",
+      }}
     >
       {options.map((opt, i) => {
         const active = value === opt.key;
@@ -1105,15 +1207,15 @@ function CategoryToggle({
             key={opt.key}
             type="button"
             onClick={() => onChange(opt.key)}
-            className={cn(
-                "flex-1 flex items-center justify-center text-sm font-medium transition-all duration-150 select-none",
-                i === 0 && "border-r border-gray-200",
-                active
-                  ? "bg-blue-600 text-white border-blue-600"
-                  : "bg-white text-gray-500 hover:bg-gray-50"
-              )}
-            >
-              {opt.key}
+            className="flex-1 flex items-center justify-center text-[13px] transition-colors select-none"
+            style={{
+              borderRight: i === 0 ? "1px solid var(--color-hairline)" : "none",
+              backgroundColor: active ? "var(--color-ink)" : "transparent",
+              color: active ? "var(--color-canvas)" : "var(--color-ink-muted)",
+              fontWeight: active ? 500 : 400,
+            }}
+          >
+            {opt.key}
           </button>
         );
       })}
@@ -1223,43 +1325,53 @@ function BrandCombobox({
         onFocus={handleFocus}
         onBlur={handleBlur}
         placeholder="输入或选择品牌"
-        className={cn(
-          "w-full px-3 py-2 pr-8 text-sm border rounded-lg transition-colors bg-white",
-          "focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-400",
-          hasError ? "border-red-300 bg-red-50" : "border-gray-200"
-        )}
+        className={cn("input-ink w-full pr-8", hasError && "input-ink-error")}
       />
-      {/* 下拉箭头图标 */}
       <ChevronDown
-        size={13}
+        size={12}
         className={cn(
-          "absolute right-2.5 top-1/2 -translate-y-1/2 text-gray-400 pointer-events-none transition-transform duration-150",
+          "absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none transition-transform duration-150",
           open && "rotate-180"
         )}
+        style={{ color: "var(--color-ink-faint)" }}
       />
 
-      {/* 下拉面板：用 Portal 渲染到 body，绕过 <aside> transform 的 containing block 限制 */}
       {open && filtered.length > 0 && createPortal(
         <div
           ref={panelRef}
-          style={panelStyle}
-          className="bg-white border border-gray-200 rounded-lg shadow-lg py-1 overflow-hidden"
+          style={{
+            ...panelStyle,
+            backgroundColor: "var(--color-surface)",
+            border: "1px solid var(--color-hairline)",
+            borderRadius: "var(--radius-md)",
+            boxShadow: "var(--shadow-md)",
+          }}
+          className="py-1 overflow-hidden"
         >
-          {filtered.map((brand) => (
-            <button
-              key={brand}
-              type="button"
-              onMouseDown={() => handleSelect(brand)}
-              className={cn(
-                "flex items-center w-full px-3 py-2 text-sm text-left transition-colors",
-                brand === value
-                  ? "text-blue-600 bg-blue-50 font-medium"
-                  : "text-gray-700 hover:bg-gray-50"
-              )}
-            >
-              {brand}
-            </button>
-          ))}
+          {filtered.map((brand) => {
+            const isActive = brand === value;
+            return (
+              <button
+                key={brand}
+                type="button"
+                onMouseDown={() => handleSelect(brand)}
+                className="flex items-center w-full px-3 py-2 text-[13px] text-left transition-colors"
+                style={{
+                  color: isActive ? "var(--color-ink)" : "var(--color-ink-muted)",
+                  backgroundColor: isActive ? "var(--color-surface-muted)" : "transparent",
+                  fontWeight: isActive ? 500 : 400,
+                }}
+                onMouseEnter={(e) => {
+                  if (!isActive) e.currentTarget.style.backgroundColor = "var(--color-surface-muted)";
+                }}
+                onMouseLeave={(e) => {
+                  if (!isActive) e.currentTarget.style.backgroundColor = "transparent";
+                }}
+              >
+                {brand}
+              </button>
+            );
+          })}
         </div>,
         document.body
       )}
