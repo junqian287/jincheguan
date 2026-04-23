@@ -1,6 +1,6 @@
 "use client";
 
-import { SalesReturnPageContent } from "./SalesReturnPageContent";
+import { SalesReturnPageContent } from "@/features/sales/sales-return/pages";
 
 export default function SalesReturnPage() {
   return (

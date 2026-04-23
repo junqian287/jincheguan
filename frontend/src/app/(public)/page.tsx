@@ -1,4 +1,4 @@
-import { HomeHero } from "@/components/marketing/HomeHero";
+import { HomeHero } from "@/features/marketing";
 
 export default function HomePage() {
   return (

@@ -4,8 +4,8 @@ import Link from "next/link";
 import { useMemo, useState } from "react";
 import { ArrowRight, Loader2 } from "lucide-react";
 import { useSearchParams } from "next/navigation";
-import { useAuth } from "@/components/layout/AuthProvider";
-import { DEFAULT_AUTHENTICATED_PATH, LOGIN_PATH, PRICING_PATH } from "@/lib/auth/constants";
+import { useAuth } from "@/shared/auth";
+import { DEFAULT_AUTHENTICATED_PATH, LOGIN_PATH, PRICING_PATH } from "@/shared/auth";
 
 const planLabels: Record<string, string> = {
   basic: "基础版",

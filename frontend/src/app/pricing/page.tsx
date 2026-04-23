@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { ArrowRight, Check, Sparkles } from "lucide-react";
-import { REGISTER_PATH } from "@/lib/auth/constants";
+import { REGISTER_PATH } from "@/shared/auth";
 
 type BillingMode = "monthly" | "yearly";
 

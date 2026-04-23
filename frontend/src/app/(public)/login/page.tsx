@@ -5,9 +5,9 @@ import { useState, type FormEvent } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { ArrowLeft } from "lucide-react";
 import { toast } from "sonner";
-import { useAuth } from "@/components/layout/AuthProvider";
-import SignInPageDemo from "@/components/ui/sign-in-demo";
-import { DEFAULT_AUTHENTICATED_PATH, REGISTER_PATH } from "@/lib/auth/constants";
+import { useAuth } from "@/shared/auth";
+import { SignInPageDemo } from "@/shared/ui";
+import { DEFAULT_AUTHENTICATED_PATH, REGISTER_PATH } from "@/shared/auth";
 
 function buildRegisterHref(search: { toString(): string }) {
   const params = new URLSearchParams(search.toString());

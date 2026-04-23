@@ -15,7 +15,7 @@ Agents should optimize for:
 
 - preserving working behavior unless the task requires a change
 - keeping route handlers thin and business rules in services
-- keeping frontend normalization in `lib` and hooks instead of UI components
+- keeping frontend normalization in feature-local API modules and hooks instead of UI components
 - leaving behind clearer local structure, tests, or docs when touching unclear areas
 
 ## Project Context
@@ -38,16 +38,13 @@ If a business rule is not visible in code, tests, or docs, treat it as uncertain
 
 ## Repository Shape
 
-- `backend/app/api/v1/`: FastAPI routes and request wiring
-- `backend/app/services/`: business logic and transaction-aware operations
-- `backend/app/models/`: SQLAlchemy models
-- `backend/app/schemas/`: Pydantic request and response contracts
+- `backend/app/bootstrap/`: FastAPI app assembly and router composition
+- `backend/app/shared/`: cross-module config, DB, security, storage, and observability
+- `backend/app/modules/`: business-domain collaboration boundaries
 - `backend/tests/`: backend behavior and API tests
-- `frontend/src/app/`: Next.js App Router pages
-- `frontend/src/components/`: reusable UI and domain components
-- `frontend/src/lib/api/`: frontend API client modules
-- `frontend/src/lib/hooks/`: data hooks and shared frontend state access
-- `frontend/src/types/`: frontend contract types
+- `frontend/src/app/`: Next.js App Router pages and route composition
+- `frontend/src/shared/`: shared auth, layout, and UI entrypoints
+- `frontend/src/features/`: frontend business-domain entrypoints
 
 ## Operating Rules
 
@@ -57,8 +54,9 @@ This system is still evolving. Do not use missing design as permission to redesi
 
 Prefer:
 
-- extending an existing service class over adding route-level logic
-- extending an existing `frontend/src/lib/api/*` module over fetching directly in a page or dialog
+- extending the relevant module entrypoint before introducing a new cross-cutting location
+- keeping route handlers thin and business rules in services or module application layers
+- extending an existing `frontend/src/features/*` entrypoint over fetching directly in a page or dialog
 - adding a focused doc near the changed area over writing a large architecture essay
 
 ### 2. Keep contracts explicit
@@ -71,7 +69,7 @@ For backend changes:
 
 For frontend changes:
 
-- keep API shape cleanup in `frontend/src/lib/api/` or hooks
+- keep API shape cleanup in feature-local API modules, feature hooks, or the shared API client
 - avoid hiding backend inconsistencies inside presentation components
 - reuse existing business component patterns before introducing a new one
 
@@ -82,6 +80,15 @@ If a change crosses frontend and backend:
 - update both sides of the contract in the same task when possible
 - verify request shape, response shape, and user-visible behavior
 - document any intentional contract change briefly in code or docs
+
+### 3.5. Prefer domain ownership over global buckets
+
+When choosing where to put new code:
+
+- prefer `backend/app/modules/<domain>/...`
+- prefer `frontend/src/features/<domain>/...`
+- use `shared/` only for true cross-domain infrastructure or reusable primitives
+- do not recreate old flat bucket directories for new work
 
 ### 4. Minimize entropy
 
@@ -151,7 +158,7 @@ Usually verify:
 ### Adding or changing a frontend module page or dialog
 
 1. Inspect the existing page, dialog, API module, hook, and type files for that domain.
-2. Keep data fetching and normalization in `lib/api` or hooks.
+2. Keep data fetching and normalization in feature-local API modules or hooks.
 3. Keep components focused on presentation and user interaction.
 4. Reuse shared layout and order-module patterns where already present.
 5. Run lint and sanity-check the touched contract path.
@@ -177,7 +184,7 @@ Do not add only half of this chain unless the task is explicitly scoped that way
 Current strong signals in the repo:
 
 - backend async API tests using `httpx.AsyncClient` and in-memory SQLite in `backend/tests/conftest.py`
-- backend route aggregation through `backend/app/api/v1/__init__.py`
+- backend route aggregation through `backend/app/bootstrap/api_router.py`
 - frontend lint via `frontend/package.json`
 
 Current weak signals:

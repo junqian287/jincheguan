@@ -4,10 +4,10 @@ import uuid
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
-from app.core.database import Base, get_db
-from app.core.security import create_access_token, get_password_hash
+from app.shared.db.database import Base, get_db
+from app.shared.security.security import create_access_token, get_password_hash
 from app.main import app
-from app.models.user import User
+from app.modules.identity.domain.user import User
 
 TEST_DB_URL = "sqlite+aiosqlite:///:memory:"
 

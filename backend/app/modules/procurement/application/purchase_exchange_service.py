@@ -1,0 +1,536 @@
+import uuid
+from datetime import datetime, timezone
+from decimal import Decimal
+
+from sqlalchemy import and_, case, delete, distinct, func, or_, select
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
+from sqlalchemy.orm.attributes import set_committed_value
+
+from app.shared.web.exceptions import BadRequestError, NotFoundError
+from app.modules.procurement.domain.purchase_exchange import PurchaseExchangeOrder, PurchaseExchangeOrderItem
+from app.modules.identity.domain.user import User
+from app.modules.catalog.domain.vehicle import Vehicle, VehicleSKU
+from app.modules.procurement.contracts.purchase_exchange import (
+    PurchaseExchangeMetaOut,
+    PurchaseExchangeOrderDetailOut,
+    PurchaseExchangeOrderItemInput,
+    PurchaseExchangeOrderListResponse,
+    PurchaseExchangeOrderSummaryOut,
+    PurchaseExchangeOrderUpsert,
+    PurchaseExchangeProductOption,
+    PurchaseExchangeStatsOut,
+    PurchaseExchangeVehicleOption,
+)
+from app.shared.db.query_utils import (
+    count_rows,
+    next_prefixed_number,
+    paginate_scalars,
+    utc_day_bounds,
+    utc_month_bounds,
+)
+from app.modules.audit.application.audit_log_service import log_audit_event
+from app.modules.partners.application.query_helpers import list_counterparty_names_by_roles
+from app.modules.inventory.application.warehouse_service import (
+    list_enabled_warehouse_names,
+    resolve_warehouse_name,
+)
+from app.shared.idempotency.service import execute_idempotent_request
+
+
+class PurchaseExchangeService:
+    def __init__(self, db: AsyncSession, current_user: User) -> None:
+        self.db = db
+        self.current_user = current_user
+        self.owner_user_id = current_user.scope_owner_user_id
+
+    async def list_orders(
+        self,
+        status: str | None = None,
+        supplier_name: str | None = None,
+        search: str | None = None,
+        start_date: datetime | None = None,
+        end_date: datetime | None = None,
+        skip: int = 0,
+        limit: int = 100,
+    ) -> PurchaseExchangeOrderListResponse:
+        base_stmt = (
+            select(PurchaseExchangeOrder)
+            .where(PurchaseExchangeOrder.owner_user_id == self.owner_user_id)
+            .order_by(PurchaseExchangeOrder.exchange_at.desc(), PurchaseExchangeOrder.created_at.desc())
+        )
+        if status and status != "全部":
+            base_stmt = base_stmt.where(PurchaseExchangeOrder.status == status)
+        if supplier_name and supplier_name != "全部":
+            base_stmt = base_stmt.where(PurchaseExchangeOrder.supplier_name == supplier_name)
+        if search:
+            like = f"%{search.strip()}%"
+            base_stmt = base_stmt.where(
+                or_(
+                    PurchaseExchangeOrder.order_no.ilike(like),
+                    PurchaseExchangeOrder.supplier_name.ilike(like),
+                )
+            )
+        if start_date:
+            base_stmt = base_stmt.where(PurchaseExchangeOrder.exchange_at >= start_date)
+        if end_date:
+            base_stmt = base_stmt.where(PurchaseExchangeOrder.exchange_at <= end_date)
+        total = await count_rows(self.db, base_stmt)
+        rows = await paginate_scalars(
+            self.db,
+            base_stmt.options(selectinload(PurchaseExchangeOrder.items)),
+            skip=skip,
+            limit=limit,
+        )
+        return PurchaseExchangeOrderListResponse(
+            total=total,
+            items=[PurchaseExchangeOrderSummaryOut.model_validate(row) for row in rows],
+        )
+
+    async def get_order(self, order_id: uuid.UUID) -> PurchaseExchangeOrderDetailOut:
+        return PurchaseExchangeOrderDetailOut.model_validate(await self._get_order_or_404(order_id))
+
+    async def create_draft(self, data: PurchaseExchangeOrderUpsert) -> PurchaseExchangeOrderDetailOut:
+        order = PurchaseExchangeOrder(
+            order_no=await self._generate_order_no(),
+            owner_user_id=self.owner_user_id,
+        )
+        self.db.add(order)
+        await self.db.flush()
+        await self._apply_upsert(order, data)
+        await self.db.flush()
+        out = await self.get_order(order.id)
+        await log_audit_event(
+            self.db,
+            current_user=self.current_user,
+            action="create_draft",
+            resource_type="purchase_exchange_order",
+            resource_id=order.id,
+            resource_no=order.order_no,
+            resource_name=order.supplier_name,
+            summary=f"创建采购换货草稿 {order.order_no}",
+            detail={"request": data.model_dump(mode="json"), "result": out.model_dump(mode="json")},
+        )
+        return out
+
+    async def update_draft(
+        self, order_id: uuid.UUID, data: PurchaseExchangeOrderUpsert
+    ) -> PurchaseExchangeOrderDetailOut:
+        order = await self._get_order_or_404(order_id, for_update=True)
+        before = PurchaseExchangeOrderDetailOut.model_validate(order).model_dump(mode="json")
+        if order.status != "草稿":
+            raise BadRequestError("只有草稿单可以编辑")
+        await self._apply_upsert(order, data)
+        await self.db.flush()
+        out = await self.get_order(order.id)
+        await log_audit_event(
+            self.db,
+            current_user=self.current_user,
+            action="update_draft",
+            resource_type="purchase_exchange_order",
+            resource_id=order.id,
+            resource_no=order.order_no,
+            resource_name=order.supplier_name,
+            summary=f"更新采购换货草稿 {order.order_no}",
+            detail={
+                "changes": data.model_dump(mode="json"),
+                "before": before,
+                "after": out.model_dump(mode="json"),
+            },
+        )
+        return out
+
+    async def confirm_new(
+        self,
+        data: PurchaseExchangeOrderUpsert,
+        *,
+        idempotency_key: str | None = None,
+    ) -> PurchaseExchangeOrderDetailOut:
+        async def action() -> PurchaseExchangeOrderDetailOut:
+            order = PurchaseExchangeOrder(
+                order_no=await self._generate_order_no(),
+                owner_user_id=self.owner_user_id,
+            )
+            self.db.add(order)
+            await self.db.flush()
+            await self._apply_upsert(order, data)
+            self._ensure_confirmable(order)
+            order.status = "已完成"
+            order.confirmed_at = datetime.now(timezone.utc)
+            order.voided_at = None
+            await self.db.flush()
+            out = await self.get_order(order.id)
+            await log_audit_event(
+                self.db,
+                current_user=self.current_user,
+                action="confirm",
+                resource_type="purchase_exchange_order",
+                resource_id=order.id,
+                resource_no=order.order_no,
+                resource_name=order.supplier_name,
+                summary=f"确认采购换货单 {order.order_no}",
+                detail={"request": data.model_dump(mode="json"), "result": out.model_dump(mode="json")},
+            )
+            return out
+
+        return await execute_idempotent_request(
+            self.db,
+            owner_user_id=self.owner_user_id,
+            operation="purchase-exchange:confirm-new",
+            idempotency_key=idempotency_key,
+            request_payload=data,
+            execute=action,
+            load_existing=self.get_order,
+        )
+
+    async def confirm_existing(
+        self,
+        order_id: uuid.UUID,
+        data: PurchaseExchangeOrderUpsert | None = None,
+        *,
+        idempotency_key: str | None = None,
+    ) -> PurchaseExchangeOrderDetailOut:
+        async def action() -> PurchaseExchangeOrderDetailOut:
+            order = await self._get_order_or_404(order_id, for_update=True)
+            before = PurchaseExchangeOrderDetailOut.model_validate(order).model_dump(mode="json")
+            if order.status != "草稿":
+                raise BadRequestError("只有草稿单可以确认换货")
+            if data is not None:
+                await self._apply_upsert(order, data)
+            self._ensure_confirmable(order)
+            order.status = "已完成"
+            order.confirmed_at = datetime.now(timezone.utc)
+            order.voided_at = None
+            await self.db.flush()
+            out = await self.get_order(order.id)
+            await log_audit_event(
+                self.db,
+                current_user=self.current_user,
+                action="confirm",
+                resource_type="purchase_exchange_order",
+                resource_id=order.id,
+                resource_no=order.order_no,
+                resource_name=order.supplier_name,
+                summary=f"确认采购换货单 {order.order_no}",
+                detail={
+                    "changes": data.model_dump(mode="json") if data is not None else None,
+                    "before": before,
+                    "after": out.model_dump(mode="json"),
+                },
+            )
+            return out
+
+        return await execute_idempotent_request(
+            self.db,
+            owner_user_id=self.owner_user_id,
+            operation=f"purchase-exchange:confirm-existing:{order_id}",
+            idempotency_key=idempotency_key,
+            request_payload=data,
+            execute=action,
+            load_existing=self.get_order,
+        )
+
+    async def delete_draft(self, order_id: uuid.UUID) -> None:
+        order = await self._get_order_or_404(order_id, for_update=True)
+        if order.status != "草稿":
+            raise BadRequestError("只有草稿单可以删除")
+        snapshot = PurchaseExchangeOrderDetailOut.model_validate(order).model_dump(mode="json")
+        await log_audit_event(
+            self.db,
+            current_user=self.current_user,
+            action="delete_draft",
+            resource_type="purchase_exchange_order",
+            resource_id=order.id,
+            resource_no=order.order_no,
+            resource_name=order.supplier_name,
+            summary=f"删除采购换货草稿 {order.order_no}",
+            detail={"before": snapshot},
+        )
+        await self.db.delete(order)
+        await self.db.flush()
+
+    async def void_order(self, order_id: uuid.UUID) -> PurchaseExchangeOrderDetailOut:
+        order = await self._get_order_or_404(order_id, for_update=True)
+        if order.status == "已作废":
+            raise BadRequestError("该采购换货单已作废")
+        order.status = "已作废"
+        order.voided_at = datetime.now(timezone.utc)
+        await self.db.flush()
+        out = await self.get_order(order.id)
+        await log_audit_event(
+            self.db,
+            current_user=self.current_user,
+            action="void",
+            resource_type="purchase_exchange_order",
+            resource_id=order.id,
+            resource_no=order.order_no,
+            resource_name=order.supplier_name,
+            summary=f"作废采购换货单 {order.order_no}",
+            detail={"result": out.model_dump(mode="json")},
+        )
+        return out
+
+    async def get_stats(self) -> PurchaseExchangeStatsOut:
+        today_start, tomorrow_start = utc_day_bounds()
+        month_start, next_month_start = utc_month_bounds()
+        result = await self.db.execute(
+            select(
+                func.coalesce(func.sum(case((PurchaseExchangeOrder.status == "草稿", 1), else_=0)), 0),
+                func.coalesce(
+                    func.sum(
+                        case(
+                            (
+                                and_(
+                                    PurchaseExchangeOrder.status == "已完成",
+                                    PurchaseExchangeOrder.exchange_at >= today_start,
+                                    PurchaseExchangeOrder.exchange_at < tomorrow_start,
+                                ),
+                                1,
+                            ),
+                            else_=0,
+                        )
+                    ),
+                    0,
+                ),
+                func.coalesce(
+                    func.sum(
+                        case(
+                            (
+                                and_(
+                                    PurchaseExchangeOrder.status == "已完成",
+                                    PurchaseExchangeOrder.exchange_at >= month_start,
+                                    PurchaseExchangeOrder.exchange_at < next_month_start,
+                                ),
+                                PurchaseExchangeOrder.total_quantity,
+                            ),
+                            else_=0,
+                        )
+                    ),
+                    0,
+                ),
+                func.coalesce(
+                    func.sum(
+                        case(
+                            (
+                                and_(
+                                    PurchaseExchangeOrder.status == "已完成",
+                                    PurchaseExchangeOrder.exchange_at >= month_start,
+                                    PurchaseExchangeOrder.exchange_at < next_month_start,
+                                ),
+                                PurchaseExchangeOrder.total_difference_amount,
+                            ),
+                            else_=0,
+                        )
+                    ),
+                    0,
+                ),
+            ).where(PurchaseExchangeOrder.owner_user_id == self.owner_user_id)
+        )
+        draft_count, today_exchange_count, month_exchange_quantity, month_difference_amount = result.one()
+        return PurchaseExchangeStatsOut(
+            today_exchange_count=int(today_exchange_count or 0),
+            month_exchange_quantity=int(month_exchange_quantity or 0),
+            draft_count=int(draft_count or 0),
+            month_difference_amount=Decimal(str(month_difference_amount or 0)),
+        )
+
+    async def get_meta(self) -> PurchaseExchangeMetaOut:
+        handler_result = await self.db.execute(
+            select(distinct(PurchaseExchangeOrder.handler_name))
+            .where(
+                PurchaseExchangeOrder.owner_user_id == self.owner_user_id,
+                PurchaseExchangeOrder.handler_name.is_not(None),
+            )
+            .order_by(PurchaseExchangeOrder.handler_name)
+        )
+        return PurchaseExchangeMetaOut(
+            suppliers=await list_counterparty_names_by_roles(
+                self.db,
+                owner_user_id=self.owner_user_id,
+                roles=["供应商"],
+            ),
+            handlers=[row for row in handler_result.scalars().all() if row],
+            warehouses=await list_enabled_warehouse_names(self.db, owner_user_id=self.owner_user_id),
+            product_options=[],
+        )
+
+    async def list_vehicle_options(
+        self,
+        *,
+        search: str | None = None,
+        limit: int = 300,
+    ) -> list[PurchaseExchangeVehicleOption]:
+        stmt = (
+            select(Vehicle)
+            .where(
+                Vehicle.owner_user_id == self.owner_user_id,
+                Vehicle.product_type == "整车",
+            )
+            .order_by(Vehicle.brand, Vehicle.model_name)
+            .limit(limit)
+        )
+        if search:
+            like = f"%{search.strip()}%"
+            stmt = stmt.where(
+                or_(
+                    Vehicle.brand.ilike(like),
+                    Vehicle.model_name.ilike(like),
+                )
+            )
+        result = await self.db.execute(stmt)
+        return [self._build_vehicle_option(vehicle) for vehicle in result.scalars().all()]
+
+    async def list_product_options(self, vehicle_id: uuid.UUID) -> list[PurchaseExchangeProductOption]:
+        vehicle = await self._get_vehicle_or_404(vehicle_id)
+        return [self._build_product_option(vehicle, sku) for sku in vehicle.skus]
+
+    async def _apply_upsert(self, order: PurchaseExchangeOrder, data: PurchaseExchangeOrderUpsert) -> None:
+        exchange_at = data.exchange_at or order.exchange_at or datetime.now(timezone.utc)
+        order.exchange_at = self._as_utc(exchange_at)
+        order.supplier_name = self._normalize_optional_text(data.supplier_name)
+        order.handler_name = self.current_user.real_name.strip()
+        order.warehouse_name = await resolve_warehouse_name(
+            self.db,
+            owner_user_id=self.owner_user_id,
+            requested_name=data.warehouse_name,
+            existing_name=order.warehouse_name,
+        )
+        order.remark = self._normalize_optional_text(data.remark)
+        await self._replace_items(order, data.items)
+        self._refresh_order_totals(order)
+
+    async def _replace_items(
+        self, order: PurchaseExchangeOrder, items: list[PurchaseExchangeOrderItemInput]
+    ) -> None:
+        if order.id is not None:
+            await self.db.execute(
+                delete(PurchaseExchangeOrderItem).where(PurchaseExchangeOrderItem.order_id == order.id)
+            )
+            await self.db.flush()
+        set_committed_value(order, "items", [])
+        if not items:
+            return
+        product_map = await self._load_product_map(
+            [sku_id for item in items for sku_id in (item.from_sku_id, item.to_sku_id)]
+        )
+        for index, item in enumerate(items):
+            from_product = product_map.get(item.from_sku_id)
+            to_product = product_map.get(item.to_sku_id)
+            if from_product is None or to_product is None:
+                raise BadRequestError("存在无效的 SKU，无法保存采购换货单")
+            order.items.append(
+                PurchaseExchangeOrderItem(
+                    from_vehicle_id=from_product["vehicle_id"],
+                    from_sku_id=item.from_sku_id,
+                    from_vehicle_name=from_product["vehicle_name"],
+                    from_sku_color=from_product["sku_color"],
+                    to_vehicle_id=to_product["vehicle_id"],
+                    to_sku_id=item.to_sku_id,
+                    to_vehicle_name=to_product["vehicle_name"],
+                    to_sku_color=to_product["sku_color"],
+                    quantity=item.quantity,
+                    difference_amount=item.difference_amount,
+                    remark=self._normalize_optional_text(item.remark),
+                    sort_order=index,
+                )
+            )
+
+    def _refresh_order_totals(self, order: PurchaseExchangeOrder) -> None:
+        order.total_items = len(order.items)
+        order.total_quantity = sum(item.quantity for item in order.items)
+        order.total_difference_amount = sum(
+            (Decimal(str(item.difference_amount)) for item in order.items),
+            start=Decimal("0"),
+        )
+
+    def _ensure_confirmable(self, order: PurchaseExchangeOrder) -> None:
+        if not order.supplier_name:
+            raise BadRequestError("确认换货前必须填写供应商")
+        if not order.handler_name:
+            raise BadRequestError("确认换货前必须填写经办人")
+        if not order.items:
+            raise BadRequestError("确认换货前至少需要一条明细")
+
+    async def _load_product_map(self, sku_ids: list[uuid.UUID]) -> dict[uuid.UUID, dict]:
+        result = await self.db.execute(
+            select(VehicleSKU, Vehicle)
+            .join(Vehicle, Vehicle.id == VehicleSKU.vehicle_id)
+            .where(VehicleSKU.id.in_(sku_ids), Vehicle.owner_user_id == self.owner_user_id)
+        )
+        return {
+            sku.id: {
+                "vehicle_id": vehicle.id,
+                "vehicle_name": vehicle.model_name,
+                "sku_color": sku.color,
+            }
+            for sku, vehicle in result.all()
+        }
+
+    async def _get_vehicle_or_404(self, vehicle_id: uuid.UUID) -> Vehicle:
+        result = await self.db.execute(
+            select(Vehicle)
+            .where(Vehicle.id == vehicle_id, Vehicle.owner_user_id == self.owner_user_id)
+            .options(selectinload(Vehicle.skus))
+        )
+        vehicle = result.scalar_one_or_none()
+        if vehicle is None:
+            raise NotFoundError("车型")
+        return vehicle
+
+    async def _get_order_or_404(
+        self, order_id: uuid.UUID, *, for_update: bool = False
+    ) -> PurchaseExchangeOrder:
+        stmt = (
+            select(PurchaseExchangeOrder)
+            .options(selectinload(PurchaseExchangeOrder.items))
+            .where(PurchaseExchangeOrder.id == order_id, PurchaseExchangeOrder.owner_user_id == self.owner_user_id)
+        )
+        if for_update:
+            stmt = stmt.with_for_update()
+        result = await self.db.execute(stmt)
+        order = result.scalar_one_or_none()
+        if not order:
+            raise NotFoundError("采购换货单")
+        return order
+
+    async def _generate_order_no(self) -> str:
+        prefix = f"CGHH{datetime.now(timezone.utc):%Y%m%d}"
+        return await next_prefixed_number(
+            self.db,
+            namespace="purchase_exchange_order",
+            prefix=prefix,
+        )
+
+    @staticmethod
+    def _normalize_optional_text(value: str | None) -> str | None:
+        if value is None:
+            return None
+        stripped = value.strip()
+        return stripped or None
+
+    @staticmethod
+    def _build_vehicle_option(vehicle: Vehicle) -> PurchaseExchangeVehicleOption:
+        return PurchaseExchangeVehicleOption(
+            vehicle_id=vehicle.id,
+            label=vehicle.model_name,
+            brand=vehicle.brand,
+            model_name=vehicle.model_name,
+        )
+
+    @staticmethod
+    def _build_product_option(vehicle: Vehicle, sku: VehicleSKU) -> PurchaseExchangeProductOption:
+        return PurchaseExchangeProductOption(
+            sku_id=sku.id,
+            vehicle_id=vehicle.id,
+            label=f"{vehicle.model_name}{f' · {sku.color}' if sku.color else ''}",
+            brand=vehicle.brand,
+            model_name=vehicle.model_name,
+            color=sku.color,
+            current_stock=sku.stock,
+        )
+
+    @staticmethod
+    def _as_utc(value: datetime) -> datetime:
+        if value.tzinfo is None:
+            return value.replace(tzinfo=timezone.utc)
+        return value.astimezone(timezone.utc)

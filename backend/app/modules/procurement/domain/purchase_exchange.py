@@ -1,0 +1,97 @@
+import uuid
+from datetime import datetime
+
+from sqlalchemy import CheckConstraint, DateTime, ForeignKey, Integer, Numeric, String, func
+from sqlalchemy.dialects.postgresql import UUID
+from sqlalchemy.orm import Mapped, mapped_column, relationship
+
+from app.shared.db.database import Base
+
+
+class PurchaseExchangeOrder(Base):
+    __tablename__ = "purchase_exchange_orders"
+    __table_args__ = (
+        CheckConstraint(
+            "status IN ('草稿', '已完成', '已作废')",
+            name="ck_purchase_exchange_orders_status",
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    owner_user_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("users.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    order_no: Mapped[str] = mapped_column(String(30), nullable=False, unique=True, index=True)
+    status: Mapped[str] = mapped_column(
+        String(20), nullable=False, default="草稿", server_default="草稿", index=True
+    )
+    exchange_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now(), index=True
+    )
+    supplier_name: Mapped[str | None] = mapped_column(String(100), nullable=True, index=True)
+    handler_name: Mapped[str | None] = mapped_column(String(50), nullable=True)
+    warehouse_name: Mapped[str] = mapped_column(
+        String(50), nullable=False, default="主仓库", server_default="主仓库"
+    )
+    remark: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    total_items: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
+    total_quantity: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
+    total_difference_amount: Mapped[float] = mapped_column(
+        Numeric(12, 2), nullable=False, default=0, server_default="0"
+    )
+    confirmed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    voided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now(), onupdate=func.now()
+    )
+
+    items: Mapped[list["PurchaseExchangeOrderItem"]] = relationship(
+        "PurchaseExchangeOrderItem",
+        back_populates="order",
+        cascade="all, delete-orphan",
+        lazy="selectin",
+        order_by="PurchaseExchangeOrderItem.sort_order",
+    )
+
+
+class PurchaseExchangeOrderItem(Base):
+    __tablename__ = "purchase_exchange_order_items"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    order_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("purchase_exchange_orders.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    from_vehicle_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False, index=True)
+    from_sku_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False, index=True)
+    from_vehicle_name: Mapped[str] = mapped_column(String(100), nullable=False)
+    from_sku_color: Mapped[str | None] = mapped_column(String(50), nullable=True)
+
+    to_vehicle_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False, index=True)
+    to_sku_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False, index=True)
+    to_vehicle_name: Mapped[str] = mapped_column(String(100), nullable=False)
+    to_sku_color: Mapped[str | None] = mapped_column(String(50), nullable=True)
+
+    quantity: Mapped[int] = mapped_column(Integer, nullable=False)
+    difference_amount: Mapped[float] = mapped_column(
+        Numeric(12, 2), nullable=False, default=0, server_default="0"
+    )
+    remark: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    sort_order: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default="0"
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+
+    order: Mapped["PurchaseExchangeOrder"] = relationship(
+        "PurchaseExchangeOrder", back_populates="items"
+    )

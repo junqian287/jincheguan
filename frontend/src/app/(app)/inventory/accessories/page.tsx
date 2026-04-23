@@ -1,4 +1,4 @@
-import { ProductManagementPage } from "@/components/inventory/ProductManagementPage";
+import { ProductManagementPage } from "@/features/catalog/inventory";
 
 export default function AccessoryManagementPage() {
   return (
