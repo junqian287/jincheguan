@@ -682,7 +682,7 @@ export function StockOutOrderDialog({
                       key: "customer",
                       header: `${customerLabel}名称`,
                       render: (option) => (
-                        <span className="font-medium text-gray-900">{option.label}</span>
+                        <span className="font-medium text-[var(--color-ink)]">{option.label}</span>
                       ),
                     },
                   ],
@@ -705,7 +705,7 @@ export function StockOutOrderDialog({
                       key: "name",
                       header: "账户名称",
                       render: (option) => (
-                        <span className="font-medium text-gray-900">
+                        <span className="font-medium text-[var(--color-ink)]">
                           {accountMap[option.value]?.name ?? option.label}
                         </span>
                       ),
@@ -755,7 +755,7 @@ export function StockOutOrderDialog({
                       key: "warehouse",
                       header: "仓库名称",
                       render: (option) => (
-                        <span className="font-medium text-gray-900">{option.label}</span>
+                        <span className="font-medium text-[var(--color-ink)]">{option.label}</span>
                       ),
                     },
                   ],

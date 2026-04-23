@@ -131,7 +131,9 @@ export function Sidebar({
       className={cn(
         "relative z-20 flex h-full flex-col",
         "bg-[var(--color-rail)] text-[var(--color-rail-ink)]",
-        mobile ? "w-[260px] max-w-[85vw] shadow-lg" : "w-[240px] overflow-visible"
+        mobile
+          ? "w-[260px] max-w-[85vw] shadow-[0_24px_48px_-18px_rgba(12,13,16,0.45)]"
+          : "w-[240px] overflow-visible"
       )}
     >
       {/* Subtle right-edge hairline against canvas */}
@@ -306,11 +308,23 @@ export function Sidebar({
           style={{ top: popupTop }}
         >
           <div
-            className="relative ml-2 w-[260px] rounded-lg border border-[color:hsl(220_13%_91%)] bg-white p-1.5 shadow-md animate-slide-in"
+            className="animate-slide-in relative ml-2 w-[260px] p-1.5"
+            style={{
+              borderRadius: "var(--radius-lg)",
+              backgroundColor: "var(--color-canvas)",
+              border: "1px solid var(--color-hairline)",
+              boxShadow:
+                "0 1px 2px rgba(12, 13, 16, 0.04), 0 12px 28px -14px rgba(12, 13, 16, 0.18)",
+            }}
           >
             <div
-              className="absolute left-[-5px] h-[9px] w-[9px] rotate-45 border-b border-l border-[color:hsl(220_13%_91%)] bg-white"
-              style={{ top: popupConnectorTop }}
+              className="absolute left-[-5px] h-[9px] w-[9px] rotate-45"
+              style={{
+                top: popupConnectorTop,
+                backgroundColor: "var(--color-canvas)",
+                borderBottom: "1px solid var(--color-hairline)",
+                borderLeft: "1px solid var(--color-hairline)",
+              }}
             />
             <div className="label-caps px-2 pb-1.5 pt-1">{openGroup.label}</div>
             <div className="space-y-px">

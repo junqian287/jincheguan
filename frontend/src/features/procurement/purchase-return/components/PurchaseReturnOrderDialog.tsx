@@ -542,7 +542,7 @@ export function PurchaseReturnOrderDialog({
                           key: "supplier",
                           header: "供应商",
                           render: (option) => (
-                            <span className="font-medium text-gray-900">{option.label}</span>
+                            <span className="font-medium text-[var(--color-ink)]">{option.label}</span>
                           ),
                         },
                       ],
@@ -568,7 +568,7 @@ export function PurchaseReturnOrderDialog({
                           key: "warehouse",
                           header: "仓库名称",
                           render: (option) => (
-                            <span className="font-medium text-gray-900">{option.label}</span>
+                            <span className="font-medium text-[var(--color-ink)]">{option.label}</span>
                           ),
                         },
                       ],
@@ -658,7 +658,7 @@ export function PurchaseReturnOrderDialog({
                                       key: "model",
                                       header: "车型名称",
                                       render: (option) => (
-                                        <span className="font-medium text-gray-900">{option.label}</span>
+                                        <span className="font-medium text-[var(--color-ink)]">{option.label}</span>
                                       ),
                                     },
                                     {

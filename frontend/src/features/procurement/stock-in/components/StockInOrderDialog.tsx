@@ -860,7 +860,7 @@ export function StockInOrderDialog({
                               key: "supplier",
                               header: "供应商",
                               render: (option) => (
-                                <span className="font-medium text-gray-900">{option.label}</span>
+                                <span className="font-medium text-[var(--color-ink)]">{option.label}</span>
                               ),
                             },
                           ],
@@ -891,7 +891,7 @@ export function StockInOrderDialog({
                               key: "warehouse",
                               header: "仓库名称",
                               render: (option) => (
-                                <span className="font-medium text-gray-900">{option.label}</span>
+                                <span className="font-medium text-[var(--color-ink)]">{option.label}</span>
                               ),
                             },
                           ],
@@ -939,7 +939,10 @@ export function StockInOrderDialog({
                 <div className="flex-1 overflow-x-auto overflow-y-auto">
                   <table className="w-full min-w-[980px] table-fixed text-sm">
                     <thead>
-                      <tr className="bg-gray-50 text-xs text-gray-500">
+                      <tr
+                        className="text-xs uppercase tracking-[0.12em] text-[var(--color-ink-muted)]"
+                        style={{ backgroundColor: "hsl(220 14% 96%)" }}
+                      >
                         <th className="w-[32%] px-5 py-3 text-left font-medium">商品信息</th>
                         <th className="w-[10%] px-4 py-3 text-center font-medium">颜色</th>
                         <th className="w-[22%] px-4 py-3 text-left font-medium">车架号</th>
@@ -987,7 +990,7 @@ export function StockInOrderDialog({
                             <td className="px-5 py-3 align-middle">
                               {readOnly ? (
                                 <div className="flex min-h-[68px] items-center">
-                                  <div className="font-medium text-gray-900">{vehicle?.label ?? sourceItem?.vehicle_name ?? "—"}</div>
+                                  <div className="font-medium text-[var(--color-ink)]">{vehicle?.label ?? sourceItem?.vehicle_name ?? "—"}</div>
                                 </div>
                               ) : (
                                 <div className="flex min-h-[68px] items-center">
@@ -1006,7 +1009,7 @@ export function StockInOrderDialog({
                                             key: "brand",
                                             header: "品牌",
                                             render: (option) => (
-                                              <span className="font-medium text-gray-900">{option.label}</span>
+                                              <span className="font-medium text-[var(--color-ink)]">{option.label}</span>
                                             ),
                                           },
                                         ],
@@ -1040,7 +1043,7 @@ export function StockInOrderDialog({
                                             key: "model",
                                             header: "商品名称",
                                             render: (option) => (
-                                              <span className="font-medium text-gray-900">{option.label}</span>
+                                              <span className="font-medium text-[var(--color-ink)]">{option.label}</span>
                                             ),
                                           },
                                           {
@@ -1067,7 +1070,7 @@ export function StockInOrderDialog({
                             </td>
                             <td className="px-4 py-3 align-middle">
                               {readOnly ? (
-                                <div className="flex min-h-11 items-center justify-center text-sm text-gray-700">
+                                <div className="flex min-h-11 items-center justify-center text-sm text-[var(--color-ink)]">
                                   {sourceItem?.sku_color ?? "—"}
                                 </div>
                               ) : (
@@ -1093,7 +1096,7 @@ export function StockInOrderDialog({
                             </td>
                             <td className="px-4 py-3 align-middle">
                               {readOnly ? (
-                                <div className="flex min-h-11 items-center text-sm text-gray-700">
+                                <div className="flex min-h-11 items-center text-sm text-[var(--color-ink)]">
                                   {sourceItem?.frame_numbers?.length
                                     ? sourceItem.frame_numbers.join("，")
                                     : requiresFrameNumberTracking(rowVehicleCategory)
@@ -1334,7 +1337,7 @@ export function StockInOrderDialog({
                               <Upload size={18} />
                             )}
                           </div>
-                          <p className="text-sm font-medium text-gray-700">
+                          <p className="text-sm font-medium text-[var(--color-ink)]">
                             {readOnly ? "暂无附件" : attachmentsUploading ? "上传中..." : "上传附件"}
                           </p>
                           <p className="mt-1 text-xs leading-5 text-gray-400">

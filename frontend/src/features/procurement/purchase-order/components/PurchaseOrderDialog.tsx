@@ -576,7 +576,7 @@ export function PurchaseOrderDialog({
                       key: "supplier",
                       header: "供应商",
                       render: (option) => (
-                        <span className="font-medium text-gray-900">{option.label}</span>
+                        <span className="font-medium text-[var(--color-ink)]">{option.label}</span>
                       ),
                     },
                   ],
@@ -676,7 +676,7 @@ export function PurchaseOrderDialog({
                                     key: "brand",
                                     header: "品牌",
                                     render: (option) => (
-                                      <span className="font-medium text-gray-900">{option.label}</span>
+                                      <span className="font-medium text-[var(--color-ink)]">{option.label}</span>
                                     ),
                                   },
                                 ],
@@ -711,7 +711,7 @@ export function PurchaseOrderDialog({
                                     key: "model",
                                     header: "车型名称",
                                     render: (option) => (
-                                      <span className="font-medium text-gray-900">{option.label}</span>
+                                      <span className="font-medium text-[var(--color-ink)]">{option.label}</span>
                                     ),
                                   },
                                   {
