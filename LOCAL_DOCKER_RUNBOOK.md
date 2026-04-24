@@ -1,187 +1,130 @@
-# 本地 Docker 更新运行手册
+# 本地 Docker 启动手册
 
-这个文件用来解决一个反复出现的问题：
+当前项目用 Docker Compose 启动本地完整环境：
 
-- 本地改完代码后同步到 Docker
-- 前端能打开，但接口开始报 `502 Bad Gateway`
-- 或者菜单、动态路由、权限数据看起来像“没生效”
+- `db`：PostgreSQL 16
+- `redis`：Redis 7
+- `minio`：S3 兼容对象存储
+- `backend`：FastAPI + Alembic 自动迁移
+- `frontend`：Next.js production build
 
-后续每次本地更新 Docker，都先按这份手册执行。
-
-## 1. 已知根因
-
-### 1.1 `502` 的根因
-
-之前本地 `web` 容器里的 Nginx 代理有两个问题：
-
-- 上游地址依赖容器内部服务名，`backend` 重建后容易出现代理异常
-- `/api/...` 路径转发规则不对，可能把真实接口路径吃掉
-
-当前代码已经修复：
-
-- `web` 固定代理到宿主机：
-  - HTTP API: `host.docker.internal:19000`
-  - WebSocket: `host.docker.internal:3001`
-- `/api/` 会先去掉前缀，再转发给后端
-
-相关文件：
-
-- `docker-compose.yml`
-- `frontend/nginx-docker.conf`
-
-### 1.2 菜单/页面不生效的根因
-
-本项目前端是“动态菜单 + 动态路由”模式：
-
-- 菜单来自后端 `/permmenu`
-- 浏览器本地还会缓存：
-  - `base.menuGroup`
-  - `base.menuPerms`
-
-所以即使代码已经改了，如果：
-
-- Docker 里的后端没重建成功
-- 数据库菜单记录没更新
-- 浏览器没清缓存
-
-页面表现仍然可能是旧的。
-
-## 2. 本地 Docker 更新标准流程
-
-每次本地代码改完后，统一执行：
+## 1. 首次启动
 
 ```bash
-docker compose up -d --build --force-recreate backend web
+cp .env.example .env
+docker compose up -d --build
 ```
 
-如果 Agent 代码也改了，再执行：
+后端容器启动时会执行：
 
 ```bash
-docker compose up -d --build --force-recreate agent
+alembic upgrade head
+uvicorn app.main:app --host 0.0.0.0 --port 8000
 ```
 
-不要只重建 `web` 不重建 `backend`，也不要只重建 `backend` 后直接相信前端一定没问题。
+前端容器会执行：
 
-## 3. 更新后必须执行的检查
+```bash
+npm run build
+npm run start
+```
 
-### 3.1 检查容器状态
+## 2. 本地访问地址
+
+- 前端：http://localhost:3100
+- 后端健康检查：http://localhost:8001/health
+- 后端 OpenAPI：http://localhost:8001/api/v1/openapi.json
+- PostgreSQL：localhost:5433
+- Redis：localhost:6380
+- MinIO API：http://localhost:9002
+- MinIO 控制台：http://localhost:9003
+
+端口从 `.env` 读取：
+
+```env
+DB_HOST_PORT=5433
+REDIS_HOST_PORT=6380
+BACKEND_HOST_PORT=8001
+FRONTEND_HOST_PORT=3100
+MINIO_API_PORT=9002
+MINIO_CONSOLE_PORT=9003
+```
+
+## 3. 日常更新代码后的启动
+
+代码更新后重建服务：
+
+```bash
+docker compose up -d --build
+```
+
+只查看状态：
 
 ```bash
 docker compose ps
 ```
 
-应至少看到：
-
-- `backend` `Up`
-- `web` `Up`
-- `postgres` `Up`
-- `redis` `Up`
-
-### 3.2 检查后端直连是否正常
+查看日志：
 
 ```bash
-curl -sS -i "http://127.0.0.1:19000/admin/base/open/captcha?height=50&width=120"
+docker compose logs -f backend
+docker compose logs -f frontend
 ```
 
-预期：
+## 4. Docker Hub 超时处理
 
-- HTTP `200`
-- 返回 JSON `code: 1000`
+如果构建时卡在 `failed to fetch oauth token` 或拉取 Docker Hub 镜像超时，可以在 `.env` 覆盖镜像源。这台机器上已验证可访问的备用配置是：
 
-### 3.3 检查前端代理是否正常
+```env
+PYTHON_IMAGE=docker.m.daocloud.io/library/python:3.12-slim
+NODE_IMAGE=docker.m.daocloud.io/library/node:20-alpine
+POSTGRES_IMAGE=docker.m.daocloud.io/library/postgres:16-alpine
+REDIS_IMAGE=docker.m.daocloud.io/library/redis:7-alpine
+MINIO_IMAGE=quay.io/minio/minio:latest
+NPM_REGISTRY=https://registry.npmmirror.com
+```
+
+然后重新执行：
 
 ```bash
-curl -sS -i "http://127.0.0.1:8080/api/admin/base/open/captcha?height=50&width=120"
+docker compose up -d --build
 ```
 
-预期：
+## 5. 端口冲突处理
 
-- HTTP `200`
-- 返回 JSON `code: 1000`
+如果本机已有其他容器占用默认端口，只改 `.env` 即可。例如当前本机把 ComeBike 前端、Redis、MinIO 改到：
 
-如果这里是 `502`：
+```env
+REDIS_HOST_PORT=6381
+FRONTEND_HOST_PORT=3101
+MINIO_API_PORT=9012
+MINIO_CONSOLE_PORT=9013
+S3_PUBLIC_ENDPOINT_URL=http://localhost:9012
+NEXT_PUBLIC_ASSET_BASE_URL=http://localhost:9012
+```
 
-- 先看 `web` 容器日志
-- 再看 `backend` 容器日志
+`docker-compose.yml` 会根据 `FRONTEND_HOST_PORT` 自动给后端生成 `CORS_ORIGINS`。因此前端从 `3100` 改到 `3101` 时，不需要再手动修改后端 CORS 白名单。
 
-命令：
+后端内部仍然通过 Docker 网络访问 `redis:6379` 和 `minio:9000`，不受宿主机端口变化影响。
+
+## 6. 验证
 
 ```bash
-docker compose logs --tail=100 web
-docker compose logs --tail=100 backend
+curl -fsS http://127.0.0.1:8001/health
+curl -fsS http://127.0.0.1:${FRONTEND_HOST_PORT:-3100}
 ```
 
-### 3.4 浏览器端验证
+预期后端健康检查返回：
 
-打开：
-
-- `http://localhost:8080`
-
-如果菜单、权限、页面还像旧版本：
-
-1. 退出登录
-2. 强制刷新
-3. 清理浏览器本地缓存：
-   - `base.menuGroup`
-   - `base.menuPerms`
-4. 重新登录
-
-## 4. 常见问题与处理
-
-### 4.1 一进页面就跳登录页
-
-先区分两种情况：
-
-- `401`：权限接口被拦，前端会强制登出
-- `404`：动态菜单记录里 `view_path` 缺失或路由没注册
-
-排查顺序：
-
-1. 看浏览器网络面板，请求状态码是 `401` 还是 `404`
-2. 看后端菜单记录是否有正确的 `view_path`
-3. 看该页面权限按钮是否已分配到角色
-
-### 4.2 `提示词管理` 点击后进 404
-
-这个功能有一个历史坑：
-
-- 菜单记录存在
-- 但数据库里 `view_path` 可能是 `null`
-
-正确值应为：
-
-```text
-modules/wxwork/views/prompt-template/index.vue
+```json
+{"status":"ok","environment":"development"}
 ```
 
-### 4.3 `admin` 能看到别人的企微账号
+## 7. 重置本地数据
 
-这个功能也有一个历史坑：
+这会删除数据库、Redis 和 MinIO 的 Docker volume，只在确认不需要本地数据时执行：
 
-- 旧逻辑里 `admin` 会跳过 `sysUserId` 过滤
-- 所以会看到所有企微账号
-
-当前目标逻辑：
-
-- 所有后台账号都只看自己绑定的企微账号
-- 不再因为是 `admin` 就自动看全量
-
-## 5. 当前本地端口约定
-
-- 前端：`8080`
-- 后端：`19000`
-- WebSocket：`3001`
-- Agent：`18000`
-- Redis：`6379`
-
-## 6. 每次我处理本地 Docker 问题时的默认动作
-
-以后如果再次出现“更新 Docker 后异常”，默认先按这套流程处理：
-
-1. 查 `docker compose ps`
-2. 查后端直连 `19000`
-3. 查前端代理 `8080/api/...`
-4. 查 `web` / `backend` 日志
-5. 确认菜单缓存是否需要清理
-
-不要跳过这些步骤直接猜。
+```bash
+docker compose down -v
+docker compose up -d --build
+```

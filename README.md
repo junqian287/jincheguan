@@ -1,24 +1,38 @@
 # ComeBike — 电动车门店经营系统
 
-## 快速启动
+## 快速启动（Docker）
+
+当前项目的推荐启动方式是 Docker Compose：`db`、`redis`、`minio`、`backend`、`frontend` 会一起启动，后端容器启动时会自动执行 Alembic 数据库迁移。
 
 ### 1. 复制环境变量
 ```bash
 cp .env.example .env
 ```
 
-### 2. 启动所有服务（Docker）
+### 2. 启动所有服务
 ```bash
 docker compose up -d --build
 ```
 
-后端容器启动时会自动执行 Alembic 数据库迁移。
+如果只是日常重启且镜像不需要重建，可以执行：
+
+```bash
+docker compose up -d
+```
 
 ### 3. 访问
 - 前端：http://localhost:3100
 - 后端健康检查：http://localhost:8001/health
 - 后端 OpenAPI：http://localhost:8001/api/v1/openapi.json
 - MinIO 控制台：http://localhost:9003（账号/密码：minioadmin/minioadmin）
+
+### 4. 常用检查
+
+```bash
+docker compose ps
+docker compose logs -f backend
+docker compose logs -f frontend
+```
 
 ## 分支协作
 
@@ -30,7 +44,7 @@ docker compose up -d --build
 - `release/*`：发版准备
 - `hotfix/*`：线上热修
 
-详细规则见：[docs/architecture/gitflow-branching.md](/Users/jinjin/code/project/ebike-erp/docs/architecture/gitflow-branching.md)
+详细规则见：[docs/architecture/gitflow-branching.md](docs/architecture/gitflow-branching.md)
 
 常用分支创建命令：
 
@@ -45,8 +59,8 @@ docker compose up -d --build
 ## 常见问题
 
 - 如果前端操作时提示 `Network Error`，优先看后端日志和数据库迁移状态，不要先判断成前端断网。
-- 排查与修复手册见：[docs/runbooks/network-error-runbook.md](/Users/jinjin/code/project/ebike-erp/docs/runbooks/network-error-runbook.md)
-- 生产运维与备份/告警配置见：[docs/runbooks/operations-runbook.md](/Users/jinjin/code/project/ebike-erp/docs/runbooks/operations-runbook.md)
+- 排查与修复手册见：[docs/runbooks/network-error-runbook.md](docs/runbooks/network-error-runbook.md)
+- 生产运维与备份/告警配置见：[docs/runbooks/operations-runbook.md](docs/runbooks/operations-runbook.md)
 
 ## 本地开发（不用 Docker）
 
@@ -106,4 +120,4 @@ ComeBike/
         └── shared/          # 认证、布局、通用 UI、共享工具
 ```
 
-模块边界与协作约定见：[docs/architecture/module-boundaries.md](/Users/jinjin/code/project/ebike-erp/docs/architecture/module-boundaries.md)。
+模块边界与协作约定见：[docs/architecture/module-boundaries.md](docs/architecture/module-boundaries.md)。
