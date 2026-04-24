@@ -28,6 +28,16 @@
   --color-rail-ink-subtle: hsl(220 10% 42%);
   --color-rail-hairline: hsl(220 10% 16%);
 
+  /* ---------- App Sidebar (layered light side nav) ---------- */
+  --color-sidebar: hsl(205 8% 94%);
+  --color-sidebar-surface: hsl(30 18% 99%);
+  --color-sidebar-active: hsl(0 0% 100%);
+  --color-sidebar-hover: hsl(205 10% 90%);
+  --color-sidebar-ink: hsl(220 14% 16%);
+  --color-sidebar-ink-muted: hsl(220 7% 39%);
+  --color-sidebar-ink-subtle: hsl(220 5% 58%);
+  --color-sidebar-hairline: hsl(210 10% 84%);
+
   /* ---------- Accent — Terracotta ---------- */
   --color-accent: hsl(14 65% 52%);
   --color-accent-hover: hsl(14 70% 47%);
@@ -247,6 +257,13 @@
     letter-spacing: 0.08em;
     text-transform: uppercase;
     color: var(--color-rail-ink-subtle);
+  }
+  .label-caps-sidebar {
+    font-size: 11px;
+    font-weight: 500;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--color-sidebar-ink-subtle);
   }
 
   .text-balance {

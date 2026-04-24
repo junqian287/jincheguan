@@ -13,7 +13,7 @@
 - Accent ← **Claude**（terracotta 暖陶色——脱离商务蓝套路）
 - 留白/节奏 ← **Apple**（generous breathing room）
 
-**整体布局策略**：`dark rail + light canvas`——深色导航 + 亮色主内容区。长时间阅读友好，视觉上有层次对比。
+**整体布局策略**：`layered light sidebar + light canvas`——应用内导航使用低对比浅色侧栏，主内容区继续保持暖白画布。登录/注册等品牌叙事页可保留深色 editorial rail。
 
 ---
 
@@ -41,6 +41,17 @@
 | `--rail-ink` | `hsl(0 0% 96%)` | 侧栏主文本 |
 | `--rail-ink-muted` | `hsl(220 10% 62%)` | 侧栏次级 |
 | `--rail-hairline` | `hsl(220 10% 18%)` | 侧栏分隔 |
+
+### App Sidebar（应用内浅色导航）
+
+| Token | Value | 角色 |
+|---|---|---|
+| `--sidebar` | `hsl(205 8% 94%)` | 应用侧栏背景，低对比浅灰 |
+| `--sidebar-active` | `hsl(0 0% 100%)` | 当前项 / 浮起层 |
+| `--sidebar-hover` | `hsl(205 10% 90%)` | 悬停态 |
+| `--sidebar-ink` | `hsl(220 14% 16%)` | 侧栏主文本 |
+| `--sidebar-ink-muted` | `hsl(220 7% 39%)` | 次级文本 |
+| `--sidebar-hairline` | `hsl(210 10% 84%)` | 分隔线 / 内联层级线 |
 
 ### Accent — Terracotta（核心品牌色）
 
@@ -125,13 +136,14 @@
 - 行高 44px（紧凑）或 52px（带状态）
 - 所有数字列右对齐 + Geist Mono
 
-### Sidebar (Rail)
+### Sidebar (App)
 
-- 背景 `--rail`，宽 240px
+- 背景 `--sidebar`，宽 252px
 - 导航项高度 32px，圆角 6px，horizontal padding 10px
-- Active：`bg-[rgba(255,255,255,0.06)] text-rail-ink` + 左侧 2px accent 条
+- Active：`--sidebar-active` 白色浮起面 + 左侧 2px accent 条
 - Icon 16px，间距 10px
-- 分组标题：11px UPPERCASE +0.08em，`--rail-ink-muted`，上下 margin
+- 分组标题：11px UPPERCASE +0.08em，`--sidebar-ink-subtle`，上下 margin
+- 分组使用内联展开层级，子项缩进并带 1px `--sidebar-hairline` 竖向引导线
 
 ---
 
@@ -204,7 +216,7 @@
 Canvas bg: hsl(30 20% 99%)
 Ink:       hsl(220 14% 10%)
 Accent:    hsl(14 65% 52%)  ← terracotta
-Rail:      hsl(222 20% 7%)
+Sidebar:   hsl(205 8% 94%)
 Hairline:  hsl(220 13% 91%)
 
 Body font: Geist Sans 14/1.55

@@ -31,7 +31,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
   return (
     <div className="relative flex h-screen overflow-hidden bg-[var(--color-canvas)]">
-      {/* Desktop rail */}
+      {/* Desktop sidebar */}
       <div className="hidden md:flex md:flex-shrink-0">
         <Sidebar />
       </div>
@@ -42,7 +42,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           type="button"
           aria-label="关闭导航菜单蒙层"
           onClick={() => setMobileSidebarOpen(false)}
-          className={`absolute inset-0 bg-[color:hsl(222_22%_7%_/_0.45)] backdrop-blur-[2px] transition-opacity duration-300 ${
+          className={`absolute inset-0 bg-[color:hsl(220_14%_10%_/_0.26)] backdrop-blur-[2px] transition-opacity duration-300 ${
             mobileSidebarOpen ? "opacity-100" : "opacity-0"
           }`}
         />
