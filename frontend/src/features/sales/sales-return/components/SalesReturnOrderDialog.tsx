@@ -9,7 +9,7 @@ import { fetchCounterparties } from "@/features/partners/api/counterparties";
 import { matchesCounterpartyForBusiness, type SalesBusinessType } from "@/features/sales/lib/business";
 import { useSalesReturnReturnableOrders } from "@/features/sales/sales-return/hooks/useSalesReturnOrders";
 import { buildWarehouseOptions, pickWarehouseName } from "@/features/inventory/warehouses/lib/warehouse-options";
-import { cn, formatPrice } from "@/shared/lib/utils";
+import { formatPrice } from "@/shared/lib/utils";
 import type {
   SalesReturnMeta,
   SalesReturnOrderDetail,

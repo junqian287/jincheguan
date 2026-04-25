@@ -19,7 +19,7 @@ from app.modules.procurement.domain.stock_in import VehicleUnit
 from app.modules.identity.domain.user import User
 from app.modules.catalog.domain.vehicle import VehicleSKU
 
-DEFAULT_POSTGRES_ADMIN_URL = "postgresql+asyncpg://erp:erp_secret@localhost:5432/postgres"
+DEFAULT_POSTGRES_ADMIN_URL = "postgresql+asyncpg://erp:erp_secret@localhost:5433/postgres"
 DEFAULT_USER_ID = uuid.UUID("4d7db27f-1fcb-4a7e-99a8-6a67e3e4c100")
 ACCOUNT_NO_RE = re.compile(r"(\d+)$")
 

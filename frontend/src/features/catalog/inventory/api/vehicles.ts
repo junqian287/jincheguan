@@ -156,7 +156,7 @@ export async function uploadVehicleImage(
   formData.append("file", file);
 
   const res = await fetch(
-    `${process.env.NEXT_PUBLIC_API_BASE_URL ?? "http://localhost:8000"}/api/v1/upload/image`,
+    `${process.env.NEXT_PUBLIC_API_BASE_URL ?? "http://localhost:8001"}/api/v1/upload/image`,
     {
       method: "POST",
       body: formData,

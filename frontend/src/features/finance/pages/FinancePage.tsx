@@ -44,7 +44,7 @@ import {
 import { uploadAttachment } from "@/shared/storage/api/upload";
 import { useAuth } from "@/shared/auth";
 import { PortalDropdown } from "@/shared/ui";
-import { cn, formatPrice } from "@/shared/lib/utils";
+import { formatPrice } from "@/shared/lib/utils";
 
 const PAGE_SIZE = 10;
 

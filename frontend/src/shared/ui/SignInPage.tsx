@@ -11,7 +11,7 @@ import { cn } from "@/shared/lib/utils";
 
 /* --------------------------------------------------------------------------
  *  SignInPage — Editorial split (dark rail · light canvas)
- *  See frontend/DESIGN.md for the design tokens.
+ *  See docs/DESIGN.md for the design tokens.
  * ------------------------------------------------------------------------ */
 
 const GoogleIcon = () => (

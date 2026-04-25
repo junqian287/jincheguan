@@ -36,7 +36,7 @@ column "reference_amount" of relation "financial_records" does not exist
 
 对应原因：
 
-- 代码已使用 [backend/alembic/versions/0032_add_financial_reference_amount.py](/Users/qianqian/Develpoment/ERP-System/backend/alembic/versions/0032_add_financial_reference_amount.py)
+- 代码已使用 [backend/alembic/versions/0032_add_financial_reference_amount.py](../../backend/alembic/versions/0032_add_financial_reference_amount.py)
 - 但数据库还停在 `0031`
 
 2. `financial_records.account_id` 不存在
@@ -49,7 +49,7 @@ column "account_id" of relation "financial_records" does not exist
 
 对应原因：
 
-- 代码已使用 [backend/alembic/versions/0033_add_accounts_and_financial_account_link.py](/Users/qianqian/Develpoment/ERP-System/backend/alembic/versions/0033_add_accounts_and_financial_account_link.py)
+- 代码已使用 [backend/alembic/versions/0033_add_accounts_and_financial_account_link.py](../../backend/alembic/versions/0033_add_accounts_and_financial_account_link.py)
 - 但数据库还停在 `0032`
 
 ## 3. 标准排查流程
@@ -61,7 +61,7 @@ column "account_id" of relation "financial_records" does not exist
 ### 3.1 查后端日志
 
 ```bash
-docker compose logs --tail=160 backend
+docker compose --profile full logs --tail=160 backend
 ```
 
 重点看有没有：
@@ -74,7 +74,9 @@ docker compose logs --tail=160 backend
 ### 3.2 查当前数据库版本
 
 ```bash
-docker compose exec backend alembic current
+cd backend
+source .venv/bin/activate
+alembic current
 docker compose exec db psql -U erp -d erp_db -c "SELECT version_num FROM alembic_version;"
 ```
 
@@ -89,35 +91,33 @@ ls backend/alembic/versions
 ### 3.4 执行迁移
 
 ```bash
-docker compose exec backend alembic upgrade head
+cd backend
+source .venv/bin/activate
+alembic upgrade head
 ```
 
 然后再确认一次：
 
 ```bash
-docker compose exec backend alembic current
+alembic current
 ```
 
-预期应该看到：
-
-```text
-0033 (head)
-```
-
-或后续更高版本的 `head`。
+预期应看到当前仓库最新 migration 对应的 `head`，版本号不要落后于 `backend/alembic/versions/` 中的最新文件。
 
 ## 4. 这次问题的直接修复方式
 
 当前仓库这次需要的修复命令是：
 
 ```bash
-docker compose exec backend alembic upgrade head
+cd backend
+source .venv/bin/activate
+alembic upgrade head
 ```
 
 执行后确认：
 
 ```bash
-docker compose exec backend alembic current
+alembic current
 ```
 
 如果需要核对字段是否真的落库：
@@ -155,15 +155,19 @@ docker compose exec db psql -U erp -d erp_db -c "\d financial_records"
 固定动作：
 
 ```bash
-docker compose exec backend alembic upgrade head
+cd backend
+source .venv/bin/activate
+alembic upgrade head
 ```
 
 建议把下面这组命令当成这个仓库的固定开发收尾动作：
 
 ```bash
 docker compose up -d
-docker compose exec backend alembic upgrade head
-docker compose logs --tail=80 backend
+cd backend
+source .venv/bin/activate
+alembic upgrade head
+uvicorn app.main:app --reload --port 8001
 ```
 
 ## 7. 推荐的日常开发规则
@@ -171,7 +175,9 @@ docker compose logs --tail=80 backend
 ### 7.1 每次拉最新代码后
 
 ```bash
-docker compose exec backend alembic upgrade head
+cd backend
+source .venv/bin/activate
+alembic upgrade head
 ```
 
 ### 7.2 每次自己新增 migration 后
@@ -179,7 +185,9 @@ docker compose exec backend alembic upgrade head
 先提交 migration 文件，再立即本地执行：
 
 ```bash
-docker compose exec backend alembic upgrade head
+cd backend
+source .venv/bin/activate
+alembic upgrade head
 ```
 
 ### 7.3 不要依赖“服务能启动就代表数据库没问题”
@@ -192,9 +200,10 @@ docker compose exec backend alembic upgrade head
 下一次直接先执行这三步：
 
 ```bash
-docker compose logs --tail=160 backend
-docker compose exec backend alembic current
-docker compose exec backend alembic upgrade head
+cd backend
+source .venv/bin/activate
+alembic current
+alembic upgrade head
 ```
 
 如果升级后问题仍在，再继续查新的 traceback，不要停留在前端提示文案本身。

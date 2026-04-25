@@ -11,15 +11,15 @@ class Settings(BaseSettings):
     LOG_LEVEL: str = "INFO"
 
     # 数据库
-    DATABASE_URL: str = "postgresql+asyncpg://erp:erp_secret@localhost:5432/erp_db"
+    DATABASE_URL: str = "postgresql+asyncpg://erp:erp_secret@localhost:5433/erp_db"
     SQL_SLOW_QUERY_THRESHOLD_MS: int = 200
 
     # Redis
-    REDIS_URL: str = "redis://localhost:6379/0"
+    REDIS_URL: str = "redis://localhost:6380/0"
 
     # S3 / MinIO
-    S3_ENDPOINT_URL: str = "http://localhost:9000"        # 后端容器内部访问地址
-    S3_PUBLIC_ENDPOINT_URL: str = "http://localhost:9000" # 浏览器可访问的公开地址
+    S3_ENDPOINT_URL: str = "http://localhost:9002"
+    S3_PUBLIC_ENDPOINT_URL: str = "http://localhost:9002"
     S3_ACCESS_KEY: str = "minioadmin"
     S3_SECRET_KEY: str = "minioadmin"
     S3_BUCKET_NAME: str = "erp-assets"

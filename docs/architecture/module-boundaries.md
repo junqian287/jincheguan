@@ -44,9 +44,15 @@
 - `backend/tests/shared/`
   - 数据库、迁移、配置、存储等共享基础设施测试
 - `docs/architecture/`
-  - 架构、模块边界、Gitflow、技术演进记录
-- `docs/product/`
-  - 产品对象和业务规则说明
+  - 架构、模块边界、Gitflow
+- `docs/DESIGN.md`
+  - UI 设计系统
+- `docs/PRODUCT_RULES.md`
+  - 产品规则
+- `docs/TECH_DEBT.md`
+  - 技术债和功能缺口
+- `docs/generated/`
+  - 由脚本生成的 API、数据库、前端路由摘要
 - `docs/runbooks/`
   - 排障、运维、备份恢复手册
 - `assets/marketing/raw/`
@@ -187,7 +193,7 @@
 - 后端路由、服务、schema、ORM 模型已经收口到模块目录或共享目录
 - 前端页面、业务组件、api、hooks、types、通用工具已经收口到 `features/` 或 `shared/`
 - 后端测试已经按模块镜像到 `backend/tests/modules/*` 和 `backend/tests/shared/*`
-- 文档已经按 `architecture / product / runbooks / adr` 归类
+- 文档已经按 `architecture / generated / runbooks` 和少量顶层主题文档归位
 - 原始营销素材已经移入 `assets/marketing/raw`
 - 旧全局桶目录已经移除，当前结构已经完成主目标重组
 - 当前结构已经适合多人按业务域协作

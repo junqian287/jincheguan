@@ -14,7 +14,7 @@ import httpx
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="压测出库确认链路")
-    parser.add_argument("--base-url", default="http://localhost:8000", help="后端 API 根地址")
+    parser.add_argument("--base-url", default="http://localhost:8001", help="后端 API 根地址")
     parser.add_argument("--username", default="admin", help="登录用户名")
     parser.add_argument("--password", default="admin123", help="登录密码")
     parser.add_argument("--orders", type=int, default=50, help="要压测的出库单数量")

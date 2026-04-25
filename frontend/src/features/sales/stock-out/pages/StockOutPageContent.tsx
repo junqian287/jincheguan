@@ -302,8 +302,8 @@ export function StockOutPageContent({
               <FilterField label="搜索">
                 <div className="relative">
                   <Search
-                    size={13}
-                    className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2"
+                    size={14}
+                    className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2"
                     style={{ color: "var(--color-ink-faint)" }}
                   />
                   <input
@@ -311,7 +311,7 @@ export function StockOutPageContent({
                     onChange={(e) => setSearchInput(e.target.value)}
                     onKeyDown={(e) => e.key === "Enter" && handleSearch()}
                     placeholder={`单号 / ${customerLabel}`}
-                    className="input-ink min-w-[220px] pl-8"
+                    className="input-ink input-ink-icon-left min-w-[220px]"
                   />
                 </div>
               </FilterField>

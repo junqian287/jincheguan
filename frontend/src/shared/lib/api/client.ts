@@ -1,7 +1,7 @@
 import axios, { type AxiosRequestConfig } from "axios";
 
 export const apiClient = axios.create({
-  baseURL: process.env.NEXT_PUBLIC_API_BASE_URL ?? "http://localhost:8000",
+  baseURL: process.env.NEXT_PUBLIC_API_BASE_URL ?? "http://localhost:8001",
   headers: { "Content-Type": "application/json" },
   timeout: 15000,
   withCredentials: true,

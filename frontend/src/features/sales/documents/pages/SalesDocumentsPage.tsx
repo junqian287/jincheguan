@@ -364,7 +364,7 @@ export default function SalesDocumentsPage() {
                   color: "var(--color-warning)",
                 }}
               >
-                当前"销售换货"还未接入真实业务数据；汇总表暂支持出库与退货。
+                当前“销售换货”还未接入真实业务数据；汇总表暂支持出库与退货。
               </div>
             ) : null}
           </section>

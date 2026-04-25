@@ -204,7 +204,7 @@ export function VehicleUnitsModal({ vehicle, open, onClose }: VehicleUnitsModalP
               color: "var(--color-ink-muted)",
             }}
           >
-            当前页按已确认入库单中的车架号展示单车信息。未录车架号的库存会计入"未录车架号"，但无法展开到单车级别。
+            当前页按已确认入库单中的车架号展示单车信息。未录车架号的库存会计入“未录车架号”，但无法展开到单车级别。
           </div>
 
           {/* 批量调拨 */}

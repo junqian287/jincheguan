@@ -15,6 +15,24 @@
 - 生产环境下如果 `AUTH_COOKIE_SECURE=false` 会直接启动失败
 - 生产环境下如果 `CORS_ORIGINS` 还含有 `localhost` 会直接启动失败
 
+## 本地运行模式
+
+日常开发默认使用半 Docker：
+
+```bash
+docker compose up -d
+```
+
+这只启动 PostgreSQL、Redis、MinIO。前端和后端在本机跑。
+
+上线前自测或演示时使用全 Docker：
+
+```bash
+docker compose --profile full up -d --build
+```
+
+这会同时启动前端、后端、PostgreSQL、Redis、MinIO。
+
 ## 慢查询日志
 
 后端已经在 SQLAlchemy 引擎层打开慢查询日志。
@@ -83,7 +101,7 @@ alembic upgrade head
 如果本地已经起了 `docker compose` 里的 PostgreSQL，可以直接运行：
 
 ```bash
-POSTGRES_TEST_ADMIN_URL=postgresql+asyncpg://erp:erp_secret@localhost:5432/postgres \
+POSTGRES_TEST_ADMIN_URL=postgresql+asyncpg://erp:erp_secret@localhost:5433/postgres \
 PYTHONPATH=backend \
 pytest -q backend/tests/shared/db/test_postgres_concurrency.py
 ```

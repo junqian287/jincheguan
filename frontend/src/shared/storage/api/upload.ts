@@ -1,6 +1,6 @@
 export type AttachmentUploadPurpose = "stock_in_attachment" | "financial_attachment";
 
-const API_BASE_URL = process.env.NEXT_PUBLIC_API_BASE_URL ?? "http://localhost:8000";
+const API_BASE_URL = process.env.NEXT_PUBLIC_API_BASE_URL ?? "http://localhost:8001";
 
 export async function uploadAttachment(
   file: File,

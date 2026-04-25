@@ -1,4 +1,5 @@
 services:
+  # PostgreSQL 数据库：保存业务数据、用户、单据、库存、财务等。
   db:
     image: ${POSTGRES_IMAGE:-postgres:16-alpine}
     restart: unless-stopped
@@ -7,32 +8,41 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-erp_secret}
       POSTGRES_DB: ${POSTGRES_DB:-erp_db}
     ports:
+      # 宿主机 5433 -> 容器内 5432；本机工具连接 localhost:5433。
       - "${DB_HOST_PORT:-5433}:5432"
     volumes:
+      # 数据库数据持久化，容器重建后数据仍保留。
       - postgres_data:/var/lib/postgresql/data
     healthcheck:
+      # 等数据库真正可连接后，后端再启动。
       test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-erp}"]
       interval: 10s
       timeout: 5s
       retries: 5
 
+  # Redis：用于缓存、幂等、后续队列等轻量状态。
   redis:
     image: ${REDIS_IMAGE:-redis:7-alpine}
     restart: unless-stopped
     ports:
+      # 宿主机 6380 -> 容器内 6379；本机工具连接 localhost:6380。
       - "${REDIS_HOST_PORT:-6380}:6379"
     volumes:
       - redis_data:/data
 
+  # MinIO：本地 S3 兼容对象存储，用来保存上传图片和附件。
   minio:
     image: ${MINIO_IMAGE:-minio/minio:latest}
     restart: unless-stopped
+    # API 走容器内 9000；控制台走容器内 9001。
     command: server /data --console-address ":9001"
     environment:
       MINIO_ROOT_USER: ${MINIO_ROOT_USER:-minioadmin}
       MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-minioadmin}
     ports:
+      # 浏览器和后端本机访问对象文件用 localhost:9002。
       - "${MINIO_API_PORT:-9002}:9000"
+      # MinIO 管理控制台：http://localhost:9003。
       - "${MINIO_CONSOLE_PORT:-9003}:9001"
     volumes:
       - minio_data:/data
@@ -42,7 +52,10 @@ services:
       timeout: 5s
       retries: 5
 
+  # FastAPI 后端：提供 API、认证、业务逻辑、数据库迁移。
+  # 默认半 Docker 模式不会启动它；需要全 Docker 时加 --profile full。
   backend:
+    profiles: ["full"]
     build:
       context: ./backend
       dockerfile: Dockerfile
@@ -50,16 +63,21 @@ services:
         PYTHON_IMAGE: ${PYTHON_IMAGE:-python:3.12-slim}
     restart: unless-stopped
     ports:
+      # 宿主机 8001 -> 容器内 8000；浏览器和前端访问 localhost:8001。
       - "${BACKEND_HOST_PORT:-8001}:8000"
     environment:
       ENVIRONMENT: ${ENVIRONMENT:-development}
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
       BUSINESS_TIMEZONE: ${BUSINESS_TIMEZONE:-Asia/Shanghai}
       CORS_ORIGINS: '["http://localhost:3000","http://127.0.0.1:3000","http://localhost:${FRONTEND_HOST_PORT:-3100}","http://127.0.0.1:${FRONTEND_HOST_PORT:-3100}"]'
+      # 容器之间访问数据库走服务名 db 和容器内端口 5432。
       DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-erp}:${POSTGRES_PASSWORD:-erp_secret}@db:5432/${POSTGRES_DB:-erp_db}
       SQL_SLOW_QUERY_THRESHOLD_MS: ${SQL_SLOW_QUERY_THRESHOLD_MS:-200}
+      # 容器之间访问 Redis 走服务名 redis 和容器内端口 6379。
       REDIS_URL: redis://redis:6379/0
+      # 后端容器内部访问 MinIO 走服务名 minio。
       S3_ENDPOINT_URL: http://minio:9000
+      # 返回给浏览器的文件 URL 要使用宿主机可访问地址。
       S3_PUBLIC_ENDPOINT_URL: ${S3_PUBLIC_ENDPOINT_URL:-http://localhost:9002}
       S3_ACCESS_KEY: ${MINIO_ROOT_USER:-minioadmin}
       S3_SECRET_KEY: ${MINIO_ROOT_PASSWORD:-minioadmin}
@@ -74,10 +92,12 @@ services:
       SENTRY_DSN: ${SENTRY_DSN:-}
       SENTRY_TRACES_SAMPLE_RATE: ${SENTRY_TRACES_SAMPLE_RATE:-0.0}
     depends_on:
+      # 后端必须等数据库健康、Redis 启动后再启动。
       db:
         condition: service_healthy
       redis:
         condition: service_started
+    # 启动脚本会先执行 Alembic migration，再启动 uvicorn。
     command: sh /app/docker-entrypoint.sh
     healthcheck:
       test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=2).read()\""]
@@ -86,21 +106,27 @@ services:
       retries: 5
       start_period: 20s
 
+  # Next.js 前端：生产模式构建后运行。
+  # 默认半 Docker 模式不会启动它；需要全 Docker 时加 --profile full。
   frontend:
+    profiles: ["full"]
     build:
       context: ./frontend
       dockerfile: Dockerfile
       args:
         NODE_IMAGE: ${NODE_IMAGE:-node:20-alpine}
         NPM_REGISTRY: ${NPM_REGISTRY:-https://registry.npmjs.org/}
-        NEXT_PUBLIC_API_BASE_URL: ${NEXT_PUBLIC_API_BASE_URL:-http://localhost:8001}
+        # 这些值会在前端构建时写入浏览器端代码。
+        NEXT_PUBLIC_API_BASE_URL: ${NEXT_PUBLIC_API_BASE_URL:-http://localhost:${BACKEND_HOST_PORT:-8001}}
         NEXT_PUBLIC_ASSET_BASE_URL: ${NEXT_PUBLIC_ASSET_BASE_URL:-http://localhost:9002}
     restart: unless-stopped
     ports:
+      # 宿主机 3100 -> 容器内 3000；访问 http://localhost:3100。
       - "${FRONTEND_HOST_PORT:-3100}:3000"
     environment:
       NODE_ENV: production
-      NEXT_PUBLIC_API_BASE_URL: ${NEXT_PUBLIC_API_BASE_URL:-http://localhost:8001}
+      NEXT_PUBLIC_API_BASE_URL: ${NEXT_PUBLIC_API_BASE_URL:-http://localhost:${BACKEND_HOST_PORT:-8001}}
+      # 前端服务端渲染时访问后端容器内部地址。
       INTERNAL_API_BASE_URL: http://backend:8000
       NEXT_PUBLIC_ASSET_BASE_URL: ${NEXT_PUBLIC_ASSET_BASE_URL:-http://localhost:9002}
     depends_on:
@@ -108,6 +134,7 @@ services:
         condition: service_healthy
 
 volumes:
+  # 以下 volume 用来持久化数据库、Redis、MinIO 数据。
   postgres_data:
   redis_data:
   minio_data:

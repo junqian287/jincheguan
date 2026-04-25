@@ -1290,7 +1290,7 @@ export function StockOutOrderDialog({
                 color: "var(--color-accent)",
               }}
             >
-              将直接新增到"往来客户管理"，固定为"个人 / 客户 / 启用"。
+              将直接新增到“往来客户管理”，固定为“个人 / 客户 / 启用”。
             </div>
             <div className="grid gap-4 md:grid-cols-2">
               <InlineField label="客户姓名">
