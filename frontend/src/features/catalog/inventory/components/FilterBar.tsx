@@ -227,7 +227,7 @@ export function SearchBar({ value, onChange, onSearch }: SearchBarProps) {
     <div className="relative w-full lg:w-[320px]">
       <Search
         size={13}
-        className="absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
+        className="absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none"
         style={{ color: "var(--color-ink-faint)" }}
       />
       <input
@@ -236,7 +236,7 @@ export function SearchBar({ value, onChange, onSearch }: SearchBarProps) {
         value={value}
         onChange={(e) => onChange(e.target.value)}
         onKeyDown={(e) => e.key === "Enter" && onSearch()}
-        className="input-ink w-full pl-8"
+        className="input-ink w-full pr-8"
       />
     </div>
   );

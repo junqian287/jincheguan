@@ -25,6 +25,7 @@ export interface VehicleSKU {
 
 export interface Vehicle {
   id: string;
+  color_group_id: string | null;
   product_type: ProductType;
   brand: string;
   model_name: string;

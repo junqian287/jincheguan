@@ -2,6 +2,7 @@ import pytest
 from httpx import AsyncClient
 
 from app.shared.security.security import create_access_token
+from tests.helpers import with_color_group
 
 
 @pytest.mark.asyncio
@@ -78,20 +79,18 @@ async def test_company_employee_shares_business_data_scope(client: AsyncClient):
     employee = create_res.json()
     assert employee["tenant_id"] == "4d7db27f-1fcb-4a7e-99a8-6a67e3e4c100"
 
-    vehicle_res = await client.post(
-        "/api/v1/vehicles",
-        json={
-            "brand": "宗申",
-            "model_name": "共享车型A",
-            "vehicle_category": "三轮车",
-            "vehicle_type": "三开",
-            "battery_spec": "60V20Ah",
-            "cost_price": 4100,
-            "sale_price": 4699,
-            "status": "在售",
-            "skus": [{"color": "星夜黑"}],
-        },
-    )
+    payload = {
+        "brand": "宗申",
+        "model_name": "共享车型A",
+        "vehicle_category": "三轮车",
+        "vehicle_type": "三开",
+        "battery_spec": "60V20Ah",
+        "cost_price": 4100,
+        "sale_price": 4699,
+        "status": "在售",
+        "skus": [{"color": "星夜黑"}],
+    }
+    vehicle_res = await client.post("/api/v1/vehicles", json=await with_color_group(client, payload))
     assert vehicle_res.status_code == 201
     vehicle = vehicle_res.json()
 

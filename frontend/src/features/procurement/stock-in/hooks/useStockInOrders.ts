@@ -13,7 +13,6 @@ import {
   fetchStockInStats,
   getStockInOrder,
   updateStockInDraft,
-  voidStockInOrder,
   type StockInUpsertPayload,
 } from "@/features/procurement/stock-in/api/stock-in";
 import {
@@ -140,18 +139,6 @@ export function useDeleteStockInDraft() {
     onSuccess: () => {
       invalidate();
       toast.success("草稿已删除");
-    },
-    onError: (err: Error) => toast.error(err.message),
-  });
-}
-
-export function useVoidStockInOrder() {
-  const invalidate = useInvalidateStockInQueries();
-  return useMutation({
-    mutationFn: voidStockInOrder,
-    onSuccess: () => {
-      invalidate();
-      toast.success("入库单已作废");
     },
     onError: (err: Error) => toast.error(err.message),
   });

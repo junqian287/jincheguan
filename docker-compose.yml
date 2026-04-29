@@ -97,6 +97,8 @@ services:
         condition: service_healthy
       redis:
         condition: service_started
+      minio:
+        condition: service_healthy
     # 启动脚本会先执行 Alembic migration，再启动 uvicorn。
     command: sh /app/docker-entrypoint.sh
     healthcheck:

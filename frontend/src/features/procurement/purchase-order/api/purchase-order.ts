@@ -124,11 +124,6 @@ export async function deletePurchaseOrderDraft(id: string): Promise<void> {
   await apiClient.delete(`${BASE}/${id}`);
 }
 
-export async function voidPurchaseOrder(id: string): Promise<PurchaseOrderDetail> {
-  const res = await apiClient.post<PurchaseOrderDetail>(`${BASE}/${id}/void`);
-  return res.data;
-}
-
 export async function markPurchaseOrderInbound(id: string): Promise<PurchaseOrderDetail> {
   const res = await apiClient.post<PurchaseOrderDetail>(`${BASE}/${id}/inbound`, undefined, {
     timeout: PURCHASE_ORDER_MUTATION_TIMEOUT,

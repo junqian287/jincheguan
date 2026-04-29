@@ -1,36 +1,5 @@
 import { z } from "zod";
-
-function normalizeColor(value: string) {
-  return value.trim();
-}
-
-const COLOR_KEYWORDS = [
-  "红",
-  "橙",
-  "黄",
-  "绿",
-  "青",
-  "蓝",
-  "紫",
-  "黑",
-  "白",
-  "灰",
-  "银",
-  "金",
-  "粉",
-  "棕",
-  "褐",
-  "咖",
-  "米",
-  "卡其",
-];
-
-function isValidColorName(value: string) {
-  const normalized = normalizeColor(value);
-  if (!normalized) return false;
-  if (!/^[\u4e00-\u9fa5]+$/.test(normalized)) return false;
-  return COLOR_KEYWORDS.some((keyword) => normalized.includes(keyword));
-}
+import { isValidColorName, normalizeColor } from "@/features/catalog/color-groups/lib/colorValidation";
 
 // SKU 只维护颜色，不在车型层维护库存
 export const skuFormSchema = z.object({
@@ -48,6 +17,7 @@ export const vehicleFormSchema = z
     product_type: z.enum(["整车", "电池", "配件"], {
       required_error: "请选择商品类型",
     }),
+    color_group_id: z.string().nullable().optional(),
     brand: z.string().min(1, "品牌不能为空").max(50),
     model_name: z.string().max(100).optional().or(z.literal("")),
     compatible_model: z.string().max(100).optional().or(z.literal("")),
@@ -82,6 +52,14 @@ export const vehicleFormSchema = z
           code: z.ZodIssueCode.custom,
           message: "请选择车辆大类",
           path: ["vehicle_category"],
+        });
+      }
+
+      if (!data.color_group_id) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: "请选择颜色组",
+          path: ["color_group_id"],
         });
       }
 

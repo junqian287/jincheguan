@@ -28,6 +28,7 @@ import {
 import { useFinancialStatement } from "@/features/finance";
 import { PortalDropdown } from "@/shared/ui";
 import { cn, formatPrice } from "@/shared/lib/utils";
+import { usePersistentPageState } from "@/shared/layout/hooks/usePersistentPageState";
 
 const PAGE_SIZE = 12;
 const ROLE_OPTIONS: CounterpartyRole[] = ["客户", "供应商", "经销商"];
@@ -51,9 +52,12 @@ const EMPTY_FORM: CounterpartyPayload = {
 };
 
 export default function CounterpartiesPage() {
-  const [filters, setFilters] = useState<CounterpartyFilters>(DEFAULT_FILTERS);
-  const [searchInput, setSearchInput] = useState("");
-  const [page, setPage] = useState(0);
+  const [filters, setFilters] = usePersistentPageState<CounterpartyFilters>(
+    "counterparties.filters",
+    DEFAULT_FILTERS
+  );
+  const [searchInput, setSearchInput] = usePersistentPageState("counterparties.searchInput", "");
+  const [page, setPage] = usePersistentPageState("counterparties.page", 0);
   const [editingItem, setEditingItem] = useState<Counterparty | null>(null);
   const [statementItem, setStatementItem] = useState<Counterparty | null>(null);
   const [dialogOpen, setDialogOpen] = useState(false);
@@ -171,11 +175,7 @@ export default function CounterpartiesPage() {
         style={{ borderBottom: "1px solid var(--color-hairline)" }}
       >
         <div>
-          <p className="label-caps mb-2.5">Partners · 往来对象</p>
           <h1 className="text-4xl tracking-tight">往来对象管理</h1>
-          <p className="mt-2 max-w-xl text-[13px]" style={{ color: "var(--color-ink-muted)" }}>
-            统一维护客户、供应商与经销商。点击行可以查看对应的往来账。
-          </p>
         </div>
         <button onClick={handleOpenCreate} className="btn-ink whitespace-nowrap">
           <Plus size={14} />
@@ -216,7 +216,7 @@ export default function CounterpartiesPage() {
                 <div className="relative">
                   <Search
                     size={13}
-                    className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2"
+                    className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2"
                     style={{ color: "var(--color-ink-subtle)" }}
                   />
                   <input
@@ -224,7 +224,7 @@ export default function CounterpartiesPage() {
                     onChange={(e) => setSearchInput(e.target.value)}
                     onKeyDown={(e) => e.key === "Enter" && handleSearch()}
                     placeholder="名称 / 联系人 / 电话"
-                    className="input-ink w-64 pl-8"
+                    className="input-ink w-64 pr-8"
                   />
                 </div>
               </FilterField>
@@ -421,7 +421,7 @@ export default function CounterpartiesPage() {
               >
                 <div>
                   <p className="label-caps mb-1">
-                    {editingItem ? "Edit · 编辑" : "Create · 新增"}
+                    {editingItem ? "编辑" : "新增"}
                   </p>
                   <h3 className="text-[19px] font-medium tracking-tight">
                     {editingItem ? "编辑往来对象" : "新增往来对象"}
@@ -527,7 +527,7 @@ export default function CounterpartiesPage() {
                     <textarea
                       value={form.remark ?? ""}
                       onChange={(e) => setForm((prev) => ({ ...prev, remark: e.target.value }))}
-                      placeholder="可选 · 用于记录合作条款、结算方式等"
+                      placeholder="合作条款 / 结算方式"
                       className="input-ink min-h-24 py-2.5 leading-relaxed"
                       style={{ height: "auto" }}
                     />
@@ -605,7 +605,6 @@ function CounterpartyStatementDialog({
           style={{ borderBottom: "1px solid var(--color-hairline)" }}
         >
           <div>
-            <p className="label-caps mb-1">Statement · 往来账</p>
             <h3 className="text-[20px] font-medium tracking-tight">
               {item.name}
               <span className="ml-2 text-[13px]" style={{ color: "var(--color-ink-subtle)" }}>
@@ -613,7 +612,7 @@ function CounterpartyStatementDialog({
               </span>
             </h3>
             <p className="mt-1 text-[12px]" style={{ color: "var(--color-ink-muted)" }}>
-              查看这位往来对象的应收、应付和历史往来明细。
+              应收、应付和历史往来。
             </p>
           </div>
           <button onClick={onClose} className="btn-ghost h-8 w-8 p-0 rounded-full" aria-label="关闭">

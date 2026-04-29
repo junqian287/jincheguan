@@ -14,7 +14,6 @@ import {
   getPurchaseOrder,
   markPurchaseOrderInbound,
   updatePurchaseOrderDraft,
-  voidPurchaseOrder,
   type PurchaseOrderUpsertPayload,
 } from "@/features/procurement/purchase-order/api/purchase-order";
 import {
@@ -143,18 +142,6 @@ export function useDeletePurchaseOrderDraft() {
     onSuccess: () => {
       invalidate();
       toast.success("下单草稿已删除");
-    },
-    onError: (err: Error) => toast.error(err.message),
-  });
-}
-
-export function useVoidPurchaseOrder() {
-  const invalidate = useInvalidatePurchaseOrderQueries();
-  return useMutation({
-    mutationFn: voidPurchaseOrder,
-    onSuccess: () => {
-      invalidate();
-      toast.success("采购下单已作废");
     },
     onError: (err: Error) => toast.error(err.message),
   });

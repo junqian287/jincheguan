@@ -118,11 +118,6 @@ async def confirm_existing_purchase_order(
     return await service.confirm_existing(order_id, data, idempotency_key=idempotency_key)
 
 
-@router.post("/{order_id}/void", response_model=PurchaseOrderDetailOut)
-async def void_purchase_order(order_id: uuid.UUID, service: ServiceDep) -> PurchaseOrderDetailOut:
-    return await service.void_order(order_id)
-
-
 @router.post("/{order_id}/inbound", response_model=PurchaseOrderDetailOut)
 async def mark_purchase_order_inbound(
     order_id: uuid.UUID, service: ServiceDep

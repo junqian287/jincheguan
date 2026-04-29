@@ -169,14 +169,28 @@ class DashboardService:
         self, *, missing_vehicle_profile_count: int
     ) -> tuple[int, list[DashboardTodoItemOut]]:
         doc_todo_defs = [
-            ("purchase_order_draft", "采购下单待确认", PurchaseOrder, PurchaseOrder.status == "草稿", "/purchase-order", "blue"),
-            ("stock_in_draft", "入库单待确认", StockInOrder, StockInOrder.status == "草稿", "/stock-in", "blue"),
+            (
+                "purchase_order_draft",
+                "采购下单待确认",
+                PurchaseOrder,
+                PurchaseOrder.status == "草稿",
+                "/purchase-documents?kind=purchase_order&status=草稿",
+                "blue",
+            ),
+            (
+                "stock_in_draft",
+                "入库单待确认",
+                StockInOrder,
+                StockInOrder.status == "草稿",
+                "/purchase-documents?kind=stock_in&status=草稿",
+                "blue",
+            ),
             (
                 "sales_stock_out_draft",
                 "销售出库待确认",
                 StockOutOrder,
                 and_(StockOutOrder.status == "草稿", StockOutOrder.outbound_type == "零售"),
-                "/stock-out",
+                "/sales-documents?kind=stock_out&status=草稿",
                 "amber",
             ),
             (
@@ -184,16 +198,23 @@ class DashboardService:
                 "批发出库待确认",
                 StockOutOrder,
                 and_(StockOutOrder.status == "草稿", StockOutOrder.outbound_type == "批发"),
-                "/wholesale-out",
+                "/wholesale-documents?kind=stock_out&status=草稿",
                 "amber",
             ),
-            ("purchase_return_draft", "采购退货待处理", PurchaseReturnOrder, PurchaseReturnOrder.status == "草稿", "/purchase-return", "amber"),
+            (
+                "purchase_return_draft",
+                "采购退货待处理",
+                PurchaseReturnOrder,
+                PurchaseReturnOrder.status == "草稿",
+                "/purchase-documents?kind=purchase_return&status=草稿",
+                "amber",
+            ),
             (
                 "sales_return_draft",
                 "销售退货待处理",
                 SalesReturnOrder,
                 and_(SalesReturnOrder.status == "草稿", SalesReturnOrder.business_type == "零售"),
-                "/sales-return",
+                "/sales-documents?kind=sales_return&status=草稿",
                 "amber",
             ),
             (
@@ -201,16 +222,23 @@ class DashboardService:
                 "批发退货待处理",
                 SalesReturnOrder,
                 and_(SalesReturnOrder.status == "草稿", SalesReturnOrder.business_type == "批发"),
-                "/wholesale-return",
+                "/wholesale-documents?kind=sales_return&status=草稿",
                 "amber",
             ),
-            ("purchase_exchange_draft", "采购换货待处理", PurchaseExchangeOrder, PurchaseExchangeOrder.status == "草稿", "/purchase-exchange", "amber"),
+            (
+                "purchase_exchange_draft",
+                "采购换货待处理",
+                PurchaseExchangeOrder,
+                PurchaseExchangeOrder.status == "草稿",
+                "/purchase-documents?kind=purchase_exchange&status=草稿",
+                "amber",
+            ),
             (
                 "sales_exchange_draft",
                 "销售换货待处理",
                 SalesExchangeOrder,
                 and_(SalesExchangeOrder.status == "草稿", SalesExchangeOrder.business_type == "零售"),
-                "/sales-exchange",
+                "/sales-documents?kind=sales_exchange&status=草稿",
                 "amber",
             ),
             (
@@ -218,7 +246,7 @@ class DashboardService:
                 "批发换货待处理",
                 SalesExchangeOrder,
                 and_(SalesExchangeOrder.status == "草稿", SalesExchangeOrder.business_type == "批发"),
-                "/wholesale-exchange",
+                "/wholesale-documents?kind=sales_exchange&status=草稿",
                 "amber",
             ),
         ]
@@ -365,9 +393,10 @@ class DashboardService:
     async def _get_recent_documents(self) -> list[DashboardRecentDocumentOut]:
         candidates: list[_RecentDocumentCandidate] = []
 
-        async def append_rows(stmt, document_type: str, href: str) -> None:
+        async def append_rows(stmt, document_type: str, href: str, kind: str | None = None) -> None:
             result = await self.db.execute(stmt.limit(5))
             for row in result.all():
+                row_href = f"{href}?kind={kind}&id={row.id}" if kind else href
                 candidates.append(
                     _RecentDocumentCandidate(
                         id=row.id,
@@ -377,7 +406,7 @@ class DashboardService:
                         amount=self._to_decimal(row.amount),
                         status=row.status,
                         happened_at=self._as_utc(row.happened_at),
-                        href=href,
+                        href=row_href,
                     )
                 )
 
@@ -396,7 +425,8 @@ class DashboardService:
             )
             .order_by(PurchaseOrder.ordered_at.desc(), PurchaseOrder.created_at.desc()),
             "采购下单",
-            "/purchase-order",
+            "/purchase-documents",
+            "purchase_order",
         )
         await append_rows(
             select(
@@ -413,7 +443,8 @@ class DashboardService:
             )
             .order_by(StockInOrder.inbound_at.desc(), StockInOrder.created_at.desc()),
             "采购入库",
-            "/stock-in",
+            "/purchase-documents",
+            "stock_in",
         )
         await append_rows(
             select(
@@ -431,7 +462,8 @@ class DashboardService:
             )
             .order_by(StockOutOrder.outbound_at.desc(), StockOutOrder.created_at.desc()),
             "销售出库",
-            "/stock-out",
+            "/sales-documents",
+            "stock_out",
         )
         await append_rows(
             select(
@@ -449,7 +481,8 @@ class DashboardService:
             )
             .order_by(StockOutOrder.outbound_at.desc(), StockOutOrder.created_at.desc()),
             "批发出库",
-            "/wholesale-out",
+            "/wholesale-documents",
+            "stock_out",
         )
         await append_rows(
             select(
@@ -466,7 +499,8 @@ class DashboardService:
             )
             .order_by(PurchaseReturnOrder.return_at.desc(), PurchaseReturnOrder.created_at.desc()),
             "采购退货",
-            "/purchase-return",
+            "/purchase-documents",
+            "purchase_return",
         )
         await append_rows(
             select(
@@ -484,7 +518,8 @@ class DashboardService:
             )
             .order_by(SalesReturnOrder.return_at.desc(), SalesReturnOrder.created_at.desc()),
             "销售退货",
-            "/sales-return",
+            "/sales-documents",
+            "sales_return",
         )
         await append_rows(
             select(
@@ -502,7 +537,8 @@ class DashboardService:
             )
             .order_by(SalesReturnOrder.return_at.desc(), SalesReturnOrder.created_at.desc()),
             "批发退货",
-            "/wholesale-return",
+            "/wholesale-documents",
+            "sales_return",
         )
         await append_rows(
             select(
@@ -519,7 +555,8 @@ class DashboardService:
             )
             .order_by(PurchaseExchangeOrder.exchange_at.desc(), PurchaseExchangeOrder.created_at.desc()),
             "采购换货",
-            "/purchase-exchange",
+            "/purchase-documents",
+            "purchase_exchange",
         )
         await append_rows(
             select(
@@ -536,7 +573,8 @@ class DashboardService:
             )
             .order_by(SalesExchangeOrder.exchange_at.desc(), SalesExchangeOrder.created_at.desc()),
             "销售换货",
-            "/sales-exchange",
+            "/sales-documents",
+            "sales_exchange",
         )
         await append_rows(
             select(
@@ -553,7 +591,8 @@ class DashboardService:
             )
             .order_by(SalesExchangeOrder.exchange_at.desc(), SalesExchangeOrder.created_at.desc()),
             "批发换货",
-            "/wholesale-exchange",
+            "/wholesale-documents",
+            "sales_exchange",
         )
         await append_rows(
             select(

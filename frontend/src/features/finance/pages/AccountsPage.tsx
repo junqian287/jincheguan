@@ -27,6 +27,7 @@ import {
 } from "@/features/finance";
 import { PortalDropdown } from "@/shared/ui";
 import { formatPrice } from "@/shared/lib/utils";
+import { usePersistentPageState } from "@/shared/layout/hooks/usePersistentPageState";
 
 const ACCOUNT_TYPES: AccountType[] = ["银行卡", "微信", "支付宝", "现金", "其他"];
 const ACCOUNT_STATUSES: AccountStatus[] = ["启用", "停用"];
@@ -40,11 +41,14 @@ type AdjustDialogState =
   | { open: true; account: Account };
 
 export default function AccountsPage() {
-  const [walletSearchInput, setWalletSearchInput] = useState("");
-  const [walletSearch, setWalletSearch] = useState("");
+  const [walletSearchInput, setWalletSearchInput] = usePersistentPageState("accounts.searchInput", "");
+  const [walletSearch, setWalletSearch] = usePersistentPageState("accounts.search", "");
   const [walletDialog, setWalletDialog] = useState<WalletDialogState>({ open: false, account: null });
   const [adjustDialog, setAdjustDialog] = useState<AdjustDialogState>({ open: false, account: null });
-  const [selectedAccountId, setSelectedAccountId] = useState<string | undefined>(undefined);
+  const [selectedAccountId, setSelectedAccountId] = usePersistentPageState<string | undefined>(
+    "accounts.selectedAccountId",
+    undefined
+  );
 
   const { data: accountData, isLoading: accountsLoading } = useAccounts(walletSearch);
   const { data: accountStats } = useAccountStats();
@@ -65,7 +69,7 @@ export default function AccountsPage() {
     if (selectedAccountId && !accounts.some((item) => item.id === selectedAccountId)) {
       setSelectedAccountId(accounts[0]?.id);
     }
-  }, [accounts, selectedAccountId]);
+  }, [accounts, selectedAccountId, setSelectedAccountId]);
 
   async function handleWalletSubmit(payload: AccountPayload) {
     if (walletDialog.account) {
@@ -98,11 +102,7 @@ export default function AccountsPage() {
         style={{ borderBottom: "1px solid var(--color-hairline)" }}
       >
         <div>
-          <p className="label-caps mb-2.5">Finance · 资金账户</p>
           <h1 className="text-4xl tracking-tight">账户钱包</h1>
-          <p className="mt-2 max-w-xl text-[13px]" style={{ color: "var(--color-ink-muted)" }}>
-            以账户为单位记账 — 每一笔流入流出都可追踪。选中左侧账户可查看完整流水。
-          </p>
         </div>
         <button
           onClick={() => setWalletDialog({ open: true, account: null })}
@@ -151,7 +151,7 @@ export default function AccountsPage() {
                 <div className="relative">
                   <Search
                     size={13}
-                    className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2"
+                    className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2"
                     style={{ color: "var(--color-ink-subtle)" }}
                   />
                   <input
@@ -159,7 +159,7 @@ export default function AccountsPage() {
                     onChange={(e) => setWalletSearchInput(e.target.value)}
                     onKeyDown={(e) => e.key === "Enter" && setWalletSearch(walletSearchInput.trim())}
                     placeholder="账户名称 / 类型 / 开户信息"
-                    className="input-ink w-72 pl-8"
+                    className="input-ink w-72 pr-8"
                   />
                 </div>
               </div>
@@ -184,7 +184,7 @@ export default function AccountsPage() {
                 <div className="flex items-center gap-2">
                   <span className="label-caps">
                     <span className="font-mono mr-2">01</span>
-                    Ledger · 账户列表
+                    账户列表
                   </span>
                 </div>
                 <span className="text-[11px] font-mono" style={{ color: "var(--color-ink-subtle)" }}>
@@ -316,7 +316,7 @@ export default function AccountsPage() {
                 <div className="flex items-center justify-between">
                   <span className="label-caps">
                     <span className="font-mono mr-2">02</span>
-                    Flow · 账户流水
+                    账户流水
                   </span>
                   {selectedAccount ? (
                     <span
@@ -610,16 +610,9 @@ function WalletDialog({
             style={{ borderBottom: "1px solid var(--color-hairline)" }}
           >
             <div>
-              <p className="label-caps mb-1">{account ? "Edit · 编辑" : "Create · 新增"}</p>
               <h3 className="text-[19px] font-medium tracking-tight">
                 {account ? "编辑资金账户" : "新建资金账户"}
               </h3>
-              <p
-                className="mt-1.5 text-[12px]"
-                style={{ color: "var(--color-ink-muted)" }}
-              >
-                银行卡、微信、支付宝等均独立记账，余额由流水自动汇总。
-              </p>
             </div>
             <button
               onClick={onClose}
@@ -694,7 +687,7 @@ function WalletDialog({
                   value={remark}
                   onChange={(e) => setRemark(e.target.value)}
                   rows={4}
-                  placeholder="可选 · 用于记录账户说明或限额"
+                  placeholder="账户说明 / 限额"
                   className="input-ink min-h-24 py-2.5 leading-relaxed"
                   style={{ height: "auto" }}
                 />
@@ -777,7 +770,6 @@ function AdjustDialog({
             style={{ borderBottom: "1px solid var(--color-hairline)" }}
           >
             <div>
-              <p className="label-caps mb-1">Adjust · 调账</p>
               <h3 className="text-[19px] font-medium tracking-tight">账户调账</h3>
               <p
                 className="mt-1.5 text-[12px]"
@@ -829,7 +821,7 @@ function AdjustDialog({
                   value={remark}
                   onChange={(e) => setRemark(e.target.value)}
                   rows={4}
-                  placeholder="可选 · 说明调账原因"
+                  placeholder="调账原因"
                   className="input-ink min-h-24 py-2.5 leading-relaxed"
                   style={{ height: "auto" }}
                 />

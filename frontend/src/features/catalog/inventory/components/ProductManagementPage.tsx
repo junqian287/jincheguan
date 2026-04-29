@@ -17,6 +17,7 @@ import {
 import { VEHICLE_TYPES } from "@/features/catalog/inventory/types/vehicle";
 import type { ProductType, Vehicle, VehicleFilters, VehicleTypeOrderItem } from "@/features/catalog/inventory/types/vehicle";
 import { cn } from "@/shared/lib/utils";
+import { usePersistentPageState } from "@/shared/layout/hooks/usePersistentPageState";
 
 interface ProductManagementPageProps {
   productType: ProductType;
@@ -44,9 +45,13 @@ export function ProductManagementPage({
   showVehicleTypeOrder = false,
 }: ProductManagementPageProps) {
   const defaultFilters = useMemo(() => buildDefaultFilters(productType), [productType]);
-  const [activeBrand, setActiveBrand] = useState("全部");
-  const [filters, setFilters] = useState<VehicleFilters>(defaultFilters);
-  const [searchInput, setSearchInput] = useState("");
+  const stateKey = `product-management.${productType}`;
+  const [activeBrand, setActiveBrand] = usePersistentPageState(`${stateKey}.activeBrand`, "全部");
+  const [filters, setFilters] = usePersistentPageState<VehicleFilters>(
+    `${stateKey}.filters`,
+    defaultFilters
+  );
+  const [searchInput, setSearchInput] = usePersistentPageState(`${stateKey}.searchInput`, "");
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [editingVehicle, setEditingVehicle] = useState<Vehicle | null>(null);
   const [deletingVehicle, setDeletingVehicle] = useState<Vehicle | null>(null);
@@ -124,11 +129,7 @@ export function ProductManagementPage({
         style={{ borderBottom: "1px solid var(--color-hairline)" }}
       >
         <div>
-          <p className="label-caps mb-2.5">Catalog · 商品</p>
           <h1 className="text-4xl tracking-tight">{title}</h1>
-          <p className="mt-2 max-w-xl text-[13px]" style={{ color: "var(--color-ink-muted)" }}>
-            维护品牌、型号、规格与库存状态，所有操作均同步影响采购、库存与销售模块。
-          </p>
         </div>
         <div className="flex flex-shrink-0 flex-wrap items-center gap-2">
           {showVehicleTypeOrder ? (
@@ -183,7 +184,6 @@ export function ProductManagementPage({
               >
                 <AlertTriangle size={18} />
               </div>
-              <p className="label-caps">Error · 加载失败</p>
               <p className="text-[13px]">请检查后端服务是否运行</p>
             </div>
           ) : (
@@ -238,7 +238,6 @@ export function ProductManagementPage({
               >
                 <AlertTriangle size={18} />
               </div>
-              <p className="label-caps mb-1.5 text-center">Confirm · 删除</p>
               <h3 className="text-center font-display text-[20px] tracking-tight" style={{ color: "var(--color-ink)" }}>
                 确认删除商品？
               </h3>

@@ -83,64 +83,6 @@ async def test_confirm_sales_return_order_increases_stock(client):
 
 
 @pytest.mark.asyncio
-async def test_sales_return_order_cannot_be_voided(client):
-    vehicle = await create_vehicle_with_sku(client)
-    account = await create_account(client, name="销售退货测试账户-作废")
-    sku_id = vehicle["skus"][0]["id"]
-    frame_numbers = ["L6TSRVT0000000001", "L6TSRVT0000000002"]
-    await confirm_stock_in(client, sku_id, frame_numbers)
-
-    outbound_res = await client.post(
-        "/api/v1/stock-out-orders/confirm",
-        json={
-            "outbound_type": "批发",
-            "outbound_at": "2026-04-12T10:00:00Z",
-            "customer_name": "南城批发商",
-            "account_id": account["id"],
-            "handler_name": "陈学文",
-            "items": [
-                {
-                    "sku_id": sku_id,
-                    "quantity": 2,
-                    "unit_price": 3980,
-                    "frame_numbers": frame_numbers,
-                }
-            ],
-        },
-    )
-    assert outbound_res.status_code == 201
-    source_order = outbound_res.json()
-
-    confirm_res = await client.post(
-        "/api/v1/sales-return-orders/confirm",
-        json={
-            "return_at": "2026-04-12T11:00:00Z",
-            "source_stock_out_order_id": source_order["id"],
-            "source_stock_out_order_no": source_order["order_no"],
-            "customer_name": "南城批发商",
-            "handler_name": "陈学文",
-            "items": [
-                {
-                    "sku_id": sku_id,
-                    "quantity": 2,
-                    "unit_price": 3980,
-                    "frame_numbers": frame_numbers,
-                }
-            ],
-        },
-    )
-    assert confirm_res.status_code == 201
-    order_id = confirm_res.json()["id"]
-
-    void_res = await client.post(f"/api/v1/sales-return-orders/{order_id}/void")
-    assert void_res.status_code == 400
-    assert void_res.json()["detail"] == "销售退货单不允许作废"
-    stock_out_detail_res = await client.get(f"/api/v1/stock-out-orders/{source_order['id']}")
-    assert stock_out_detail_res.status_code == 200
-    assert stock_out_detail_res.json()["special_status"] == "已退货"
-
-
-@pytest.mark.asyncio
 async def test_sales_return_rejects_frames_from_other_source_order(client):
     vehicle = await create_vehicle_with_sku(client)
     account = await create_account(client, name="销售退货测试账户-跨单")

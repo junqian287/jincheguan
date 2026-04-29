@@ -4,6 +4,17 @@ export {
   type PortalDropdownPickerColumn,
   type PortalDropdownPickerConfig,
 } from "@/shared/ui/PortalDropdown";
+export {
+  OrderDialogBody,
+  OrderDialogField,
+  OrderDialogFooter,
+  OrderDialogHeader,
+  OrderDialogInfoSection,
+  OrderDialogSection,
+  OrderDialogShell,
+  OrderDialogSummary,
+} from "@/shared/ui/OrderDialog";
+export type { OrderDialogPresentation } from "@/shared/ui/OrderDialog";
 export { default as CardNav } from "@/shared/ui/CardNav";
 export type { CardNavItem, CardNavProps } from "@/shared/ui/CardNav";
 export {

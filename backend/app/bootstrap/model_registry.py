@@ -1,6 +1,7 @@
 from app.modules.admin.domain.company_settings import CompanySettings
 from app.modules.admin.domain.navigation import NavigationItemOrder
 from app.modules.audit.domain.audit_log import AuditLog
+from app.modules.catalog.domain.color_group import ColorGroup, ColorGroupColor
 from app.modules.catalog.domain.vehicle import Vehicle, VehicleSKU, VehicleTypeOrder
 from app.modules.finance.domain.account import Account, AccountTransaction
 from app.modules.finance.domain.finance import FinancialRecord
@@ -24,6 +25,8 @@ __all__ = [
     "CompanySettings",
     "Counterparty",
     "CounterpartyRoleAssignment",
+    "ColorGroup",
+    "ColorGroupColor",
     "DocumentSequence",
     "FinancialRecord",
     "IdempotencyRequest",

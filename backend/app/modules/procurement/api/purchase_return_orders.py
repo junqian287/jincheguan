@@ -123,10 +123,3 @@ async def confirm_existing_purchase_return_order(
 @router.delete("/{order_id}", status_code=204)
 async def delete_purchase_return_draft(order_id: uuid.UUID, service: ServiceDep) -> None:
     await service.delete_draft(order_id)
-
-
-@router.post("/{order_id}/void", response_model=PurchaseReturnOrderDetailOut)
-async def void_purchase_return_order(
-    order_id: uuid.UUID, service: ServiceDep
-) -> PurchaseReturnOrderDetailOut:
-    return await service.void_order(order_id)

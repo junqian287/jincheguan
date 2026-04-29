@@ -70,7 +70,7 @@ export default function RegisterPage() {
   }
 
   const benefits = [
-    "注册成功后直接进入 Dashboard",
+    "注册成功后直接进入系统",
     "试用期间完整体验库存、采购、销售与财务模块",
     "后续付费开通时，可继续沿用现在录入的数据",
   ];
@@ -93,15 +93,7 @@ export default function RegisterPage() {
         <div className="flex flex-1 items-center justify-center px-6 py-16 md:px-10 lg:px-14">
           <div className="w-full max-w-[520px]">
             <div className="space-y-4">
-              <div className="flex items-center gap-3 text-[10.5px] font-medium uppercase tracking-[0.22em] text-[var(--color-ink-subtle)]">
-                <span className="h-px w-6 bg-[var(--color-hairline-strong)]" />
-                Create account
-                {isTrialMode ? (
-                  <span className="pill pill-accent ml-1 !tracking-normal !text-[10px]">
-                    免费试用 7 天
-                  </span>
-                ) : null}
-              </div>
+              {isTrialMode ? <span className="pill pill-accent !text-[10px]">免费试用 7 天</span> : null}
               <h1 className="text-[44px] leading-[1.05] tracking-[-0.02em] text-[var(--color-ink)]">
                 创建你的 ComeBike 账户
               </h1>

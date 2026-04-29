@@ -1,6 +1,6 @@
 """add stock out received amount
 
-Revision ID: 0050
+Revision ID: 0050_stock_out_received_amount
 Revises: 0049
 Create Date: 2026-04-20 00:00:00.000000
 """
@@ -10,7 +10,7 @@ import sqlalchemy as sa
 
 
 # revision identifiers, used by Alembic.
-revision = "0050"
+revision = "0050_stock_out_received_amount"
 down_revision = "0049"
 branch_labels = None
 depends_on = None

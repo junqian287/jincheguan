@@ -121,10 +121,3 @@ async def confirm_existing_sales_return_order(
 @router.delete("/{order_id}", status_code=204)
 async def delete_sales_return_draft(order_id: uuid.UUID, service: ServiceDep) -> None:
     await service.delete_draft(order_id)
-
-
-@router.post("/{order_id}/void", response_model=SalesReturnOrderDetailOut)
-async def void_sales_return_order(
-    order_id: uuid.UUID, service: ServiceDep
-) -> SalesReturnOrderDetailOut:
-    return await service.void_order(order_id)

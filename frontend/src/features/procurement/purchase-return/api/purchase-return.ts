@@ -112,8 +112,3 @@ export async function confirmExistingPurchaseReturnOrder(
 export async function deletePurchaseReturnDraft(id: string): Promise<void> {
   await apiClient.delete(`${BASE}/${id}`);
 }
-
-export async function voidPurchaseReturnOrder(id: string): Promise<PurchaseReturnOrderDetail> {
-  const res = await apiClient.post<PurchaseReturnOrderDetail>(`${BASE}/${id}/void`);
-  return res.data;
-}

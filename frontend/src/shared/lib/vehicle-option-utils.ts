@@ -25,13 +25,16 @@ export function mergeVehicleOptions<VehicleOption extends VehicleOptionIdentity>
   optionCache: Record<string, VehicleOption>,
   fallbackOptions: VehicleOption[] = []
 ): VehicleOption[] {
-  return Array.from(
-    new Map(
-      [
-        ...(fetchedOptions ?? []),
-        ...selectedVehicleIds.map((vehicleId) => optionCache[vehicleId]).filter(Boolean),
-        ...fallbackOptions,
-      ].map((item) => [item.vehicle_id, item])
-    ).values()
-  );
+  const optionsByVehicleId = new Map<string, VehicleOption>();
+
+  for (const item of [
+    ...(fetchedOptions ?? []),
+    ...selectedVehicleIds.map((vehicleId) => optionCache[vehicleId]).filter(Boolean),
+    ...fallbackOptions,
+  ]) {
+    if (optionsByVehicleId.has(item.vehicle_id)) continue;
+    optionsByVehicleId.set(item.vehicle_id, item);
+  }
+
+  return Array.from(optionsByVehicleId.values());
 }

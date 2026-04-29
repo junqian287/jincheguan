@@ -3,6 +3,7 @@ from pydantic import BaseModel, Field
 
 NAVIGATION_ITEM_OPTIONS = (
     ("inventory", "商品信息"),
+    ("reference", "资料"),
     ("counterparties", "往来对象管理"),
     ("stock", "库存"),
     ("stock-in", "采购"),

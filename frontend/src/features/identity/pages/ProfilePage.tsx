@@ -52,15 +52,9 @@ export default function ProfilePage() {
       >
         <div className="mx-auto flex max-w-5xl items-end justify-between gap-6">
           <div>
-            <p className="label-caps mb-3">Account · 账户</p>
             <h1 className="text-4xl sm:text-5xl tracking-tight" style={{ color: "var(--color-ink)" }}>
               个人资料
             </h1>
-            <p className="mt-3 max-w-lg text-[13px]" style={{ color: "var(--color-ink-muted)" }}>
-              管理你的身份、联系方式与登录凭据。
-              <span className="mx-1.5" style={{ color: "var(--color-ink-faint)" }}>·</span>
-              修改后的信息将立即生效。
-            </p>
           </div>
           <button
             type="button"
@@ -127,9 +121,8 @@ export default function ProfilePage() {
         <div className="mx-auto grid max-w-5xl gap-8 xl:grid-cols-[minmax(0,2fr)_minmax(0,1.15fr)]">
           {/* Basic info ---------------------------------------------- */}
           <Panel
-            eyebrow="01 · Identity"
             title="基础信息"
-            description="修改你的姓名、手机号与公司信息。"
+            description="姓名、手机号、公司信息。"
             icon={<User size={14} />}
           >
             <form className="space-y-5" onSubmit={handleProfileSubmit}>
@@ -208,9 +201,8 @@ export default function ProfilePage() {
 
           {/* Password ------------------------------------------------ */}
           <Panel
-            eyebrow="02 · Security"
             title="修改密码"
-            description="更新后，下次登录需使用新密码。"
+            description="下次登录使用新密码。"
             icon={<Lock size={14} />}
           >
             <form className="space-y-5" onSubmit={handlePasswordSubmit}>
@@ -258,13 +250,11 @@ export default function ProfilePage() {
 }
 
 function Panel({
-  eyebrow,
   title,
   description,
   icon,
   children,
 }: {
-  eyebrow: string;
   title: string;
   description: string;
   icon?: ReactNode;
@@ -285,7 +275,6 @@ function Panel({
               {icon}
             </span>
           ) : null}
-          <p className="label-caps">{eyebrow}</p>
         </div>
         <h2 className="text-[17px] font-medium tracking-tight" style={{ color: "var(--color-ink)" }}>
           {title}

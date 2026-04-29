@@ -165,7 +165,7 @@ export function OrderModuleScaffold({
                 <div className="relative">
                   <Search
                     size={14}
-                    className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2"
+                    className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2"
                     style={{ color: "var(--color-ink-faint)" }}
                   />
                   <input
@@ -173,7 +173,7 @@ export function OrderModuleScaffold({
                     value={search}
                     onChange={(e) => setSearch(e.target.value)}
                     placeholder={searchPlaceholder}
-                    className={cn(inputClassName, "pl-9")}
+                    className={cn(inputClassName, "pr-9")}
                   />
                 </div>
               </FilterField>

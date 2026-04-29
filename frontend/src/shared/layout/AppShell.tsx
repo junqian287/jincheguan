@@ -1,13 +1,15 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { Menu, Lock } from "lucide-react";
-import { usePathname } from "next/navigation";
+import { usePathname, useSearchParams } from "next/navigation";
 import { useAuth } from "@/shared/auth";
-import { Sidebar } from "@/shared/layout";
+import { Sidebar, WorkspaceTabs } from "@/shared/layout";
 import { PRICING_PATH } from "@/shared/auth";
 import { getRequiredPermissionForPath, hasPermission } from "@/shared/auth/permissions";
+
+const SCROLL_STATE_PREFIX = "comebike.pageScroll.v1";
 
 function getTrialDaysRemaining(trialEndsAt: string | null | undefined) {
   if (!trialEndsAt) return null;
@@ -19,15 +21,60 @@ function getTrialDaysRemaining(trialEndsAt: string | null | undefined) {
 
 export function AppShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
+  const searchParams = useSearchParams();
   const { user } = useAuth();
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
+  const mainRef = useRef<HTMLElement | null>(null);
   const requiredPermission = getRequiredPermissionForPath(pathname);
   const canAccess = !requiredPermission || hasPermission(user, requiredPermission);
   const trialDaysRemaining = getTrialDaysRemaining(user?.trial_ends_at);
+  const currentHref = searchParams.toString() ? `${pathname}?${searchParams.toString()}` : pathname;
 
   useEffect(() => {
     setMobileSidebarOpen(false);
   }, [pathname]);
+
+  useEffect(() => {
+    const mainElement = mainRef.current;
+    if (!mainElement) return;
+    const scrollRoot = mainElement;
+
+    const storageKey = `${SCROLL_STATE_PREFIX}.${currentHref}`;
+    let frame = window.requestAnimationFrame(() => {
+      try {
+        const raw = window.sessionStorage.getItem(storageKey);
+        const top = raw ? Number(raw) : 0;
+        if (Number.isFinite(top)) {
+          scrollRoot.scrollTo({ top });
+        }
+      } catch {
+        // Scroll restoration is a convenience; the page should still render if storage is unavailable.
+      }
+    });
+
+    function storeScrollPosition() {
+      window.cancelAnimationFrame(frame);
+      frame = window.requestAnimationFrame(() => {
+        try {
+          window.sessionStorage.setItem(storageKey, String(scrollRoot.scrollTop));
+        } catch {
+          // Ignore storage failures.
+        }
+      });
+    }
+
+    scrollRoot.addEventListener("scroll", storeScrollPosition, { passive: true });
+
+    return () => {
+      window.cancelAnimationFrame(frame);
+      try {
+        window.sessionStorage.setItem(storageKey, String(scrollRoot.scrollTop));
+      } catch {
+        // Ignore storage failures.
+      }
+      scrollRoot.removeEventListener("scroll", storeScrollPosition);
+    };
+  }, [currentHref]);
 
   return (
     <div className="relative flex h-screen overflow-hidden bg-[var(--color-canvas)]">
@@ -59,7 +106,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         </div>
       </div>
 
-      <main className="relative min-w-0 flex-1 overflow-auto">
+      <main ref={mainRef} className="relative min-w-0 flex-1 overflow-auto">
         {!mobileSidebarOpen ? (
           <button
             type="button"
@@ -74,6 +121,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         {canAccess ? (
           <div className="min-h-full">
             {trialDaysRemaining !== null ? <TrialBanner daysRemaining={trialDaysRemaining} /> : null}
+            <WorkspaceTabs />
             {children}
           </div>
         ) : (

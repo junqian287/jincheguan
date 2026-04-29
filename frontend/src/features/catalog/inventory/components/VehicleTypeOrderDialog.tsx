@@ -56,12 +56,11 @@ export function VehicleTypeOrderDialog({
             style={{ borderBottom: "1px solid var(--color-hairline)" }}
           >
             <div>
-              <p className="label-caps mb-1">Order · 排序</p>
               <h3 className="font-display text-[20px] tracking-tight" style={{ color: "var(--color-ink)" }}>
                 车型分类顺序
               </h3>
               <p className="mt-1 text-[12.5px]" style={{ color: "var(--color-ink-muted)" }}>
-                调整后三轮车分组、筛选项和编辑表单会同步更新。
+                会同步更新分组、筛选和表单。
               </p>
             </div>
             <button

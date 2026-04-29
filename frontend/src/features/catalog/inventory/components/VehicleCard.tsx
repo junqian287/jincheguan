@@ -168,10 +168,6 @@ export function VehicleCard({ vehicle, onEdit, onDelete }: VehicleCardProps) {
         >
           {vehicle.model_name}
         </h3>
-        <div className="mb-2">
-          <span className="pill">{vehicle.product_type}</span>
-        </div>
-
         <div className="space-y-1 text-[11.5px]">
           <div className="flex justify-between">
             <span style={{ color: "var(--color-ink-faint)" }}>品牌</span>

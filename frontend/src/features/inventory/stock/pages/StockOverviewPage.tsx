@@ -37,6 +37,7 @@ import {
   getDisplayImage,
 } from "@/features/catalog/inventory/types/vehicle";
 import { formatPrice } from "@/shared/lib/utils";
+import { usePersistentPageState } from "@/shared/layout/hooks/usePersistentPageState";
 
 const PAGE_SIZE = 15;
 const PRIORITY_BRAND = "金彭";
@@ -135,9 +136,9 @@ const DEFAULT_FILTERS: VehicleFilters = {
 };
 
 export default function StockPage() {
-  const [filters, setFilters] = useState<VehicleFilters>(DEFAULT_FILTERS);
-  const [searchInput, setSearchInput] = useState("");
-  const [page, setPage] = useState(0);
+  const [filters, setFilters] = usePersistentPageState<VehicleFilters>("stock.filters", DEFAULT_FILTERS);
+  const [searchInput, setSearchInput] = usePersistentPageState("stock.searchInput", "");
+  const [page, setPage] = usePersistentPageState("stock.page", 0);
   const [selectedVehicle, setSelectedVehicle] = useState<Vehicle | null>(null);
 
   const { data: brandsData = [] } = useBrands(filters.product_type ?? "全部");
@@ -254,11 +255,7 @@ export default function StockPage() {
         style={{ borderBottom: "1px solid var(--color-hairline)" }}
       >
         <div>
-          <p className="label-caps mb-2.5">Stock · 库存</p>
           <h1 className="text-4xl tracking-tight">库存查看中心</h1>
-          <p className="mt-2 max-w-xl text-[13px]" style={{ color: "var(--color-ink-muted)" }}>
-            查看当前所有商品、整车、配件的库存与状态。点击整车行可查看具体车辆。
-          </p>
         </div>
         <div
           className="hidden items-center gap-2 text-[11px] sm:flex"
@@ -342,7 +339,7 @@ export default function StockPage() {
                 <div className="relative">
                   <Search
                     size={13}
-                    className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2"
+                    className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2"
                     style={{ color: "var(--color-ink-subtle)" }}
                   />
                   <input
@@ -351,7 +348,7 @@ export default function StockPage() {
                     value={searchInput}
                     onChange={(e) => setSearchInput(e.target.value)}
                     onKeyDown={(e) => e.key === "Enter" && handleSearch()}
-                    className="input-ink w-60 pl-8"
+                    className="input-ink w-60 pr-8"
                   />
                 </div>
               </div>
@@ -766,8 +763,9 @@ function FilterSelect({
         style={
           open
             ? {
-                boxShadow:
-                  "inset 0 0 0 1px var(--color-ink), 0 0 0 3px hsl(14 65% 52% / 0.12)",
+                borderColor: "var(--color-focus-line)",
+                backgroundColor: "var(--color-focus-surface)",
+                boxShadow: "none",
               }
             : undefined
         }

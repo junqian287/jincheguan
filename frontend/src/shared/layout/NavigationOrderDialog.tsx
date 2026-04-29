@@ -55,13 +55,9 @@ export function NavigationOrderDialog({
             style={{ borderBottom: "1px solid var(--color-hairline)" }}
           >
             <div>
-              <p className="label-caps mb-1">Navigation · 排序</p>
               <h3 className="font-display text-[18px] tracking-tight" style={{ color: "var(--color-ink)" }}>
                 导航顺序
               </h3>
-              <p className="mt-1 text-[12.5px]" style={{ color: "var(--color-ink-muted)" }}>
-                保存后左侧导航栏会按新的顺序显示。
-              </p>
             </div>
             <button
               type="button"

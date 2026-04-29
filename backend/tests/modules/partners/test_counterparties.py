@@ -45,6 +45,31 @@ async def test_create_individual_counterparty(client: AsyncClient):
 
 
 @pytest.mark.asyncio
+async def test_update_counterparty_returns_refreshed_timestamps(client: AsyncClient):
+    create_res = await client.post(
+        "/api/v1/counterparties",
+        json={
+            "subject_type": "企业",
+            "name": "待更新供应商",
+            "roles": ["供应商"],
+            "status": "启用",
+        },
+    )
+    assert create_res.status_code == 201
+
+    update_res = await client.put(
+        f"/api/v1/counterparties/{create_res.json()['id']}",
+        json={"name": "已更新供应商", "roles": ["供应商", "客户"], "status": "停用"},
+    )
+    assert update_res.status_code == 200
+    body = update_res.json()
+    assert body["name"] == "已更新供应商"
+    assert body["roles"] == ["供应商", "客户"]
+    assert body["status"] == "停用"
+    assert body["updated_at"]
+
+
+@pytest.mark.asyncio
 async def test_stock_meta_uses_counterparties_master_data(client: AsyncClient):
     await client.post(
         "/api/v1/counterparties",

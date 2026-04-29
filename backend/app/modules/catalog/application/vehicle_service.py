@@ -3,6 +3,7 @@ from datetime import datetime, timezone
 from typing import Literal
 
 from sqlalchemy import and_, case, distinct, func, inspect, or_, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -10,6 +11,7 @@ from app.shared.web.exceptions import BadRequestError, NotFoundError
 from app.modules.procurement.domain.stock_in import StockInOrderItem, VehicleUnit
 from app.modules.identity.domain.user import User
 from app.modules.catalog.domain.vehicle import Vehicle, VehicleSKU, VehicleTypeOrder
+from app.modules.catalog.application.color_group_service import ColorGroupService
 from app.modules.catalog.contracts.vehicle import (
     VEHICLE_TYPE_OPTIONS,
     StockStatsOut,
@@ -40,6 +42,10 @@ class VehicleService:
         self.db = db
         self.current_user = current_user
         self.owner_user_id = current_user.scope_owner_user_id
+
+    @staticmethod
+    def _normalize_model_name_key(value: str | None) -> str:
+        return " ".join((value or "").strip().split()).casefold()
 
     @staticmethod
     def _ensure_unique_sku_colors(skus: list) -> None:
@@ -359,7 +365,19 @@ class VehicleService:
 
     async def create_vehicle(self, data: VehicleCreate) -> VehicleOut:
         product_fields = self._prepare_product_fields(data.model_dump(exclude={"skus"}))
-        sku_payloads = self._build_sku_payloads(product_fields["product_type"], data.skus)
+        model_name_normalized = self._normalize_model_name_key(product_fields["model_name"])
+        if product_fields["product_type"] == "整车":
+            await self._ensure_vehicle_model_name_unique(model_name_normalized)
+        color_group_id = await self._resolve_color_group_id(
+            product_fields["product_type"],
+            data.color_group_id,
+            product_fields["brand"],
+        )
+        sku_payloads = await self._build_sku_payloads(
+            product_fields["product_type"],
+            data.skus,
+            color_group_id=color_group_id,
+        )
         stock_warning = (
             data.stock_warning
             if "stock_warning" in data.model_fields_set
@@ -367,9 +385,11 @@ class VehicleService:
         )
         vehicle = Vehicle(
             owner_user_id=self.owner_user_id,
+            color_group_id=color_group_id,
             product_type=product_fields["product_type"],
             brand=product_fields["brand"],
             model_name=product_fields["model_name"],
+            model_name_normalized=model_name_normalized,
             compatible_model=product_fields["compatible_model"],
             vehicle_category=product_fields["vehicle_category"],
             vehicle_type=product_fields["vehicle_type"],
@@ -383,7 +403,10 @@ class VehicleService:
             status=data.status,
         )
         self.db.add(vehicle)
-        await self.db.flush()  # 获取 vehicle.id
+        try:
+            await self.db.flush()  # 获取 vehicle.id
+        except IntegrityError as exc:
+            self._raise_integrity_error(exc)
 
         for sku_data in sku_payloads:
             sku = VehicleSKU(vehicle_id=vehicle.id, stock=0, **sku_data)
@@ -414,6 +437,7 @@ class VehicleService:
         vehicle = await self._get_or_404(vehicle_id)
         before = self._serialize_vehicle(vehicle).model_dump(mode="json")
         update_fields = data.model_dump(exclude_unset=True, exclude={"skus"})
+        requested_color_group_id = update_fields.pop("color_group_id", vehicle.color_group_id)
         merged_fields = {
             "product_type": vehicle.product_type,
             "brand": vehicle.brand,
@@ -426,10 +450,52 @@ class VehicleService:
         }
         merged_fields.update(update_fields)
         prepared_fields = self._prepare_product_fields(merged_fields)
+        model_name_normalized = self._normalize_model_name_key(prepared_fields["model_name"])
+        if prepared_fields["product_type"] == "整车":
+            await self._ensure_vehicle_model_name_unique(
+                model_name_normalized,
+                exclude_id=vehicle.id,
+            )
         product_type_changed = prepared_fields["product_type"] != vehicle.product_type
+        next_color_group_id = await self._resolve_color_group_id(
+            prepared_fields["product_type"],
+            requested_color_group_id,
+            prepared_fields["brand"],
+        )
+        color_group_changed = next_color_group_id != vehicle.color_group_id
+
+        should_replace_skus = product_type_changed or data.skus is not None
+        if product_type_changed:
+            await self._ensure_vehicle_profile_mutable(vehicle.id)
+
+        sku_payloads: list[dict] | None = None
+        # 传入 skus 或切换商品类型则重建 SKU
+        if should_replace_skus:
+            if data.skus is not None and not product_type_changed:
+                await self._ensure_vehicle_skus_mutable(vehicle.id)
+            historical_colors: set[str] = set()
+            if prepared_fields["product_type"] == "整车" and not color_group_changed:
+                historical_colors = {
+                    color
+                    for color in (self._normalize_optional_text(sku.color) for sku in vehicle.skus)
+                    if color
+                }
+            sku_payloads = await self._build_sku_payloads(
+                prepared_fields["product_type"],
+                data.skus or [],
+                color_group_id=next_color_group_id,
+                extra_allowed_colors=historical_colors,
+            )
+        elif prepared_fields["product_type"] == "整车" and color_group_changed:
+            await self._ensure_existing_skus_match_color_group(
+                vehicle.skus,
+                next_color_group_id,
+            )
 
         for field, value in prepared_fields.items():
             setattr(vehicle, field, value)
+        vehicle.model_name_normalized = model_name_normalized
+        vehicle.color_group_id = next_color_group_id
         if data.cost_price is not None:
             vehicle.cost_price = data.cost_price
         if data.sale_price is not None:
@@ -441,18 +507,7 @@ class VehicleService:
         if data.status is not None:
             vehicle.status = data.status
 
-        should_replace_skus = product_type_changed or data.skus is not None
-        if product_type_changed:
-            await self._ensure_vehicle_profile_mutable(vehicle.id)
-
-        # 传入 skus 或切换商品类型则重建 SKU
-        if should_replace_skus:
-            if data.skus is not None and not product_type_changed:
-                await self._ensure_vehicle_skus_mutable(vehicle.id)
-            sku_payloads = self._build_sku_payloads(
-                prepared_fields["product_type"],
-                data.skus or [],
-            )
+        if sku_payloads is not None:
             for sku in list(vehicle.skus):
                 await self.db.delete(sku)
             await self.db.flush()
@@ -460,7 +515,12 @@ class VehicleService:
                 sku = VehicleSKU(vehicle_id=vehicle.id, stock=0, **sku_data)
                 self.db.add(sku)
 
-        await self.db.flush()
+        try:
+            await self.db.flush()
+        except IntegrityError as exc:
+            self._raise_integrity_error(exc)
+        if sku_payloads is not None:
+            self.db.expire(vehicle, ["skus"])
         out = self._serialize_vehicle(await self._get_or_404(vehicle.id))
         await log_audit_event(
             self.db,
@@ -668,16 +728,62 @@ class VehicleService:
             "battery_spec": battery_spec,
         }
 
-    def _build_sku_payloads(self, product_type: str, skus: list) -> list[dict]:
+    async def _ensure_vehicle_model_name_unique(
+        self,
+        model_name_normalized: str,
+        exclude_id: uuid.UUID | None = None,
+    ) -> None:
+        if not model_name_normalized:
+            return
+
+        stmt = select(Vehicle.id).where(
+            Vehicle.owner_user_id == self.owner_user_id,
+            Vehicle.product_type == "整车",
+            Vehicle.model_name_normalized == model_name_normalized,
+        )
+        if exclude_id is not None:
+            stmt = stmt.where(Vehicle.id != exclude_id)
+
+        result = await self.db.execute(stmt.limit(1))
+        if result.scalar_one_or_none() is not None:
+            raise BadRequestError("车型名称已存在")
+
+    async def _resolve_color_group_id(
+        self,
+        product_type: str,
+        color_group_id: uuid.UUID | None,
+        brand: str,
+    ) -> uuid.UUID | None:
+        if product_type != "整车":
+            return None
+        if color_group_id is None:
+            raise BadRequestError("请选择颜色组")
+        await self._color_group_service().get_allowed_colors(color_group_id, brand=brand)
+        return color_group_id
+
+    async def _build_sku_payloads(
+        self,
+        product_type: str,
+        skus: list,
+        *,
+        color_group_id: uuid.UUID | None = None,
+        extra_allowed_colors: set[str] | None = None,
+    ) -> list[dict]:
         if product_type != "整车":
             return [{"color": None, "image_url": None}]
 
         self._ensure_unique_sku_colors(skus)
+        if color_group_id is None:
+            raise BadRequestError("请选择颜色组")
+        allowed_colors = await self._color_group_service().get_allowed_colors(color_group_id)
+        allowed_colors.update(extra_allowed_colors or set())
         normalized_skus = []
         for sku in skus:
             color = self._normalize_optional_text(getattr(sku, "color", None))
             if not color:
                 continue
+            if color not in allowed_colors:
+                raise BadRequestError(f"颜色不属于所选颜色组：{color}")
             normalized_skus.append(
                 {
                     "color": color,
@@ -687,6 +793,23 @@ class VehicleService:
         if not normalized_skus:
             raise BadRequestError("请至少添加一个颜色款式")
         return normalized_skus
+
+    async def _ensure_existing_skus_match_color_group(
+        self,
+        skus: list[VehicleSKU],
+        color_group_id: uuid.UUID | None,
+    ) -> None:
+        if color_group_id is None:
+            raise BadRequestError("请选择颜色组")
+        allowed_colors = await self._color_group_service().get_allowed_colors(color_group_id)
+        for sku in skus:
+            color = self._normalize_optional_text(sku.color)
+            if not color:
+                continue
+            if color not in allowed_colors:
+                raise BadRequestError(
+                    f"当前车型颜色“{color}”不属于新颜色组，请重新勾选颜色后保存"
+                )
 
     async def _ensure_vehicle_skus_mutable(self, vehicle_id: uuid.UUID) -> None:
         if not await self._has_stock_in_order_items_table():
@@ -764,6 +887,16 @@ class VehicleService:
             return None
         return storage_service.normalize_object_reference(normalized)
 
+    @staticmethod
+    def _raise_integrity_error(exc: IntegrityError) -> None:
+        message = str(exc.orig).lower()
+        if (
+            "uq_vehicles_owner_model_name_normalized" in message
+            or "model_name_normalized" in message
+        ):
+            raise BadRequestError("车型名称已存在") from exc
+        raise BadRequestError("商品数据冲突，请检查后重试") from exc
+
     def _serialize_vehicle(self, vehicle: Vehicle) -> VehicleOut:
         payload = VehicleOut.model_validate(vehicle).model_dump()
         payload["image_url"] = storage_service.resolve_access_url(vehicle.image_url)
@@ -778,3 +911,6 @@ class VehicleService:
 
     def _company_settings_service(self) -> CompanySettingsService:
         return CompanySettingsService(self.db, self.current_user)
+
+    def _color_group_service(self) -> ColorGroupService:
+        return ColorGroupService(self.db, self.current_user)

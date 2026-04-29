@@ -16,6 +16,7 @@ import {
 } from "@/features/admin";
 import { useAuth } from "@/shared/auth";
 import { PortalDropdown } from "@/shared/ui";
+import { usePersistentPageState } from "@/shared/layout/hooks/usePersistentPageState";
 
 const USER_STATUSES: UserStatus[] = ["启用", "停用"];
 
@@ -26,8 +27,8 @@ type UserDialogState =
 export default function SystemUsersPage() {
   const { user } = useAuth();
   const canManageSystemUsers = hasPermission(user, "users.manage");
-  const [searchInput, setSearchInput] = useState("");
-  const [search, setSearch] = useState("");
+  const [searchInput, setSearchInput] = usePersistentPageState("system-users.searchInput", "");
+  const [search, setSearch] = usePersistentPageState("system-users.search", "");
   const [dialog, setDialog] = useState<UserDialogState>({ open: false, mode: "create", user: null });
 
   const { data: usersData, isLoading } = useUsers(search, canManageSystemUsers);
@@ -101,7 +102,6 @@ export default function SystemUsersPage() {
           >
             <Shield size={18} />
           </div>
-          <p className="label-caps mb-2">Access · 权限</p>
           <h2 className="font-display text-[22px] tracking-tight" style={{ color: "var(--color-ink)" }}>
             无权限访问公司账号
           </h2>
@@ -121,11 +121,7 @@ export default function SystemUsersPage() {
         style={{ borderBottom: "1px solid var(--color-hairline)" }}
       >
         <div>
-          <p className="label-caps mb-2.5">Admin · 组织成员</p>
           <h1 className="text-4xl tracking-tight">公司账号</h1>
-          <p className="mt-2 max-w-xl text-[13px]" style={{ color: "var(--color-ink-muted)" }}>
-            管理同一家公司下共享业务数据的员工登录账号与岗位权限。
-          </p>
         </div>
         <button
           onClick={() => setDialog({ open: true, mode: "create", user: null })}
@@ -155,16 +151,13 @@ export default function SystemUsersPage() {
           >
             <div className="flex flex-wrap items-end justify-between gap-4">
               <div>
-                <p className="label-caps mb-1.5">Company · 主体</p>
+                <p className="label-caps mb-1.5">主体</p>
                 <div
                   className="font-display text-[22px] tracking-tight"
                   style={{ color: "var(--color-ink)" }}
                 >
                   {user?.company_name || "未设置公司名称"}
                 </div>
-                <p className="mt-1.5 text-[12px]" style={{ color: "var(--color-ink-muted)" }}>
-                  这里管理的是同一家公司下共享业务数据的员工账号。
-                </p>
               </div>
               <div className="flex items-center gap-2">
                 <span className="label-caps">公司标识</span>
@@ -191,7 +184,7 @@ export default function SystemUsersPage() {
                 <div className="relative">
                   <Search
                     size={13}
-                    className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2"
+                    className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2"
                     style={{ color: "var(--color-ink-subtle)" }}
                   />
                   <input
@@ -199,7 +192,7 @@ export default function SystemUsersPage() {
                     onChange={(e) => setSearchInput(e.target.value)}
                     onKeyDown={(e) => e.key === "Enter" && setSearch(searchInput.trim())}
                     placeholder="用户名 / 姓名 / 手机号"
-                    className="input-ink w-full pl-8 sm:w-64"
+                    className="input-ink w-full pr-8 sm:w-64"
                   />
                 </div>
               </div>
@@ -378,11 +371,11 @@ function UserDialog({
   if (!open) return null;
 
   const titleMap = {
-    create: { eyebrow: "Create · 新建", title: "新建员工账号" },
-    edit: { eyebrow: "Edit · 编辑", title: "编辑员工账号" },
-    reset: { eyebrow: "Reset · 重置", title: "重置密码" },
+    create: { title: "新建员工账号" },
+    edit: { title: "编辑员工账号" },
+    reset: { title: "重置密码" },
   } as const;
-  const { eyebrow, title } = titleMap[mode];
+  const { title } = titleMap[mode];
 
   return (
     <div
@@ -412,10 +405,9 @@ function UserDialog({
                 {mode === "reset" ? <KeyRound size={18} /> : <Shield size={18} />}
               </div>
               <div>
-                <p className="label-caps mb-1">{eyebrow}</p>
                 <h3 className="text-[19px] font-medium tracking-tight">{title}</h3>
                 <p className="mt-1.5 text-[12px]" style={{ color: "var(--color-ink-muted)" }}>
-                  用于管理同一家公司下的员工登录账号，不影响资金账户余额。
+                  员工登录账号，不影响资金账户。
                 </p>
               </div>
             </div>
@@ -438,7 +430,7 @@ function UserDialog({
                 border: "1px solid var(--color-accent-wash-strong)",
               }}
             >
-              创建后该账号会共享当前公司的业务数据；岗位决定可访问的模块和操作范围。
+              创建后共享当前公司数据；岗位决定权限。
             </div>
 
             <div className="mt-5 grid gap-4 md:grid-cols-2">

@@ -260,9 +260,6 @@ class SalesReturnService:
         await self.db.delete(order)
         await self.db.flush()
 
-    async def void_order(self, order_id: uuid.UUID) -> SalesReturnOrderDetailOut:
-        raise BadRequestError("销售退货单不允许作废")
-
     async def get_stats(self, business_type: str | None = None) -> SalesReturnStatsOut:
         today_start, tomorrow_start = utc_day_bounds()
         month_start, next_month_start = utc_month_bounds()

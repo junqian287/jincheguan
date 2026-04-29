@@ -249,27 +249,6 @@ class PurchaseExchangeService:
         await self.db.delete(order)
         await self.db.flush()
 
-    async def void_order(self, order_id: uuid.UUID) -> PurchaseExchangeOrderDetailOut:
-        order = await self._get_order_or_404(order_id, for_update=True)
-        if order.status == "已作废":
-            raise BadRequestError("该采购换货单已作废")
-        order.status = "已作废"
-        order.voided_at = datetime.now(timezone.utc)
-        await self.db.flush()
-        out = await self.get_order(order.id)
-        await log_audit_event(
-            self.db,
-            current_user=self.current_user,
-            action="void",
-            resource_type="purchase_exchange_order",
-            resource_id=order.id,
-            resource_no=order.order_no,
-            resource_name=order.supplier_name,
-            summary=f"作废采购换货单 {order.order_no}",
-            detail={"result": out.model_dump(mode="json")},
-        )
-        return out
-
     async def get_stats(self) -> PurchaseExchangeStatsOut:
         today_start, tomorrow_start = utc_day_bounds()
         month_start, next_month_start = utc_month_bounds()

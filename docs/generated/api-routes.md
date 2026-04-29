@@ -17,6 +17,10 @@
 | PUT | /api/v1/auth/password | auth | update_password | backend/app/modules/identity/api/auth.py |
 | PUT | /api/v1/auth/profile | auth | update_profile | backend/app/modules/identity/api/auth.py |
 | POST | /api/v1/auth/register | auth | register | backend/app/modules/identity/api/auth.py |
+| GET | /api/v1/color-groups | color-groups | list_color_groups | backend/app/modules/catalog/api/color_groups.py |
+| POST | /api/v1/color-groups | color-groups | create_color_group | backend/app/modules/catalog/api/color_groups.py |
+| DELETE | /api/v1/color-groups/{group_id} | color-groups | delete_color_group | backend/app/modules/catalog/api/color_groups.py |
+| PUT | /api/v1/color-groups/{group_id} | color-groups | update_color_group | backend/app/modules/catalog/api/color_groups.py |
 | GET | /api/v1/company-settings | company-settings | get_company_settings | backend/app/modules/admin/api/company_settings.py |
 | PUT | /api/v1/company-settings | company-settings | update_company_settings | backend/app/modules/admin/api/company_settings.py |
 | GET | /api/v1/counterparties | counterparties | list_counterparties | backend/app/modules/partners/api/counterparties.py |
@@ -49,7 +53,6 @@
 | GET | /api/v1/purchase-exchange-orders/{order_id} | purchase-exchange-orders | get_purchase_exchange_order | backend/app/modules/procurement/api/purchase_exchange_orders.py |
 | PUT | /api/v1/purchase-exchange-orders/{order_id} | purchase-exchange-orders | update_purchase_exchange_draft | backend/app/modules/procurement/api/purchase_exchange_orders.py |
 | POST | /api/v1/purchase-exchange-orders/{order_id}/confirm | purchase-exchange-orders | confirm_existing_purchase_exchange_order | backend/app/modules/procurement/api/purchase_exchange_orders.py |
-| POST | /api/v1/purchase-exchange-orders/{order_id}/void | purchase-exchange-orders | void_purchase_exchange_order | backend/app/modules/procurement/api/purchase_exchange_orders.py |
 | GET | /api/v1/purchase-orders | purchase-orders | list_purchase_orders | backend/app/modules/procurement/api/purchase_orders.py |
 | POST | /api/v1/purchase-orders | purchase-orders | create_purchase_order_draft | backend/app/modules/procurement/api/purchase_orders.py |
 | POST | /api/v1/purchase-orders/confirm | purchase-orders | confirm_new_purchase_order | backend/app/modules/procurement/api/purchase_orders.py |
@@ -62,7 +65,6 @@
 | PUT | /api/v1/purchase-orders/{order_id} | purchase-orders | update_purchase_order_draft | backend/app/modules/procurement/api/purchase_orders.py |
 | POST | /api/v1/purchase-orders/{order_id}/confirm | purchase-orders | confirm_existing_purchase_order | backend/app/modules/procurement/api/purchase_orders.py |
 | POST | /api/v1/purchase-orders/{order_id}/inbound | purchase-orders | mark_purchase_order_inbound | backend/app/modules/procurement/api/purchase_orders.py |
-| POST | /api/v1/purchase-orders/{order_id}/void | purchase-orders | void_purchase_order | backend/app/modules/procurement/api/purchase_orders.py |
 | GET | /api/v1/purchase-return-orders | purchase-return-orders | list_purchase_return_orders | backend/app/modules/procurement/api/purchase_return_orders.py |
 | POST | /api/v1/purchase-return-orders | purchase-return-orders | create_purchase_return_draft | backend/app/modules/procurement/api/purchase_return_orders.py |
 | POST | /api/v1/purchase-return-orders/confirm | purchase-return-orders | confirm_new_purchase_return_order | backend/app/modules/procurement/api/purchase_return_orders.py |
@@ -74,7 +76,6 @@
 | GET | /api/v1/purchase-return-orders/{order_id} | purchase-return-orders | get_purchase_return_order | backend/app/modules/procurement/api/purchase_return_orders.py |
 | PUT | /api/v1/purchase-return-orders/{order_id} | purchase-return-orders | update_purchase_return_draft | backend/app/modules/procurement/api/purchase_return_orders.py |
 | POST | /api/v1/purchase-return-orders/{order_id}/confirm | purchase-return-orders | confirm_existing_purchase_return_order | backend/app/modules/procurement/api/purchase_return_orders.py |
-| POST | /api/v1/purchase-return-orders/{order_id}/void | purchase-return-orders | void_purchase_return_order | backend/app/modules/procurement/api/purchase_return_orders.py |
 | GET | /api/v1/sales-exchange-orders | sales-exchange-orders | list_sales_exchange_orders | backend/app/modules/sales/api/sales_exchange_orders.py |
 | POST | /api/v1/sales-exchange-orders | sales-exchange-orders | create_sales_exchange_draft | backend/app/modules/sales/api/sales_exchange_orders.py |
 | POST | /api/v1/sales-exchange-orders/confirm | sales-exchange-orders | confirm_new_sales_exchange_order | backend/app/modules/sales/api/sales_exchange_orders.py |
@@ -97,7 +98,6 @@
 | GET | /api/v1/sales-return-orders/{order_id} | sales-return-orders | get_sales_return_order | backend/app/modules/sales/api/sales_return_orders.py |
 | PUT | /api/v1/sales-return-orders/{order_id} | sales-return-orders | update_sales_return_draft | backend/app/modules/sales/api/sales_return_orders.py |
 | POST | /api/v1/sales-return-orders/{order_id}/confirm | sales-return-orders | confirm_existing_sales_return_order | backend/app/modules/sales/api/sales_return_orders.py |
-| POST | /api/v1/sales-return-orders/{order_id}/void | sales-return-orders | void_sales_return_order | backend/app/modules/sales/api/sales_return_orders.py |
 | GET | /api/v1/stock-in-orders | stock-in-orders | list_stock_in_orders | backend/app/modules/procurement/api/stock_in_orders.py |
 | POST | /api/v1/stock-in-orders | stock-in-orders | create_stock_in_draft | backend/app/modules/procurement/api/stock_in_orders.py |
 | POST | /api/v1/stock-in-orders/confirm | stock-in-orders | confirm_new_stock_in_order | backend/app/modules/procurement/api/stock_in_orders.py |
@@ -109,7 +109,6 @@
 | GET | /api/v1/stock-in-orders/{order_id} | stock-in-orders | get_stock_in_order | backend/app/modules/procurement/api/stock_in_orders.py |
 | PUT | /api/v1/stock-in-orders/{order_id} | stock-in-orders | update_stock_in_draft | backend/app/modules/procurement/api/stock_in_orders.py |
 | POST | /api/v1/stock-in-orders/{order_id}/confirm | stock-in-orders | confirm_existing_stock_in_order | backend/app/modules/procurement/api/stock_in_orders.py |
-| POST | /api/v1/stock-in-orders/{order_id}/void | stock-in-orders | void_stock_in_order | backend/app/modules/procurement/api/stock_in_orders.py |
 | GET | /api/v1/stock-out-orders | stock-out-orders | list_stock_out_orders | backend/app/modules/sales/api/stock_out_orders.py |
 | POST | /api/v1/stock-out-orders | stock-out-orders | create_stock_out_draft | backend/app/modules/sales/api/stock_out_orders.py |
 | POST | /api/v1/stock-out-orders/confirm | stock-out-orders | confirm_new_stock_out_order | backend/app/modules/sales/api/stock_out_orders.py |
@@ -122,7 +121,6 @@
 | GET | /api/v1/stock-out-orders/{order_id} | stock-out-orders | get_stock_out_order | backend/app/modules/sales/api/stock_out_orders.py |
 | PUT | /api/v1/stock-out-orders/{order_id} | stock-out-orders | update_stock_out_draft | backend/app/modules/sales/api/stock_out_orders.py |
 | POST | /api/v1/stock-out-orders/{order_id}/confirm | stock-out-orders | confirm_existing_stock_out_order | backend/app/modules/sales/api/stock_out_orders.py |
-| POST | /api/v1/stock-out-orders/{order_id}/void | stock-out-orders | void_stock_out_order | backend/app/modules/sales/api/stock_out_orders.py |
 | POST | /api/v1/upload/file | upload | upload_attachment | backend/app/modules/files/api/upload.py |
 | POST | /api/v1/upload/image | upload | upload_image | backend/app/modules/files/api/upload.py |
 | GET | /api/v1/users | users | list_users | backend/app/modules/admin/api/users.py |

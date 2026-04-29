@@ -2,10 +2,23 @@
 
 import { useQueries, useQuery } from "@tanstack/react-query";
 import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
-import { AlertCircle, FileDown, Loader2, Printer, Save, X } from "lucide-react";
+import { AlertCircle, FileDown, Loader2, Plus, Printer, Save } from "lucide-react";
 import { useAuth } from "@/shared/auth";
-import { PortalDropdown, type PortalDropdownOption as DropdownOption } from "@/shared/ui";
+import { hasPermission } from "@/shared/auth/permissions";
+import {
+  OrderDialogBody,
+  OrderDialogFooter,
+  OrderDialogHeader,
+  OrderDialogInfoSection,
+  OrderDialogSection,
+  OrderDialogShell,
+  OrderDialogSummary,
+  PortalDropdown,
+  type OrderDialogPresentation,
+  type PortalDropdownOption as DropdownOption,
+} from "@/shared/ui";
 import { fetchCounterparties } from "@/features/partners/api/counterparties";
+import { CounterpartyQuickCreateDialog } from "@/features/partners";
 import { matchesCounterpartyForBusiness, type SalesBusinessType } from "@/features/sales/lib/business";
 import {
   fetchSalesExchangeTargetFrameOptions,
@@ -22,6 +35,7 @@ import {
   mergeVehicleOptions,
 } from "@/shared/lib/vehicle-option-utils";
 import { buildWarehouseOptions, pickWarehouseName } from "@/features/inventory/warehouses/lib/warehouse-options";
+import { applyCurrentHandlerName } from "@/shared/orders/handlerName";
 import { cn, formatPrice } from "@/shared/lib/utils";
 import type {
   SalesExchangeMeta,
@@ -31,6 +45,7 @@ import type {
   SalesExchangeVehicleOption,
 } from "@/features/sales/sales-exchange/types/sales-exchange";
 import type { StockOutOrderDetail, StockOutOrderSummary } from "@/features/sales/stock-out/types/stock-out";
+import type { CounterpartyRole } from "@/features/partners/types/counterparty";
 
 interface DraftRow {
   tempId: string;
@@ -75,6 +90,8 @@ interface SalesExchangeOrderDialogProps {
   moduleLabel: string;
   customerLabel: string;
   busy: boolean;
+  presentation?: OrderDialogPresentation;
+  onReset?: () => void;
   onClose: () => void;
   onSaveDraft: (payload: SalesExchangeDialogPayload) => Promise<void>;
   onConfirm: (payload: SalesExchangeDialogPayload) => Promise<void>;
@@ -172,6 +189,8 @@ export function SalesExchangeOrderDialog({
   moduleLabel,
   customerLabel,
   busy,
+  presentation = "dialog",
+  onReset,
   onClose,
   onSaveDraft,
   onConfirm,
@@ -179,12 +198,21 @@ export function SalesExchangeOrderDialog({
   onExport,
 }: SalesExchangeOrderDialogProps) {
   const { user } = useAuth();
+  const canCreateCounterparty = hasPermission(user, "counterparties.manage");
+  const quickCounterpartyRole: CounterpartyRole = businessType === "批发" ? "经销商" : "客户";
   const currentHandlerName = user?.real_name?.trim() || meta?.handlers[0] || DEFAULT_HANDLER;
   const readonly = mode === "view";
-  const [form, setForm] = useState<FormState>(() => mapOrderToForm(order, meta));
+  const isPageMode = presentation === "page";
+  const handleReset = onReset ?? onClose;
+  const currentHandlerNameRef = useRef(currentHandlerName);
+  const [form, setForm] = useState<FormState>(() =>
+    applyCurrentHandlerName(mapOrderToForm(order, meta), currentHandlerName, readonly)
+  );
   const [validationError, setValidationError] = useState<string | null>(null);
   const [customerQuery, setCustomerQuery] = useState("");
   const [customerDropdownOpen, setCustomerDropdownOpen] = useState(false);
+  const [quickCounterpartyOpen, setQuickCounterpartyOpen] = useState(false);
+  const [quickCounterpartyInitialName, setQuickCounterpartyInitialName] = useState("");
   const [selectedStockOutOrderId, setSelectedStockOutOrderId] = useState<string | null>(null);
   const [targetVehicleQuery, setTargetVehicleQuery] = useState("");
   const [targetVehicleOptionCache, setTargetVehicleOptionCache] = useState<
@@ -195,20 +223,32 @@ export function SalesExchangeOrderDialog({
   const deferredTargetVehicleQuery = useDeferredValue(targetVehicleQuery);
 
   useEffect(() => {
+    currentHandlerNameRef.current = currentHandlerName;
+  }, [currentHandlerName]);
+
+  useEffect(() => {
     if (!open) return;
-    setForm(mapOrderToForm(order, meta));
+    setForm(
+      applyCurrentHandlerName(
+        mapOrderToForm(order, meta),
+        currentHandlerNameRef.current,
+        readonly
+      )
+    );
     setValidationError(null);
     setCustomerQuery(order?.customer_name ?? "");
     setCustomerDropdownOpen(false);
+    setQuickCounterpartyOpen(false);
+    setQuickCounterpartyInitialName("");
     setSelectedStockOutOrderId(order?.source_stock_out_order_id ?? null);
     setTargetVehicleQuery("");
     setTargetVehicleOptionCache({});
-  }, [open, order, meta]);
+  }, [open, order, meta, readonly]);
 
   useEffect(() => {
-    if (!open || mode === "view") return;
-    setForm((prev) => ({ ...prev, handler_name: currentHandlerName }));
-  }, [currentHandlerName, mode, open]);
+    if (!open || readonly) return;
+    setForm((prev) => applyCurrentHandlerName(prev, currentHandlerName, readonly));
+  }, [currentHandlerName, open, readonly]);
 
   useEffect(() => {
     if (!open || readonly) return;
@@ -271,7 +311,7 @@ export function SalesExchangeOrderDialog({
         targetProducts,
         (product): SalesExchangeVehicleOption => ({
           vehicle_id: product.vehicle_id,
-          label: product.label,
+          label: product.model_name,
           brand: product.brand,
           model_name: product.model_name,
         })
@@ -506,6 +546,23 @@ export function SalesExchangeOrderDialog({
     });
   }
 
+  function handleOpenQuickCounterparty(searchInput: string) {
+    setQuickCounterpartyInitialName(searchInput);
+    setCustomerDropdownOpen(false);
+    setQuickCounterpartyOpen(true);
+  }
+
+  function handleCounterpartyCreated(counterpartyName: string) {
+    setCustomerQuery(counterpartyName);
+    setSelectedStockOutOrderId(null);
+    setForm((prev) => ({
+      ...prev,
+      customer_name: counterpartyName,
+      items: [makeRow()],
+    }));
+    setValidationError(null);
+  }
+
   function buildPayload(): SalesExchangeDialogPayload {
     const errors: string[] = [];
     if (!form.exchange_date) errors.push("请选择换货日期");
@@ -561,7 +618,7 @@ export function SalesExchangeOrderDialog({
     try {
       setValidationError(null);
       await onSaveDraft(buildPayload());
-      onClose();
+      if (!isPageMode) onClose();
     } catch (error) {
       setValidationError(error instanceof Error ? error.message : "保存草稿失败");
     }
@@ -571,7 +628,7 @@ export function SalesExchangeOrderDialog({
     try {
       setValidationError(null);
       await onConfirm(buildPayload());
-      onClose();
+      if (!isPageMode) onClose();
     } catch (error) {
       setValidationError(error instanceof Error ? error.message : "确认换货失败");
     }
@@ -592,34 +649,21 @@ export function SalesExchangeOrderDialog({
   );
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center px-4 py-4">
-      <div
-        className="absolute inset-0 backdrop-blur-sm"
-        style={{ backgroundColor: "rgba(12, 13, 16, 0.55)" }}
-        onClick={onClose}
-      />
-      <div
-        className="card-editorial relative flex h-[88vh] w-full max-w-[1240px] flex-col overflow-hidden animate-fade-in-up"
-        style={{ borderRadius: "var(--radius-2xl)" }}
-      >
-        <div
-          className="flex items-start justify-between px-6 py-5"
-          style={{ borderBottom: "1px solid var(--color-hairline)" }}
-        >
-          <div>
-            <p className="label-caps mb-1">
-              Sales Exchange · {mode === "create" ? "New · 新建" : mode === "edit" ? "Edit · 编辑" : "View · 详情"}
-            </p>
-            <h3 className="font-display text-[20px] tracking-tight" style={{ color: "var(--color-ink)" }}>
-              {mode === "create"
-                ? `新建${moduleLabel}换货单`
-                : mode === "edit"
-                  ? `编辑${moduleLabel}换货单`
-                  : `${moduleLabel}换货单详情`}
-            </h3>
-          </div>
-          <div className="flex items-center gap-2">
-            {readonly && order ? (
+    <>
+    <OrderDialogShell presentation={presentation} onOverlayClick={onClose}>
+        <OrderDialogHeader
+          eyebrow={mode === "create" ? "新建" : mode === "edit" ? "编辑" : "详情"}
+          title={
+            mode === "create"
+              ? `新建${moduleLabel}换货单`
+              : mode === "edit"
+                ? `编辑${moduleLabel}换货单`
+                : `${moduleLabel}换货单详情`
+          }
+          onClose={onClose}
+          showClose={!isPageMode}
+          actions={
+            readonly && order ? (
               <>
                 <button onClick={onExport} className="btn-outline">
                   <FileDown size={14} />
@@ -630,28 +674,13 @@ export function SalesExchangeOrderDialog({
                   打印 / PDF
                 </button>
               </>
-            ) : null}
-            <button
-              onClick={onClose}
-              className="btn-ghost p-2"
-              style={{ color: "var(--color-ink-muted)" }}
-              aria-label="关闭"
-            >
-              <X size={16} />
-            </button>
-          </div>
-        </div>
+            ) : null
+          }
+        />
 
-        <div className="flex-1 overflow-auto px-6 py-4">
+        <OrderDialogBody>
           <div className="space-y-2">
-            <section
-              className="px-4 py-3"
-              style={{
-                borderRadius: "var(--radius-md)",
-                border: "1px solid var(--color-hairline)",
-                backgroundColor: "var(--color-surface-muted)",
-              }}
-            >
+            <OrderDialogInfoSection>
               <div className="grid grid-cols-1 gap-2 md:grid-cols-[150px_240px_180px_auto] md:items-end">
                 <InlineField label="换货日期">
                   <input type="date" value={form.exchange_date} onChange={(e) => updateForm("exchange_date", e.target.value)} className={compactInputClassName()} disabled={readonly} />
@@ -722,6 +751,23 @@ export function SalesExchangeOrderDialog({
                             搜不到{customerLabel}
                           </div>
                         )}
+                        {canCreateCounterparty ? (
+                          <button
+                            type="button"
+                            onMouseDown={(event) => {
+                              event.preventDefault();
+                              handleOpenQuickCounterparty(customerQuery);
+                            }}
+                            className="flex w-full items-center gap-2 px-3 py-2 text-left text-[13px] transition-colors"
+                            style={{
+                              borderTop: "1px solid var(--color-hairline)",
+                              color: "var(--color-ink)",
+                            }}
+                          >
+                            <Plus size={14} />
+                            新增{customerLabel}
+                          </button>
+                        ) : null}
                       </div>
                     ) : null}
                   </div>
@@ -753,7 +799,7 @@ export function SalesExchangeOrderDialog({
                   />
                 </InlineField>
               </div>
-            </section>
+            </OrderDialogInfoSection>
 
             {!readonly && form.customer_name.trim() ? (
               <section
@@ -846,21 +892,7 @@ export function SalesExchangeOrderDialog({
               </section>
             ) : null}
 
-            <section
-              className="flex min-h-[520px] flex-col overflow-hidden"
-              style={{
-                borderRadius: "var(--radius-lg)",
-                border: "1px solid var(--color-hairline)",
-                backgroundColor: "var(--color-surface)",
-              }}
-            >
-              <div
-                className="flex items-center justify-between px-5 py-3"
-                style={{ borderBottom: "1px solid var(--color-hairline)" }}
-              >
-                <p className="label-caps">换货商品明细</p>
-              </div>
-              <div className="flex-1 overflow-y-auto px-5 py-4">
+            <OrderDialogSection title="换货商品明细" bodyClassName="px-5 py-4">
                 {!readonly && ((form.customer_name.trim() && customerOrdersQuery.isLoading) || selectedStockOutOrderQuery.isLoading) ? (
                   <div className="py-16 text-center" style={{ color: "var(--color-ink-faint)" }}>
                     <Loader2 size={16} className="mx-auto animate-spin" />
@@ -901,7 +933,7 @@ export function SalesExchangeOrderDialog({
                                   className="mt-1 text-[12px]"
                                   style={{ color: "var(--color-ink-muted)" }}
                                 >
-                                  上面是原销售单绑定信息，下面是本次换出的新商品
+                                  原商品与换出商品
                                 </div>
                               </div>
                               <span className="pill font-mono tabular-nums">已选 {quantity} 台</span>
@@ -918,10 +950,8 @@ export function SalesExchangeOrderDialog({
                             <div>
                               <p className="label-caps mb-2">要换出的原商品</p>
                               <div
-                                className="flex min-h-9 items-center px-3 text-[13px]"
+                                className="order-line-control order-line-control-box"
                                 style={{
-                                  borderRadius: "var(--radius-md)",
-                                  border: "1px solid var(--color-hairline)",
                                   backgroundColor: "var(--color-surface)",
                                   color: "var(--color-ink)",
                                 }}
@@ -932,12 +962,7 @@ export function SalesExchangeOrderDialog({
                             <div>
                               <p className="label-caps mb-2">要换出的车架号</p>
                               <div
-                                className="min-h-[64px] p-3"
-                                style={{
-                                  borderRadius: "var(--radius-md)",
-                                  border: "1px solid var(--color-hairline)",
-                                  backgroundColor: "var(--color-surface)",
-                                }}
+                                className="order-frame-list-control"
                               >
                                 {row.available_frame_numbers.length === 0 ? (
                                   <div className="text-[12.5px]" style={{ color: "var(--color-ink-faint)" }}>
@@ -985,10 +1010,8 @@ export function SalesExchangeOrderDialog({
                             <div>
                               <p className="label-caps mb-2">数量</p>
                               <div
-                                className="flex h-9 items-center justify-center text-[13px] font-mono tabular-nums"
+                                className="order-line-control order-line-control-qty order-line-control-box justify-center font-mono tabular-nums"
                                 style={{
-                                  borderRadius: "var(--radius-md)",
-                                  border: "1px solid var(--color-hairline)",
                                   backgroundColor: "var(--color-surface)",
                                   color: "var(--color-ink)",
                                 }}
@@ -1004,22 +1027,16 @@ export function SalesExchangeOrderDialog({
                               {readonly ? (
                                 <div className="space-y-2">
                                   <div
-                                    className="flex min-h-9 items-center px-3 text-[13px]"
+                                    className="order-line-control order-line-control-muted"
                                     style={{
-                                      borderRadius: "var(--radius-md)",
-                                      border: "1px solid var(--color-hairline)",
-                                      backgroundColor: "var(--color-surface-muted)",
                                       color: "var(--color-ink)",
                                     }}
                                   >
                                     {targetVehicleMap[row.to_vehicle_id]?.label ?? "—"}
                                   </div>
                                   <div
-                                    className="flex min-h-9 items-center px-3 text-[13px]"
+                                    className="order-line-control order-line-control-muted"
                                     style={{
-                                      borderRadius: "var(--radius-md)",
-                                      border: "1px solid var(--color-hairline)",
-                                      backgroundColor: "var(--color-surface-muted)",
                                       color: "var(--color-ink)",
                                     }}
                                   >
@@ -1033,7 +1050,7 @@ export function SalesExchangeOrderDialog({
                                     onChange={(value) => handleSelectTargetVehicle(row.tempId, value)}
                                     options={targetVehicleDropdownOptions}
                                     placeholder="选择换入车型"
-                                    className="w-full"
+                                    className="order-line-control order-line-control-fill"
                                     disabled={!selectedStockOutOrderId || targetVehicleOptionsQuery.isLoading}
                                     loading={targetVehicleOptionsQuery.isLoading || targetVehicleOptionsQuery.isFetching}
                                     onOpenChange={(nextOpen) => {
@@ -1071,7 +1088,7 @@ export function SalesExchangeOrderDialog({
                                           ? "商品加载中"
                                           : "选择换入商品"
                                     }
-                                    className="w-full"
+                                    className="order-line-control order-line-control-fill"
                                     disabled={
                                       !selectedStockOutOrderId ||
                                       !row.to_vehicle_id ||
@@ -1084,12 +1101,7 @@ export function SalesExchangeOrderDialog({
                             <div>
                               <p className="label-caps mb-2">换出商品序列号</p>
                               <div
-                                className="min-h-[64px] p-3"
-                                style={{
-                                  borderRadius: "var(--radius-md)",
-                                  border: "1px solid var(--color-hairline)",
-                                  backgroundColor: "var(--color-surface)",
-                                }}
+                                className="order-frame-list-control"
                               >
                                 {!row.to_sku_id ? (
                                   <div className="text-[12.5px]" style={{ color: "var(--color-ink-faint)" }}>
@@ -1143,18 +1155,15 @@ export function SalesExchangeOrderDialog({
                               <p className="label-caps mb-2">补退差额</p>
                               {readonly ? (
                                 <div
-                                  className="flex h-9 items-center justify-center px-3 text-[13px] font-mono tabular-nums"
+                                  className="order-line-control order-line-control-money order-line-control-muted justify-center font-mono tabular-nums"
                                   style={{
-                                    borderRadius: "var(--radius-md)",
-                                    border: "1px solid var(--color-hairline)",
-                                    backgroundColor: "var(--color-surface-muted)",
                                     color: "var(--color-ink)",
                                   }}
                                 >
                                   ¥{formatPrice(differenceAmount)}
                                 </div>
                               ) : (
-                                <div className="relative">
+                                <div className="relative order-line-control-money">
                                   <span
                                     className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-[12.5px]"
                                     style={{ color: "var(--color-ink-faint)" }}
@@ -1200,18 +1209,12 @@ export function SalesExchangeOrderDialog({
                     })}
                   </div>
                 )}
-              </div>
-            </section>
-          </div>
-        </div>
+            </OrderDialogSection>
 
-        <div
-          className="px-6 py-4"
-          style={{
-            borderTop: "1px solid var(--color-hairline)",
-            backgroundColor: "var(--color-surface-muted)",
-          }}
-        >
+          </div>
+        </OrderDialogBody>
+
+        <OrderDialogFooter>
           {validationError ? (
             <div
               className="mb-4 flex items-start gap-2 px-4 py-3 text-[12.5px]"
@@ -1228,14 +1231,7 @@ export function SalesExchangeOrderDialog({
           ) : null}
 
           <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
-            <div
-              className="px-4 py-3"
-              style={{
-                borderRadius: "var(--radius-md)",
-                border: "1px solid var(--color-hairline)",
-                backgroundColor: "var(--color-surface)",
-              }}
-            >
+            <OrderDialogSummary>
               <div className="flex flex-wrap items-center gap-5 text-[12.5px]" style={{ color: "var(--color-ink-muted)" }}>
                 <span className="flex items-center gap-1.5">
                   <span className="label-caps">明细数</span>
@@ -1256,10 +1252,10 @@ export function SalesExchangeOrderDialog({
                   </strong>
                 </span>
               </div>
-            </div>
+            </OrderDialogSummary>
             <div className="flex flex-wrap justify-end gap-3">
-              <button onClick={onClose} className="btn-outline">
-                {readonly ? "关闭" : "取消"}
+              <button onClick={isPageMode ? handleReset : onClose} className="btn-outline">
+                {readonly ? "关闭" : isPageMode ? (mode === "edit" ? "放弃填写" : "清空") : "取消"}
               </button>
               {readonly ? null : (
                 <>
@@ -1283,9 +1279,19 @@ export function SalesExchangeOrderDialog({
               )}
             </div>
           </div>
-        </div>
-      </div>
-    </div>
+        </OrderDialogFooter>
+    </OrderDialogShell>
+    <CounterpartyQuickCreateDialog
+      open={quickCounterpartyOpen}
+      role={quickCounterpartyRole}
+      initialName={quickCounterpartyInitialName}
+      onClose={() => {
+        setQuickCounterpartyOpen(false);
+        setQuickCounterpartyInitialName("");
+      }}
+      onCreated={handleCounterpartyCreated}
+    />
+    </>
   );
 }
 
@@ -1299,5 +1305,5 @@ function InlineField({ label, children }: { label: string; children: React.React
 }
 
 function compactInputClassName() {
-  return "input-ink w-full h-9 px-3";
+  return "input-ink order-line-control order-line-control-fill px-3";
 }

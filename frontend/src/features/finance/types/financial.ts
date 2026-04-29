@@ -3,6 +3,7 @@ import type { CounterpartyRole } from "@/features/partners/types/counterparty";
 export type FinancialEntryType = "收入" | "支出";
 export type FinancialRecordStatus = "已结清" | "未结清";
 export type RelatedOrderType = "无" | "入库单" | "出库单" | "采购下单";
+export type LinkedRelatedOrderType = Exclude<RelatedOrderType, "无">;
 export type FinancialAgingEntryType = "全部" | "收入" | "支出";
 
 export interface FinancialCounterpartyOption {
@@ -25,6 +26,42 @@ export interface FinancialRelatedOrderOption {
   counterparty_name: string | null;
   amount: string;
   occurred_at: string;
+}
+
+export interface FinancialRelatedOrderDetailItem {
+  id: string;
+  vehicle_name: string;
+  brand: string;
+  vehicle_category: string;
+  vehicle_type: string | null;
+  battery_spec: string | null;
+  sku_color: string | null;
+  quantity: number;
+  unit_amount: string;
+  unit_amount_label: string;
+  line_total: string;
+  frame_numbers: string[];
+  remark: string | null;
+}
+
+export interface FinancialRelatedOrderDetail {
+  id: string;
+  related_order_type: LinkedRelatedOrderType;
+  order_no: string;
+  status: string;
+  occurred_at: string;
+  counterparty_label: string;
+  counterparty_name: string | null;
+  handler_name: string | null;
+  warehouse_name: string | null;
+  account_name: string | null;
+  outbound_type: string | null;
+  total_vehicle_types: number;
+  total_quantity: number;
+  total_amount: string;
+  remark: string | null;
+  attachment_count: number;
+  items: FinancialRelatedOrderDetailItem[];
 }
 
 export interface FinancialAttachment {

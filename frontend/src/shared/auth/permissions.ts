@@ -18,6 +18,7 @@ const PATH_PERMISSION_RULES: Array<{ prefix: string; permission: PermissionCode 
   { prefix: "/settings/warehouses", permission: "warehouses.manage" },
   { prefix: "/stock/warehouses", permission: "warehouses.manage" },
   { prefix: "/audit-logs", permission: "audit.view" },
+  { prefix: "/reference", permission: "inventory.manage" },
   { prefix: "/inventory", permission: "inventory.manage" },
   { prefix: "/stock", permission: "inventory.manage" },
   { prefix: "/purchase-order", permission: "purchase.manage" },
@@ -32,6 +33,7 @@ const PATH_PERMISSION_RULES: Array<{ prefix: string; permission: PermissionCode 
   { prefix: "/sales-exchange", permission: "sales.manage" },
   { prefix: "/wholesale-exchange", permission: "sales.manage" },
   { prefix: "/sales-documents", permission: "sales.manage" },
+  { prefix: "/wholesale-documents", permission: "sales.manage" },
   { prefix: "/counterparties", permission: "counterparties.manage" },
   { prefix: "/finance", permission: "finance.manage" },
   { prefix: "/accounts", permission: "accounts.manage" },
@@ -39,6 +41,7 @@ const PATH_PERMISSION_RULES: Array<{ prefix: string; permission: PermissionCode 
 
 const NAV_KEY_PERMISSION_MAP: Partial<Record<string, PermissionCode>> = {
   inventory: "inventory.manage",
+  reference: "inventory.manage",
   stock: "inventory.manage",
   "stock-in": "purchase.manage",
   "stock-out": "sales.manage",

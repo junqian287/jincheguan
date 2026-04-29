@@ -13,7 +13,6 @@ import {
   fetchPurchaseExchangeStats,
   getPurchaseExchangeOrder,
   updatePurchaseExchangeDraft,
-  voidPurchaseExchangeOrder,
   type PurchaseExchangeUpsertPayload,
 } from "@/features/procurement/purchase-exchange/api/purchase-exchange";
 import type { PurchaseExchangeFilters } from "@/features/procurement/purchase-exchange/types/purchase-exchange";
@@ -122,18 +121,6 @@ export function useConfirmExistingPurchaseExchangeOrder() {
     onSuccess: () => {
       invalidate();
       toast.success("采购换货已完成");
-    },
-    onError: (err: Error) => toast.error(err.message),
-  });
-}
-
-export function useVoidPurchaseExchangeOrder() {
-  const invalidate = useInvalidatePurchaseExchangeQueries();
-  return useMutation({
-    mutationFn: voidPurchaseExchangeOrder,
-    onSuccess: () => {
-      invalidate();
-      toast.success("采购换货单已作废");
     },
     onError: (err: Error) => toast.error(err.message),
   });

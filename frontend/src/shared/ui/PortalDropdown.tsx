@@ -22,6 +22,10 @@ export interface PortalDropdownPickerColumn {
   render: (option: PortalDropdownOption) => ReactNode;
 }
 
+export interface PortalDropdownPickerActionContext {
+  searchInput: string;
+}
+
 export interface PortalDropdownPickerConfig {
   title: string;
   description?: string;
@@ -30,7 +34,7 @@ export interface PortalDropdownPickerConfig {
   loadingText?: string;
   action?: {
     label: string;
-    onClick: () => void;
+    onClick: (context: PortalDropdownPickerActionContext) => void;
   };
   columns: PortalDropdownPickerColumn[];
 }
@@ -237,13 +241,10 @@ function PickerDropdown({
         <span
           className="ml-2 flex h-5 w-5 flex-shrink-0 items-center justify-center"
           style={{
-            borderRadius: "var(--radius-full)",
-            border: "1px solid var(--color-hairline)",
-            backgroundColor: "var(--color-surface)",
             color: disabled ? "var(--color-ink-faint)" : "var(--color-ink-muted)",
           }}
         >
-          <Plus size={11} />
+          <Plus size={15} strokeWidth={1.8} />
         </span>
       </button>
 
@@ -265,7 +266,6 @@ function PickerDropdown({
                 style={{ borderBottom: "1px solid var(--color-hairline)" }}
               >
                 <div>
-                  <p className="label-caps mb-1">Select · 选择</p>
                   <h3 className="font-display text-[18px] tracking-tight" style={{ color: "var(--color-ink)" }}>
                     {picker.title}
                   </h3>
@@ -294,7 +294,7 @@ function PickerDropdown({
                   <label className="relative block flex-1">
                     <Search
                       size={14}
-                      className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2"
+                      className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2"
                       style={{ color: "var(--color-ink-faint)" }}
                     />
                     <input
@@ -305,7 +305,7 @@ function PickerDropdown({
                         onSearchChange?.(nextValue);
                       }}
                       placeholder={picker.searchPlaceholder ?? `搜索${picker.title}`}
-                      className="input-ink w-full pl-9"
+                      className="input-ink w-full pr-9"
                     />
                   </label>
                   {picker.action ? (
@@ -313,7 +313,7 @@ function PickerDropdown({
                       type="button"
                       onClick={() => {
                         handleOpen(false);
-                        picker.action?.onClick();
+                        picker.action?.onClick({ searchInput: searchInput.trim() });
                       }}
                       className="btn-outline"
                     >

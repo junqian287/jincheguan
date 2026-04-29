@@ -114,7 +114,7 @@ export function VehicleGrid({
           <circle cx="11" cy="11" r="8" />
           <path d="m21 21-4.35-4.35" />
         </svg>
-        <p className="label-caps mb-1">Empty · 无数据</p>
+        <p className="label-caps mb-1">无数据</p>
         <p className="text-[13px]">暂无匹配的商品</p>
       </div>
     );

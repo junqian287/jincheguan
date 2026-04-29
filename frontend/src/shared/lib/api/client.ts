@@ -68,6 +68,25 @@ function normalizeErrorDetail(detail: unknown): string | null {
   return null;
 }
 
+function normalizeStatusError(status?: number): string | null {
+  if (!status) return null;
+  if (status >= 500) return "服务器内部错误，请稍后重试";
+  return null;
+}
+
+function normalizeTransportError(err: unknown): string | null {
+  if (!err || typeof err !== "object") return null;
+  const record = err as { code?: unknown; message?: unknown; response?: unknown };
+  if (record.response) return null;
+  if (record.code === "ECONNABORTED") {
+    return "请求超时，请稍后重试";
+  }
+  if (record.message === "Network Error") {
+    return "无法连接服务器，请确认后端服务已启动";
+  }
+  return null;
+}
+
 let isClearingServerSession = false;
 
 async function clearServerSession() {
@@ -95,7 +114,8 @@ apiClient.interceptors.response.use(
     }
     const message =
       normalizeErrorDetail(err.response?.data?.detail) ??
-      err.message ??
+      normalizeStatusError(err.response?.status) ??
+      normalizeTransportError(err) ??
       "请求失败，请稍后重试";
     return Promise.reject(new Error(message));
   }

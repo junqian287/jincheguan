@@ -3,6 +3,8 @@ from datetime import datetime, timedelta, timezone
 import pytest
 from httpx import AsyncClient
 
+from tests.helpers import with_color_group
+
 
 def iso_z(value: datetime) -> str:
     return value.astimezone(timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
@@ -18,23 +20,21 @@ async def create_vehicle(
     stock_warning: int,
     image_url: str | None = None,
 ):
-    res = await client.post(
-        "/api/v1/vehicles",
-        json={
-            "brand": brand,
-            "model_name": model_name,
-            "vehicle_category": "两轮车",
-            "vehicle_type": None,
-            "battery_spec": "72V20Ah",
-            "cost_price": cost_price,
-            "sale_price": sale_price,
-            "wholesale_price": sale_price - 300,
-            "stock_warning": stock_warning,
-            "image_url": image_url,
-            "status": "在售",
-            "skus": [{"color": "白色"}],
-        },
-    )
+    payload = {
+        "brand": brand,
+        "model_name": model_name,
+        "vehicle_category": "两轮车",
+        "vehicle_type": None,
+        "battery_spec": "72V20Ah",
+        "cost_price": cost_price,
+        "sale_price": sale_price,
+        "wholesale_price": sale_price - 300,
+        "stock_warning": stock_warning,
+        "image_url": image_url,
+        "status": "在售",
+        "skus": [{"color": "白色"}],
+    }
+    res = await client.post("/api/v1/vehicles", json=await with_color_group(client, payload))
     assert res.status_code == 201
     return res.json()
 

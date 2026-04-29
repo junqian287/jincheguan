@@ -13,7 +13,6 @@ import {
   fetchPurchaseReturnStats,
   getPurchaseReturnOrder,
   updatePurchaseReturnDraft,
-  voidPurchaseReturnOrder,
   type PurchaseReturnUpsertPayload,
 } from "@/features/procurement/purchase-return/api/purchase-return";
 import type { PurchaseReturnFilters } from "@/features/procurement/purchase-return/types/purchase-return";
@@ -136,18 +135,6 @@ export function useDeletePurchaseReturnDraft() {
     onSuccess: () => {
       invalidate();
       toast.success("采购退货草稿已删除");
-    },
-    onError: (err: Error) => toast.error(err.message),
-  });
-}
-
-export function useVoidPurchaseReturnOrder() {
-  const invalidate = useInvalidatePurchaseReturnQueries();
-  return useMutation({
-    mutationFn: voidPurchaseReturnOrder,
-    onSuccess: () => {
-      invalidate();
-      toast.success("采购退货单已作废");
     },
     onError: (err: Error) => toast.error(err.message),
   });

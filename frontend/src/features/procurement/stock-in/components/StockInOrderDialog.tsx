@@ -1,13 +1,23 @@
 "use client";
 
 import { useQueries } from "@tanstack/react-query";
-import { useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import { AlertCircle, FileDown, FileImage, FileText, Loader2, Plus, Printer, Save, Trash2, Upload, X } from "lucide-react";
 import { useAuth } from "@/shared/auth";
+import { hasPermission } from "@/shared/auth/permissions";
 import {
+  OrderDialogBody,
+  OrderDialogFooter,
+  OrderDialogHeader,
+  OrderDialogInfoSection,
+  OrderDialogSection,
+  OrderDialogShell,
+  OrderDialogSummary,
   PortalDropdown,
+  type OrderDialogPresentation,
   type PortalDropdownOption as DropdownOption,
 } from "@/shared/ui";
+import { SupplierQuickCreateDialog } from "@/features/partners";
 import { fetchStockInProductOptions } from "@/features/procurement/stock-in/api/stock-in";
 import {
   STOCK_IN_PRODUCT_OPTIONS_KEY,
@@ -20,6 +30,7 @@ import {
 import { useBrands } from "@/features/catalog/inventory/hooks/useVehicles";
 import { uploadAttachment } from "@/shared/storage/api/upload";
 import { buildWarehouseOptions, pickWarehouseName } from "@/features/inventory/warehouses/lib/warehouse-options";
+import { applyCurrentHandlerName } from "@/shared/orders/handlerName";
 import { cn, formatPrice } from "@/shared/lib/utils";
 import type {
   StockInAttachment,
@@ -60,6 +71,8 @@ interface StockInOrderDialogProps {
   order: StockInOrderDetail | null;
   meta: StockInMeta | undefined;
   busy: boolean;
+  presentation?: OrderDialogPresentation;
+  onReset?: () => void;
   onClose: () => void;
   onSaveDraft: (payload: DialogPayload) => Promise<StockInOrderDetail>;
   onConfirm: (payload: DialogPayload) => Promise<StockInOrderDetail>;
@@ -193,10 +206,19 @@ function rowHasContent(row: DraftRow) {
   );
 }
 
-function getRowQuantity(row: DraftRow, fallbackQuantity = 0) {
+function getRowQuantity(
+  row: DraftRow,
+  {
+    fallbackQuantity = 0,
+    requiresFrameTracking = false,
+  }: { fallbackQuantity?: number; requiresFrameTracking?: boolean } = {}
+) {
+  const frameCount = parseFrameNumbers(row.frame_numbers_text).length;
+  if (requiresFrameTracking) {
+    return frameCount > 0 ? frameCount : fallbackQuantity;
+  }
   const manualQuantity = parseQuantity(row.quantity);
   if (manualQuantity) return manualQuantity;
-  const frameCount = parseFrameNumbers(row.frame_numbers_text).length;
   if (frameCount > 0) return frameCount;
   return fallbackQuantity;
 }
@@ -277,6 +299,8 @@ export function StockInOrderDialog({
   order,
   meta,
   busy,
+  presentation = "dialog",
+  onReset,
   onClose,
   onSaveDraft,
   onConfirm,
@@ -286,11 +310,18 @@ export function StockInOrderDialog({
   const { user } = useAuth();
   const currentHandlerName = user?.real_name?.trim() || meta?.handlers[0] || DEFAULT_HANDLER;
   const readOnly = mode === "view";
-  const [form, setForm] = useState<FormState>(() => mapOrderToForm(order, meta));
+  const isPageMode = presentation === "page";
+  const handleReset = onReset ?? onClose;
+  const currentHandlerNameRef = useRef(currentHandlerName);
+  const [form, setForm] = useState<FormState>(() =>
+    applyCurrentHandlerName(mapOrderToForm(order, meta), currentHandlerName, readOnly)
+  );
   const [initialFingerprint, setInitialFingerprint] = useState(() =>
-    getFingerprint(mapOrderToForm(order, meta))
+    getFingerprint(applyCurrentHandlerName(mapOrderToForm(order, meta), currentHandlerName, readOnly))
   );
   const [validationError, setValidationError] = useState<string | null>(null);
+  const [supplierCreateOpen, setSupplierCreateOpen] = useState(false);
+  const [supplierCreateInitialName, setSupplierCreateInitialName] = useState("");
   const [closePromptOpen, setClosePromptOpen] = useState(false);
   const [attachmentsUploading, setAttachmentsUploading] = useState(false);
   const [attachmentsDragActive, setAttachmentsDragActive] = useState(false);
@@ -305,10 +336,19 @@ export function StockInOrderDialog({
   const deferredVehicleQuery = useDeferredValue(vehicleQuery);
   const vehicleSearchTerm = deferredVehicleQuery.trim() || vehiclePickerBrand.trim();
   const { data: brands = [] } = useBrands("全部");
+  const canCreateSupplier = hasPermission(user, "counterparties.manage");
+
+  useEffect(() => {
+    currentHandlerNameRef.current = currentHandlerName;
+  }, [currentHandlerName]);
 
   useEffect(() => {
     if (!open) return;
-    const next = mapOrderToForm(order, meta);
+    const next = applyCurrentHandlerName(
+      mapOrderToForm(order, meta),
+      currentHandlerNameRef.current,
+      readOnly
+    );
     setForm(next);
     setInitialFingerprint(getFingerprint(next));
     setValidationError(null);
@@ -316,11 +356,21 @@ export function StockInOrderDialog({
     setVehicleQuery("");
     setVehiclePickerBrand("");
     setVehicleOptionCache({});
-  }, [open, order, meta]);
+  }, [open, order, meta, readOnly]);
 
   useEffect(() => {
     if (!open || readOnly) return;
-    setForm((prev) => ({ ...prev, handler_name: currentHandlerName }));
+    setForm((prev) => {
+      const next = applyCurrentHandlerName(prev, currentHandlerName, readOnly);
+      if (next === prev) return prev;
+      const previousFingerprint = getFingerprint(prev);
+      setInitialFingerprint((currentInitialFingerprint) =>
+        currentInitialFingerprint === previousFingerprint
+          ? getFingerprint(next)
+          : currentInitialFingerprint
+      );
+      return next;
+    });
   }, [currentHandlerName, open, readOnly]);
 
   useEffect(() => {
@@ -374,7 +424,7 @@ export function StockInOrderDialog({
         Object.values(productOptionsByVehicle).flat(),
         (product): StockInVehicleOption => ({
           vehicle_id: product.vehicle_id,
-          label: product.label,
+          label: product.model_name,
           brand: product.brand,
           model_name: product.model_name,
           vehicle_category: product.vehicle_category,
@@ -393,7 +443,7 @@ export function StockInOrderDialog({
         meta?.product_options,
         (product): StockInVehicleOption => ({
           vehicle_id: product.vehicle_id,
-          label: product.label,
+          label: product.model_name,
           brand: product.brand,
           model_name: product.model_name,
           vehicle_category: product.vehicle_category,
@@ -482,6 +532,15 @@ export function StockInOrderDialog({
     setForm((prev) => ({ ...prev, [key]: value }));
   }
 
+  function handleOpenSupplierCreate(searchInput: string) {
+    setSupplierCreateInitialName(searchInput.trim());
+    setSupplierCreateOpen(true);
+  }
+
+  function handleSupplierCreated(supplierName: string) {
+    updateForm("supplier_name", supplierName);
+  }
+
   function updateRow(tempId: string, updater: (row: DraftRow) => DraftRow) {
     setForm((prev) => ({
       ...prev,
@@ -496,6 +555,7 @@ export function StockInOrderDialog({
     const skuOptions = productOptionsByVehicle[vehicleId] ?? [];
     const colorOptions = skuOptions.filter((item) => item.color);
     const noColorSku = skuOptions.find((item) => !item.color);
+    const nextRequiresFrameTracking = requiresFrameNumberTracking(vehicle.vehicle_category);
 
     updateRow(tempId, (row) => ({
       ...row,
@@ -503,6 +563,7 @@ export function StockInOrderDialog({
       vehicle_id: vehicleId,
       selected_color: colorOptions.length > 0 ? "" : noColorSku?.color ?? "",
       sku_id: colorOptions.length > 0 ? "" : noColorSku?.sku_id ?? "",
+      quantity: nextRequiresFrameTracking ? "" : row.quantity,
       unit_cost:
         row.unit_cost || !vehicle.default_unit_cost ? row.unit_cost : vehicle.default_unit_cost,
     }));
@@ -597,10 +658,14 @@ export function StockInOrderDialog({
       }
       const unitCost = parseMoney(row.unit_cost);
       const frameNumbers = parseFrameNumbers(row.frame_numbers_text);
-      const quantity = parseQuantity(row.quantity) ?? frameNumbers.length;
+      const quantity = requiresFrameTracking ? frameNumbers.length : parseQuantity(row.quantity) ?? frameNumbers.length;
       const allowedFrameNumberLengths = getAllowedFrameNumberLengths(vehicle?.vehicle_category);
       if (!Number.isInteger(quantity) || quantity <= 0) {
-        errors.push(`第 ${index + 1} 行请填写入库数量`);
+        errors.push(
+          requiresFrameTracking
+            ? `第 ${index + 1} 行请录入车架号，数量会自动生成`
+            : `第 ${index + 1} 行请填写入库数量`
+        );
       }
       if (row.unit_cost.trim() && (unitCost === undefined || unitCost < 0)) {
         errors.push(`第 ${index + 1} 行进价格式不正确`);
@@ -610,12 +675,6 @@ export function StockInOrderDialog({
       }
       if (requireComplete && requiresFrameTracking && frameNumbers.length === 0) {
         errors.push(`第 ${index + 1} 行确认入库前必须录入车架号`);
-      }
-      if (!requireComplete && requiresFrameTracking && frameNumbers.length > quantity) {
-        errors.push(`第 ${index + 1} 行车架号数量不能超过入库数量`);
-      }
-      if (requireComplete && requiresFrameTracking && frameNumbers.length !== quantity) {
-        errors.push(`第 ${index + 1} 行车架号数量需与入库数量一致`);
       }
       if (requiresFrameTracking && allowedFrameNumberLengths?.length) {
         const invalidFrameNo = frameNumbers.find(
@@ -734,6 +793,10 @@ export function StockInOrderDialog({
   }
 
   function handleAttemptClose() {
+    if (isPageMode) {
+      handleReset();
+      return;
+    }
     if (readOnly || !dirty) {
       onClose();
       return;
@@ -743,7 +806,10 @@ export function StockInOrderDialog({
 
   const summary = form.items.reduce(
     (acc, row) => {
-      const quantity = getRowQuantity(row);
+      const vehicle = vehicleMap[row.vehicle_id];
+      const quantity = getRowQuantity(row, {
+        requiresFrameTracking: requiresFrameNumberTracking(vehicle?.vehicle_category),
+      });
       const unitCost = parseMoney(row.unit_cost) ?? 0;
       if (row.sku_id && Number.isInteger(quantity) && quantity > 0) {
         acc.vehicleTypes += 1;
@@ -766,41 +832,20 @@ export function StockInOrderDialog({
     ? getFrameNumberStats(frameEditorRow.frame_numbers_text, frameEditorAllowedLengths)
     : null;
 
-  const modeLabel = mode === "create" ? "New · 新建" : mode === "edit" ? "Edit · 编辑" : "View · 详情";
   const titleText = mode === "create" ? "新建入库单" : mode === "edit" ? "编辑入库单" : "入库单详情";
+  const resetLabel = readOnly ? "关闭" : isPageMode ? (mode === "edit" ? "放弃填写" : "清空") : "取消";
 
   return (
     <>
-      <div className="fixed inset-0 z-50 flex items-center justify-center px-4 py-4">
-        <div
-          className="absolute inset-0 backdrop-blur-sm"
-          style={{ backgroundColor: "rgba(12, 13, 16, 0.55)" }}
-          onClick={handleAttemptClose}
-        />
-        <div
-          className="card-editorial relative flex h-[92vh] w-full max-w-[1320px] flex-col overflow-hidden animate-fade-in-up"
-          style={{ borderRadius: "var(--radius-2xl)" }}
-        >
-          <div
-            className="flex items-start justify-between px-6 py-5"
-            style={{ borderBottom: "1px solid var(--color-hairline)" }}
-          >
-            <div className="min-w-0">
-              <p className="label-caps mb-1">Stock-in · {modeLabel}</p>
-              <div className="flex items-center gap-3">
-                <h3 className="font-display text-[20px] tracking-tight" style={{ color: "var(--color-ink)" }}>
-                  {titleText}
-                </h3>
-                {order && (
-                  <span className={cn("pill", getStatusTone(status))}>{status}</span>
-                )}
-              </div>
-              <p className="mt-1 text-[12.5px]" style={{ color: "var(--color-ink-muted)" }}>
-                草稿不改库存，确认入库后才正式落库。
-              </p>
-            </div>
-            <div className="flex items-center gap-2">
-              {readOnly && order ? (
+      <OrderDialogShell width="wide" height="tall" presentation={presentation} onOverlayClick={handleAttemptClose}>
+          <OrderDialogHeader
+            title={titleText}
+            status={order ? status : undefined}
+            statusClassName={cn("pill", getStatusTone(status))}
+            onClose={handleAttemptClose}
+            showClose={!isPageMode}
+            actions={
+              readOnly && order ? (
                 <>
                   <button onClick={onExport} className="btn-outline">
                     <FileDown size={14} />
@@ -811,28 +856,13 @@ export function StockInOrderDialog({
                     打印 / PDF
                   </button>
                 </>
-              ) : null}
-              <button
-                onClick={handleAttemptClose}
-                className="btn-ghost p-2"
-                style={{ color: "var(--color-ink-muted)" }}
-                aria-label="关闭"
-              >
-                <X size={16} />
-              </button>
-            </div>
-          </div>
+              ) : null
+            }
+          />
 
-          <div className="flex-1 overflow-auto px-6 py-4">
+          <OrderDialogBody>
             <div className="space-y-2">
-              <section
-                className="px-4 py-3"
-                style={{
-                  borderRadius: "var(--radius-md)",
-                  border: "1px solid var(--color-hairline)",
-                  backgroundColor: "var(--color-surface-muted)",
-                }}
-              >
+              <OrderDialogInfoSection>
                 <div className="flex flex-col gap-2">
                   <div className="grid grid-cols-1 gap-2 md:grid-cols-[150px_240px_180px_auto] md:items-end">
                     <InlineField label="入库日期">
@@ -855,6 +885,13 @@ export function StockInOrderDialog({
                         picker={{
                           title: "选择供应商",
                           searchPlaceholder: "搜索供应商",
+                          action:
+                            canCreateSupplier && !readOnly
+                              ? {
+                                  label: "新增供货商",
+                                  onClick: ({ searchInput }) => handleOpenSupplierCreate(searchInput),
+                                }
+                              : undefined,
                           columns: [
                             {
                               key: "supplier",
@@ -900,43 +937,18 @@ export function StockInOrderDialog({
                     </InlineField>
                   </div>
                 </div>
-              </section>
+              </OrderDialogInfoSection>
 
-              <section
-                className="flex min-h-[520px] flex-col overflow-hidden"
-                style={{
-                  borderRadius: "var(--radius-lg)",
-                  border: "1px solid var(--color-hairline)",
-                  backgroundColor: "var(--color-surface)",
-                }}
+              <OrderDialogSection
+                title="入库商品明细"
+                subtitle={
+                  unavailableVehicleCount > 0
+                    ? `${unavailableVehicleCount} 个商品缺少 SKU，暂不可选。`
+                    : undefined
+                }
               >
-                <div
-                  className="flex items-center justify-between px-5 py-3"
-                  style={{ borderBottom: "1px solid var(--color-hairline)" }}
-                >
-                  <div>
-                    <div className="flex items-center gap-2">
-                      <div
-                        className="h-4 w-0.5"
-                        style={{ borderRadius: "var(--radius-full)", backgroundColor: "var(--color-ink)" }}
-                      />
-                      <p className="label-caps">入库商品明细</p>
-                    </div>
-                    {unavailableVehicleCount > 0 && (
-                      <p className="mt-1 text-[11.5px]" style={{ color: "var(--color-warning)" }}>
-                        有 {unavailableVehicleCount} 个商品未配置 SKU，仅展示不可选；请先到商品信息补齐颜色/款式。
-                      </p>
-                    )}
-                  </div>
-                  {!readOnly && (
-                    <button onClick={addRow} className="btn-outline">
-                      <Plus size={14} />
-                      添加商品
-                    </button>
-                  )}
-                </div>
 
-                <div className="flex-1 overflow-x-auto overflow-y-auto">
+                <div className="min-h-full overflow-x-auto">
                   <table className="w-full min-w-[980px] table-fixed text-sm">
                     <thead>
                       <tr
@@ -944,12 +956,12 @@ export function StockInOrderDialog({
                         style={{ backgroundColor: "hsl(220 14% 96%)" }}
                       >
                         <th className="w-[32%] px-5 py-3 text-left font-medium">商品信息</th>
-                        <th className="w-[10%] px-4 py-3 text-center font-medium">颜色</th>
-                        <th className="w-[22%] px-4 py-3 text-left font-medium">车架号</th>
-                        <th className="w-[10%] px-4 py-3 text-center font-medium">数量</th>
-                        <th className="w-[12%] px-4 py-3 text-center font-medium">进价（元）</th>
+                        <th className="w-[9%] px-4 py-3 text-center font-medium">颜色</th>
+                        <th className="w-[23%] px-4 py-3 text-left font-medium">车架号</th>
+                        <th className="w-[8%] px-4 py-3 text-center font-medium">数量</th>
+                        <th className="w-[10%] px-4 py-3 text-center font-medium">进价（元）</th>
                         <th className="w-[12%] px-4 py-3 text-center font-medium">小计（元）</th>
-                        {!readOnly && <th className="w-[4%] px-4 py-3 text-center font-medium">操作</th>}
+                        {!readOnly && <th className="w-[6%] px-4 py-3 text-center font-medium">操作</th>}
                       </tr>
                     </thead>
                     <tbody>
@@ -959,22 +971,26 @@ export function StockInOrderDialog({
                         const product = findProduct(currentProductOptions, row.sku_id);
                         const productOptionsLoading = productLoadingByVehicle[row.vehicle_id] ?? false;
                         const sourceItem = order?.items[index];
-                        const quantity = getRowQuantity(row, sourceItem?.quantity ?? 0);
                         const unitCost = parseMoney(row.unit_cost) ?? 0;
-                        const lineTotal = Number.isInteger(quantity) && quantity > 0 ? quantity * unitCost : 0;
                         const colorOptions = currentProductOptions.filter((item) => item.color);
                         const colorValue = product?.color ?? row.selected_color ?? sourceItem?.sku_color ?? "";
                         const rowVehicleCategory = vehicle?.vehicle_category ?? sourceItem?.vehicle_category;
                         const allowedFrameNumberLengths = getAllowedFrameNumberLengths(rowVehicleCategory);
                         const frameNumbers = parseFrameNumbers(row.frame_numbers_text);
+                        const rowRequiresFrameTracking = requiresFrameNumberTracking(rowVehicleCategory);
+                        const quantity = getRowQuantity(row, {
+                          fallbackQuantity: sourceItem?.quantity ?? 0,
+                          requiresFrameTracking: rowRequiresFrameTracking,
+                        });
+                        const lineTotal = Number.isInteger(quantity) && quantity > 0 ? quantity * unitCost : 0;
                         const frameNumberStats = getFrameNumberStats(row.frame_numbers_text, allowedFrameNumberLengths);
                         const colorSelectOptions: DropdownOption[] = colorOptions.map((item) => ({
                           value: item.color ?? "",
                           label: item.color ?? "",
                         }));
                         return (
+                          <Fragment key={row.tempId}>
                           <tr
-                            key={row.tempId}
                             className="transition-colors"
                             style={{
                               borderTop: "1px solid var(--color-hairline)",
@@ -1000,7 +1016,7 @@ export function StockInOrderDialog({
                                       onChange={(value) => handleSelectBrand(row.tempId, value)}
                                       options={brandOptions}
                                       placeholder="品牌"
-                                      className="w-[118px] rounded-lg"
+                                      className="order-line-control order-line-control-brand rounded-lg"
                                       picker={{
                                         title: "选择品牌",
                                         searchPlaceholder: "搜索品牌",
@@ -1023,7 +1039,7 @@ export function StockInOrderDialog({
                                         return vehicleMap[item.value]?.brand === row.selected_brand;
                                       })}
                                       placeholder="选择商品"
-                                      className="w-[198px] rounded-lg"
+                                      className="order-line-control order-line-control-fill rounded-lg"
                                       disabled={!row.selected_brand}
                                       loading={vehicleOptionsQuery.isLoading || vehicleOptionsQuery.isFetching}
                                       onOpenChange={(nextOpen) => {
@@ -1087,7 +1103,7 @@ export function StockInOrderDialog({
                                             ? "选择颜色"
                                             : "无颜色"
                                       }
-                                      className="w-full"
+                                      className="order-line-control order-line-control-color"
                                       disabled={!vehicle || productOptionsLoading || colorOptions.length === 0}
                                     />
                                   </div>
@@ -1099,18 +1115,18 @@ export function StockInOrderDialog({
                                 <div className="flex min-h-11 items-center text-sm text-[var(--color-ink)]">
                                   {sourceItem?.frame_numbers?.length
                                     ? sourceItem.frame_numbers.join("，")
-                                    : requiresFrameNumberTracking(rowVehicleCategory)
+                                    : rowRequiresFrameTracking
                                       ? "未录入"
                                       : "无需录入"}
                                 </div>
                               ) : (
                                 <div className="flex min-h-[68px] items-center">
-                                  {requiresFrameNumberTracking(rowVehicleCategory) ? (
+                                  {rowRequiresFrameTracking ? (
                                     <button
                                       type="button"
                                       onClick={() => openFrameEditor(row.tempId)}
                                       className={cn(
-                                        "input-ink w-full text-left",
+                                        "input-ink order-line-control order-line-control-frame text-left",
                                         frameNumberStats.duplicates.size > 0 && "input-ink-error"
                                       )}
                                     >
@@ -1136,14 +1152,12 @@ export function StockInOrderDialog({
                                     </button>
                                   ) : (
                                     <div
-                                      className="flex h-9 w-full items-center px-3 text-[12.5px]"
+                                      className="order-line-control order-line-control-frame order-line-control-dashed text-[12.5px]"
                                       style={{
-                                        borderRadius: "var(--radius-md)",
-                                        border: "1px dashed var(--color-hairline)",
                                         color: "var(--color-ink-faint)",
                                       }}
                                     >
-                                      当前商品无需录入车架号
+                                      无需车架号
                                     </div>
                                   )}
                                 </div>
@@ -1151,16 +1165,15 @@ export function StockInOrderDialog({
                             </td>
                             <td className="px-4 py-3 align-middle">
                               <div className="flex min-h-[68px] items-center justify-center">
-                                  {readOnly ? (
+                                  {readOnly || rowRequiresFrameTracking ? (
                                     <div
-                                      className="inline-flex min-w-[92px] items-center justify-center px-3 py-2 text-[13px] font-mono tabular-nums"
+                                      className="order-line-control order-line-control-qty order-line-control-muted justify-center font-mono tabular-nums"
                                       style={{
-                                        borderRadius: "var(--radius-md)",
                                         backgroundColor: "var(--color-ink-wash)",
                                         color: "var(--color-ink)",
                                       }}
                                     >
-                                      {quantity > 0 ? `${quantity} 台` : "—"}
+                                      {quantity > 0 ? `${quantity} 台` : rowRequiresFrameTracking ? "自动" : "—"}
                                     </div>
                                   ) : (
                                     <input
@@ -1175,7 +1188,7 @@ export function StockInOrderDialog({
                                       }
                                       className={cn(
                                         inputClassName(readOnly),
-                                        "h-11 w-full max-w-[96px] rounded-lg text-center font-medium"
+                                        "order-line-control-qty rounded-lg text-center font-medium"
                                       )}
                                       placeholder={frameNumbers.length > 0 ? String(frameNumbers.length) : "数量"}
                                     />
@@ -1184,7 +1197,7 @@ export function StockInOrderDialog({
                             </td>
                             <td className="px-4 py-3 align-middle">
                               <div className="flex min-h-[68px] items-center justify-center">
-                                  <div className="relative w-full max-w-[132px]">
+                                  <div className="relative order-line-control-money">
                                     <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-sm font-medium text-gray-500">
                                       ¥
                                     </span>
@@ -1203,6 +1216,7 @@ export function StockInOrderDialog({
                                         inputClassName(readOnly),
                                         "h-11 w-full rounded-lg pl-8 pr-3 text-center font-medium"
                                       )}
+                                      placeholder="0"
                                     />
                                   </div>
                               </div>
@@ -1210,9 +1224,8 @@ export function StockInOrderDialog({
                             <td className="px-4 py-3 text-center align-middle">
                               <div className="flex min-h-[68px] items-center justify-center">
                                 <div
-                                  className="px-3 py-2 font-mono tabular-nums"
+                                  className="order-line-control order-line-control-money order-line-control-muted justify-center font-mono tabular-nums"
                                   style={{
-                                    borderRadius: "var(--radius-md)",
                                     backgroundColor: "var(--color-ink-wash)",
                                     color: "var(--color-ink)",
                                     fontSize: "15px",
@@ -1235,12 +1248,28 @@ export function StockInOrderDialog({
                               </td>
                             )}
                           </tr>
+                          {!readOnly && row.tempId === form.items[form.items.length - 1]?.tempId ? (
+                            <tr>
+                              <td colSpan={7} className="px-4 pb-3 pt-0 text-center">
+                                <button
+                                  type="button"
+                                  onClick={addRow}
+                                  className="inline-flex h-8 w-8 items-center justify-center opacity-70 transition-opacity hover:opacity-100"
+                                  style={{ color: "var(--color-ink-faint)" }}
+                                  aria-label="新增一行入库商品明细"
+                                >
+                                  <Plus size={18} strokeWidth={1.8} />
+                                </button>
+                              </td>
+                            </tr>
+                          ) : null}
+                          </Fragment>
                         );
                       })}
                     </tbody>
                   </table>
                 </div>
-              </section>
+              </OrderDialogSection>
 
               <section
                 className="px-5 py-4"
@@ -1341,7 +1370,7 @@ export function StockInOrderDialog({
                             {readOnly ? "暂无附件" : attachmentsUploading ? "上传中..." : "上传附件"}
                           </p>
                           <p className="mt-1 text-xs leading-5 text-gray-400">
-                            {readOnly ? "当前入库单还没有上传附件" : "支持点击或拖放上传图片、文档、音频、视频等常见文件格式"}
+                            {readOnly ? "暂无附件" : "点击或拖放上传附件"}
                           </p>
                         </div>
                       ) : (
@@ -1398,15 +1427,10 @@ export function StockInOrderDialog({
                 </div>
               </section>
             </div>
-          </div>
 
-          <div
-            className="px-6 py-4"
-            style={{
-              borderTop: "1px solid var(--color-hairline)",
-              backgroundColor: "var(--color-surface-muted)",
-            }}
-          >
+          </OrderDialogBody>
+
+          <OrderDialogFooter>
             {validationError && (
               <div
                 className="mb-4 flex items-start gap-2 px-4 py-3 text-[13px]"
@@ -1423,25 +1447,17 @@ export function StockInOrderDialog({
             )}
 
             <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
-              <div
-                className="px-4 py-3 text-[12.5px]"
-                style={{
-                  borderRadius: "var(--radius-md)",
-                  border: "1px solid var(--color-hairline)",
-                  backgroundColor: "var(--color-surface)",
-                  color: "var(--color-ink-muted)",
-                }}
-              >
+              <OrderDialogSummary>
                 <div className="flex flex-wrap items-center gap-5 tabular-nums">
                   <span>商品数<span className="ml-1 font-mono" style={{ color: "var(--color-ink)" }}>{summary.vehicleTypes}</span></span>
                   <span>总数量<span className="ml-1 font-mono" style={{ color: "var(--color-ink)" }}>{summary.quantity}</span></span>
                   <span>合计金额<span className="ml-1 font-mono" style={{ color: "var(--color-ink)" }}>¥{formatPrice(summary.amount)}</span></span>
                 </div>
-              </div>
+              </OrderDialogSummary>
 
               <div className="flex flex-wrap justify-end gap-3">
                 <button onClick={handleAttemptClose} className="btn-outline">
-                  {readOnly ? "关闭" : "取消"}
+                  {resetLabel}
                 </button>
                 {!readOnly && (
                   <button
@@ -1465,9 +1481,15 @@ export function StockInOrderDialog({
                 )}
               </div>
             </div>
-          </div>
-        </div>
-      </div>
+          </OrderDialogFooter>
+      </OrderDialogShell>
+
+      <SupplierQuickCreateDialog
+        open={supplierCreateOpen}
+        initialName={supplierCreateInitialName}
+        onClose={() => setSupplierCreateOpen(false)}
+        onCreated={handleSupplierCreated}
+      />
 
       {closePromptOpen && !readOnly && (
         <div className="fixed inset-0 z-[60] overflow-y-auto px-4 py-6">
@@ -1491,12 +1513,11 @@ export function StockInOrderDialog({
             >
               <Save size={20} />
             </div>
-            <p className="label-caps mb-1.5 text-center">Unsaved · 未保存</p>
             <h4 className="text-center font-display text-[20px] tracking-tight" style={{ color: "var(--color-ink)" }}>
               当前表单尚未保存
             </h4>
             <p className="mt-2 text-center text-[13px]" style={{ color: "var(--color-ink-muted)" }}>
-              你可以先保存为草稿，之后继续编辑；也可以直接返回表单，或放弃本次未保存修改。
+              可保存草稿、返回编辑或放弃修改。
             </p>
             <div className="mt-6 grid gap-2.5">
               <button
@@ -1536,12 +1557,11 @@ export function StockInOrderDialog({
           >
             <div className="flex items-start justify-between gap-4">
               <div>
-                <p className="label-caps mb-1">Frame · 车架号</p>
                 <h4 className="font-display text-[20px] tracking-tight" style={{ color: "var(--color-ink)" }}>
                   批量录入车架号
                 </h4>
                 <p className="mt-1 text-[12.5px]" style={{ color: "var(--color-ink-muted)" }}>
-                  支持一行一个，也支持粘贴逗号分隔内容，系统会自动识别。
+                  一行一个，逗号也可分隔。
                 </p>
               </div>
               <button
@@ -1573,15 +1593,12 @@ export function StockInOrderDialog({
                   rows={12}
                   placeholder={
                     frameEditorAllowedLengths?.length
-                      ? `每行一个车架号，或粘贴逗号分隔内容（每台 ${formatFrameNumberLengthLabel(frameEditorAllowedLengths)} 位）`
-                      : "每行一个车架号，或粘贴逗号分隔内容"
+                      ? `车架号，每台 ${formatFrameNumberLengthLabel(frameEditorAllowedLengths)} 位`
+                      : "车架号，一行一个或逗号分隔"
                   }
                   className="input-ink w-full resize-y font-mono"
                   style={{ height: "auto", padding: "12px" }}
                 />
-                <p className="text-[11.5px]" style={{ color: "var(--color-ink-faint)" }}>
-                  当前会自动同步数量输入框；若数量与车架号数不一致，保存时会提示。
-                </p>
               </div>
 
               <div className="space-y-3">
@@ -1676,9 +1693,9 @@ function InlineField({
 }
 
 function inputClassName(disabled: boolean) {
-  return cn("input-ink w-full", disabled && "cursor-default opacity-70");
+  return cn("input-ink order-line-control order-line-control-fill", disabled && "cursor-default opacity-70");
 }
 
 function compactInputClassName(disabled: boolean) {
-  return cn("input-ink w-full", disabled && "cursor-default opacity-70");
+  return cn("input-ink order-line-control order-line-control-fill", disabled && "cursor-default opacity-70");
 }

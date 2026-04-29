@@ -82,7 +82,7 @@ function CardLink({
 
 export default function CardNav({
   logo,
-  logoAlt = "Logo",
+  logoAlt = "标志",
   items,
   className = "",
   ease = "power3.out",

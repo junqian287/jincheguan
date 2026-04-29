@@ -2,23 +2,22 @@ import pytest
 from httpx import AsyncClient
 
 from app.shared.security.security import create_access_token
+from tests.helpers import with_color_group
 
 
 async def create_vehicle_with_sku(client: AsyncClient):
-    res = await client.post(
-        "/api/v1/vehicles",
-        json={
-            "brand": "台铃",
-            "model_name": "仓库测试车",
-            "vehicle_category": "两轮车",
-            "vehicle_type": None,
-            "battery_spec": "72V20Ah",
-            "cost_price": 2800,
-            "sale_price": 3699,
-            "status": "在售",
-            "skus": [{"color": "星光白"}],
-        },
-    )
+    payload = {
+        "brand": "台铃",
+        "model_name": "仓库测试车",
+        "vehicle_category": "两轮车",
+        "vehicle_type": None,
+        "battery_spec": "72V20Ah",
+        "cost_price": 2800,
+        "sale_price": 3699,
+        "status": "在售",
+        "skus": [{"color": "星光白"}],
+    }
+    res = await client.post("/api/v1/vehicles", json=await with_color_group(client, payload))
     assert res.status_code == 201
     return res.json()
 

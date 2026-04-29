@@ -1,10 +1,21 @@
 "use client";
 
 import { useQueries } from "@tanstack/react-query";
-import { useDeferredValue, useEffect, useMemo, useState, type ReactNode } from "react";
+import { Fragment, useDeferredValue, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { FileDown, Loader2, Plus, Printer, Save, Search, Trash2, X } from "lucide-react";
 import { useAuth } from "@/shared/auth";
-import { PortalDropdown } from "@/shared/ui";
+import { hasPermission } from "@/shared/auth/permissions";
+import {
+  OrderDialogBody,
+  OrderDialogFooter,
+  OrderDialogHeader,
+  OrderDialogInfoSection,
+  OrderDialogSection,
+  OrderDialogShell,
+  OrderDialogSummary,
+  PortalDropdown,
+  type OrderDialogPresentation,
+} from "@/shared/ui";
 import {
   fetchStockOutFrameOptions,
   fetchStockOutProductOptions,
@@ -14,11 +25,16 @@ import {
   STOCK_OUT_PRODUCT_OPTIONS_KEY,
   useStockOutVehicleOptions,
 } from "@/features/sales/stock-out/hooks/useStockOutOrders";
-import { useCreateCounterparty } from "@/features/partners/hooks/useCounterparties";
+import { CounterpartyQuickCreateDialog } from "@/features/partners";
+import { AccountQuickCreateDialog } from "@/features/finance/components/AccountQuickCreateDialog";
+import type { Account } from "@/features/finance/types/account";
 import type { SalesBusinessType } from "@/features/sales/lib/business";
+import type { CounterpartyRole } from "@/features/partners/types/counterparty";
 import { buildWarehouseOptions, pickWarehouseName } from "@/features/inventory/warehouses/lib/warehouse-options";
+import { applyCurrentHandlerName } from "@/shared/orders/handlerName";
 import { formatPrice } from "@/shared/lib/utils";
 import type {
+  StockOutAccountOption,
   StockOutMeta,
   StockOutOrderDetail,
   StockOutOrderItemInput,
@@ -53,11 +69,9 @@ interface FormState {
   items: DraftRow[];
 }
 
-interface QuickCustomerFormState {
-  name: string;
-  phone: string;
-  address: string;
-  remark: string;
+interface StockOutFormDefaults {
+  handlers: string[];
+  warehouses: string[];
 }
 
 interface StockOutOrderDialogProps {
@@ -68,6 +82,8 @@ interface StockOutOrderDialogProps {
   businessType: SalesBusinessType;
   customerLabel: string;
   busy: boolean;
+  presentation?: OrderDialogPresentation;
+  onReset?: () => void;
   onClose: () => void;
   onSaveDraft: (payload: DialogPayload) => Promise<StockOutOrderDetail>;
   onConfirm: (payload: DialogPayload) => Promise<StockOutOrderDetail>;
@@ -89,15 +105,6 @@ export interface DialogPayload {
 }
 
 const DEFAULT_HANDLER = "";
-
-function makeQuickCustomerForm(): QuickCustomerFormState {
-  return {
-    name: "",
-    phone: "",
-    address: "",
-    remark: "",
-  };
-}
 
 function makeRow(overrides?: Partial<DraftRow>): DraftRow {
   return {
@@ -132,7 +139,7 @@ function toOutboundIso(value: string) {
 
 function mapOrderToForm(
   order: StockOutOrderDetail | null,
-  meta: StockOutMeta | undefined,
+  defaults: StockOutFormDefaults,
   businessType: SalesBusinessType
 ): FormState {
   if (!order) {
@@ -141,8 +148,8 @@ function mapOrderToForm(
       outbound_date: todayString(),
       customer_name: "",
       account_id: "",
-      handler_name: meta?.handlers[0] ?? DEFAULT_HANDLER,
-      warehouse_name: pickWarehouseName(undefined, meta?.warehouses),
+      handler_name: defaults.handlers[0] ?? DEFAULT_HANDLER,
+      warehouse_name: pickWarehouseName(undefined, defaults.warehouses),
       remark: "",
       discount_amount: "",
       received_amount: "",
@@ -160,8 +167,8 @@ function mapOrderToForm(
     outbound_date: toInputDate(order.outbound_at),
     customer_name: order.customer_name ?? "",
     account_id: order.account_id ?? "",
-    handler_name: order.handler_name ?? meta?.handlers[0] ?? DEFAULT_HANDLER,
-    warehouse_name: pickWarehouseName(order.warehouse_name, meta?.warehouses),
+    handler_name: order.handler_name ?? defaults.handlers[0] ?? DEFAULT_HANDLER,
+    warehouse_name: pickWarehouseName(order.warehouse_name, defaults.warehouses),
     remark: order.remark ?? "",
     discount_amount: discountAmount > 0 ? String(discountAmount) : "",
     received_amount: String(receivedAmount),
@@ -186,10 +193,6 @@ function parseMoney(value: string) {
   if (!value.trim()) return undefined;
   const num = Number(value);
   return Number.isFinite(num) ? num : undefined;
-}
-
-function formatMoneyInput(value: number) {
-  return value > 0 ? String(value) : "";
 }
 
 function parseQuantity(value: string) {
@@ -223,51 +226,89 @@ export function StockOutOrderDialog({
   businessType,
   customerLabel,
   busy,
+  presentation = "dialog",
+  onReset,
   onClose,
   onSaveDraft,
   onConfirm,
   onPrint,
   onExport,
 }: StockOutOrderDialogProps) {
+  const isPageMode = presentation === "page";
+  const handleReset = onReset ?? onClose;
+  const formDefaultHandlersKey = JSON.stringify(meta?.handlers ?? []);
+  const formDefaultWarehousesKey = JSON.stringify(meta?.warehouses ?? []);
+  const formDefaults = useMemo<StockOutFormDefaults>(
+    () => ({
+      handlers: JSON.parse(formDefaultHandlersKey) as string[],
+      warehouses: JSON.parse(formDefaultWarehousesKey) as string[],
+    }),
+    [formDefaultHandlersKey, formDefaultWarehousesKey]
+  );
   const { user } = useAuth();
-  const currentHandlerName = user?.real_name?.trim() || meta?.handlers[0] || DEFAULT_HANDLER;
+  const canCreateCounterparty = hasPermission(user, "counterparties.manage");
+  const quickCounterpartyRole: CounterpartyRole = businessType === "批发" ? "经销商" : "客户";
+  const currentHandlerName = user?.real_name?.trim() || formDefaults.handlers[0] || DEFAULT_HANDLER;
   const readOnly = mode === "view";
-  const [form, setForm] = useState<FormState>(() => mapOrderToForm(order, meta, businessType));
+  const currentHandlerNameRef = useRef(currentHandlerName);
+  const [form, setForm] = useState<FormState>(() =>
+    applyCurrentHandlerName(mapOrderToForm(order, formDefaults, businessType), currentHandlerName, readOnly)
+  );
   const [initialFingerprint, setInitialFingerprint] = useState(() =>
-    getFingerprint(mapOrderToForm(order, meta, businessType))
+    getFingerprint(
+      applyCurrentHandlerName(mapOrderToForm(order, formDefaults, businessType), currentHandlerName, readOnly)
+    )
   );
   const [validationError, setValidationError] = useState<string | null>(null);
   const [vehiclePickerRowId, setVehiclePickerRowId] = useState<string | null>(null);
   const [framePickerRowId, setFramePickerRowId] = useState<string | null>(null);
   const [quickCustomerOpen, setQuickCustomerOpen] = useState(false);
-  const [quickCustomerForm, setQuickCustomerForm] = useState<QuickCustomerFormState>(() =>
-    makeQuickCustomerForm()
-  );
-  const [quickCustomerError, setQuickCustomerError] = useState<string | null>(null);
+  const [quickCounterpartyInitialName, setQuickCounterpartyInitialName] = useState("");
+  const [quickAccountOpen, setQuickAccountOpen] = useState(false);
+  const [quickAccountInitialName, setQuickAccountInitialName] = useState("");
+  const [createdAccounts, setCreatedAccounts] = useState<StockOutAccountOption[]>([]);
   const [vehicleSearch, setVehicleSearch] = useState("");
   const [frameSearch, setFrameSearch] = useState("");
   const deferredVehicleSearch = useDeferredValue(vehicleSearch);
   const deferredFrameSearch = useDeferredValue(frameSearch);
-  const createCounterpartyMutation = useCreateCounterparty();
+
+  useEffect(() => {
+    currentHandlerNameRef.current = currentHandlerName;
+  }, [currentHandlerName]);
 
   useEffect(() => {
     if (!open) return;
-    const next = mapOrderToForm(order, meta, businessType);
+    const next = applyCurrentHandlerName(
+      mapOrderToForm(order, formDefaults, businessType),
+      currentHandlerNameRef.current,
+      readOnly
+    );
     setForm(next);
     setInitialFingerprint(getFingerprint(next));
     setValidationError(null);
     setVehiclePickerRowId(null);
     setFramePickerRowId(null);
     setQuickCustomerOpen(false);
-    setQuickCustomerForm(makeQuickCustomerForm());
-    setQuickCustomerError(null);
+    setQuickCounterpartyInitialName("");
+    setQuickAccountOpen(false);
+    setQuickAccountInitialName("");
     setVehicleSearch("");
     setFrameSearch("");
-  }, [businessType, open, order, meta]);
+  }, [businessType, formDefaults, open, order, readOnly]);
 
   useEffect(() => {
     if (!open || readOnly) return;
-    setForm((prev) => ({ ...prev, handler_name: currentHandlerName }));
+    setForm((prev) => {
+      const next = applyCurrentHandlerName(prev, currentHandlerName, readOnly);
+      if (next === prev) return prev;
+      const previousFingerprint = getFingerprint(prev);
+      setInitialFingerprint((currentInitialFingerprint) =>
+        currentInitialFingerprint === previousFingerprint
+          ? getFingerprint(next)
+          : currentInitialFingerprint
+      );
+      return next;
+    });
   }, [currentHandlerName, open, readOnly]);
 
   const vehicleSearchQuery = useStockOutVehicleOptions(
@@ -378,12 +419,17 @@ export function StockOutOrderDialog({
     value: item,
     label: item,
   }));
-  const accountOptions = (meta?.accounts ?? []).map((item) => ({
+  const createdAccountIds = new Set(createdAccounts.map((item) => item.id));
+  const accounts = [
+    ...createdAccounts,
+    ...(meta?.accounts ?? []).filter((item) => !createdAccountIds.has(item.id)),
+  ];
+  const accountOptions = accounts.map((item) => ({
     value: item.id,
     label: `${item.name} · ${item.account_type}`,
     searchText: `${item.name} ${item.account_type} ${item.balance}`,
   }));
-  const accountMap = Object.fromEntries((meta?.accounts ?? []).map((item) => [item.id, item]));
+  const accountMap = Object.fromEntries(accounts.map((item) => [item.id, item]));
   const warehouseOptions = buildWarehouseOptions(meta?.warehouses, form.warehouse_name);
   const dirty = getFingerprint(form) !== initialFingerprint;
   const originalAmount = form.items.reduce((sum, row) => {
@@ -402,11 +448,31 @@ export function StockOutOrderDialog({
     setForm((prev) => ({ ...prev, [key]: value }));
   }
 
-  function updateQuickCustomerForm<K extends keyof QuickCustomerFormState>(
-    key: K,
-    value: QuickCustomerFormState[K]
-  ) {
-    setQuickCustomerForm((prev) => ({ ...prev, [key]: value }));
+  function handleOpenQuickAccount(searchInput: string) {
+    setQuickAccountInitialName(searchInput);
+    setQuickAccountOpen(true);
+  }
+
+  function handleOpenQuickCounterparty(searchInput: string) {
+    setQuickCounterpartyInitialName(searchInput);
+    setQuickCustomerOpen(true);
+  }
+
+  function handleCounterpartyCreated(counterpartyName: string) {
+    setForm((prev) => ({ ...prev, customer_name: counterpartyName }));
+  }
+
+  function handleAccountCreated(account: Account) {
+    const option: StockOutAccountOption = {
+      id: account.id,
+      name: account.name,
+      account_type: account.account_type,
+      balance: account.balance,
+    };
+    setCreatedAccounts((prev) =>
+      prev.some((item) => item.id === option.id) ? prev : [option, ...prev]
+    );
+    setForm((prev) => ({ ...prev, account_id: account.id }));
   }
 
   function updateRow(tempId: string, updater: (row: DraftRow) => DraftRow) {
@@ -414,6 +480,15 @@ export function StockOutOrderDialog({
       ...prev,
       items: prev.items.map((row) => (row.tempId === tempId ? updater(row) : row)),
     }));
+  }
+
+  function insertRowAfter(tempId: string) {
+    setForm((prev) => {
+      const index = prev.items.findIndex((row) => row.tempId === tempId);
+      const nextItems = [...prev.items];
+      nextItems.splice(index >= 0 ? index + 1 : nextItems.length, 0, makeRow());
+      return { ...prev, items: nextItems };
+    });
   }
 
   function handleSelectVehicle(tempId: string, vehicleId: string) {
@@ -477,32 +552,6 @@ export function StockOutOrderDialog({
         ),
       };
     });
-  }
-
-  async function handleCreateQuickCustomer() {
-    const customerName = quickCustomerForm.name.trim();
-    if (!customerName) {
-      setQuickCustomerError("客户姓名不能为空");
-      return;
-    }
-
-    try {
-      setQuickCustomerError(null);
-      const created = await createCounterpartyMutation.mutateAsync({
-        subject_type: "个人",
-        name: customerName,
-        roles: ["客户"],
-        phone: quickCustomerForm.phone.trim() || undefined,
-        address: quickCustomerForm.address.trim() || undefined,
-        remark: quickCustomerForm.remark.trim() || undefined,
-        status: "启用",
-      });
-      setForm((prev) => ({ ...prev, customer_name: created.name }));
-      setQuickCustomerForm(makeQuickCustomerForm());
-      setQuickCustomerOpen(false);
-    } catch (error) {
-      setQuickCustomerError(error instanceof Error ? error.message : "新增客户失败");
-    }
   }
 
   async function handleSubmit(kind: "draft" | "confirm") {
@@ -589,27 +638,18 @@ export function StockOutOrderDialog({
     }
   }
 
-  const modeLabel = mode === "create" ? "New · 新建" : mode === "edit" ? "Edit · 编辑" : "View · 查看";
   const titleText = mode === "create" ? "新建出库单" : mode === "edit" ? "编辑出库单" : "查看出库单";
+  const resetLabel = readOnly ? "关闭" : isPageMode ? (mode === "edit" ? "放弃填写" : "清空") : "取消";
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center px-4 py-6" style={{ backgroundColor: "rgba(12, 13, 16, 0.55)" }}>
-      <div
-        className="card-editorial flex max-h-[92vh] w-full max-w-6xl flex-col overflow-hidden animate-fade-in-up"
-        style={{ borderRadius: "var(--radius-2xl)" }}
-      >
-        <div
-          className="flex items-start justify-between px-6 py-5"
-          style={{ borderBottom: "1px solid var(--color-hairline)" }}
-        >
-          <div>
-            <p className="label-caps mb-1">Stock Out · {modeLabel}</p>
-            <h3 className="font-display text-[20px] tracking-tight" style={{ color: "var(--color-ink)" }}>
-              {titleText}
-            </h3>
-          </div>
-          <div className="flex items-center gap-2">
-            {readOnly && order ? (
+    <>
+    <OrderDialogShell presentation={presentation}>
+        <OrderDialogHeader
+          title={titleText}
+          onClose={onClose}
+          showClose={!isPageMode}
+          actions={
+            readOnly && order ? (
               <>
                 <button onClick={onExport} className="btn-outline">
                   <FileDown size={14} />
@@ -620,23 +660,16 @@ export function StockOutOrderDialog({
                   打印 / PDF
                 </button>
               </>
-            ) : null}
-            <button
-              onClick={onClose}
-              className="btn-ghost p-2"
-              style={{ color: "var(--color-ink-muted)" }}
-              aria-label="关闭"
-            >
-              <X size={16} />
-            </button>
-          </div>
-        </div>
+            ) : null
+          }
+        />
 
-        <div className="overflow-auto px-6 py-5">
+        <OrderDialogBody>
+          <OrderDialogInfoSection>
           <div className="grid gap-4 md:grid-cols-3 xl:grid-cols-6">
             <Field label="出库类型">
               <div
-                className="flex h-11 items-center px-3 text-[13px]"
+                className="order-line-control order-line-control-muted"
                 style={{
                   borderRadius: "var(--radius-md)",
                   border: "1px solid var(--color-hairline)",
@@ -653,7 +686,7 @@ export function StockOutOrderDialog({
                 value={form.outbound_date}
                 onChange={(e) => updateForm("outbound_date", e.target.value)}
                 disabled={readOnly}
-                className="input-ink w-full"
+                className="input-ink order-line-control order-line-control-fill"
               />
             </Field>
             <Field label={customerLabel}>
@@ -662,19 +695,16 @@ export function StockOutOrderDialog({
                 onChange={(value) => updateForm("customer_name", value)}
                 options={customerOptions}
                 disabled={readOnly}
-                className="w-full"
+                className="order-line-control order-line-control-fill"
                 placeholder={`选择${customerLabel}`}
                 picker={{
                   title: `选择${customerLabel}`,
                   searchPlaceholder: `搜索${customerLabel}`,
                   action:
-                    !readOnly && businessType === "零售"
+                    !readOnly && canCreateCounterparty
                       ? {
-                        label: "新增客户",
-                        onClick: () => {
-                          setQuickCustomerError(null);
-                          setQuickCustomerOpen(true);
-                        },
+                        label: `新增${customerLabel}`,
+                        onClick: ({ searchInput }) => handleOpenQuickCounterparty(searchInput),
                       }
                       : undefined,
                   columns: [
@@ -695,11 +725,17 @@ export function StockOutOrderDialog({
                 onChange={(value) => updateForm("account_id", value)}
                 options={accountOptions}
                 disabled={readOnly}
-                className="w-full"
+                className="order-line-control order-line-control-fill"
                 placeholder="选择收款账户"
                 picker={{
                   title: "选择收款账户",
                   searchPlaceholder: "搜索账户名称或账户类型",
+                  action: !readOnly
+                    ? {
+                      label: "新增收款账户",
+                      onClick: ({ searchInput }) => handleOpenQuickAccount(searchInput),
+                    }
+                    : undefined,
                   columns: [
                     {
                       key: "name",
@@ -736,7 +772,7 @@ export function StockOutOrderDialog({
                 value={form.handler_name}
                 readOnly
                 disabled
-                className="input-ink w-full"
+                className="input-ink order-line-control order-line-control-fill"
               />
             </Field>
             <Field label="仓库">
@@ -745,7 +781,7 @@ export function StockOutOrderDialog({
                 onChange={(value) => updateForm("warehouse_name", value)}
                 options={warehouseOptions}
                 disabled={readOnly}
-                className="w-full"
+                className="order-line-control order-line-control-fill"
                 placeholder="选择仓库"
                 picker={{
                   title: "选择仓库",
@@ -763,33 +799,23 @@ export function StockOutOrderDialog({
               />
             </Field>
           </div>
+          </OrderDialogInfoSection>
 
-          <div
+          <OrderDialogSection
+            title="出库明细"
             className="mt-6"
-            style={{
-              borderRadius: "var(--radius-lg)",
-              border: "1px solid var(--color-hairline)",
-              backgroundColor: "var(--color-surface)",
-            }}
           >
-            <div
-              className="flex items-center justify-between px-5 py-3"
-              style={{ borderBottom: "1px solid var(--color-hairline)" }}
-            >
-              <p className="label-caps">Items · 出库明细</p>
-              {!readOnly ? (
-                <button
-                  onClick={() => setForm((prev) => ({ ...prev, items: [...prev.items, makeRow()] }))}
-                  className="btn-outline"
-                >
-                  <Plus size={14} />
-                  添加明细
-                </button>
-              ) : null}
-            </div>
-
-            <div className="overflow-x-auto">
-              <table className="w-full min-w-[1180px] text-[13px]">
+            <div className="min-h-full overflow-x-auto">
+              <table className="w-full min-w-[1180px] table-fixed text-[13px]">
+                <colgroup>
+                  <col className="w-[16%]" />
+                  <col className="w-[14%]" />
+                  <col className="w-[23%]" />
+                  <col className="w-[11%]" />
+                  <col className="w-[10%]" />
+                  <col className="w-[21%]" />
+                  <col className="w-[5%]" />
+                </colgroup>
                 <thead style={{ backgroundColor: "var(--color-surface-muted)" }}>
                   <tr>
                     <th className="label-caps px-4 py-3 text-left">商品</th>
@@ -812,281 +838,225 @@ export function StockOutOrderDialog({
                       ) ?? [];
                     const rowColor = row.selected_color || "无颜色区分";
                     return (
-                      <tr
-                        key={row.tempId}
-                        className="align-top transition-colors"
-                        style={{ borderTop: "1px solid var(--color-hairline)" }}
-                      >
-                        <td className="px-4 py-4">
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setVehiclePickerRowId(row.tempId);
-                              setVehicleSearch("");
-                            }}
-                            disabled={readOnly}
-                            className="input-ink flex w-full items-center justify-between text-left disabled:cursor-not-allowed"
-                          >
-                            <span style={{ color: row.vehicle_id ? "var(--color-ink)" : "var(--color-ink-faint)" }}>
-                              {row.vehicle_label || "请选择商品"}
-                            </span>
-                          </button>
-                        </td>
-                        <td className="px-4 py-4">
-                          {readOnly ? (
-                            <div
-                              className="inline-flex h-11 min-w-28 items-center px-3 text-[13px]"
-                              style={{
-                                borderRadius: "var(--radius-md)",
-                                border: "1px solid var(--color-hairline)",
-                                backgroundColor: "var(--color-surface-muted)",
-                                color: "var(--color-ink)",
-                              }}
-                            >
-                              {rowColor}
-                            </div>
-                          ) : colorOptions.length > 0 ? (
-                            <PortalDropdown
-                              value={row.selected_color}
-                              onChange={(value) => handleSelectColor(row.tempId, value)}
-                              options={colorOptions.map((item) => ({
-                                value: item.color ?? "",
-                                label: item.color ?? "",
-                              }))}
-                              placeholder="请选择颜色"
-                              disabled={readOnly || !row.vehicle_id}
-                            />
-                          ) : (
-                            <div
-                              className="inline-flex h-11 min-w-28 items-center px-3 text-[13px]"
-                              style={{
-                                borderRadius: "var(--radius-md)",
-                                border: "1px solid var(--color-hairline)",
-                                color: "var(--color-ink-faint)",
-                              }}
-                            >
-                              {row.vehicle_id ? "无颜色区分" : "请先选商品"}
-                            </div>
-                          )}
-                        </td>
-                        <td className="px-4 py-4">
-                          {readOnly ? (
-                            <div
-                              className="flex min-h-11 w-full flex-wrap gap-1.5 px-3 py-3 text-left"
-                              style={{
-                                borderRadius: "var(--radius-md)",
-                                border: "1px solid var(--color-hairline)",
-                                backgroundColor: "var(--color-surface-muted)",
-                              }}
-                            >
-                              {row.frame_numbers.length > 0 ? (
-                                row.frame_numbers.map((frameNumber) => (
-                                  <span key={frameNumber} className="pill pill-accent font-mono tabular-nums">
-                                    {frameNumber}
-                                  </span>
-                                ))
-                              ) : !requiresFrameTracking ? (
-                                <span className="text-[12.5px]" style={{ color: "var(--color-ink-faint)" }}>无需车架号</span>
-                              ) : (
-                                <span className="text-[12.5px]" style={{ color: "var(--color-ink-faint)" }}>无车架号</span>
-                              )}
-                            </div>
-                          ) : requiresFrameTracking && product && (frameNumbersBySku[row.sku_id] ?? []).length > 0 ? (
+                      <Fragment key={row.tempId}>
+                        <tr
+                          className="align-middle transition-colors"
+                          style={{ borderTop: "1px solid var(--color-hairline)" }}
+                        >
+                          <td className="px-4 py-4">
                             <button
                               type="button"
                               onClick={() => {
-                                setFramePickerRowId(row.tempId);
-                                setFrameSearch("");
+                                setVehiclePickerRowId(row.tempId);
+                                setVehicleSearch("");
                               }}
                               disabled={readOnly}
-                              className="flex min-h-11 w-full items-start justify-between px-3 py-3 text-left transition-colors disabled:cursor-not-allowed"
-                              style={{
-                                borderRadius: "var(--radius-md)",
-                                border: "1px solid var(--color-hairline)",
-                                backgroundColor: "var(--color-surface)",
-                              }}
-                              onMouseEnter={(e) =>
-                                (e.currentTarget.style.backgroundColor = "var(--color-surface-muted)")
-                              }
-                              onMouseLeave={(e) => (e.currentTarget.style.backgroundColor = "var(--color-surface)")}
+                              className="input-ink order-line-control order-line-control-fill justify-between text-left disabled:cursor-not-allowed"
                             >
-                              <div className="min-w-0">
+                              <span style={{ color: row.vehicle_id ? "var(--color-ink)" : "var(--color-ink-faint)" }}>
+                                {row.vehicle_label || "请选择商品"}
+                              </span>
+                            </button>
+                          </td>
+                          <td className="px-4 py-4">
+                            {readOnly ? (
+                              <div
+                                className="order-line-control order-line-control-color order-line-control-muted"
+                                style={{
+                                  color: "var(--color-ink)",
+                                }}
+                              >
+                                {rowColor}
+                              </div>
+                            ) : colorOptions.length > 0 ? (
+                              <PortalDropdown
+                                value={row.selected_color}
+                                onChange={(value) => handleSelectColor(row.tempId, value)}
+                                options={colorOptions.map((item) => ({
+                                  value: item.color ?? "",
+                                  label: item.color ?? "",
+                                }))}
+                                placeholder="请选择颜色"
+                                disabled={readOnly || !row.vehicle_id}
+                                className="order-line-control order-line-control-color"
+                              />
+                            ) : (
+                              <div
+                                className="order-line-control order-line-control-color order-line-control-box"
+                                style={{
+                                  color: "var(--color-ink-faint)",
+                                }}
+                              >
+                                {row.vehicle_id ? "无颜色区分" : "请先选商品"}
+                              </div>
+                            )}
+                          </td>
+                          <td className="px-4 py-4">
+                            {readOnly ? (
+                              <div
+                                className="order-line-control order-line-control-frame order-line-control-muted flex-wrap gap-1.5 overflow-hidden text-left"
+                                style={{
+                                  alignItems: row.frame_numbers.length > 0 ? "center" : undefined,
+                                }}
+                              >
                                 {row.frame_numbers.length > 0 ? (
-                                  <div className="flex flex-wrap gap-1.5">
-                                    {row.frame_numbers.slice(0, 3).map((frameNumber) => (
-                                      <span key={frameNumber} className="pill pill-accent font-mono tabular-nums">
-                                        {frameNumber}
-                                      </span>
-                                    ))}
-                                    {row.frame_numbers.length > 3 ? (
-                                      <span className="pill font-mono tabular-nums">
-                                        +{row.frame_numbers.length - 3}
-                                      </span>
-                                    ) : null}
-                                  </div>
+                                  row.frame_numbers.map((frameNumber) => (
+                                    <span key={frameNumber} className="pill pill-accent font-mono tabular-nums">
+                                      {frameNumber}
+                                    </span>
+                                  ))
+                                ) : !requiresFrameTracking ? (
+                                  <span className="text-[12.5px]" style={{ color: "var(--color-ink-faint)" }}>无需车架号</span>
                                 ) : (
-                                  <span className="text-[12.5px]" style={{ color: "var(--color-ink-faint)" }}>
-                                    请选择车架号
-                                  </span>
+                                  <span className="text-[12.5px]" style={{ color: "var(--color-ink-faint)" }}>无车架号</span>
                                 )}
                               </div>
-                            </button>
-                          ) : !requiresFrameTracking && row.sku_id ? (
+                            ) : requiresFrameTracking && product && (frameNumbersBySku[row.sku_id] ?? []).length > 0 ? (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setFramePickerRowId(row.tempId);
+                                  setFrameSearch("");
+                                }}
+                                disabled={readOnly}
+                                className="order-line-control order-line-control-frame order-line-control-box justify-between text-left transition-colors disabled:cursor-not-allowed"
+                                style={{
+                                  backgroundColor: "var(--color-surface)",
+                                }}
+                                onMouseEnter={(e) =>
+                                  (e.currentTarget.style.backgroundColor = "var(--color-surface-muted)")
+                                }
+                                onMouseLeave={(e) => (e.currentTarget.style.backgroundColor = "var(--color-surface)")}
+                              >
+                                <div className="min-w-0">
+                                  {row.frame_numbers.length > 0 ? (
+                                    <div className="flex flex-wrap gap-1.5">
+                                      {row.frame_numbers.slice(0, 3).map((frameNumber) => (
+                                        <span key={frameNumber} className="pill pill-accent font-mono tabular-nums">
+                                          {frameNumber}
+                                        </span>
+                                      ))}
+                                      {row.frame_numbers.length > 3 ? (
+                                        <span className="pill font-mono tabular-nums">
+                                          +{row.frame_numbers.length - 3}
+                                        </span>
+                                      ) : null}
+                                    </div>
+                                  ) : (
+                                    <span className="text-[12.5px]" style={{ color: "var(--color-ink-faint)" }}>
+                                      请选择车架号
+                                    </span>
+                                  )}
+                                </div>
+                              </button>
+                            ) : !requiresFrameTracking && row.sku_id ? (
                             <div
-                              className="px-3 py-4 text-[11.5px]"
+                              className="order-line-control order-line-control-frame order-line-control-dashed text-[11.5px]"
                               style={{
-                                borderRadius: "var(--radius-md)",
-                                border: "1px dashed var(--color-hairline)",
                                 color: "var(--color-ink-faint)",
                               }}
-                            >
-                              当前商品无需车架号，直接填写数量出库
-                            </div>
-                          ) : (
+                              >
+                                无需车架号
+                              </div>
+                            ) : (
                             <div
-                              className="px-3 py-4 text-[11.5px]"
+                              className="order-line-control order-line-control-frame order-line-control-dashed text-[11.5px]"
                               style={{
-                                borderRadius: "var(--radius-md)",
-                                border: "1px dashed var(--color-hairline)",
                                 color: "var(--color-ink-faint)",
                               }}
-                            >
-                              {row.sku_id ? "暂无可选车架号" : "请先选择商品"}
-                            </div>
-                          )}
-                        </td>
-                        <td className="px-4 py-4">
-                          {readOnly || requiresFrameTracking ? (
+                              >
+                                {row.sku_id ? "暂无可选车架号" : "请先选择商品"}
+                              </div>
+                            )}
+                          </td>
+                          <td className="px-4 py-4">
+                            {readOnly || requiresFrameTracking ? (
+                              <div
+                                className="order-line-control order-line-control-qty order-line-control-box justify-center font-mono tabular-nums"
+                                style={{
+                                  color: "var(--color-ink)",
+                                }}
+                              >
+                                {rowQuantity}
+                              </div>
+                            ) : (
+                              <input
+                                type="text"
+                                inputMode="numeric"
+                                value={row.quantity}
+                                onChange={(e) =>
+                                  updateRow(row.tempId, (current) => ({
+                                    ...current,
+                                    quantity: e.target.value.replace(/\D/g, ""),
+                                  }))
+                                }
+                                className="input-ink order-line-control order-line-control-qty text-center font-mono tabular-nums"
+                                placeholder="数量"
+                              />
+                            )}
+                          </td>
+                          <td className="px-4 py-4">
                             <div
-                              className="inline-flex h-11 min-w-20 items-center px-3 text-[13px] font-mono tabular-nums"
+                              className="order-line-control order-line-control-money order-line-control-muted justify-center font-mono tabular-nums"
                               style={{
-                                borderRadius: "var(--radius-md)",
-                                border: "1px solid var(--color-hairline)",
                                 color: "var(--color-ink)",
                               }}
                             >
-                              {rowQuantity}
+                              {row.unit_price ? formatPrice(Number(row.unit_price)) : "—"}
                             </div>
-                          ) : (
+                          </td>
+                          <td className="px-4 py-4">
                             <input
-                              type="text"
-                              inputMode="numeric"
-                              value={row.quantity}
+                              value={row.remark}
                               onChange={(e) =>
-                                updateRow(row.tempId, (current) => ({
-                                  ...current,
-                                  quantity: e.target.value.replace(/\D/g, ""),
-                                }))
+                                updateRow(row.tempId, (current) => ({ ...current, remark: e.target.value }))
                               }
-                              className="input-ink w-24 font-mono tabular-nums"
-                              placeholder="数量"
+                              disabled={readOnly}
+                              className="input-ink order-line-control order-line-control-fill"
                             />
-                          )}
-                        </td>
-                        <td className="px-4 py-4">
-                          <div
-                            className="inline-flex h-11 w-32 items-center px-3 text-[13px] font-mono tabular-nums"
-                            style={{
-                              borderRadius: "var(--radius-md)",
-                              border: "1px solid var(--color-hairline)",
-                              backgroundColor: "var(--color-surface-muted)",
-                              color: "var(--color-ink)",
-                            }}
-                          >
-                            {row.unit_price ? formatPrice(Number(row.unit_price)) : "—"}
-                          </div>
-                        </td>
-                        <td className="px-4 py-4">
-                          <input
-                            value={row.remark}
-                            onChange={(e) =>
-                              updateRow(row.tempId, (current) => ({ ...current, remark: e.target.value }))
-                            }
-                            disabled={readOnly}
-                            className="input-ink w-full"
-                          />
-                        </td>
-                        <td className="px-4 py-4 text-right">
-                          {!readOnly ? (
-                            <button
-                              onClick={() =>
-                                setForm((prev) => ({
-                                  ...prev,
-                                  items: prev.items.length === 1
-                                    ? [makeRow()]
-                                    : prev.items.filter((item) => item.tempId !== row.tempId),
-                                }))
-                              }
-                              className="btn-ghost p-2"
-                              style={{ color: "var(--color-danger)" }}
-                            >
-                              <Trash2 size={15} />
-                            </button>
-                          ) : null}
-                        </td>
-                      </tr>
+                          </td>
+                          <td className="px-4 py-4 text-right">
+                            {!readOnly ? (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setForm((prev) => ({
+                                    ...prev,
+                                    items: prev.items.length === 1
+                                      ? [makeRow()]
+                                      : prev.items.filter((item) => item.tempId !== row.tempId),
+                                  }))
+                                }
+                                className="btn-ghost p-2"
+                                style={{ color: "var(--color-danger)" }}
+                              >
+                                <Trash2 size={15} />
+                              </button>
+                            ) : null}
+                          </td>
+                        </tr>
+                        {!readOnly && row.tempId === form.items[form.items.length - 1]?.tempId ? (
+                          <tr>
+                            <td colSpan={7} className="px-4 pb-3 pt-0 text-center">
+                              <button
+                                type="button"
+                                onClick={() => insertRowAfter(row.tempId)}
+                                className="inline-flex h-8 w-8 items-center justify-center opacity-70 transition-opacity hover:opacity-100"
+                                style={{ color: "var(--color-ink-faint)" }}
+                                aria-label="新增一行出库明细"
+                              >
+                                <Plus size={18} strokeWidth={1.8} />
+                              </button>
+                            </td>
+                          </tr>
+                        ) : null}
+                      </Fragment>
                     );
                   })}
                 </tbody>
               </table>
             </div>
-          </div>
-
-          <div
-            className="mt-4 flex items-center justify-between px-5 py-4"
-            style={{
-              borderRadius: "var(--radius-lg)",
-              border: "1px solid var(--color-hairline)",
-              backgroundColor: "var(--color-surface-muted)",
-            }}
-          >
-            <div className="w-full space-y-3">
-              <div className="grid gap-3 md:grid-cols-3">
-                <AmountField label="应付金额" helper={`原始售价合计 ${formatPrice(originalAmount)}`}>
-                  <div
-                    className="flex h-11 items-center justify-end px-3 text-[13px] font-mono tabular-nums"
-                    style={{
-                      borderRadius: "var(--radius-md)",
-                      border: "1px solid var(--color-hairline)",
-                      backgroundColor: "var(--color-surface)",
-                      color: "var(--color-ink)",
-                    }}
-                  >
-                    {formatPrice(payableAmount)}
-                  </div>
-                </AmountField>
-                <AmountField label="优惠金额" helper="填写让利金额">
-                  <input
-                    type="number"
-                    min={0}
-                    step="0.01"
-                    value={form.discount_amount}
-                    onChange={(e) => updateForm("discount_amount", e.target.value)}
-                    disabled={readOnly}
-                    placeholder="0"
-                    className="input-ink w-full text-right font-mono tabular-nums"
-                  />
-                </AmountField>
-                <AmountField label="实付金额" helper="本次实际已收">
-                  <input
-                    type="number"
-                    min={0}
-                    step="0.01"
-                    value={readOnly ? String(receivedAmount) : form.received_amount}
-                    onChange={(e) => updateForm("received_amount", e.target.value)}
-                    disabled={readOnly}
-                    placeholder={formatMoneyInput(payableAmount)}
-                    className="input-ink w-full text-right font-mono tabular-nums"
-                  />
-                </AmountField>
-              </div>
-              {!readOnly ? (
-                <div className="text-right text-[11.5px]" style={{ color: "var(--color-ink-faint)" }}>
-                  应付金额会随优惠自动扣减；实付金额大于 0 时需要选择收款账户，少付部分会自动记为欠款。
-                </div>
-              ) : null}
-            </div>
-          </div>
+          </OrderDialogSection>
 
           {validationError ? (
             <div
@@ -1101,30 +1071,60 @@ export function StockOutOrderDialog({
               {validationError}
             </div>
           ) : null}
-        </div>
+        </OrderDialogBody>
 
-        <div
-          className="flex items-center justify-between px-6 py-4"
-          style={{
-            borderTop: "1px solid var(--color-hairline)",
-            backgroundColor: "var(--color-surface-muted)",
-          }}
-        >
-          <div className="text-[12.5px]" style={{ color: "var(--color-ink-muted)" }}>
-            {order ? (
-              <>
-                <span className="label-caps mr-2">单号</span>
-                <span className="font-mono tabular-nums" style={{ color: "var(--color-ink)" }}>
-                  {order.order_no}
+        <OrderDialogFooter>
+          <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
+            <OrderDialogSummary className="w-fit max-w-full">
+              <div className="flex flex-wrap items-center gap-x-5 gap-y-2 tabular-nums">
+                <span>
+                  应付金额
+                  <strong className="ml-1 font-mono" style={{ color: "var(--color-ink)" }}>
+                    ¥{formatPrice(payableAmount)}
+                  </strong>
                 </span>
-              </>
-            ) : (
-              "新建后将自动生成出库单号"
-            )}
-          </div>
-          <div className="flex items-center gap-3">
-            <button onClick={onClose} className="btn-outline">
-              关闭
+                <label className="inline-flex items-center gap-1.5">
+                  <span>优惠金额</span>
+                  <span className="font-mono" style={{ color: "var(--color-ink)" }}>
+                    <input
+                      type="number"
+                      min={0}
+                      step="0.01"
+                      value={form.discount_amount}
+                      onChange={(e) => updateForm("discount_amount", e.target.value)}
+                      disabled={readOnly}
+                      placeholder="0"
+                      className="input-ink order-line-control order-line-control-summary-money px-2 text-right font-mono tabular-nums"
+                      style={{ width: "5rem", paddingLeft: "8px", paddingRight: "8px" }}
+                    />
+                  </span>
+                </label>
+                <label className="inline-flex items-center gap-1.5">
+                  <span>实付金额</span>
+                  <span className="font-mono" style={{ color: "var(--color-ink)" }}>
+                    <input
+                      type="number"
+                      min={0}
+                      step="0.01"
+                      value={readOnly ? String(receivedAmount) : form.received_amount}
+                      onChange={(e) => updateForm("received_amount", e.target.value)}
+                      disabled={readOnly}
+                      placeholder="0"
+                      className="input-ink order-line-control order-line-control-summary-money px-2 text-right font-mono tabular-nums"
+                      style={{ width: "5rem", paddingLeft: "8px", paddingRight: "8px" }}
+                    />
+                  </span>
+                </label>
+                {readOnly || order?.order_no ? (
+                  <span className="text-[11.5px]" style={{ color: "var(--color-ink-faint)" }}>
+                    {order?.order_no ? `单号 ${order.order_no}` : "新建后自动生成单号"}
+                  </span>
+                ) : null}
+              </div>
+            </OrderDialogSummary>
+            <div className="flex flex-wrap items-center justify-end gap-3">
+            <button onClick={isPageMode ? handleReset : onClose} className="btn-outline">
+              {resetLabel}
             </button>
             {!readOnly ? (
               <button
@@ -1146,9 +1146,10 @@ export function StockOutOrderDialog({
                 确认出库
               </button>
             ) : null}
+            </div>
           </div>
-        </div>
-      </div>
+        </OrderDialogFooter>
+    </OrderDialogShell>
 
       {vehiclePickerRowId ? (
         <PickerModal title="选择商品" onClose={() => setVehiclePickerRowId(null)}>
@@ -1271,106 +1272,27 @@ export function StockOutOrderDialog({
         </PickerModal>
       ) : null}
 
-      {quickCustomerOpen ? (
-        <PickerModal
-          title="新增客户"
-          onClose={() => {
-            if (createCounterpartyMutation.isPending) return;
-            setQuickCustomerOpen(false);
-            setQuickCustomerError(null);
-          }}
-        >
-          <div className="space-y-4">
-            <div
-              className="px-4 py-3 text-[12.5px]"
-              style={{
-                borderRadius: "var(--radius-md)",
-                border: "1px solid var(--color-accent)",
-                backgroundColor: "var(--color-accent-wash)",
-                color: "var(--color-accent)",
-              }}
-            >
-              将直接新增到“往来客户管理”，固定为“个人 / 客户 / 启用”。
-            </div>
-            <div className="grid gap-4 md:grid-cols-2">
-              <InlineField label="客户姓名">
-                <input
-                  value={quickCustomerForm.name}
-                  onChange={(e) => updateQuickCustomerForm("name", e.target.value)}
-                  placeholder="请输入客户姓名"
-                  className="input-ink w-full"
-                />
-              </InlineField>
-              <InlineField label="手机号">
-                <input
-                  value={quickCustomerForm.phone}
-                  onChange={(e) => updateQuickCustomerForm("phone", e.target.value)}
-                  placeholder="选填"
-                  className="input-ink w-full"
-                />
-              </InlineField>
-            </div>
-            <InlineField label="地址">
-              <input
-                value={quickCustomerForm.address}
-                onChange={(e) => updateQuickCustomerForm("address", e.target.value)}
-                placeholder="选填"
-                className="input-ink w-full"
-              />
-            </InlineField>
-            <InlineField label="备注">
-              <textarea
-                value={quickCustomerForm.remark}
-                onChange={(e) => updateQuickCustomerForm("remark", e.target.value)}
-                placeholder="选填"
-                rows={3}
-                className="input-ink w-full"
-                style={{ height: "auto", padding: "10px 12px" }}
-              />
-            </InlineField>
-            {quickCustomerError ? (
-              <div
-                className="px-4 py-3 text-[12.5px]"
-                style={{
-                  borderRadius: "var(--radius-md)",
-                  border: "1px solid var(--color-danger)",
-                  backgroundColor: "var(--color-danger-wash)",
-                  color: "var(--color-danger)",
-                }}
-              >
-                {quickCustomerError}
-              </div>
-            ) : null}
-            <div className="flex justify-end gap-3">
-              <button
-                type="button"
-                onClick={() => {
-                  setQuickCustomerOpen(false);
-                  setQuickCustomerError(null);
-                }}
-                disabled={createCounterpartyMutation.isPending}
-                className="btn-outline disabled:opacity-60"
-              >
-                取消
-              </button>
-              <button
-                type="button"
-                onClick={() => void handleCreateQuickCustomer()}
-                disabled={createCounterpartyMutation.isPending}
-                className="btn-ink disabled:opacity-60"
-              >
-                {createCounterpartyMutation.isPending ? (
-                  <Loader2 size={14} className="animate-spin" />
-                ) : (
-                  <Plus size={14} />
-                )}
-                保存并选中
-              </button>
-            </div>
-          </div>
-        </PickerModal>
-      ) : null}
-    </div>
+      <CounterpartyQuickCreateDialog
+        open={quickCustomerOpen}
+        role={quickCounterpartyRole}
+        initialName={quickCounterpartyInitialName}
+        onClose={() => {
+          setQuickCustomerOpen(false);
+          setQuickCounterpartyInitialName("");
+        }}
+        onCreated={handleCounterpartyCreated}
+      />
+
+      <AccountQuickCreateDialog
+        open={quickAccountOpen}
+        initialName={quickAccountInitialName}
+        onClose={() => {
+          setQuickAccountOpen(false);
+          setQuickAccountInitialName("");
+        }}
+        onCreated={handleAccountCreated}
+      />
+    </>
   );
 }
 
@@ -1436,14 +1358,14 @@ function SearchInput({
     <div className="relative">
       <Search
         size={14}
-        className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2"
+        className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2"
         style={{ color: "var(--color-ink-faint)" }}
       />
       <input
         value={value}
         onChange={(e) => onChange(e.target.value)}
         placeholder={placeholder}
-        className="input-ink w-full pl-9"
+        className="input-ink w-full pr-9"
       />
     </div>
   );
@@ -1453,35 +1375,6 @@ function EmptyState({ text }: { text: string }) {
   return (
     <div className="px-4 py-12 text-center text-[12.5px]" style={{ color: "var(--color-ink-faint)" }}>
       {text}
-    </div>
-  );
-}
-
-function InlineField({ label, children }: { label: string; children: ReactNode }) {
-  return (
-    <div className="flex flex-col gap-1.5">
-      <span className="label-caps">{label}</span>
-      {children}
-    </div>
-  );
-}
-
-function AmountField({
-  label,
-  helper,
-  children,
-}: {
-  label: string;
-  helper: string;
-  children: ReactNode;
-}) {
-  return (
-    <div className="flex flex-col gap-1.5">
-      <div className="flex items-center justify-between gap-2">
-        <span className="label-caps">{label}</span>
-        <span className="text-[11px]" style={{ color: "var(--color-ink-faint)" }}>{helper}</span>
-      </div>
-      {children}
     </div>
   );
 }

@@ -116,8 +116,3 @@ export async function confirmExistingStockInOrder(
 export async function deleteStockInDraft(id: string): Promise<void> {
   await apiClient.delete(`${BASE}/${id}`);
 }
-
-export async function voidStockInOrder(id: string): Promise<StockInOrderDetail> {
-  const res = await apiClient.post<StockInOrderDetail>(`${BASE}/${id}/void`);
-  return res.data;
-}

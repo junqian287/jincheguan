@@ -52,23 +52,14 @@ docker compose --profile full up -d --build
 
 ## 分支协作
 
-项目已按 Gitflow 团队落地版规划分支模型：
+项目当前采用单主干分支策略：
 
-- `main`：稳定可发布
-- `develop`：日常开发集成
-- `feature/*`：功能开发
-- `release/*`：发版准备
-- `hotfix/*`：线上热修
+- 本地和远程长期只保留 `main`
+- 小改动直接在 `main` 上完成、验证、提交
+- 大改动可以临时开本地短分支，完成后合回 `main` 并删除
+- 上线前直接在 `main` 上跑完整检查，必要时打版本标签
 
 详细规则见：[docs/architecture/gitflow-branching.md](docs/architecture/gitflow-branching.md)
-
-常用分支创建命令：
-
-```bash
-./scripts/gitflow-branch.sh feature stock-in-warehouse-filter
-./scripts/gitflow-branch.sh release v1.4.0
-./scripts/gitflow-branch.sh hotfix login-cookie-domain
-```
 
 ---
 
@@ -146,7 +137,7 @@ ComeBike/
 │   ├── DESIGN.md            # UI 设计系统
 │   ├── PRODUCT_RULES.md     # 库存、采购、销售、财务产品规则
 │   ├── TECH_DEBT.md         # 技术债和功能缺口
-│   ├── architecture/        # 架构细节、Gitflow、模块边界
+│   ├── architecture/        # 架构细节、分支策略、模块边界
 │   ├── generated/           # 脚本生成的 API / DB / 路由摘要
 │   └── runbooks/            # 排障、运维、备份恢复手册
 ├── assets/

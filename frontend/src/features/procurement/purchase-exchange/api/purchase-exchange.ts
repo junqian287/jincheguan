@@ -108,11 +108,6 @@ export async function confirmExistingPurchaseExchangeOrder(
   return res.data;
 }
 
-export async function voidPurchaseExchangeOrder(id: string): Promise<PurchaseExchangeOrderDetail> {
-  const res = await apiClient.post<PurchaseExchangeOrderDetail>(`${BASE}/${id}/void`);
-  return res.data;
-}
-
 export async function deletePurchaseExchangeDraft(id: string): Promise<void> {
   await apiClient.delete(`${BASE}/${id}`);
 }

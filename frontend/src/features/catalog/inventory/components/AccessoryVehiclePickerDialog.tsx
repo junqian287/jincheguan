@@ -89,12 +89,11 @@ export function AccessoryVehiclePickerDialog({
           style={{ borderBottom: "1px solid var(--color-hairline)" }}
         >
           <div>
-            <p className="label-caps mb-1">Picker · 选车型</p>
             <h3 className="font-display text-[20px] tracking-tight" style={{ color: "var(--color-ink)" }}>
               选择所属车型
             </h3>
             <p className="mt-1 text-[12.5px]" style={{ color: "var(--color-ink-muted)" }}>
-              选中后会同步带出车型名称；如果车型属于其他品牌，也会一并同步所属品牌。
+              选中后同步车型和品牌。
             </p>
           </div>
           <button
@@ -115,14 +114,14 @@ export function AccessoryVehiclePickerDialog({
           <label className="relative block">
             <Search
               size={14}
-              className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2"
+              className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2"
               style={{ color: "var(--color-ink-faint)" }}
             />
             <input
               value={searchInput}
               onChange={(event) => setSearchInput(event.target.value)}
-              placeholder="搜索车型名称、品牌、车辆大类或车型分类"
-              className="input-ink w-full pl-9"
+              placeholder="车型 / 品牌 / 分类"
+              className="input-ink w-full pr-9"
             />
           </label>
 

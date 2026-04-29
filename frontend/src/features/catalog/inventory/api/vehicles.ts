@@ -64,6 +64,7 @@ function buildPayload(data: VehicleFormValues) {
   return {
     ...data,
     model_name: productType === "电池" ? batterySpec : modelName,
+    color_group_id: productType === "整车" ? data.color_group_id ?? undefined : undefined,
     compatible_model: productType === "配件" ? compatibleModel : undefined,
     vehicle_category: productType === "整车" ? data.vehicle_category ?? undefined : undefined,
     vehicle_type: productType === "整车" ? data.vehicle_type ?? undefined : undefined,

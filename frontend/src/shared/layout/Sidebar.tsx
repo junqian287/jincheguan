@@ -45,7 +45,7 @@ export function Sidebar({
       return NAV_ITEM_MAP[key as keyof typeof NAV_ITEM_MAP];
     })
     .filter((item): item is NonNullable<typeof item> => item !== null);
-  const [openGroupKey, setOpenGroupKey] = useState<string | null>(null);
+  const [openGroupKeys, setOpenGroupKeys] = useState<string[]>([]);
 
   function isPathActive(href: string) {
     return pathname === href || pathname.startsWith(`${href}/`);
@@ -62,21 +62,32 @@ export function Sidebar({
   const firstGroupKey = firstGroup && "children" in firstGroup ? firstGroup.key : null;
 
   useEffect(() => {
-    if (activeGroupKey) {
-      setOpenGroupKey(activeGroupKey);
-      return;
-    }
-    if (firstGroupKey) {
-      setOpenGroupKey((current) => current ?? firstGroupKey);
-    }
+    setOpenGroupKeys((current) => {
+      if (activeGroupKey) {
+        return current.includes(activeGroupKey) ? current : [...current, activeGroupKey];
+      }
+      if (current.length === 0 && firstGroupKey) {
+        return [firstGroupKey];
+      }
+      return current;
+    });
   }, [activeGroupKey, firstGroupKey]);
+
+  function toggleGroup(key: string) {
+    setOpenGroupKeys((current) =>
+      current.includes(key) ? current.filter((item) => item !== key) : [...current, key]
+    );
+  }
 
   const navRowClass =
     "group relative flex min-h-8 w-full items-center gap-2.5 rounded-md px-2.5 py-[7px] text-[13px] font-medium transition-colors duration-[var(--duration-fast)]";
   const inactiveRowClass =
     "text-[var(--color-sidebar-ink-muted)] hover:bg-[var(--color-sidebar-hover)] hover:text-[var(--color-sidebar-ink)]";
   const activeRowClass =
-    "bg-[var(--color-sidebar-active)] text-[var(--color-sidebar-ink)] shadow-[inset_0_0_0_1px_var(--color-sidebar-hairline),0_1px_1px_rgba(12,13,16,0.03)]";
+    "bg-[var(--color-sidebar-active)] text-[var(--color-sidebar-ink)]";
+  const activeIconClass = "text-[var(--color-sidebar-ink-muted)]";
+  const inactiveIconClass =
+    "text-[var(--color-sidebar-ink-subtle)] group-hover:text-[var(--color-sidebar-ink-muted)]";
   const childRowClass =
     "group relative flex min-h-8 items-center gap-2.5 rounded-md px-2.5 py-[7px] text-[13px] font-medium transition-colors duration-[var(--duration-fast)]";
 
@@ -110,7 +121,6 @@ export function Sidebar({
             <span className="truncate font-display text-[17px] text-[var(--color-sidebar-ink)]">
               ComeBike
             </span>
-            <span className="label-caps-sidebar mt-[3px]">Operations</span>
           </div>
         </Link>
         {mobile ? (
@@ -131,29 +141,18 @@ export function Sidebar({
         {navItems.map((item) => {
           if ("children" in item) {
             const Icon = item.icon;
-            const active = getGroupActive(item);
-            const expanded = openGroupKey === item.key;
+            const expanded = openGroupKeys.includes(item.key);
 
             return (
               <div key={item.key} className="space-y-px">
                 <button
                   type="button"
-                  onClick={() => setOpenGroupKey((prev) => (prev === item.key ? null : item.key))}
-                  className={cn(navRowClass, active ? activeRowClass : inactiveRowClass)}
+                  onClick={() => toggleGroup(item.key)}
+                  className={cn(navRowClass, inactiveRowClass)}
                 >
-                  {active ? (
-                    <span
-                      aria-hidden
-                      className="absolute left-0 top-1/2 h-4 w-[2px] -translate-y-1/2 rounded-r-full bg-[var(--color-accent)]"
-                    />
-                  ) : null}
                   <Icon
                     size={16}
-                    className={cn(
-                      active
-                        ? "text-[var(--color-accent)]"
-                        : "text-[var(--color-sidebar-ink-subtle)] group-hover:text-[var(--color-sidebar-ink-muted)]"
-                    )}
+                    className={inactiveIconClass}
                   />
                   <span className="min-w-0 flex-1 truncate text-left">{item.label}</span>
                   <ChevronRight
@@ -178,19 +177,9 @@ export function Sidebar({
                             childActive ? activeRowClass : inactiveRowClass
                           )}
                         >
-                          {childActive ? (
-                            <span
-                              aria-hidden
-                              className="absolute left-0 top-1/2 h-3 w-[2px] -translate-y-1/2 rounded-r-full bg-[var(--color-accent)]"
-                            />
-                          ) : null}
                           <ChildIcon
                             size={14}
-                            className={cn(
-                              childActive
-                                ? "text-[var(--color-accent)]"
-                                : "text-[var(--color-sidebar-ink-subtle)] group-hover:text-[var(--color-sidebar-ink-muted)]"
-                            )}
+                            className={childActive ? activeIconClass : inactiveIconClass}
                           />
                           <span className="min-w-0 flex-1 truncate">{label}</span>
                         </Link>
@@ -211,19 +200,9 @@ export function Sidebar({
               onClick={onNavigate}
               className={cn(navRowClass, active ? activeRowClass : inactiveRowClass)}
             >
-              {active ? (
-                <span
-                  aria-hidden
-                  className="absolute left-0 top-1/2 h-4 w-[2px] -translate-y-1/2 rounded-r-full bg-[var(--color-accent)]"
-                />
-              ) : null}
               <Icon
                 size={16}
-                className={cn(
-                  active
-                    ? "text-[var(--color-accent)]"
-                    : "text-[var(--color-sidebar-ink-subtle)] group-hover:text-[var(--color-sidebar-ink-muted)]"
-                )}
+                className={active ? activeIconClass : inactiveIconClass}
               />
               <span className="min-w-0 flex-1 truncate">{item.label}</span>
             </Link>

@@ -1,6 +1,8 @@
 import pytest
 from httpx import AsyncClient
 
+from tests.helpers import with_color_group
+
 from app.shared.security.security import create_access_token
 
 
@@ -65,18 +67,16 @@ async def test_financial_meta_and_vehicle_creation_follow_company_settings(clien
     )
     assert update_res.status_code == 200
 
-    vehicle_res = await client.post(
-        "/api/v1/vehicles",
-        json={
-            "brand": "雅迪",
-            "model_name": "参数联动车型",
-            "vehicle_category": "两轮车",
-            "battery_spec": "72V20Ah",
-            "sale_price": 3899,
-            "status": "在售",
-            "skus": [{"color": "月光白"}],
-        },
-    )
+    payload = {
+        "brand": "雅迪",
+        "model_name": "参数联动车型",
+        "vehicle_category": "两轮车",
+        "battery_spec": "72V20Ah",
+        "sale_price": 3899,
+        "status": "在售",
+        "skus": [{"color": "月光白"}],
+    }
+    vehicle_res = await client.post("/api/v1/vehicles", json=await with_color_group(client, payload))
     assert vehicle_res.status_code == 201
     assert vehicle_res.json()["stock_warning"] == 2
 

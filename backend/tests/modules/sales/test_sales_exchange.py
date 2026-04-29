@@ -1,26 +1,25 @@
 import pytest
 
+from tests.helpers import with_color_group
 from .test_stock_out import confirm_stock_in, create_account, create_vehicle_with_sku
 
 
 @pytest.mark.asyncio
 async def test_sales_exchange_meta_uses_lazy_target_options(client):
     source_vehicle = await create_vehicle_with_sku(client)
-    replacement_vehicle = await client.post(
-        "/api/v1/vehicles",
-        json={
-            "brand": "宗申",
-            "model_name": "T1",
-            "vehicle_category": "三轮车",
-            "vehicle_type": "三开",
-            "battery_spec": "72V45Ah",
-            "cost_price": 3800,
-            "sale_price": 4599,
-            "wholesale_price": 4180,
-            "status": "在售",
-            "skus": [{"color": "红色"}],
-        },
-    )
+    payload = {
+        "brand": "宗申",
+        "model_name": "T1",
+        "vehicle_category": "三轮车",
+        "vehicle_type": "三开",
+        "battery_spec": "72V45Ah",
+        "cost_price": 3800,
+        "sale_price": 4599,
+        "wholesale_price": 4180,
+        "status": "在售",
+        "skus": [{"color": "红色"}],
+    }
+    replacement_vehicle = await client.post("/api/v1/vehicles", json=await with_color_group(client, payload))
     assert replacement_vehicle.status_code == 201
 
     source_sku_id = source_vehicle["skus"][0]["id"]
@@ -68,21 +67,19 @@ async def test_sales_exchange_meta_uses_lazy_target_options(client):
 async def test_confirm_sales_exchange_updates_inventory_and_special_status(client):
     source_vehicle = await create_vehicle_with_sku(client)
     account = await create_account(client, name="销售换货测试账户-确认")
-    replacement_vehicle = await client.post(
-        "/api/v1/vehicles",
-        json={
-            "brand": "宗申",
-            "model_name": "T2",
-            "vehicle_category": "三轮车",
-            "vehicle_type": "三开",
-            "battery_spec": "72V52Ah",
-            "cost_price": 3900,
-            "sale_price": 4699,
-            "wholesale_price": 4280,
-            "status": "在售",
-            "skus": [{"color": "蓝色"}],
-        },
-    )
+    payload = {
+        "brand": "宗申",
+        "model_name": "T2",
+        "vehicle_category": "三轮车",
+        "vehicle_type": "三开",
+        "battery_spec": "72V52Ah",
+        "cost_price": 3900,
+        "sale_price": 4699,
+        "wholesale_price": 4280,
+        "status": "在售",
+        "skus": [{"color": "蓝色"}],
+    }
+    replacement_vehicle = await client.post("/api/v1/vehicles", json=await with_color_group(client, payload))
     assert replacement_vehicle.status_code == 201
 
     source_sku_id = source_vehicle["skus"][0]["id"]
@@ -144,21 +141,19 @@ async def test_confirm_sales_exchange_updates_inventory_and_special_status(clien
 async def test_sales_exchange_rejects_frames_from_other_source_order(client):
     vehicle = await create_vehicle_with_sku(client)
     account = await create_account(client, name="销售换货测试账户-跨单")
-    replacement_vehicle = await client.post(
-        "/api/v1/vehicles",
-        json={
-            "brand": "宗申",
-            "model_name": "T3",
-            "vehicle_category": "三轮车",
-            "vehicle_type": "三开",
-            "battery_spec": "72V58Ah",
-            "cost_price": 4000,
-            "sale_price": 4799,
-            "wholesale_price": 4380,
-            "status": "在售",
-            "skus": [{"color": "白色"}],
-        },
-    )
+    payload = {
+        "brand": "宗申",
+        "model_name": "T3",
+        "vehicle_category": "三轮车",
+        "vehicle_type": "三开",
+        "battery_spec": "72V58Ah",
+        "cost_price": 4000,
+        "sale_price": 4799,
+        "wholesale_price": 4380,
+        "status": "在售",
+        "skus": [{"color": "白色"}],
+    }
+    replacement_vehicle = await client.post("/api/v1/vehicles", json=await with_color_group(client, payload))
     assert replacement_vehicle.status_code == 201
 
     source_sku_id = vehicle["skus"][0]["id"]

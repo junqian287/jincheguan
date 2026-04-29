@@ -21,6 +21,7 @@
 | /purchase-exchange | 页面 | frontend/src/app/(app)/purchase-exchange/page.tsx |
 | /purchase-order | 页面 | frontend/src/app/(app)/purchase-order/page.tsx |
 | /purchase-return | 页面 | frontend/src/app/(app)/purchase-return/page.tsx |
+| /reference/color-groups | 页面 | frontend/src/app/(app)/reference/color-groups/page.tsx |
 | /register | 页面 | frontend/src/app/(public)/register/page.tsx |
 | /sales-documents | 页面 | frontend/src/app/(app)/sales-documents/page.tsx |
 | /sales-exchange | 页面 | frontend/src/app/(app)/sales-exchange/page.tsx |

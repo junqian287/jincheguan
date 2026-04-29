@@ -16,10 +16,12 @@ import {
   Users,
   Settings,
   Wrench,
+  Database,
+  Palette,
 } from "lucide-react";
 
 export const NAV_ITEM_MAP = {
-  dashboard: { href: "/dashboard", label: "Dashboard", icon: LayoutDashboard },
+  dashboard: { href: "/dashboard", label: "经营总览", icon: LayoutDashboard },
   inventory: { href: "/inventory", label: "商品信息", icon: Package },
   counterparties: { href: "/counterparties", label: "往来对象管理", icon: Users },
   stock: { href: "/stock", label: "库存", icon: Warehouse },
@@ -50,6 +52,7 @@ export const WHOLESALE_GROUP = {
     { href: "/wholesale-out", label: "出库", icon: PackageMinus },
     { href: "/wholesale-return", label: "退货", icon: Undo2 },
     { href: "/wholesale-exchange", label: "换货", icon: RefreshCcw },
+    { href: "/wholesale-documents", label: "单据", icon: FileText },
   ],
 } as const;
 
@@ -61,6 +64,15 @@ export const INVENTORY_GROUP = {
     { href: "/inventory/vehicles", label: "整车", icon: Package },
     { href: "/inventory/accessories", label: "配件", icon: Wrench },
     { href: "/inventory/batteries", label: "电瓶", icon: Battery },
+  ],
+} as const;
+
+export const REFERENCE_GROUP = {
+  key: "reference",
+  label: "资料",
+  icon: Database,
+  children: [
+    { href: "/reference/color-groups", label: "颜色管理", icon: Palette },
   ],
 } as const;
 
@@ -89,6 +101,7 @@ export const PURCHASE_GROUP = {
 
 export const NAV_GROUP_BY_KEY = {
   inventory: INVENTORY_GROUP,
+  reference: REFERENCE_GROUP,
   stock: STOCK_GROUP,
   "stock-in": PURCHASE_GROUP,
   "stock-out": SALES_GROUP,
@@ -98,6 +111,7 @@ export const NAV_GROUP_BY_KEY = {
 export const DEFAULT_NAV_KEYS = [
   "dashboard",
   "inventory",
+  "reference",
   "counterparties",
   "stock",
   "stock-in",

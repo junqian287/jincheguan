@@ -156,13 +156,9 @@ export function VehicleUnitsModal({ vehicle, open, onClose }: VehicleUnitsModalP
           style={{ borderBottom: "1px solid var(--color-hairline)" }}
         >
           <div>
-            <p className="label-caps mb-1">Units · 车辆明细</p>
             <h3 className="font-display text-[20px] tracking-tight" style={{ color: "var(--color-ink)" }}>
               {vehicle.brand} · {vehicle.model_name}
             </h3>
-            <p className="mt-1 text-[12.5px]" style={{ color: "var(--color-ink-muted)" }}>
-              查看单车级车架号明细，可批量调拨、盘点。
-            </p>
           </div>
           <button
             onClick={onClose}
@@ -204,7 +200,7 @@ export function VehicleUnitsModal({ vehicle, open, onClose }: VehicleUnitsModalP
               color: "var(--color-ink-muted)",
             }}
           >
-            当前页按已确认入库单中的车架号展示单车信息。未录车架号的库存会计入“未录车架号”，但无法展开到单车级别。
+            未录车架号的库存只计数，不能展开到单车。
           </div>
 
           {/* 批量调拨 */}
@@ -218,12 +214,11 @@ export function VehicleUnitsModal({ vehicle, open, onClose }: VehicleUnitsModalP
           >
             <div className="flex flex-wrap items-end justify-between gap-3">
               <div>
-                <p className="label-caps mb-1">Transfer · 批量调拨</p>
                 <div className="font-display text-[16px] tracking-tight" style={{ color: "var(--color-ink)" }}>
                   批量调拨
                 </div>
                 <div className="mt-1 text-[12px]" style={{ color: "var(--color-ink-muted)" }}>
-                  选中车架号后可直接调拨到目标仓库，库存数量不会变化，只更新所属仓库。
+                  调拨只更新所属仓库。
                 </div>
               </div>
               <div className="flex flex-wrap items-end gap-3">
@@ -261,12 +256,11 @@ export function VehicleUnitsModal({ vehicle, open, onClose }: VehicleUnitsModalP
           >
             <div className="flex flex-wrap items-start justify-between gap-3">
               <div>
-                <p className="label-caps mb-1">Stocktake · 库存盘点</p>
                 <div className="font-display text-[16px] tracking-tight" style={{ color: "var(--color-ink)" }}>
                   库存盘点
                 </div>
                 <div className="mt-1 text-[12px]" style={{ color: "var(--color-ink-muted)" }}>
-                  盘盈会补到未录车架号库存；盘亏会先冲减未录车架号库存，不够时必须选中对应车架号。
+                  盘亏不足时需选择车架号。
                 </div>
               </div>
             </div>
@@ -489,8 +483,7 @@ export function VehicleUnitsModal({ vehicle, open, onClose }: VehicleUnitsModalP
                           >
                             <Package size={18} />
                           </div>
-                          <p className="label-caps mt-1">Empty · 无数据</p>
-                          <p className="text-[12px]">该车型还没有录入过车架号，或当前库存都来自未记录车架号的入库单。</p>
+                          <p className="text-[12px]">暂无可展开的车架号。</p>
                         </div>
                       </td>
                     </tr>

@@ -9,6 +9,7 @@ from app.shared.security.security import create_access_token, get_password_hash
 from app.main import app
 from app.modules.identity.domain.user import User
 from app.modules.catalog.contracts.vehicle import VEHICLE_TYPE_OPTIONS
+from tests.helpers import with_color_group
 
 TEST_DB_URL = "sqlite+aiosqlite:///:memory:"
 
@@ -68,13 +69,14 @@ async def test_create_vehicle(client: AsyncClient):
         "status": "在售",
         "skus": [{"color": "白色"}],
     }
-    res = await client.post("/api/v1/vehicles", json=payload)
+    res = await client.post("/api/v1/vehicles", json=await with_color_group(client, payload))
     assert res.status_code == 201
     data = res.json()
     assert data["model_name"] == "福悦1"
     assert data["brand"] == "金彭"
     assert data["skus"][0]["stock"] == 0
     assert data["product_type"] == "整车"
+    assert data["color_group_id"] is not None
 
 
 @pytest.mark.asyncio
@@ -143,16 +145,17 @@ async def test_filter_by_brand(client: AsyncClient):
 
 @pytest.mark.asyncio
 async def test_list_products_can_include_all_product_types(client: AsyncClient):
+    vehicle_payload = {
+        "brand": "宗申",
+        "model_name": "畅行版",
+        "vehicle_category": "两轮车",
+        "battery_spec": "60V20Ah",
+        "status": "在售",
+        "skus": [{"color": "星空灰"}],
+    }
     await client.post(
         "/api/v1/vehicles",
-        json={
-            "brand": "宗申",
-            "model_name": "畅行版",
-            "vehicle_category": "两轮车",
-            "battery_spec": "60V20Ah",
-            "status": "在售",
-            "skus": [{"color": "星空灰"}],
-        },
+        json=await with_color_group(client, vehicle_payload),
     )
     await client.post(
         "/api/v1/vehicles",
@@ -188,7 +191,7 @@ async def test_vehicle_stats_aggregate_in_sql(client: AsyncClient):
 
     create_res = await client.post(
         "/api/v1/vehicles",
-        json={
+        json=await with_color_group(client, {
             "brand": "金彭",
             "model_name": "统计专用车型",
             "vehicle_category": "三轮车",
@@ -197,7 +200,7 @@ async def test_vehicle_stats_aggregate_in_sql(client: AsyncClient):
             "sale_price": 3999,
             "status": "在售",
             "skus": [{"color": "统计灰"}],
-        },
+        }),
     )
     assert create_res.status_code == 201
 
@@ -220,9 +223,103 @@ async def test_create_vehicle_rejects_duplicate_sku_colors(client: AsyncClient):
         "status": "在售",
         "skus": [{"color": "白色"}, {"color": " 白色 "}],
     }
-    res = await client.post("/api/v1/vehicles", json=payload)
+    res = await client.post("/api/v1/vehicles", json=await with_color_group(client, payload))
     assert res.status_code == 400
     assert "颜色重复" in res.json()["detail"]
+
+
+@pytest.mark.asyncio
+async def test_create_vehicle_rejects_duplicate_model_name(client: AsyncClient):
+    payload = {
+        "brand": "同名测试A",
+        "model_name": "重复车型 Model X",
+        "vehicle_category": "两轮车",
+        "battery_spec": "60V20Ah",
+        "status": "在售",
+        "skus": [{"color": "浅蓝"}],
+    }
+    create_res = await client.post(
+        "/api/v1/vehicles",
+        json=await with_color_group(client, payload),
+    )
+    assert create_res.status_code == 201
+
+    duplicate_payload = {
+        "brand": "同名测试B",
+        "model_name": " 重复车型   model x ",
+        "vehicle_category": "两轮车",
+        "battery_spec": "60V20Ah",
+        "status": "在售",
+        "skus": [{"color": "深灰"}],
+    }
+    duplicate_res = await client.post(
+        "/api/v1/vehicles",
+        json=await with_color_group(client, duplicate_payload),
+    )
+    assert duplicate_res.status_code == 400
+    assert "车型名称已存在" in duplicate_res.json()["detail"]
+
+
+@pytest.mark.asyncio
+async def test_update_vehicle_rejects_duplicate_model_name(client: AsyncClient):
+    source_payload = {
+        "brand": "编辑同名测试",
+        "model_name": "编辑同名来源",
+        "vehicle_category": "两轮车",
+        "battery_spec": "60V20Ah",
+        "status": "在售",
+        "skus": [{"color": "珍珠白"}],
+    }
+    source_res = await client.post(
+        "/api/v1/vehicles",
+        json=await with_color_group(client, source_payload),
+    )
+    assert source_res.status_code == 201
+
+    target_payload = {
+        "brand": "编辑同名测试",
+        "model_name": "编辑同名目标",
+        "vehicle_category": "两轮车",
+        "battery_spec": "60V20Ah",
+        "status": "在售",
+        "skus": [{"color": "曜石黑"}],
+    }
+    target_res = await client.post(
+        "/api/v1/vehicles",
+        json=await with_color_group(client, target_payload),
+    )
+    assert target_res.status_code == 201
+
+    update_res = await client.put(
+        f"/api/v1/vehicles/{target_res.json()['id']}",
+        json={"model_name": " 编辑同名来源 "},
+    )
+    assert update_res.status_code == 400
+    assert "车型名称已存在" in update_res.json()["detail"]
+
+
+@pytest.mark.asyncio
+async def test_update_vehicle_allows_keeping_own_model_name(client: AsyncClient):
+    payload = {
+        "brand": "保留原名测试",
+        "model_name": "保留原名 Model Y",
+        "vehicle_category": "两轮车",
+        "battery_spec": "60V20Ah",
+        "status": "在售",
+        "skus": [{"color": "云母灰"}],
+    }
+    create_res = await client.post(
+        "/api/v1/vehicles",
+        json=await with_color_group(client, payload),
+    )
+    assert create_res.status_code == 201
+
+    update_res = await client.put(
+        f"/api/v1/vehicles/{create_res.json()['id']}",
+        json={"model_name": " 保留原名   model y "},
+    )
+    assert update_res.status_code == 200
+    assert update_res.json()["model_name"] == "保留原名   model y"
 
 
 @pytest.mark.asyncio

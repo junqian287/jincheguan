@@ -1,11 +1,11 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import {
   Clock3,
   FileDown,
+  FileText,
   Loader2,
-  Paperclip,
   Pencil,
   Plus,
   Printer,
@@ -16,11 +16,9 @@ import {
   Wallet,
   X,
 } from "lucide-react";
-import { toast } from "sonner";
 import {
   type FinancialAging,
   type FinancialAgingEntryType,
-  type FinancialAttachment,
   type FinancialEntryType,
   type FinancialFilters,
   type FinancialMeta,
@@ -28,12 +26,15 @@ import {
   type FinancialRecord,
   type FinancialRecordPayload,
   type FinancialRecordStatus,
+  type FinancialRelatedOrderDetail,
   type FinancialStatement,
+  type LinkedRelatedOrderType,
   type RelatedOrderType,
   useCreateFinancialRecord,
   useDeleteFinancialRecord,
   useFinancialAging,
   useFinancialMeta,
+  useFinancialRelatedOrderDetail,
   useFinancialRelatedOrderOptions,
   useFinancialRecords,
   useFinancialStatement,
@@ -41,10 +42,10 @@ import {
   useFinancialStats,
   useUpdateFinancialRecord,
 } from "@/features/finance";
-import { uploadAttachment } from "@/shared/storage/api/upload";
 import { useAuth } from "@/shared/auth";
 import { PortalDropdown } from "@/shared/ui";
 import { formatPrice } from "@/shared/lib/utils";
+import { usePersistentPageState } from "@/shared/layout/hooks/usePersistentPageState";
 
 const PAGE_SIZE = 10;
 
@@ -77,11 +78,6 @@ function formatDate(value: string | null | undefined) {
   });
 }
 
-function formatAttachmentSize(fileSize: number | null | undefined) {
-  if (!fileSize) return "附件";
-  return `${Math.max(1, Math.round(fileSize / 1024))} KB`;
-}
-
 function escapeHtml(value: string) {
   return value
     .replaceAll("&", "&amp;")
@@ -104,7 +100,6 @@ function downloadStatementCsv(statement: FinancialStatement) {
       "资金账户",
       "支付方式",
       "关联单据",
-      "备注",
     ].join(","),
     ...statement.items.map((item) =>
       [
@@ -120,7 +115,6 @@ function downloadStatementCsv(statement: FinancialStatement) {
         item.related_order_type === "无"
           ? ""
           : `${item.related_order_type} ${item.related_order_no ?? ""}`.trim(),
-        (item.remark ?? "").replaceAll(",", "，"),
       ].join(",")
     ),
   ].join("\n");
@@ -350,17 +344,35 @@ type PaymentDialogState =
   | { open: false; record: null }
   | { open: true; record: FinancialRecord };
 
+type RelatedOrderDialogState =
+  | { open: false; relatedOrderId: null; relatedOrderType: null; relatedOrderNo: null }
+  | {
+      open: true;
+      relatedOrderId: string;
+      relatedOrderType: LinkedRelatedOrderType;
+      relatedOrderNo: string | null;
+    };
+
 export default function FinancePage() {
   const { user } = useAuth();
-  const [filters, setFilters] = useState<FinancialFilters>(DEFAULT_FILTERS);
-  const [searchInput, setSearchInput] = useState("");
-  const [page, setPage] = useState(0);
+  const [filters, setFilters] = usePersistentPageState<FinancialFilters>(
+    "finance.filters",
+    DEFAULT_FILTERS
+  );
+  const [searchInput, setSearchInput] = usePersistentPageState("finance.searchInput", "");
+  const [page, setPage] = usePersistentPageState("finance.page", 0);
   const [agingDialogOpen, setAgingDialogOpen] = useState(false);
   const [statementDialogOpen, setStatementDialogOpen] = useState(false);
   const [dialog, setDialog] = useState<DialogState>({ open: false, record: null });
   const [paymentDialog, setPaymentDialog] = useState<PaymentDialogState>({
     open: false,
     record: null,
+  });
+  const [relatedOrderDialog, setRelatedOrderDialog] = useState<RelatedOrderDialogState>({
+    open: false,
+    relatedOrderId: null,
+    relatedOrderType: null,
+    relatedOrderNo: null,
   });
 
   const { data: stats } = useFinancialStats();
@@ -374,6 +386,14 @@ export default function FinancePage() {
   const updateMutation = useUpdateFinancialRecord();
   const payMutation = usePayFinancialRecord();
   const deleteMutation = useDeleteFinancialRecord();
+  const relatedOrderDetailQuery = useFinancialRelatedOrderDetail(
+    relatedOrderDialog.open
+      ? {
+          related_order_type: relatedOrderDialog.relatedOrderType,
+          related_order_id: relatedOrderDialog.relatedOrderId,
+        }
+      : null
+  );
 
   const rows = listData?.items ?? [];
   const total = listData?.total ?? 0;
@@ -422,6 +442,16 @@ export default function FinancePage() {
     setPaymentDialog({ open: false, record: null });
   }
 
+  function handleOpenRelatedOrder(record: FinancialRecord) {
+    if (record.related_order_type === "无" || !record.related_order_id) return;
+    setRelatedOrderDialog({
+      open: true,
+      relatedOrderId: record.related_order_id,
+      relatedOrderType: record.related_order_type,
+      relatedOrderNo: record.related_order_no,
+    });
+  }
+
   return (
     <div className="flex h-full flex-col" style={{ backgroundColor: "var(--color-canvas)" }}>
       {/* Editorial header */}
@@ -430,11 +460,7 @@ export default function FinancePage() {
         style={{ borderBottom: "1px solid var(--color-hairline)" }}
       >
         <div>
-          <p className="label-caps mb-2.5">Finance · 经营收支</p>
           <h1 className="text-4xl tracking-tight">收支账本</h1>
-          <p className="mt-2 max-w-xl text-[13px]" style={{ color: "var(--color-ink-muted)" }}>
-            登记每一笔经营往来，看清收入、支出与结清节奏。
-          </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <button
@@ -534,15 +560,15 @@ export default function FinancePage() {
                 <div className="relative">
                   <Search
                     size={13}
-                    className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2"
+                    className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2"
                     style={{ color: "var(--color-ink-subtle)" }}
                   />
                   <input
                     value={searchInput}
                     onChange={(e) => setSearchInput(e.target.value)}
                     onKeyDown={(e) => e.key === "Enter" && handleSearch()}
-                    placeholder="单号 / 往来单位 / 账户 / 备注"
-                    className="input-ink w-60 pl-8"
+                    placeholder="单号 / 往来单位 / 账户"
+                    className="input-ink w-60 pr-8"
                   />
                 </div>
               </FilterField>
@@ -561,7 +587,7 @@ export default function FinancePage() {
           {/* Table */}
           <section className="card-flat overflow-hidden">
             <div className="overflow-x-auto">
-              <table className="w-full min-w-[1460px] text-[13px]">
+              <table className="w-full min-w-[1320px] text-[13px]">
                 <thead>
                   <tr style={{ borderBottom: "1px solid var(--color-hairline)" }}>
                     <TH>单号</TH>
@@ -574,14 +600,13 @@ export default function FinancePage() {
                     <TH>关联单据</TH>
                     <TH>经办人</TH>
                     <TH>日期</TH>
-                    <TH>凭证</TH>
                     <TH align="right">操作</TH>
                   </tr>
                 </thead>
                 <tbody>
                   {isLoading ? (
                     <tr>
-                      <td colSpan={12} className="px-4 py-20 text-center">
+                      <td colSpan={11} className="px-4 py-20 text-center">
                         <Loader2
                           size={18}
                           className="mx-auto animate-spin"
@@ -592,7 +617,7 @@ export default function FinancePage() {
                   ) : rows.length === 0 ? (
                     <tr>
                       <td
-                        colSpan={12}
+                        colSpan={11}
                         className="px-4 py-20 text-center text-[13px]"
                         style={{ color: "var(--color-ink-subtle)" }}
                       >
@@ -644,20 +669,17 @@ export default function FinancePage() {
                             {row.status}
                           </span>
                         </TD>
-                        <TD muted>
-                          {row.related_order_type === "无"
-                            ? "—"
-                            : `${row.related_order_type} ${row.related_order_no ?? ""}`.trim()}
+                        <TD>
+                          <RelatedOrderLink
+                            relatedOrderType={row.related_order_type}
+                            relatedOrderId={row.related_order_id}
+                            relatedOrderNo={row.related_order_no}
+                            onOpen={() => handleOpenRelatedOrder(row)}
+                          />
                         </TD>
                         <TD muted>{row.handler_name || "—"}</TD>
                         <TD muted mono>
                           {formatDateTime(row.occurred_at)}
-                        </TD>
-                        <TD>
-                          <span className="pill">
-                            <Paperclip size={10} />
-                            <span className="font-mono">{row.attachments.length}</span>
-                          </span>
                         </TD>
                         <TD align="right">
                           <div className="flex justify-end gap-2">
@@ -766,6 +788,22 @@ export default function FinancePage() {
         meta={meta}
         onClose={() => setStatementDialogOpen(false)}
       />
+      <RelatedOrderDetailDialog
+        open={relatedOrderDialog.open}
+        relatedOrderNo={relatedOrderDialog.relatedOrderNo}
+        relatedOrderType={relatedOrderDialog.relatedOrderType}
+        detail={relatedOrderDetailQuery.data}
+        loading={relatedOrderDetailQuery.isFetching}
+        error={relatedOrderDetailQuery.error}
+        onClose={() =>
+          setRelatedOrderDialog({
+            open: false,
+            relatedOrderId: null,
+            relatedOrderType: null,
+            relatedOrderNo: null,
+          })
+        }
+      />
     </div>
   );
 }
@@ -798,8 +836,6 @@ function FinancialRecordDialog({
   const [status, setStatus] = useState<FinancialRecordStatus>("已结清");
   const [relatedOrderType, setRelatedOrderType] = useState<RelatedOrderType>("无");
   const [relatedOrderId, setRelatedOrderId] = useState("");
-  const [remark, setRemark] = useState("");
-  const [attachments, setAttachments] = useState<FinancialAttachment[]>([]);
 
   const categoryOptions = useMemo(
     () =>
@@ -831,8 +867,6 @@ function FinancialRecordDialog({
       setStatus(record.status);
       setRelatedOrderType(record.related_order_type);
       setRelatedOrderId(record.related_order_id ?? "");
-      setRemark(record.remark ?? "");
-      setAttachments(record.attachments ?? []);
       return;
     }
     const nextType: FinancialEntryType = "收入";
@@ -847,8 +881,6 @@ function FinancialRecordDialog({
     setStatus("已结清");
     setRelatedOrderType("无");
     setRelatedOrderId("");
-    setRemark("");
-    setAttachments([]);
   }, [open, record, meta, defaultHandler]);
 
   useEffect(() => {
@@ -886,8 +918,6 @@ function FinancialRecordDialog({
           : relatedOrderType === "无"
             ? undefined
             : relatedOrderId || undefined,
-      remark: remark.trim() || undefined,
-      attachments,
     });
   }
 
@@ -905,19 +935,15 @@ function FinancialRecordDialog({
           style={{ borderBottom: "1px solid var(--color-hairline)" }}
         >
           <div>
-            <p className="label-caps mb-1">{record ? "Edit · 编辑" : "Create · 新增"}</p>
             <h3 className="text-[19px] font-medium tracking-tight">
               {record ? "编辑收支记录" : "新增收支记录"}
             </h3>
-            <p className="mt-1.5 text-[12px]" style={{ color: "var(--color-ink-muted)" }}>
-              登记经营过程中的收入、支出与结清状态。
-            </p>
             {isLockedPurchaseOrderRecord ? (
               <p
                 className="mt-2 text-[11px]"
                 style={{ color: "var(--color-warning)" }}
               >
-                该记录由采购下单自动关联生成，收支类型、分类、往来单位和关联单据已锁定。
+                采购下单生成，关键字段已锁定。
               </p>
             ) : null}
           </div>
@@ -1072,24 +1098,6 @@ function FinancialRecordDialog({
                 disabled={relatedOrderType === "无" || isLockedPurchaseOrderRecord}
               />
             </Field>
-            <Field label="备注">
-              <textarea
-                value={remark}
-                onChange={(e) => setRemark(e.target.value)}
-                rows={4}
-                className="input-ink w-full min-h-[112px] py-2.5"
-              />
-            </Field>
-          </div>
-
-          <div className="mt-5">
-            <AttachmentPanel
-              label="凭证附件"
-              helperText="图片、PDF、结算凭证等都会正式留档到这条收支记录。"
-              attachments={attachments}
-              onChange={setAttachments}
-              disabled={busy}
-            />
           </div>
         </div>
 
@@ -1133,7 +1141,6 @@ function PaymentDialog({
   const [paymentMethod, setPaymentMethod] = useState("");
   const [paymentAmount, setPaymentAmount] = useState("");
   const [accountId, setAccountId] = useState("");
-  const [attachments, setAttachments] = useState<FinancialAttachment[]>([]);
 
   useEffect(() => {
     if (!open || !record) return;
@@ -1141,7 +1148,6 @@ function PaymentDialog({
     setPaymentMethod(matchedMethod ?? paymentMethodOptions[0] ?? "");
     setPaymentAmount(record.amount);
     setAccountId(record.account_id ?? "");
-    setAttachments(record.attachments ?? []);
   }, [open, paymentMethodOptions, record]);
 
   if (!open || !record) return null;
@@ -1164,10 +1170,9 @@ function PaymentDialog({
           style={{ borderBottom: "1px solid var(--color-hairline)" }}
         >
           <div>
-            <p className="label-caps mb-1">Payment · 付款</p>
             <h3 className="text-[19px] font-medium tracking-tight">付款登记</h3>
             <p className="mt-1.5 text-[12px]" style={{ color: "var(--color-ink-muted)" }}>
-              补充付款方式并登记实际付款金额，系统按付款金额自动判断是否已结清。
+              付款金额决定结清状态。
             </p>
           </div>
           <button
@@ -1287,15 +1292,6 @@ function PaymentDialog({
             </Field>
           </div>
 
-          <div className="mt-5">
-            <AttachmentPanel
-              label="付款凭证"
-              helperText="付款截图、回单或 PDF 凭证会直接归档到当前收支记录。"
-              attachments={attachments}
-              onChange={setAttachments}
-              disabled={busy}
-            />
-          </div>
         </div>
 
         <div
@@ -1311,7 +1307,6 @@ function PaymentDialog({
                 amount: Number(paymentAmount),
                 payment_method: paymentMethod,
                 account_id: accountId || undefined,
-                attachments,
               })
             }
             disabled={busy || !Number.isFinite(normalizedPaymentAmount) || normalizedPaymentAmount < 0}
@@ -1326,160 +1321,274 @@ function PaymentDialog({
   );
 }
 
-function AttachmentPanel({
-  label,
-  helperText,
-  attachments,
-  onChange,
-  disabled,
+function RelatedOrderLink({
+  relatedOrderType,
+  relatedOrderId,
+  relatedOrderNo,
+  onOpen,
 }: {
-  label: string;
-  helperText: string;
-  attachments: FinancialAttachment[];
-  onChange: (attachments: FinancialAttachment[]) => void;
-  disabled?: boolean;
+  relatedOrderType: RelatedOrderType;
+  relatedOrderId: string | null;
+  relatedOrderNo: string | null;
+  onOpen: () => void;
 }) {
-  const fileInputRef = useRef<HTMLInputElement>(null);
-  const [uploading, setUploading] = useState(false);
-  const [dragActive, setDragActive] = useState(false);
-
-  async function uploadAttachments(files: File[]) {
-    if (files.length === 0) return;
-    try {
-      setUploading(true);
-      const uploaded: FinancialAttachment[] = [];
-      for (const file of files) {
-        const { object_key, access_url } = await uploadAttachment(file, "financial_attachment");
-        uploaded.push({
-          object_key,
-          access_url,
-          file_name: file.name,
-          content_type: file.type || "application/octet-stream",
-          file_size: file.size,
-        });
-      }
-      onChange([...attachments, ...uploaded]);
-    } catch (error) {
-      toast.error(error instanceof Error ? error.message : "附件上传失败");
-    } finally {
-      setUploading(false);
-      setDragActive(false);
-      if (fileInputRef.current) {
-        fileInputRef.current.value = "";
-      }
-    }
+  if (relatedOrderType === "无") {
+    return <span style={{ color: "var(--color-ink-muted)" }}>—</span>;
   }
 
-  function removeAttachment(objectKey: string) {
-    onChange(attachments.filter((item) => item.object_key !== objectKey));
+  const label = `${relatedOrderType} ${relatedOrderNo ?? ""}`.trim();
+  if (!relatedOrderId) {
+    return <span style={{ color: "var(--color-ink-muted)" }}>{label}</span>;
   }
 
   return (
-    <Field label={label}>
-      <input
-        ref={fileInputRef}
-        type="file"
-        multiple
-        className="hidden"
-        onChange={(e) => void uploadAttachments(Array.from(e.target.files ?? []))}
-      />
+    <button
+      type="button"
+      onClick={onOpen}
+      className="inline-flex max-w-[220px] items-center gap-1.5 truncate text-left text-[13px] hover:underline"
+      style={{ color: "var(--color-accent-pressed)", fontWeight: 500 }}
+      aria-label={`查看${label}`}
+    >
+      <FileText size={12} className="shrink-0" />
+      <span className="truncate">{label}</span>
+    </button>
+  );
+}
+
+function RelatedOrderDetailDialog({
+  open,
+  relatedOrderType,
+  relatedOrderNo,
+  detail,
+  loading,
+  error,
+  onClose,
+}: {
+  open: boolean;
+  relatedOrderType: LinkedRelatedOrderType | null;
+  relatedOrderNo: string | null;
+  detail: FinancialRelatedOrderDetail | undefined;
+  loading: boolean;
+  error: Error | null;
+  onClose: () => void;
+}) {
+  if (!open) return null;
+
+  const title = detail
+    ? `${detail.related_order_type} ${detail.order_no}`
+    : `${relatedOrderType ?? "关联单据"} ${relatedOrderNo ?? ""}`.trim();
+  const errorMessage = error instanceof Error ? error.message : "关联单据加载失败";
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center px-4 py-6 animate-fade-in"
+      style={{ backgroundColor: "hsl(222 22% 6% / 0.48)" }}
+    >
       <div
-        className="p-4 transition-colors"
-        style={{
-          borderRadius: "var(--radius-lg)",
-          border: `1px dashed ${dragActive ? "var(--color-accent)" : "var(--color-hairline-strong)"}`,
-          backgroundColor: dragActive ? "var(--color-accent-wash)" : "var(--color-surface-muted)",
-        }}
-        onDragOver={(e) => {
-          if (disabled || uploading) return;
-          e.preventDefault();
-          setDragActive(true);
-        }}
-        onDragLeave={(e) => {
-          if (disabled) return;
-          if (e.currentTarget.contains(e.relatedTarget as Node | null)) return;
-          setDragActive(false);
-        }}
-        onDrop={(e) => {
-          if (disabled || uploading) return;
-          e.preventDefault();
-          void uploadAttachments(Array.from(e.dataTransfer.files ?? []));
-        }}
+        className="flex max-h-[92vh] w-full max-w-6xl flex-col overflow-hidden card-editorial animate-fade-in-up"
+        style={{ borderRadius: "var(--radius-2xl)" }}
       >
-        <div className="flex flex-wrap items-center justify-between gap-3">
+        <div
+          className="flex items-start justify-between px-7 py-5"
+          style={{ borderBottom: "1px solid var(--color-hairline)" }}
+        >
           <div>
-            <p className="text-[13px]" style={{ color: "var(--color-ink)", fontWeight: 500 }}>
-              {label}
-            </p>
-            <p className="mt-1 text-[12px]" style={{ color: "var(--color-ink-muted)" }}>
-              {helperText}
+            <h3 className="text-[19px] font-medium tracking-tight">关联单据详情</h3>
+            <p className="mt-1.5 text-[12px] font-mono" style={{ color: "var(--color-ink-muted)" }}>
+              {title}
             </p>
           </div>
           <button
-            type="button"
-            disabled={disabled || uploading}
-            onClick={() => fileInputRef.current?.click()}
-            className="btn-outline disabled:cursor-not-allowed disabled:opacity-60"
+            onClick={onClose}
+            aria-label="关闭关联单据详情"
+            className="btn-ghost h-8 w-8 p-0 rounded-full"
           >
-            {uploading ? (
-              <>
-                <Loader2 size={13} className="animate-spin" />
-                上传中
-              </>
-            ) : (
-              <>
-                <Paperclip size={13} />
-                选择文件
-              </>
-            )}
+            <X size={16} />
           </button>
         </div>
 
-        {attachments.length > 0 ? (
-          <div className="mt-4 space-y-2">
-            {attachments.map((attachment) => (
-              <div
-                key={attachment.object_key}
-                className="flex items-center justify-between gap-3 px-3 py-2.5"
-                style={{
-                  borderRadius: "var(--radius-md)",
-                  border: "1px solid var(--color-hairline)",
-                  backgroundColor: "hsl(0 0% 100%)",
-                }}
-              >
-                <div className="min-w-0 flex items-center gap-2.5">
-                  <Paperclip size={12} style={{ color: "var(--color-ink-subtle)" }} />
-                  <div className="min-w-0">
-                    <a
-                      href={attachment.access_url}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="truncate block text-[13px] hover:underline"
-                      style={{ color: "var(--color-ink)", fontWeight: 500 }}
-                    >
-                      {attachment.file_name}
-                    </a>
-                    <p className="text-[11px] font-mono" style={{ color: "var(--color-ink-faint)" }}>
-                      {formatAttachmentSize(attachment.file_size)}
-                    </p>
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  disabled={disabled || uploading}
-                  onClick={() => removeAttachment(attachment.object_key)}
-                  className="btn-ghost h-7 px-2 text-[11px] disabled:opacity-60"
-                  style={{ color: "var(--color-danger)" }}
-                >
-                  删除
-                </button>
+        <div className="overflow-auto px-6 py-5">
+          {loading && !detail ? (
+            <div
+              className="flex h-64 items-center justify-center rounded-lg"
+              style={{
+                backgroundColor: "var(--color-surface-muted)",
+                boxShadow: "inset 0 0 0 1px var(--color-hairline)",
+              }}
+            >
+              <Loader2 size={18} className="animate-spin" style={{ color: "var(--color-ink-subtle)" }} />
+            </div>
+          ) : error ? (
+            <div
+              className="rounded-lg px-5 py-4 text-[13px]"
+              style={{
+                backgroundColor: "var(--color-danger-wash)",
+                color: "var(--color-danger)",
+                boxShadow: "inset 0 0 0 1px hsl(2 70% 90%)",
+              }}
+            >
+              {errorMessage}
+            </div>
+          ) : detail ? (
+            <>
+              <div className="related-order-info-grid text-[13px]">
+                <RelatedOrderInfoField label="单据类型" value={detail.related_order_type} />
+                <RelatedOrderInfoField label="状态" value={detail.status} />
+                <RelatedOrderInfoField label={detail.counterparty_label} value={detail.counterparty_name || "—"} />
+                <RelatedOrderInfoField label="业务日期" value={formatDateTime(detail.occurred_at)} mono />
+                <RelatedOrderInfoField label="经办人" value={detail.handler_name || "—"} />
+                {detail.warehouse_name ? (
+                  <RelatedOrderInfoField label="仓库" value={detail.warehouse_name} />
+                ) : null}
+                {detail.account_name ? (
+                  <RelatedOrderInfoField label="资金账户" value={detail.account_name} />
+                ) : null}
+                {detail.outbound_type ? (
+                  <RelatedOrderInfoField label="出库类型" value={detail.outbound_type} />
+                ) : null}
+                <RelatedOrderInfoField label="备注" value={detail.remark || "—"} />
               </div>
-            ))}
-          </div>
-        ) : null}
+
+              <div className="related-order-metric-row text-[13px]">
+                <RelatedOrderInlineMetric label="单据金额" value={formatMoneyValue(detail.total_amount)} strong />
+                <RelatedOrderInlineMetric label="车型数" value={`${detail.total_vehicle_types}`} />
+                <RelatedOrderInlineMetric label="总数量" value={`${detail.total_quantity}`} />
+                <RelatedOrderInlineMetric label="附件数" value={`${detail.attachment_count}`} />
+              </div>
+
+              <div className="mt-4 overflow-hidden">
+                <div className="overflow-x-auto">
+                  <table className="w-full min-w-[980px] text-[13px]">
+                    <thead>
+                      <tr style={{ borderBottom: "1px solid var(--color-hairline)" }}>
+                        <TH>商品</TH>
+                        <TH>规格</TH>
+                        <TH align="right">数量</TH>
+                        <TH align="right">单价</TH>
+                        <TH align="right">金额</TH>
+                        <TH>车架号</TH>
+                        <TH>备注</TH>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {detail.items.length === 0 ? (
+                        <tr>
+                          <td
+                            colSpan={7}
+                            className="px-4 py-16 text-center text-[13px]"
+                            style={{ color: "var(--color-ink-subtle)" }}
+                          >
+                            当前单据没有明细
+                          </td>
+                        </tr>
+                      ) : (
+                        detail.items.map((item) => (
+                          <tr key={item.id} style={{ borderTop: "1px solid var(--color-hairline)" }}>
+                            <TD>
+                              <div style={{ fontWeight: 500 }}>{item.vehicle_name}</div>
+                              <div className="mt-1 text-[12px]" style={{ color: "var(--color-ink-muted)" }}>
+                                {item.brand}
+                              </div>
+                            </TD>
+                            <TD muted>{formatRelatedOrderItemSpec(item)}</TD>
+                            <TD align="right" mono>{item.quantity}</TD>
+                            <TD align="right" mono>
+                              <span className="mr-1 text-[11px]" style={{ color: "var(--color-ink-muted)" }}>
+                                {item.unit_amount_label}
+                              </span>
+                              {formatMoneyValue(item.unit_amount)}
+                            </TD>
+                            <TD align="right" mono>
+                              <span style={{ fontWeight: 500 }}>{formatMoneyValue(item.line_total)}</span>
+                            </TD>
+                            <TD muted>
+                              {item.frame_numbers.length > 0 ? item.frame_numbers.join("、") : "—"}
+                            </TD>
+                            <TD muted>{item.remark || "—"}</TD>
+                          </tr>
+                        ))
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            </>
+          ) : (
+            <div
+              className="px-6 py-14 text-center text-[13px]"
+              style={{
+                borderRadius: "var(--radius-lg)",
+                border: "1px dashed var(--color-hairline-strong)",
+                backgroundColor: "var(--color-surface-muted)",
+                color: "var(--color-ink-subtle)",
+              }}
+            >
+              暂时没有可展示的单据信息
+            </div>
+          )}
+        </div>
       </div>
-    </Field>
+    </div>
   );
+}
+
+function RelatedOrderInfoField({
+  label,
+  value,
+  mono = false,
+}: {
+  label: string;
+  value: string;
+  mono?: boolean;
+}) {
+  return (
+    <div className="related-order-info-cell">
+      <div className="text-[11px]" style={{ color: "var(--color-ink-muted)" }}>{label}</div>
+      <div
+        className={`mt-1 truncate text-[13px] ${mono ? "font-mono tabular-nums" : ""}`}
+        style={{ color: "var(--color-ink)", fontWeight: 500 }}
+      >
+        {value}
+      </div>
+    </div>
+  );
+}
+
+function RelatedOrderInlineMetric({
+  label,
+  value,
+  strong = false,
+}: {
+  label: string;
+  value: string;
+  strong?: boolean;
+}) {
+  return (
+    <div className="inline-flex items-baseline gap-2">
+      <span style={{ color: "var(--color-ink-muted)" }}>{label}</span>
+      <span
+        className="font-mono tabular-nums"
+        style={{ color: "var(--color-ink)", fontWeight: strong ? 600 : 500 }}
+      >
+        {value}
+      </span>
+    </div>
+  );
+}
+
+function formatMoneyValue(value: string | number | null | undefined) {
+  const amount = Number(value ?? 0);
+  return formatPrice(Number.isFinite(amount) ? amount : 0);
+}
+
+function formatRelatedOrderItemSpec(item: FinancialRelatedOrderDetail["items"][number]) {
+  const parts = [
+    item.vehicle_category,
+    item.vehicle_type,
+    item.battery_spec,
+    item.sku_color,
+  ].filter(Boolean);
+  return parts.length > 0 ? parts.join(" / ") : "—";
 }
 
 function AgingDialog({
@@ -1535,11 +1644,7 @@ function AgingDialog({
           style={{ borderBottom: "1px solid var(--color-hairline)" }}
         >
           <div>
-            <p className="label-caps mb-1">Aging · 账龄分析</p>
             <h3 className="text-[19px] font-medium tracking-tight">应收应付账龄</h3>
-            <p className="mt-1.5 text-[12px]" style={{ color: "var(--color-ink-muted)" }}>
-              按截止日期查看未结清账龄分布，快速判断哪些客户或供应商需要优先跟进。
-            </p>
           </div>
           <button
             onClick={onClose}
@@ -1652,7 +1757,7 @@ function AgingDialog({
 
               <div className="mt-5 card-flat overflow-hidden">
                 <div className="overflow-x-auto">
-                  <table className="w-full min-w-[1100px] text-[13px]">
+                  <table className="w-full min-w-[1000px] text-[13px]">
                     <thead>
                       <tr style={{ borderBottom: "1px solid var(--color-hairline)" }}>
                         <TH>往来单位</TH>
@@ -1724,7 +1829,7 @@ function AgingDialog({
                 color: "var(--color-ink-subtle)",
               }}
             >
-              选择方向、往来单位和截止日期后，这里会显示账龄分析结果。
+              选择条件后显示结果。
             </div>
           )}
         </div>
@@ -1788,11 +1893,7 @@ function StatementDialog({
           style={{ borderBottom: "1px solid var(--color-hairline)" }}
         >
           <div>
-            <p className="label-caps mb-1">Statement · 对账</p>
             <h3 className="text-[19px] font-medium tracking-tight">对账结算单</h3>
-            <p className="mt-1.5 text-[12px]" style={{ color: "var(--color-ink-muted)" }}>
-              按往来单位和时间区间汇总经营收支，并支持打印或导出 CSV。
-            </p>
           </div>
           <button
             onClick={onClose}
@@ -1916,14 +2017,13 @@ function StatementDialog({
                         <TH>状态</TH>
                         <TH>资金账户</TH>
                         <TH>关联单据</TH>
-                        <TH>凭证</TH>
                       </tr>
                     </thead>
                     <tbody>
                       {statement.items.length === 0 ? (
                         <tr>
                           <td
-                            colSpan={10}
+                            colSpan={9}
                             className="px-4 py-20 text-center text-[13px]"
                             style={{ color: "var(--color-ink-subtle)" }}
                           >
@@ -1967,12 +2067,6 @@ function StatementDialog({
                                 ? "—"
                                 : `${item.related_order_type} ${item.related_order_no ?? ""}`.trim()}
                             </TD>
-                            <TD muted>
-                              <span className="pill">
-                                <Paperclip size={10} />
-                                <span className="font-mono">{item.attachment_count}</span>
-                              </span>
-                            </TD>
                           </tr>
                         ))
                       )}
@@ -1991,7 +2085,7 @@ function StatementDialog({
                 color: "var(--color-ink-subtle)",
               }}
             >
-              选择往来单位并生成后，这里会显示对账结算单预览。
+              生成后显示预览。
             </div>
           )}
         </div>

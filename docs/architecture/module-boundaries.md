@@ -44,7 +44,7 @@
 - `backend/tests/shared/`
   - 数据库、迁移、配置、存储等共享基础设施测试
 - `docs/architecture/`
-  - 架构、模块边界、Gitflow
+  - 架构、模块边界、分支策略
 - `docs/DESIGN.md`
   - UI 设计系统
 - `docs/PRODUCT_RULES.md`

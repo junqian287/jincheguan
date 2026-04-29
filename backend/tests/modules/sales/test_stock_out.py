@@ -6,24 +6,23 @@ from sqlalchemy import select
 
 from app.modules.procurement.domain.stock_in import VehicleUnit
 from app.modules.catalog.domain.vehicle import VehicleSKU
+from tests.helpers import with_color_group
 
 
 async def create_vehicle_with_sku(client: AsyncClient):
-    res = await client.post(
-        "/api/v1/vehicles",
-        json={
-            "brand": "宗申",
-            "model_name": "T1",
-            "vehicle_category": "三轮车",
-            "vehicle_type": "三开",
-            "battery_spec": "60V45Ah",
-            "cost_price": 3600,
-            "sale_price": 4399,
-            "wholesale_price": 3980,
-            "status": "在售",
-            "skus": [{"color": "灰色"}],
-        },
-    )
+    payload = {
+        "brand": "宗申",
+        "model_name": "T1",
+        "vehicle_category": "三轮车",
+        "vehicle_type": "三开",
+        "battery_spec": "60V45Ah",
+        "cost_price": 3600,
+        "sale_price": 4399,
+        "wholesale_price": 3980,
+        "status": "在售",
+        "skus": [{"color": "灰色"}],
+    }
+    res = await client.post("/api/v1/vehicles", json=await with_color_group(client, payload))
     assert res.status_code == 201
     return res.json()
 
@@ -367,44 +366,6 @@ async def test_confirm_stock_out_battery_without_frame_numbers_updates_stock(cli
     assert finance_res.status_code == 200
     finance_record = next(item for item in finance_res.json()["items"] if item["related_order_no"] == body["order_no"])
     assert finance_record["amount"] == "1240.00"
-
-
-@pytest.mark.asyncio
-async def test_void_confirmed_stock_out_is_forbidden(client: AsyncClient):
-    vehicle = await create_vehicle_with_sku(client)
-    account = await create_account(client, name="零售收款账户")
-    sku_id = vehicle["skus"][0]["id"]
-    frame_numbers = ["L6T00000000000003", "L6T00000000000004"]
-    await confirm_stock_in(client, sku_id, frame_numbers)
-
-    confirmed_res = await client.post(
-        "/api/v1/stock-out-orders/confirm",
-        json={
-            "outbound_type": "零售",
-            "outbound_at": "2026-04-03T11:00:00Z",
-            "customer_name": "张三",
-            "account_id": account["id"],
-            "handler_name": "陈学文",
-            "items": [
-                {
-                    "sku_id": sku_id,
-                    "quantity": 2,
-                    "unit_price": 4399,
-                    "frame_numbers": frame_numbers,
-                }
-            ],
-        },
-    )
-    assert confirmed_res.status_code == 201
-    order_id = confirmed_res.json()["id"]
-
-    void_res = await client.post(f"/api/v1/stock-out-orders/{order_id}/void")
-    assert void_res.status_code == 400
-    assert "销售退货" in void_res.json()["detail"]
-
-    vehicles_res = await client.get("/api/v1/vehicles")
-    target_vehicle = next(item for item in vehicles_res.json()["items"] if item["id"] == vehicle["id"])
-    assert target_vehicle["skus"][0]["stock"] == 0
 
 
 @pytest.mark.asyncio

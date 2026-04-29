@@ -11,7 +11,6 @@ const plans = [
   {
     id: "basic",
     name: "基础版",
-    english: "Starter",
     description: "适合新店主和夫妻店，先把经营账、库存账跑顺。",
     monthlyPrice: 69,
     yearlyPrice: 690,
@@ -27,7 +26,6 @@ const plans = [
   {
     id: "pro",
     name: "专业版",
-    english: "Professional",
     description: "适合门店稳定增长阶段，需要把流程跑细、账目跑清。",
     monthlyPrice: 199,
     yearlyPrice: 1990,
@@ -35,7 +33,7 @@ const plans = [
     badge: "推荐",
     features: [
       "包含基础版全部能力",
-      "BOM、配件与多品牌进销存",
+      "配件清单与多品牌进销存",
       "经营分析看板与多角色协同",
       "批发分销订货与对账支持",
     ],
@@ -43,7 +41,6 @@ const plans = [
   {
     id: "chain",
     name: "连锁版",
-    english: "Chain",
     description: "适合多门店与区域经营团队，统一看盘和统一管控。",
     monthlyPrice: 399,
     yearlyPrice: 3990,
@@ -95,7 +92,6 @@ export default function PricingPage() {
               C
             </span>
             <span className="font-display text-[17px] tracking-tight">ComeBike</span>
-            <span className="label-caps hidden sm:inline-block">ERP</span>
           </Link>
           <div className="flex items-center gap-3">
             <Link href="/" className="btn-ghost text-[12px]">
@@ -114,7 +110,6 @@ export default function PricingPage() {
 
       {/* Hero ---------------------------------------------------------- */}
       <section className="mx-auto max-w-6xl px-6 pt-20 pb-10 text-center">
-        <p className="label-caps">Pricing · 订阅计划</p>
         <h1 className="mt-6 text-5xl tracking-tight sm:text-6xl">
           选择属于你门店的
           <span className="font-display-italic"> 节奏 </span>
@@ -123,7 +118,7 @@ export default function PricingPage() {
           className="mx-auto mt-5 max-w-xl text-balance text-[14px] leading-relaxed"
           style={{ color: "var(--color-ink-muted)" }}
         >
-          从单店入门到连锁集成，ComeBike ERP 给你一条清晰的增长路径。
+          从单店入门到连锁集成，ComeBike 给你一条清晰的增长路径。
           所有计划均支持 7 天免费试用，无需信用卡。
         </p>
 
@@ -156,7 +151,7 @@ export default function PricingPage() {
       {/* Plans --------------------------------------------------------- */}
       <section className="mx-auto max-w-6xl px-6 pb-24">
         <div className="grid gap-6 md:grid-cols-3">
-          {plans.map((plan, index) => {
+          {plans.map((plan) => {
             const isYearly = billingMode === "yearly";
             const price = isYearly ? plan.yearlyPrice : plan.monthlyPrice;
 
@@ -188,15 +183,7 @@ export default function PricingPage() {
 
                 <div className="flex h-full flex-col p-7">
                   {/* Eyebrow ------------------------------------------ */}
-                  <div className="flex items-center justify-between">
-                    <p className="label-caps">
-                      <span className="font-mono mr-2">0{index + 1}</span>
-                      {plan.english}
-                    </p>
-                    {!plan.highlight && plan.badge ? (
-                      <span className="pill">{plan.badge}</span>
-                    ) : null}
-                  </div>
+                  {!plan.highlight && plan.badge ? <span className="pill self-end">{plan.badge}</span> : null}
 
                   <h2 className="mt-4 font-display text-3xl tracking-tight">{plan.name}</h2>
                   <p className="mt-2 text-[13px] leading-relaxed" style={{ color: "var(--color-ink-muted)" }}>

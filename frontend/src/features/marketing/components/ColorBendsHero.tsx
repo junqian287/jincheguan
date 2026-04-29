@@ -66,7 +66,7 @@ export function ColorBendsHero() {
     <section className="relative flex min-h-screen w-full items-center justify-center overflow-hidden bg-neutral-50">
       <CardNav
         logo="/brand/comebike-logo.svg"
-        logoAlt="ComeBike Logo"
+        logoAlt="ComeBike 标志"
         items={navItems}
         baseColor="rgba(255,255,255,0.78)"
         menuColor="#111827"

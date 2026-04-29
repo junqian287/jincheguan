@@ -6,9 +6,10 @@ import { ArrowLeft, ChevronLeft, ChevronRight, FileSearch, Loader2, Search, X } 
 import { hasPermission, type AuditLog, useAuditLogs } from "@/features/admin";
 import { useAuth } from "@/shared/auth";
 import { PortalDropdown } from "@/shared/ui";
+import { usePersistentPageState } from "@/shared/layout/hooks/usePersistentPageState";
 
 const PAGE_SIZE = 20;
-const ACTION_OPTIONS = ["全部", "create", "update", "delete", "confirm", "void", "pay", "adjust", "mark_inbound"];
+const ACTION_OPTIONS = ["全部", "create", "update", "delete", "confirm", "pay", "adjust", "mark_inbound"];
 const RESOURCE_TYPE_OPTIONS = [
   "全部",
   "vehicle",
@@ -75,15 +76,15 @@ function formatDateTime(value: string) {
 export default function AuditLogsPage() {
   const { user } = useAuth();
   const canView = hasPermission(user, "audit.view");
-  const [filters, setFilters] = useState({
+  const [filters, setFilters] = usePersistentPageState("audit-logs.filters", {
     action: "全部",
     resource_type: "全部",
     search: "",
     start_date: firstDayOfMonthString(),
     end_date: todayString(),
   });
-  const [searchInput, setSearchInput] = useState("");
-  const [page, setPage] = useState(0);
+  const [searchInput, setSearchInput] = usePersistentPageState("audit-logs.searchInput", "");
+  const [page, setPage] = usePersistentPageState("audit-logs.page", 0);
   const [selectedLog, setSelectedLog] = useState<AuditLog | null>(null);
 
   const { data, isLoading } = useAuditLogs(
@@ -132,7 +133,6 @@ export default function AuditLogsPage() {
           >
             <FileSearch size={18} />
           </div>
-          <p className="label-caps mb-2">Access · 权限</p>
           <h2 className="font-display text-[22px] tracking-tight" style={{ color: "var(--color-ink)" }}>
             无权限访问操作审计
           </h2>
@@ -153,11 +153,7 @@ export default function AuditLogsPage() {
           style={{ borderBottom: "1px solid var(--color-hairline)" }}
         >
           <div>
-            <p className="label-caps mb-2.5">Admin · 审计日志</p>
             <h1 className="text-4xl tracking-tight">操作审计</h1>
-            <p className="mt-2 max-w-xl text-[13px]" style={{ color: "var(--color-ink-muted)" }}>
-              追溯每一次业务操作，随时回放、追查与合规。
-            </p>
           </div>
           <Link href="/settings" className="btn-outline">
             <ArrowLeft size={13} />
@@ -169,12 +165,11 @@ export default function AuditLogsPage() {
           <div className="space-y-6">
             {/* Stat strip */}
             <section className="grid gap-3 sm:grid-cols-3">
-              <StatCard label="日志总数" value={String(stats.total)} eyebrow="Total" />
-              <StatCard label="当前页操作人" value={String(stats.actors)} eyebrow="Actors" />
+              <StatCard label="日志总数" value={String(stats.total)} />
+              <StatCard label="当前页操作人" value={String(stats.actors)} />
               <StatCard
                 label="最新操作"
                 value={stats.latestAt ? formatDateTime(stats.latestAt) : "—"}
-                eyebrow="Latest"
                 mono
               />
             </section>
@@ -202,7 +197,7 @@ export default function AuditLogsPage() {
                   <div className="relative">
                     <Search
                       size={13}
-                      className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2"
+                      className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2"
                       style={{ color: "var(--color-ink-subtle)" }}
                     />
                     <input
@@ -210,7 +205,7 @@ export default function AuditLogsPage() {
                       onChange={(e) => setSearchInput(e.target.value)}
                       onKeyDown={(e) => e.key === "Enter" && updateFilters({ search: searchInput.trim() })}
                       placeholder="操作人 / 单号 / 名称 / 摘要"
-                      className="input-ink w-full pl-8"
+                      className="input-ink w-full pr-8"
                     />
                   </div>
                 </FilterField>
@@ -444,25 +439,15 @@ function TD({
 function StatCard({
   label,
   value,
-  eyebrow,
   mono = false,
 }: {
   label: string;
   value: string;
-  eyebrow: string;
   mono?: boolean;
 }) {
   return (
     <div className="card-flat p-5">
-      <div className="flex items-center justify-between">
-        <span className="label-caps">{label}</span>
-        <span
-          className="text-[10px] font-mono uppercase tracking-[0.1em]"
-          style={{ color: "var(--color-ink-faint)" }}
-        >
-          {eyebrow}
-        </span>
-      </div>
+      <span className="label-caps">{label}</span>
       <div
         className={`mt-3 font-display tracking-tight tabular-nums ${mono ? "font-mono" : ""}`}
         style={{
@@ -493,7 +478,6 @@ function AuditLogDetailDialog({ log, onClose }: { log: AuditLog; onClose: () => 
             style={{ borderBottom: "1px solid var(--color-hairline)" }}
           >
             <div>
-              <p className="label-caps mb-1">Audit · 审计详情</p>
               <h3 className="text-[19px] font-medium tracking-tight">
                 {log.summary || "无摘要"}
               </h3>
@@ -527,7 +511,6 @@ function AuditLogDetailDialog({ log, onClose }: { log: AuditLog; onClose: () => 
 
             <div className="mt-6">
               <div className="flex items-center justify-between mb-2">
-                <p className="label-caps">Detail · JSON 快照</p>
                 <span
                   className="text-[10px] font-mono uppercase tracking-[0.1em]"
                   style={{ color: "var(--color-ink-faint)" }}

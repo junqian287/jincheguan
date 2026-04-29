@@ -1,24 +1,28 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useForm, Controller, useFieldArray, type UseFormRegisterReturn } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import {
-  X, Upload, Zap, Info, Loader2, Trash2, Layers, DollarSign, ChevronDown, Check, Plus,
+  X, Upload, Zap, Info, Loader2, Layers, DollarSign, ChevronDown, Check, Plus,
 } from "lucide-react";
 import Image from "next/image";
 import { AccessoryVehiclePickerDialog } from "@/features/catalog/inventory/components/AccessoryVehiclePickerDialog";
 import { cn } from "@/shared/lib/utils";
+import { PortalDropdown } from "@/shared/ui";
 import { vehicleFormSchema, type VehicleFormValues } from "@/features/catalog/inventory/schemas/vehicle";
 import { PRODUCT_TYPES, VEHICLE_TYPES, VEHICLE_STATUSES } from "@/features/catalog/inventory/types/vehicle";
 import type { ProductType, Vehicle, VehicleType } from "@/features/catalog/inventory/types/vehicle";
+import { fetchVehicles } from "@/features/catalog/inventory/api/vehicles";
+import type { ColorGroup } from "@/features/catalog/color-groups/types/color-group";
+import { useColorGroups } from "@/features/catalog/color-groups/hooks/useColorGroups";
+import { normalizeColor } from "@/features/catalog/color-groups/lib/colorValidation";
 import {
   useCreateVehicle,
   useUpdateVehicle,
   useUploadVehicleImage,
   useBrands,
-  useVehicleColorSuggestions,
 } from "@/features/catalog/inventory/hooks/useVehicles";
 
 interface VehicleDrawerProps {
@@ -34,8 +38,10 @@ const EMPTY_SKU = {
   color: "",
 };
 
-function normalizeColor(value: string | null | undefined) {
-  return (value ?? "").trim();
+const DUPLICATE_MODEL_NAME_MESSAGE = "车型名称已存在";
+
+function normalizeVehicleModelNameForCompare(value: string | null | undefined) {
+  return (value ?? "").trim().replace(/\s+/g, " ").toLocaleLowerCase();
 }
 
 function normalizeSkuList(
@@ -60,50 +66,11 @@ function isSameSkuColors(
   return normalizedLeft.every((sku, index) => sku.color === normalizedRight[index]?.color);
 }
 
-function parseBatchColors(value: string) {
-  const seen = new Set<string>();
-  return value
-    .split(/[，,]+/)
-    .map(normalizeColor)
-    .filter((color) => {
-      if (!color) return false;
-      const key = color.toLocaleLowerCase();
-      if (seen.has(key)) return false;
-      seen.add(key);
-      return true;
-    });
-}
-
-function isLikelyColorName(value: string) {
-  const normalized = normalizeColor(value);
-  if (!normalized) return false;
-  if (!/^[\u4e00-\u9fa5]+$/.test(normalized)) return false;
-  return [
-    "红",
-    "橙",
-    "黄",
-    "绿",
-    "青",
-    "蓝",
-    "紫",
-    "黑",
-    "白",
-    "灰",
-    "银",
-    "金",
-    "粉",
-    "棕",
-    "褐",
-    "咖",
-    "米",
-    "卡其",
-  ].some((keyword) => normalized.includes(keyword));
-}
-
 function buildFormPayload(data: VehicleFormValues) {
   if (data.product_type === "整车") {
     return {
       ...data,
+      color_group_id: data.color_group_id ?? null,
       compatible_model: "",
       skus: normalizeSkuList(data.skus),
     };
@@ -115,6 +82,7 @@ function buildFormPayload(data: VehicleFormValues) {
       ...data,
       model_name: batterySpec,
       compatible_model: "",
+      color_group_id: null,
       vehicle_category: null,
       vehicle_type: null,
       motor_power: undefined as unknown as number,
@@ -126,11 +94,25 @@ function buildFormPayload(data: VehicleFormValues) {
   return {
     ...data,
     battery_spec: "",
+    color_group_id: null,
     vehicle_category: null,
     vehicle_type: null,
     motor_power: undefined as unknown as number,
     skus: [],
   };
+}
+
+function buildColorChoices(group: ColorGroup | null, selectedColors: string[]) {
+  const groupColors = group?.colors ?? [];
+  const groupColorKeys = new Set(groupColors.map((color) => color.toLocaleLowerCase()));
+  const choices = groupColors.map((color) => ({ color, historical: false }));
+
+  selectedColors.forEach((color) => {
+    if (groupColorKeys.has(color.toLocaleLowerCase())) return;
+    choices.push({ color, historical: true });
+  });
+
+  return choices;
 }
 
 export function VehicleDrawer({
@@ -144,8 +126,6 @@ export function VehicleDrawer({
   const isEdit = !!vehicle;
   const coverInputRef = useRef<HTMLInputElement>(null);
   const [coverPreview, setCoverPreview] = useState<string | null>(null);
-  const [colorInput, setColorInput] = useState("");
-  const [colorInputError, setColorInputError] = useState<string | null>(null);
   const [accessoryVehiclePickerOpen, setAccessoryVehiclePickerOpen] = useState(false);
   // 首次打开后才渲染表单内容，避免 SSR/Hydration 时 <select> 默认值不一致
   const [hasOpened, setHasOpened] = useState(false);
@@ -161,13 +141,15 @@ export function VehicleDrawer({
     reset,
     control,
     setValue,
+    setError,
+    clearErrors,
     watch,
     formState: { errors, isSubmitting },
   } = useForm<VehicleFormValues>({
     resolver: zodResolver(vehicleFormSchema),
   });
 
-  const { fields, append, remove, replace } = useFieldArray({
+  const { replace } = useFieldArray({
     control,
     name: "skus",
   });
@@ -179,6 +161,7 @@ export function VehicleDrawer({
     if (vehicle) {
       reset({
         product_type: lockProductType ? defaultProductType : vehicle.product_type,
+        color_group_id: vehicle.color_group_id,
         brand: vehicle.brand,
         model_name: vehicle.model_name,
         compatible_model: vehicle.compatible_model ?? "",
@@ -196,11 +179,10 @@ export function VehicleDrawer({
         })),
       });
       setCoverPreview(vehicle.image_url ?? null);
-      setColorInput("");
-      setColorInputError(null);
     } else {
       reset({
         product_type: defaultProductType,
+        color_group_id: null,
         brand: "",
         model_name: "",
         compatible_model: "",
@@ -216,8 +198,6 @@ export function VehicleDrawer({
         skus: [],
       });
       setCoverPreview(null);
-      setColorInput("");
-      setColorInputError(null);
       if (coverInputRef.current) coverInputRef.current.value = "";
     }
   }, [defaultProductType, lockProductType, open, vehicle, reset]);
@@ -245,24 +225,78 @@ export function VehicleDrawer({
     }
   }
 
+  async function validateVehicleModelNameUnique(
+    modelName: string | null | undefined,
+    productType: ProductType
+  ) {
+    if (productType !== "整车") {
+      clearErrors("model_name");
+      return true;
+    }
+
+    const normalizedName = normalizeVehicleModelNameForCompare(modelName);
+    if (!normalizedName) return true;
+
+    try {
+      const result = await fetchVehicles({
+        product_type: "整车",
+        search: normalizedName,
+        limit: 100,
+      });
+      const duplicate = result.items.find((item) => (
+        item.id !== vehicle?.id &&
+        normalizeVehicleModelNameForCompare(item.model_name) === normalizedName
+      ));
+
+      if (duplicate) {
+        setError("model_name", {
+          type: "manual",
+          message: DUPLICATE_MODEL_NAME_MESSAGE,
+        });
+        return false;
+      }
+      clearErrors("model_name");
+      return true;
+    } catch {
+      return true;
+    }
+  }
+
   async function onSubmit(data: VehicleFormValues) {
     const payload = buildFormPayload({
       ...data,
       product_type: lockProductType ? defaultProductType : data.product_type,
     });
 
-    if (isEdit && vehicle) {
-      const nextData: Partial<VehicleFormValues> = { ...payload };
+    const isUniqueModelName = await validateVehicleModelNameUnique(
+      payload.model_name,
+      payload.product_type
+    );
+    if (!isUniqueModelName) return;
 
-      if (payload.product_type === vehicle.product_type && isSameSkuColors(payload.skus, vehicle.skus)) {
-        delete nextData.skus;
+    try {
+      if (isEdit && vehicle) {
+        const nextData: Partial<VehicleFormValues> = { ...payload };
+
+        if (payload.product_type === vehicle.product_type && isSameSkuColors(payload.skus, vehicle.skus)) {
+          delete nextData.skus;
+        }
+
+        await updateMutation.mutateAsync({ id: vehicle.id, data: nextData });
+      } else {
+        await createMutation.mutateAsync(payload);
       }
-
-      await updateMutation.mutateAsync({ id: vehicle.id, data: nextData });
-    } else {
-      await createMutation.mutateAsync(payload);
+      onClose();
+    } catch (error) {
+      if (error instanceof Error && error.message.includes(DUPLICATE_MODEL_NAME_MESSAGE)) {
+        setError("model_name", {
+          type: "server",
+          message: DUPLICATE_MODEL_NAME_MESSAGE,
+        });
+        return;
+      }
+      throw error;
     }
-    onClose();
   }
 
   const isLoading =
@@ -273,14 +307,27 @@ export function VehicleDrawer({
 
   const watchedCover = watch("image_url");
   const watchedProductType = watch("product_type");
+  const currentProductType = lockProductType ? defaultProductType : (watchedProductType ?? defaultProductType);
   const watchedBrand = watch("brand");
+  const normalizedBrand = (watchedBrand ?? "").trim();
   const watchedCategory = watch("vehicle_category");
-  const watchedVehicleType = watch("vehicle_type");
   const watchedCompatibleModel = watch("compatible_model");
-  const watchedSkus = watch("skus") ?? [];
+  const watchedColorGroupId = watch("color_group_id") ?? "";
+  const watchedSkuValue = watch("skus");
+  const watchedSkus = useMemo(() => watchedSkuValue ?? [], [watchedSkuValue]);
   const isVehicleProduct = watchedProductType === "整车";
   const isBatteryProduct = watchedProductType === "电池";
   const isAccessoryProduct = watchedProductType === "配件";
+  const shouldLoadColorGroups = isVehicleProduct && open && Boolean(normalizedBrand);
+  const { data: colorGroups = [], isLoading: colorGroupsLoading } = useColorGroups({
+    brand: normalizedBrand,
+    enabled: shouldLoadColorGroups,
+  });
+
+  useEffect(() => {
+    if (isVehicleProduct) return;
+    clearErrors("model_name");
+  }, [clearErrors, isVehicleProduct]);
 
   useEffect(() => {
     if (isAccessoryProduct) return;
@@ -292,82 +339,81 @@ export function VehicleDrawer({
     setAccessoryVehiclePickerOpen(false);
   }, [open]);
 
-  const usedColorKeys = new Set(
-    watchedSkus
-      .map((sku) => normalizeColor(sku?.color))
-      .filter(Boolean)
-      .map((color) => color.toLocaleLowerCase())
+  const colorGroupOptions = useMemo(
+    () => colorGroups.map((group) => ({ value: group.id, label: group.name })),
+    [colorGroups]
   );
-  const shouldLoadSuggestedColors = Boolean(
-    watchedProductType === "整车" &&
-    normalizeColor(watchedBrand) &&
-    watchedCategory &&
-    (watchedCategory === "两轮车" || watchedVehicleType)
+  const selectedColorGroup = useMemo(
+    () => colorGroups.find((group) => group.id === watchedColorGroupId) ?? null,
+    [colorGroups, watchedColorGroupId]
   );
-  const { data: suggestedColorVehicles } = useVehicleColorSuggestions(
-    {
-      product_type: "整车",
-      brand: normalizeColor(watchedBrand) || undefined,
-      vehicle_category: watchedCategory || undefined,
-      vehicle_type:
-        watchedCategory === "三轮车" ? watchedVehicleType ?? undefined : undefined,
-      status: "全部",
-      stock_status: "全部",
-      search: "",
-    },
-    shouldLoadSuggestedColors
+  const selectedColors = useMemo(
+    () => normalizeSkuList(watchedSkus).map((sku) => sku.color),
+    [watchedSkus]
+  );
+  const selectedColorKeys = useMemo(
+    () => new Set(selectedColors.map((color) => color.toLocaleLowerCase())),
+    [selectedColors]
+  );
+  const colorChoices = useMemo(
+    () => buildColorChoices(selectedColorGroup, selectedColors),
+    [selectedColorGroup, selectedColors]
   );
 
-  const suggestedColors = Array.from(
-    new Set(
-      (suggestedColorVehicles?.items ?? [])
-        .filter((item) => item.id !== vehicle?.id)
-        .flatMap((item) => item.skus.map((sku) => normalizeColor(sku.color)))
-        .filter((color): color is string => Boolean(color))
-    )
-  );
-
-  function appendColorRows(colors: string[]) {
-    if (colors.length === 0) return;
-    const nextRows = colors.map((color) => ({ ...EMPTY_SKU, color }));
-    const hasOnlyEmptyRows = watchedSkus.every((sku) => !normalizeColor(sku?.color));
-    if (fields.length === 0 || hasOnlyEmptyRows) {
-      replace(nextRows);
+  useEffect(() => {
+    if (!open || !isVehicleProduct) return;
+    if (!normalizedBrand) {
+      if (watchedColorGroupId) {
+        setValue("color_group_id", null, {
+          shouldDirty: true,
+          shouldValidate: true,
+        });
+      }
+      if (selectedColors.length > 0) replace([]);
       return;
     }
-    append(nextRows);
+    if (colorGroupsLoading || !watchedColorGroupId) return;
+    const groupStillAvailable = colorGroups.some((group) => group.id === watchedColorGroupId);
+    if (!groupStillAvailable) {
+      setValue("color_group_id", null, {
+        shouldDirty: true,
+        shouldValidate: true,
+      });
+      replace([]);
+    }
+  }, [
+    colorGroups,
+    colorGroupsLoading,
+    isVehicleProduct,
+    normalizedBrand,
+    open,
+    replace,
+    selectedColors.length,
+    setValue,
+    watchedColorGroupId,
+  ]);
+
+  function setSelectedColors(colors: string[]) {
+    replace(colors.map((color) => ({ ...EMPTY_SKU, color })));
   }
 
-  function handleAddColors(rawValue: string) {
-    const parsedColors = parseBatchColors(rawValue);
-    if (parsedColors.length === 0) {
-      setColorInputError("请输入颜色名称");
+  function handleColorGroupChange(groupId: string) {
+    setValue("color_group_id", groupId || null, {
+      shouldDirty: true,
+      shouldValidate: true,
+    });
+    const group = colorGroups.find((item) => item.id === groupId);
+    const allowed = new Set(group?.colors ?? []);
+    setSelectedColors(selectedColors.filter((color) => allowed.has(color)));
+  }
+
+  function handleToggleColor(color: string) {
+    const key = color.toLocaleLowerCase();
+    if (selectedColorKeys.has(key)) {
+      setSelectedColors(selectedColors.filter((item) => item.toLocaleLowerCase() !== key));
       return;
     }
-
-    const invalidColors = parsedColors.filter((color) => !isLikelyColorName(color));
-    if (invalidColors.length > 0) {
-      setColorInputError(`“${invalidColors[0]}”不是有效的颜色名称，请重新输入`);
-      return;
-    }
-
-    const nextColors = parsedColors.filter(
-      (color) => !usedColorKeys.has(color.toLocaleLowerCase())
-    );
-    setColorInputError(null);
-    appendColorRows(nextColors);
-    setColorInput("");
-  }
-
-  function handleAddSuggestedColor(color: string) {
-    setColorInputError(null);
-    appendColorRows([color]);
-  }
-
-  function handleColorInputKeyDown(e: React.KeyboardEvent<HTMLInputElement>) {
-    if (e.key !== "Enter") return;
-    e.preventDefault();
-    handleAddColors(colorInput);
+    setSelectedColors([...selectedColors, color]);
   }
 
   return (
@@ -395,7 +441,6 @@ export function VehicleDrawer({
           style={{ borderBottom: "1px solid var(--color-hairline)" }}
         >
           <div>
-            <p className="label-caps mb-1">{isEdit ? "Edit · 编辑" : "New · 新建"}</p>
             <h2 className="font-display text-[20px] tracking-tight" style={{ color: "var(--color-ink)" }}>
               {isEdit ? "修改商品信息" : "新增商品"}
             </h2>
@@ -432,10 +477,9 @@ export function VehicleDrawer({
                         onChange={(value) => {
                           const nextType = value as ProductType;
                           field.onChange(nextType);
-                          setColorInput("");
-                          setColorInputError(null);
                           if (nextType !== "整车") {
                             replace([]);
+                            setValue("color_group_id", null);
                             setValue("vehicle_category", null);
                             setValue("vehicle_type", null);
                             setValue("motor_power", undefined as unknown as number);
@@ -498,7 +542,16 @@ export function VehicleDrawer({
                   error={errors.model_name?.message}
                 >
                   <input
-                    {...register("model_name")}
+                    {...register("model_name", {
+                      onChange: () => {
+                        if (errors.model_name?.message === DUPLICATE_MODEL_NAME_MESSAGE) {
+                          clearErrors("model_name");
+                        }
+                      },
+                      onBlur: (event: React.FocusEvent<HTMLInputElement>) => {
+                        void validateVehicleModelNameUnique(event.target.value, currentProductType);
+                      },
+                    })}
                     className={inputCls(!!errors.model_name)}
                   />
                 </Field>
@@ -511,7 +564,7 @@ export function VehicleDrawer({
                   <input
                     {...register("compatible_model")}
                     className={cn(inputCls(!!errors.compatible_model), "pr-11")}
-                    placeholder="可手动输入，或点击右侧 + 选择车型"
+                    placeholder="输入或点击 + 选择"
                   />
                   <button
                     type="button"
@@ -600,7 +653,7 @@ export function VehicleDrawer({
           {/* ── 价格设置（车型级别） ── */}
           <Section icon={<DollarSign size={14} />} title="价格设置">
             <p className="text-xs text-gray-400 -mt-1">
-              {isVehicleProduct ? "同一款整车各颜色共享价格" : "当前商品统一使用同一组价格"}
+              {isVehicleProduct ? "价格按车型共享" : "统一价格"}
             </p>
             <div className="grid grid-cols-3 gap-3">
               <Field label="进价" error={errors.cost_price?.message}>
@@ -643,10 +696,11 @@ export function VehicleDrawer({
                 {errors.skus.root.message}
               </p>
             )}
-            <p className="text-[11.5px] -mt-1" style={{ color: "var(--color-ink-muted)" }}>
-              这里只维护颜色款式，不维护库存数量。库存只能通过入库管理和出库管理变更。
-            </p>
-
+            {errors.skus?.[0]?.color?.message && (
+              <p className="text-[11.5px] -mt-1" style={{ color: "var(--color-danger)" }}>
+                {errors.skus[0]?.color?.message}
+              </p>
+            )}
             <div
               className="p-4 space-y-3"
               style={{
@@ -659,81 +713,25 @@ export function VehicleDrawer({
                 <p className="label-caps" style={{ color: "var(--color-ink)" }}>
                   颜色配置
                 </p>
-                <p className="text-[12px]" style={{ color: "var(--color-ink-muted)" }}>
-                  请输入中文颜色名称，支持回车添加，也支持用逗号一次输入多个颜色。
-                </p>
               </div>
 
-              <div className="flex gap-2">
-                <input
-                  value={colorInput}
-                  onChange={(e) => {
-                    setColorInput(e.target.value);
-                    if (colorInputError) setColorInputError(null);
-                  }}
-                  onKeyDown={handleColorInputKeyDown}
-                  list="vehicle-common-colors"
-                  placeholder="例如：白色 或 冰沙绿，冰川蓝，炫酷灰"
-                  className={cn("input-ink flex-1 w-full", colorInputError && "input-ink-error")}
+              <Field label="颜色组" error={errors.color_group_id?.message}>
+                <PortalDropdown
+                  value={watchedColorGroupId}
+                  onChange={handleColorGroupChange}
+                  options={colorGroupOptions}
+                  placeholder={
+                    !normalizedBrand
+                      ? "先填写品牌"
+                      : colorGroupsLoading
+                        ? "颜色组加载中"
+                        : "选择颜色组"
+                  }
+                  disabled={!normalizedBrand}
+                  loading={colorGroupsLoading}
+                  hasError={!!errors.color_group_id}
                 />
-                <button
-                  type="button"
-                  onClick={() => handleAddColors(colorInput)}
-                  disabled={!colorInput.trim()}
-                  className={cn("btn-ink", !colorInput.trim() && "opacity-40 cursor-not-allowed")}
-                >
-                  添加
-                </button>
-              </div>
-
-              {colorInputError && (
-                <p className="text-[11.5px] -mt-1" style={{ color: "var(--color-danger)" }}>
-                  {colorInputError}
-                </p>
-              )}
-
-              {shouldLoadSuggestedColors && suggestedColors.length > 0 && (
-                <div
-                  className="px-3 py-3 space-y-2"
-                  style={{
-                    borderRadius: "var(--radius-md)",
-                    border: "1px solid var(--color-hairline)",
-                    backgroundColor: "var(--color-surface)",
-                  }}
-                >
-                  <div className="flex items-center justify-between gap-3">
-                    <p className="label-caps" style={{ color: "var(--color-ink)" }}>
-                      已有颜色
-                    </p>
-                    <p className="text-[11px]" style={{ color: "var(--color-ink-faint)" }}>
-                      同品牌、同车辆大类{watchedCategory === "三轮车" && watchedVehicleType ? "、同车型分类" : ""}
-                    </p>
-                  </div>
-                  <div className="flex flex-wrap gap-2">
-                    {suggestedColors.map((color) => {
-                      const used = usedColorKeys.has(color.toLocaleLowerCase());
-                      return (
-                        <button
-                          key={color}
-                          type="button"
-                          onClick={() => handleAddSuggestedColor(color)}
-                          disabled={used}
-                          className="px-3 py-1 text-[12px] transition-colors"
-                          style={{
-                            borderRadius: "var(--radius-full)",
-                            border: `1px solid ${used ? "var(--color-hairline)" : "var(--color-ink)"}`,
-                            backgroundColor: used ? "var(--color-surface-muted)" : "var(--color-surface)",
-                            color: used ? "var(--color-ink-faint)" : "var(--color-ink)",
-                            cursor: used ? "default" : "pointer",
-                          }}
-                        >
-                          {color}
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-              )}
+              </Field>
 
               <div
                 className="px-3 py-3 min-h-16"
@@ -743,21 +741,25 @@ export function VehicleDrawer({
                   backgroundColor: "var(--color-surface)",
                 }}
               >
-                {fields.length > 0 && watchedSkus.some((sku) => normalizeColor(sku?.color)) ? (
+                {colorChoices.length > 0 ? (
                   <div className="flex flex-wrap gap-2">
-                    {fields.map((field, index) => (
-                      <ColorTag
-                        key={field.id}
-                        index={index}
-                        errors={errors}
-                        colorValue={watchedSkus[index]?.color ?? ""}
-                        onRemove={() => remove(index)}
+                    {colorChoices.map(({ color, historical }) => (
+                      <ColorOptionChip
+                        key={color}
+                        color={color}
+                        selected={selectedColorKeys.has(color.toLocaleLowerCase())}
+                        historical={historical}
+                        onToggle={() => handleToggleColor(color)}
                       />
                     ))}
                   </div>
                 ) : (
                   <p className="text-[12.5px]" style={{ color: "var(--color-ink-faint)" }}>
-                    暂未添加颜色，先从上方输入颜色后点击添加。
+                    {!normalizedBrand
+                      ? "请先填写品牌。"
+                      : watchedColorGroupId
+                        ? "当前颜色组暂无颜色。"
+                        : "请选择当前品牌的颜色组。"}
                   </p>
                 )}
               </div>
@@ -816,53 +818,40 @@ export function VehicleDrawer({
   );
 }
 
-/* ─── SKU 颜色款式行 ─── */
-
-interface ColorTagProps {
-  index: number;
-  errors: ReturnType<typeof useForm<VehicleFormValues>>["formState"]["errors"];
-  colorValue: string;
-  onRemove?: () => void;
-}
-
-function ColorTag({ index, errors, colorValue, onRemove }: ColorTagProps) {
-  const skuErrors = errors.skus?.[index];
-  const normalizedColor = normalizeColor(colorValue);
-
-  const hasError = Boolean(skuErrors?.color);
+function ColorOptionChip({
+  color,
+  selected,
+  historical,
+  onToggle,
+}: {
+  color: string;
+  selected: boolean;
+  historical: boolean;
+  onToggle: () => void;
+}) {
   return (
-    <div className="inline-flex flex-col gap-1">
-      <div
-        className="inline-flex items-center gap-2 px-3 py-1.5"
-        style={{
-          borderRadius: "var(--radius-full)",
-          border: `1px solid ${hasError ? "var(--color-danger)" : "var(--color-hairline)"}`,
-          backgroundColor: hasError ? "var(--color-danger-wash)" : "var(--color-surface-muted)",
-        }}
-      >
-        <span className="text-[12.5px] whitespace-nowrap" style={{ color: "var(--color-ink)" }}>
-          {normalizedColor || `颜色${index + 1}`}
+    <button
+      type="button"
+      onClick={onToggle}
+      aria-pressed={selected}
+      className="inline-flex items-center gap-2 px-3 py-1.5 text-[12.5px] transition-colors"
+      style={{
+        borderRadius: "var(--radius-full)",
+        border: `1px solid ${selected ? "var(--color-ink)" : "var(--color-hairline)"}`,
+        backgroundColor: selected ? "var(--color-ink)" : "var(--color-surface-muted)",
+        color: selected ? "var(--color-canvas)" : "var(--color-ink)",
+      }}
+    >
+      <span>{color}</span>
+      {historical ? (
+        <span
+          className="text-[10px]"
+          style={{ color: selected ? "var(--color-canvas)" : "var(--color-ink-faint)" }}
+        >
+          历史
         </span>
-        {onRemove && (
-          <button
-            type="button"
-            onClick={onRemove}
-            className="transition-colors"
-            style={{ color: "var(--color-ink-faint)" }}
-            onMouseEnter={(e) => (e.currentTarget.style.color = "var(--color-danger)")}
-            onMouseLeave={(e) => (e.currentTarget.style.color = "var(--color-ink-faint)")}
-            aria-label={`删除颜色 ${normalizedColor || index + 1}`}
-          >
-            <Trash2 size={13} />
-          </button>
-        )}
-      </div>
-      {skuErrors?.color?.message && (
-        <p className="text-[11px] px-1" style={{ color: "var(--color-danger)" }}>
-          {skuErrors.color.message}
-        </p>
-      )}
-    </div>
+      ) : null}
+    </button>
   );
 }
 
@@ -1022,7 +1011,7 @@ function PriceInput({
   return (
     <div className="relative">
       <span
-        className="absolute left-3 top-1/2 -translate-y-1/2 text-[13px] select-none font-mono"
+        className="pointer-events-none absolute inset-y-0 right-0 flex w-10 items-center justify-center text-[13px] select-none font-mono"
         style={{ color: "var(--color-ink-faint)" }}
       >
         ¥
@@ -1032,7 +1021,7 @@ function PriceInput({
         inputMode="decimal"
         {...registration}
         className={cn(
-          "input-ink w-full pl-7 font-mono tabular-nums",
+          "input-ink w-full pr-11 font-mono tabular-nums",
           hasError && "input-ink-error",
           "[appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
         )}
@@ -1120,6 +1109,8 @@ function PortalSelect({
       <button
         ref={triggerRef}
         type="button"
+        aria-expanded={open}
+        aria-haspopup="listbox"
         onClick={handleToggle}
         className={cn("input-ink flex items-center justify-between text-left", hasError && "input-ink-error")}
       >
@@ -1134,6 +1125,7 @@ function PortalSelect({
       {open && createPortal(
         <div
           ref={panelRef}
+          role="listbox"
           style={{
             ...panelStyle,
             backgroundColor: "var(--color-surface)",
@@ -1149,6 +1141,8 @@ function PortalSelect({
               <button
                 key={opt}
                 type="button"
+                role="option"
+                aria-selected={isActive}
                 onMouseDown={() => { onChange(opt); setOpen(false); }}
                 className="flex items-center justify-between w-full px-3 py-2 text-[13px] text-left transition-colors"
                 style={{

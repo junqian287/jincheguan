@@ -5,7 +5,6 @@ import { useMemo, useState } from "react";
 import {
   AlertTriangle,
   ArrowRight,
-  ArrowUpRight,
   ClipboardList,
   Loader2,
   TrendingDown,
@@ -117,21 +116,18 @@ function buildChartScale(points: DashboardTrendPoint[]) {
 
 function Eyebrow({ children }: { children: React.ReactNode }) {
   return (
-    <div className="label-caps flex items-center gap-3 text-[var(--color-ink-subtle)]">
-      <span className="h-px w-6 bg-[var(--color-hairline-strong)]" />
+    <div className="label-caps text-[var(--color-ink-subtle)]">
       {children}
     </div>
   );
 }
 
 function Section({
-  eyebrow,
   title,
   description,
   actions,
   children,
 }: {
-  eyebrow?: string;
   title: string;
   description?: string;
   actions?: React.ReactNode;
@@ -141,7 +137,6 @@ function Section({
     <section>
       <header className="mb-6 flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
         <div className="max-w-2xl space-y-2">
-          {eyebrow ? <Eyebrow>{eyebrow}</Eyebrow> : null}
           <h2 className="text-[22px] font-semibold tracking-[-0.01em] text-[var(--color-ink)]">
             {title}
           </h2>
@@ -167,7 +162,7 @@ function EmptyPanel({
   hrefLabel,
 }: {
   title: string;
-  description: string;
+  description?: string;
   href?: string;
   hrefLabel?: string;
 }) {
@@ -176,9 +171,11 @@ function EmptyPanel({
       <div className="text-[13px] font-medium text-[var(--color-ink)]">
         {title}
       </div>
-      <div className="mt-2 max-w-[320px] text-[12.5px] leading-[1.6] text-[var(--color-ink-muted)] text-balance">
-        {description}
-      </div>
+      {description ? (
+        <div className="mt-2 max-w-[320px] text-[12.5px] leading-[1.6] text-[var(--color-ink-muted)] text-balance">
+          {description}
+        </div>
+      ) : null}
       {href && hrefLabel ? (
         <Link
           href={href}
@@ -243,7 +240,7 @@ export default function DashboardPage() {
     return (
       <div className="flex h-full items-center justify-center bg-[var(--color-canvas)] px-6 py-16">
         <div className="card-editorial max-w-xl p-10 text-center">
-          <Eyebrow>Dashboard · error</Eyebrow>
+          <Eyebrow>经营总览 · 加载失败</Eyebrow>
           <h1 className="mt-4 text-[28px] leading-tight tracking-[-0.015em] text-[var(--color-ink)]">
             加载失败
           </h1>
@@ -315,28 +312,24 @@ function DashboardContent({
       unit: "台",
       value: `${data.kpis.total_stock}`,
       detail: `低库存 ${data.kpis.low_stock_models} · 缺货 ${data.kpis.out_of_stock_models}`,
-      key: "I",
     },
     {
       label: "库存货值",
       unit: "",
       value: formatCurrency(data.kpis.inventory_value),
       detail: "按车型成本价估算",
-      key: "V",
     },
     {
       label: "待处理单据",
       unit: "笔",
       value: `${data.kpis.pending_documents}`,
       detail: "草稿集中在待处理面板",
-      key: "P",
     },
     {
       label: "未结清金额",
       unit: "",
       value: formatCurrency(data.kpis.unsettled_amount),
       detail: `${data.kpis.unsettled_record_count} 笔待跟进`,
-      key: "D",
     },
   ];
 
@@ -345,22 +338,15 @@ function DashboardContent({
       <div className="mx-auto flex w-full max-w-[1440px] flex-col gap-14 px-6 pt-10 pb-14 lg:px-12 lg:pt-12">
         {/* —————————————————— Page Header —————————————————— */}
         <header className="flex flex-col gap-6 md:flex-row md:items-end md:justify-between">
-          <div className="space-y-4">
-            <Eyebrow>
-              <span className="dot-pulse text-[var(--color-accent)]" />
-              Overview · live
-            </Eyebrow>
+          <div className="min-w-0 flex-1 space-y-4">
             <h1 className="text-[48px] leading-[1.05] tracking-[-0.02em] text-[var(--color-ink)]">
               经营总览
             </h1>
-            <p className="max-w-[560px] text-[13.5px] leading-[1.65] text-[var(--color-ink-muted)] text-pretty">
-              实时汇总本月关键经营指标、库存健康度与待处理事项。所有数字基于真实业务单据与收支记录生成。
-            </p>
           </div>
-          <div className="flex items-center gap-2">
-            <span className="pill font-mono text-[11px] !px-3">
-              <span className="text-[var(--color-ink-subtle)]">Period</span>
-              <span className="text-[var(--color-ink)]">
+          <div className="flex shrink-0 flex-wrap items-center gap-2 md:justify-end">
+            <span className="pill shrink-0 whitespace-nowrap font-mono text-[11px] !px-3">
+              <span className="text-[var(--color-ink-subtle)]">统计周期</span>
+              <span className="whitespace-nowrap text-[var(--color-ink)]">
                 {formatDateRange(
                   data.hero.current_period_start,
                   data.hero.current_period_end
@@ -380,7 +366,7 @@ function DashboardContent({
         <section className="card-editorial relative overflow-hidden grain">
           <div className="relative grid gap-10 p-8 lg:grid-cols-[1.3fr_1fr] lg:p-12">
             <div className="space-y-6">
-              <Eyebrow>本月经营净额 · Month Net</Eyebrow>
+              <Eyebrow>本月经营净额</Eyebrow>
               <div className="flex items-baseline gap-3">
                 <span className="font-mono text-[64px] font-medium leading-none tracking-[-0.02em] tabular-nums text-[var(--color-ink)] lg:text-[80px]">
                   {formatCurrency(data.hero.month_net)}
@@ -453,9 +439,6 @@ function DashboardContent({
                     ) : null}
                   </div>
                 </div>
-                <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-[6px] bg-[var(--color-surface-muted)] font-mono text-[11px] font-medium text-[var(--color-ink-subtle)] shadow-[inset_0_0_0_1px_var(--color-hairline)]">
-                  {card.key}
-                </span>
               </div>
               <div className="mt-5 text-[12px] leading-[1.5] text-[var(--color-ink-muted)]">
                 {card.detail}
@@ -466,14 +449,8 @@ function DashboardContent({
 
         {/* —————————————————— Trend Chart —————————————————— */}
         <Section
-          eyebrow="Trend"
           title={
             trendView === "monthly" ? "近 6 个月经营走势" : "近 7 天经营走势"
-          }
-          description={
-            trendView === "monthly"
-              ? "直接对比收入和支出，判断本月净额是否建立在健康的收支结构上。"
-              : "按天观察经营收支节奏，快速看出本周哪几天出现大额收款或付款。"
           }
           actions={
             <>
@@ -525,7 +502,6 @@ function DashboardContent({
             {activeTrend.length === 0 ? (
               <EmptyPanel
                 title="当前没有经营收支记录"
-                description="先去经营收支里录入收入、支出或确认采购付款，Dashboard 才会形成真实趋势。"
                 href="/finance"
                 hrefLabel="去登记收支"
               />
@@ -662,7 +638,6 @@ function DashboardContent({
               {data.todo_items.length === 0 ? (
                 <EmptyPanel
                   title="当前没有待处理事项"
-                  description="所有草稿单和未结清收支都已经处理完，这一块会自动恢复成空面板。"
                 />
               ) : (
                 data.todo_items.map((item) => (
@@ -697,14 +672,13 @@ function DashboardContent({
                 <AlertTriangle className="h-3.5 w-3.5" />
               </span>
               <h3 className="text-[15px] font-semibold tracking-[-0.005em] text-[var(--color-ink)]">
-                库存风险 TOP
+                库存风险排行
               </h3>
             </header>
             <div className="mt-5 space-y-4">
               {data.risk_items.length === 0 ? (
                 <EmptyPanel
                   title="当前库存健康"
-                  description="没有检测到低库存或缺货车型。后续这里会优先显示最需要补货的车型。"
                   href="/stock"
                   hrefLabel="查看库存"
                 />
@@ -798,28 +772,12 @@ function DashboardContent({
         </div>
 
         {/* —————————————————— Recent documents —————————————————— */}
-        <Section
-          eyebrow="Activity"
-          title="最近业务单据"
-          description="这里展示最近发生或最近更新的单据，方便继续追踪处理。"
-          actions={
-            <>
-              <Link href="/stock-in" className="btn-outline">
-                新建入库单
-              </Link>
-              <Link href="/stock-out" className="btn-ink">
-                新建出库单
-                <ArrowUpRight className="h-3.5 w-3.5" />
-              </Link>
-            </>
-          }
-        >
+        <Section title="最近业务单据">
           <article className="card-flat overflow-hidden !p-0">
             {data.recent_documents.length === 0 ? (
               <div className="p-8">
                 <EmptyPanel
                   title="暂时还没有业务单据"
-                  description="当你开始录入采购、出库、退换货或经营收支后，这里会自动汇总最近的业务流转。"
                 />
               </div>
             ) : (
@@ -992,7 +950,7 @@ function BarPill({
       : "bg-[var(--color-ink)]";
   const ringColor =
     kind === "income"
-      ? "shadow-[0_0_0_3px_hsl(14_65%_52%_/_0.18)]"
+      ? "shadow-[0_0_0_3px_hsl(220_13%_72%_/_0.35)]"
       : "shadow-[0_0_0_3px_hsl(220_14%_10%_/_0.14)]";
   const tipLabel = kind === "income" ? "收入" : "支出";
   return (

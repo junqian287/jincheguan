@@ -291,30 +291,6 @@ class StockOutService:
         await self.db.delete(order)
         await self.db.flush()
 
-    async def void_order(self, order_id: uuid.UUID) -> StockOutOrderDetailOut:
-        order = await self._get_order_or_404(order_id, for_update=True)
-        if order.status == "已作废":
-            raise BadRequestError("该出库单已作废")
-
-        if order.status == "草稿":
-            order.status = "已作废"
-            order.voided_at = datetime.now(timezone.utc)
-            await self.db.flush()
-            out = await self.get_order(order.id)
-            await log_audit_event(
-                self.db,
-                current_user=self.current_user,
-                action="void",
-                resource_type="stock_out_order",
-                resource_id=order.id,
-                resource_no=order.order_no,
-                resource_name=order.customer_name,
-                summary=f"作废出库单 {order.order_no}",
-                detail={"result": out.model_dump(mode="json")},
-            )
-            return out
-        raise BadRequestError("已出库单不允许直接作废，请通过销售退货或销售换货处理")
-
     async def get_stats(self, business_type: str | None = None) -> StockOutStatsOut:
         today_start, tomorrow_start = utc_day_bounds()
         month_start, next_month_start = utc_month_bounds()

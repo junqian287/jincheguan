@@ -136,17 +136,10 @@ export function SignInPage({
           <span className="font-display text-[22px] leading-none tracking-[-0.01em]">
             ComeBike
           </span>
-          <span className="ml-1 text-[10px] font-medium uppercase tracking-[0.22em] text-[var(--color-rail-ink-subtle)]">
-            Operations
-          </span>
         </div>
 
         {/* middle — editorial tagline */}
         <div className="relative z-10 max-w-[460px] px-12">
-          <div className="flex items-center gap-3 text-[10.5px] font-medium uppercase tracking-[0.22em] text-[var(--color-rail-ink-subtle)]">
-            <span className="h-px w-8 bg-[var(--color-rail-ink-subtle)]/60" />
-            Merchant Console · v2
-          </div>
           <h2 className="mt-5 font-display text-[52px] leading-[1.05] tracking-[-0.02em] text-[var(--color-rail-ink)]">
             把门店经营，
             <br />
@@ -157,11 +150,6 @@ export function SignInPage({
             </span>
             的系统。
           </h2>
-          <p className="mt-6 max-w-[420px] text-[13.5px] leading-[1.7] text-[var(--color-rail-ink-muted)]">
-            采购、销售、库存、收支——
-            一个后台，统一处理。没有多余的按钮，没有花哨的图表。
-            只做一件事：让老板看得见真实经营数据。
-          </p>
         </div>
 
         {/* bottom — dotted rule + signature line */}
@@ -170,13 +158,7 @@ export function SignInPage({
             <div className="h-px w-12 bg-[var(--color-rail-ink-subtle)]/40" />
             <div className="font-mono text-[11px] leading-tight tracking-wide text-[var(--color-rail-ink-subtle)]">
               © {new Date().getFullYear()} ComeBike.
-              <br />
-              All numbers tell a story.
             </div>
-          </div>
-          <div className="flex items-center gap-2 text-[10.5px] font-medium uppercase tracking-[0.18em] text-[var(--color-rail-ink-subtle)]">
-            <span className="dot-pulse text-[var(--color-accent)]" />
-            System Operational
           </div>
         </div>
       </aside>
@@ -193,21 +175,11 @@ export function SignInPage({
               ComeBike
             </span>
           </div>
-          <div className="ml-auto flex items-center gap-1.5 text-[11px] text-[var(--color-ink-subtle)]">
-            <span className="hidden sm:inline">Press</span>
-            <span className="kbd">⏎</span>
-            <span className="hidden sm:inline">to sign in</span>
-          </div>
         </div>
 
         <div className="flex flex-1 items-center justify-center px-6 py-10 md:px-10 lg:px-14">
           <div className="w-full max-w-[400px]">
-            {/* eyebrow + title + subtitle */}
-            <div className="space-y-4">
-              <div className="flex items-center gap-3 text-[10.5px] font-medium uppercase tracking-[0.22em] text-[var(--color-ink-subtle)]">
-                <span className="h-px w-6 bg-[var(--color-hairline-strong)]" />
-                Sign in
-              </div>
+                        <div className="space-y-4">
               <h1 className="text-[44px] leading-[1.05] tracking-[-0.02em] text-[var(--color-ink)]">
                 {title}
               </h1>

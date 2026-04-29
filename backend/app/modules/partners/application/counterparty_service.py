@@ -80,6 +80,7 @@ class CounterpartyService:
         self.db.add(item)
         await self.db.flush()
         await self._replace_role_assignments(item, item.roles)
+        await self.db.refresh(item)
         out = CounterpartyOut.model_validate(item)
         await log_audit_event(
             self.db,
@@ -105,6 +106,7 @@ class CounterpartyService:
         await self.db.flush()
         if "roles" in payload:
             await self._replace_role_assignments(item, item.roles)
+        await self.db.refresh(item)
         out = CounterpartyOut.model_validate(item)
         await log_audit_event(
             self.db,

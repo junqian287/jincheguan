@@ -13,7 +13,6 @@ import {
   fetchStockOutVehicleOptions,
   getStockOutOrder,
   updateStockOutDraft,
-  voidStockOutOrder,
   type StockOutUpsertPayload,
 } from "@/features/sales/stock-out/api/stock-out";
 import type { SalesBusinessType } from "@/features/sales/lib/business";
@@ -143,18 +142,6 @@ export function useDeleteStockOutDraft() {
     onSuccess: () => {
       invalidate();
       toast.success("草稿已删除");
-    },
-    onError: (err: Error) => toast.error(err.message),
-  });
-}
-
-export function useVoidStockOutOrder() {
-  const invalidate = useInvalidateStockOutQueries();
-  return useMutation({
-    mutationFn: voidStockOutOrder,
-    onSuccess: () => {
-      invalidate();
-      toast.success("出库单已作废");
     },
     onError: (err: Error) => toast.error(err.message),
   });

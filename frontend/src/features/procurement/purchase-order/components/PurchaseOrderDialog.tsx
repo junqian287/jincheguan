@@ -1,10 +1,23 @@
 "use client";
 
 import { useQueries } from "@tanstack/react-query";
-import { useDeferredValue, useEffect, useMemo, useState } from "react";
-import { AlertCircle, FileDown, Loader2, Plus, Printer, Save, Trash2, X } from "lucide-react";
+import { Fragment, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
+import { AlertCircle, FileDown, Loader2, Plus, Printer, Save, Trash2 } from "lucide-react";
 import { useAuth } from "@/shared/auth";
-import { PortalDropdown, type PortalDropdownOption as DropdownOption } from "@/shared/ui";
+import { hasPermission } from "@/shared/auth/permissions";
+import {
+  OrderDialogBody,
+  OrderDialogFooter,
+  OrderDialogHeader,
+  OrderDialogInfoSection,
+  OrderDialogSection,
+  OrderDialogShell,
+  OrderDialogSummary,
+  PortalDropdown,
+  type OrderDialogPresentation,
+  type PortalDropdownOption as DropdownOption,
+} from "@/shared/ui";
+import { SupplierQuickCreateDialog } from "@/features/partners";
 import { fetchPurchaseOrderProductOptions } from "@/features/procurement/purchase-order/api/purchase-order";
 import {
   PURCHASE_ORDER_PRODUCT_OPTIONS_KEY,
@@ -15,6 +28,7 @@ import {
   mergeVehicleOptions,
 } from "@/shared/lib/vehicle-option-utils";
 import { useBrands } from "@/features/catalog/inventory/hooks/useVehicles";
+import { applyCurrentHandlerName } from "@/shared/orders/handlerName";
 import { cn } from "@/shared/lib/utils";
 import type {
   PurchaseOrderDetail,
@@ -60,6 +74,8 @@ interface PurchaseOrderDialogProps {
   order: PurchaseOrderDetail | null;
   meta: PurchaseOrderMeta | undefined;
   busy: boolean;
+  presentation?: OrderDialogPresentation;
+  onReset?: () => void;
   onClose: () => void;
   onSaveDraft: (payload: PurchaseOrderDialogPayload) => Promise<void>;
   onConfirm: (payload: PurchaseOrderDialogPayload) => Promise<void>;
@@ -173,6 +189,8 @@ export function PurchaseOrderDialog({
   order,
   meta,
   busy,
+  presentation = "dialog",
+  onReset,
   onClose,
   onSaveDraft,
   onConfirm,
@@ -181,31 +199,49 @@ export function PurchaseOrderDialog({
 }: PurchaseOrderDialogProps) {
   const { user } = useAuth();
   const currentHandlerName = user?.real_name?.trim() || meta?.handlers[0] || DEFAULT_HANDLER;
-  const [form, setForm] = useState<FormState>(() => mapOrderToForm(order, meta));
+  const readonly = mode === "view";
+  const isPageMode = presentation === "page";
+  const handleReset = onReset ?? onClose;
+  const currentHandlerNameRef = useRef(currentHandlerName);
+  const [form, setForm] = useState<FormState>(() =>
+    applyCurrentHandlerName(mapOrderToForm(order, meta), currentHandlerName, readonly)
+  );
   const [validationError, setValidationError] = useState<string | null>(null);
+  const [supplierCreateOpen, setSupplierCreateOpen] = useState(false);
+  const [supplierCreateInitialName, setSupplierCreateInitialName] = useState("");
   const [vehicleQuery, setVehicleQuery] = useState("");
   const [vehiclePickerBrand, setVehiclePickerBrand] = useState("");
   const [vehicleOptionCache, setVehicleOptionCache] = useState<
     Record<string, PurchaseOrderVehicleOption>
   >({});
-  const readonly = mode === "view";
+  const canCreateSupplier = hasPermission(user, "counterparties.manage");
   const deferredVehicleQuery = useDeferredValue(vehicleQuery);
   const vehicleSearchTerm = deferredVehicleQuery.trim() || vehiclePickerBrand.trim();
   const { data: brands = [] } = useBrands("整车");
 
   useEffect(() => {
+    currentHandlerNameRef.current = currentHandlerName;
+  }, [currentHandlerName]);
+
+  useEffect(() => {
     if (!open) return;
-    setForm(mapOrderToForm(order, meta));
+    setForm(
+      applyCurrentHandlerName(
+        mapOrderToForm(order, meta),
+        currentHandlerNameRef.current,
+        readonly
+      )
+    );
     setValidationError(null);
     setVehicleQuery("");
     setVehiclePickerBrand("");
     setVehicleOptionCache({});
-  }, [open, order, meta]);
+  }, [open, order, meta, readonly]);
 
   useEffect(() => {
-    if (!open || mode === "view") return;
-    setForm((prev) => ({ ...prev, handler_name: currentHandlerName }));
-  }, [currentHandlerName, mode, open]);
+    if (!open || readonly) return;
+    setForm((prev) => applyCurrentHandlerName(prev, currentHandlerName, readonly));
+  }, [currentHandlerName, open, readonly]);
 
   const selectedVehicleIds = useMemo(
     () => Array.from(new Set(form.items.map((item) => item.vehicle_id).filter(Boolean))),
@@ -251,7 +287,7 @@ export function PurchaseOrderDialog({
         Object.values(productOptionsByVehicle).flat(),
         (product): PurchaseOrderVehicleOption => ({
           vehicle_id: product.vehicle_id,
-          label: product.label,
+          label: product.model_name,
           brand: product.brand,
           model_name: product.model_name,
           vehicle_category: product.vehicle_category,
@@ -268,7 +304,7 @@ export function PurchaseOrderDialog({
         meta?.product_options,
         (product): PurchaseOrderVehicleOption => ({
           vehicle_id: product.vehicle_id,
-          label: product.label,
+          label: product.model_name,
           brand: product.brand,
           model_name: product.model_name,
           vehicle_category: product.vehicle_category,
@@ -356,6 +392,15 @@ export function PurchaseOrderDialog({
 
   function updateForm<K extends keyof FormState>(key: K, value: FormState[K]) {
     setForm((prev) => ({ ...prev, [key]: value }));
+  }
+
+  function handleOpenSupplierCreate(searchInput: string) {
+    setSupplierCreateInitialName(searchInput.trim());
+    setSupplierCreateOpen(true);
+  }
+
+  function handleSupplierCreated(supplierName: string) {
+    updateForm("supplier_name", supplierName);
   }
 
   function updateRow(tempId: string, updater: (row: DraftRow) => DraftRow) {
@@ -487,7 +532,7 @@ export function PurchaseOrderDialog({
     try {
       setValidationError(null);
       await onSaveDraft(buildPayload());
-      onClose();
+      if (!isPageMode) onClose();
     } catch (error) {
       setValidationError(error instanceof Error ? error.message : "保存草稿失败");
     }
@@ -497,36 +542,24 @@ export function PurchaseOrderDialog({
     try {
       setValidationError(null);
       await onConfirm(buildPayload());
-      onClose();
+      if (!isPageMode) onClose();
     } catch (error) {
       setValidationError(error instanceof Error ? error.message : "确认下单失败");
     }
   }
 
-  const modeLabel = mode === "create" ? "New · 新增" : mode === "edit" ? "Edit · 编辑" : "View · 查看";
-  const titleText = mode === "create" ? "新增采购下单" : mode === "edit" ? "编辑采购下单" : "查看采购下单";
+  const titleText = mode === "create" ? "采购下单" : mode === "edit" ? "编辑采购单" : "采购单详情";
+  const resetLabel = readonly ? "关闭" : isPageMode ? (mode === "edit" ? "放弃填写" : "清空") : "取消";
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center px-4 py-6" style={{ backgroundColor: "rgba(12, 13, 16, 0.55)" }}>
-      <div
-        className="card-editorial flex max-h-[92vh] w-full max-w-6xl flex-col overflow-hidden animate-fade-in-up"
-        style={{ borderRadius: "var(--radius-2xl)" }}
-      >
-        <div
-          className="flex items-start justify-between px-6 py-5"
-          style={{ borderBottom: "1px solid var(--color-hairline)" }}
-        >
-          <div>
-            <p className="label-caps mb-1">Purchase · {modeLabel}</p>
-            <h3 className="font-display text-[20px] tracking-tight" style={{ color: "var(--color-ink)" }}>
-              {titleText}
-            </h3>
-            <p className="mt-1 text-[12.5px]" style={{ color: "var(--color-ink-muted)" }}>
-              下单时选择车型和颜色，车架号在后续入库环节再录入；确认后会自动生成未结清应付。
-            </p>
-          </div>
-          <div className="flex items-center gap-2">
-            {readonly && order ? (
+    <>
+    <OrderDialogShell presentation={presentation}>
+        <OrderDialogHeader
+          title={titleText}
+          onClose={onClose}
+          showClose={!isPageMode}
+          actions={
+            readonly && order ? (
               <>
                 <button onClick={onExport} className="btn-outline">
                   <FileDown size={14} />
@@ -537,19 +570,12 @@ export function PurchaseOrderDialog({
                   打印 / PDF
                 </button>
               </>
-            ) : null}
-            <button
-              onClick={onClose}
-              className="btn-ghost p-2"
-              style={{ color: "var(--color-ink-muted)" }}
-              aria-label="关闭"
-            >
-              <X size={16} />
-            </button>
-          </div>
-        </div>
+            ) : null
+          }
+        />
 
-        <div className="overflow-auto px-6 py-5">
+        <OrderDialogBody>
+          <OrderDialogInfoSection>
           <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
             <Field label="下单日期">
               <input
@@ -571,6 +597,13 @@ export function PurchaseOrderDialog({
                 picker={{
                   title: "选择供应商",
                   searchPlaceholder: "搜索供应商",
+                  action:
+                    canCreateSupplier && !readonly
+                      ? {
+                          label: "新增供货商",
+                          onClick: ({ searchInput }) => handleOpenSupplierCreate(searchInput),
+                        }
+                      : undefined,
                   columns: [
                     {
                       key: "supplier",
@@ -596,51 +629,27 @@ export function PurchaseOrderDialog({
                 value={form.remark}
                 onChange={(e) => updateForm("remark", e.target.value)}
                 disabled={readonly}
-                placeholder="可填写采购说明"
+                placeholder="采购说明"
                 className={inputClassName}
               />
             </Field>
           </div>
+          </OrderDialogInfoSection>
 
-          <div
+          <OrderDialogSection
+            title="下单明细"
             className="mt-5"
-            style={{
-              borderRadius: "var(--radius-lg)",
-              border: "1px solid var(--color-hairline)",
-            }}
           >
-            <div
-              className="flex items-center justify-between px-5 py-4"
-              style={{ borderBottom: "1px solid var(--color-hairline)" }}
-            >
-              <div>
-                <p className="label-caps mb-1">Items · 明细</p>
-                <h4 className="font-display text-[15px] tracking-tight" style={{ color: "var(--color-ink)" }}>
-                  下单明细
-                </h4>
-                <p className="mt-1 text-[11.5px]" style={{ color: "var(--color-ink-muted)" }}>
-                  按车型库选择车型和颜色，默认带出商品信息中的进价。
-                </p>
-              </div>
-              {!readonly ? (
-                <button onClick={addRow} className="btn-outline">
-                  <Plus size={14} />
-                  添加明细
-                </button>
-              ) : null}
-            </div>
-
-            <div className="overflow-x-auto">
+            <div className="min-h-full overflow-x-auto">
               <table className="w-full min-w-[1080px] table-fixed text-sm">
                 <colgroup>
-                  <col className="w-[24%]" />
-                  <col className="w-[14%]" />
-                  <col className="w-[16%]" />
-                  <col className="w-[14%]" />
-                  <col className="w-[14%]" />
-                  <col className="w-[14%]" />
+                  <col className="w-[30%]" />
                   <col className="w-[12%]" />
-                  <col className="w-[8%]" />
+                  <col className="w-[9%]" />
+                  <col className="w-[10%]" />
+                  <col className="w-[10%]" />
+                  <col className="w-[23%]" />
+                  <col className="w-[6%]" />
                 </colgroup>
                 <thead>
                   <tr style={{ backgroundColor: "var(--color-surface-muted)" }}>
@@ -658,180 +667,198 @@ export function PurchaseOrderDialog({
                     const skuOptions = productOptionsByVehicle[row.vehicle_id] ?? [];
                     const productOptionsLoading = productLoadingByVehicle[row.vehicle_id] ?? false;
                     return (
-                      <tr key={row.tempId} style={{ borderTop: "1px solid var(--color-hairline)" }}>
-                        <td className="px-4 py-3 align-middle">
-                          <div className="flex items-center gap-2">
+                      <Fragment key={row.tempId}>
+                        <tr style={{ borderTop: "1px solid var(--color-hairline)" }}>
+                          <td className="px-4 py-3 align-middle">
+                            <div className="flex items-center gap-2">
+                              <PortalDropdown
+                                value={row.selected_brand}
+                                onChange={(value) => handleSelectBrand(row.tempId, value)}
+                                options={brandOptions}
+                                placeholder="品牌"
+                                disabled={readonly}
+                                className="order-line-control order-line-control-brand rounded-xl"
+                                picker={{
+                                  title: "选择品牌",
+                                  searchPlaceholder: "搜索品牌",
+                                  columns: [
+                                    {
+                                      key: "brand",
+                                      header: "品牌",
+                                      render: (option) => (
+                                        <span className="font-medium text-[var(--color-ink)]">{option.label}</span>
+                                      ),
+                                    },
+                                  ],
+                                }}
+                              />
+                              <PortalDropdown
+                                value={row.vehicle_id}
+                                onChange={(value) => handleSelectVehicle(row.tempId, value)}
+                                options={vehicleSelectOptions.filter((item) => {
+                                  if (!row.selected_brand) return true;
+                                  const optionVehicle = vehicleMap[item.value];
+                                  return optionVehicle?.brand === row.selected_brand;
+                                })}
+                                placeholder={`选择车型 ${index + 1}`}
+                                disabled={readonly || !row.selected_brand || vehicleOptionsQuery.isLoading}
+                                className="order-line-control order-line-control-fill rounded-xl"
+                                loading={vehicleOptionsQuery.isLoading || vehicleOptionsQuery.isFetching}
+                                onOpenChange={(nextOpen) => {
+                                  if (nextOpen) {
+                                    setVehiclePickerBrand(row.selected_brand);
+                                    return;
+                                  }
+                                  setVehiclePickerBrand("");
+                                }}
+                                onSearchChange={setVehicleQuery}
+                                picker={{
+                                  title: "选择车型",
+                                  searchPlaceholder: "车型 / 品牌 / 分类",
+                                  loadingText: "车型加载中...",
+                                  columns: [
+                                    {
+                                      key: "model",
+                                      header: "车型名称",
+                                      render: (option) => (
+                                        <span className="font-medium text-[var(--color-ink)]">{option.label}</span>
+                                      ),
+                                    },
+                                    {
+                                      key: "brand",
+                                      header: "品牌",
+                                      render: (option) => vehicleMap[option.value]?.brand ?? "—",
+                                    },
+                                    {
+                                      key: "category",
+                                      header: "车辆大类",
+                                      render: (option) => vehicleMap[option.value]?.vehicle_category ?? "—",
+                                    },
+                                    {
+                                      key: "type",
+                                      header: "车型分类",
+                                      render: (option) => vehicleMap[option.value]?.vehicle_type ?? "—",
+                                    },
+                                  ],
+                                }}
+                              />
+                            </div>
+                          </td>
+                          <td className="px-4 py-3 align-middle">
                             <PortalDropdown
-                              value={row.selected_brand}
-                              onChange={(value) => handleSelectBrand(row.tempId, value)}
-                              options={brandOptions}
-                              placeholder="品牌"
-                              disabled={readonly}
-                              className="h-11 w-[112px] rounded-xl"
-                              picker={{
-                                title: "选择品牌",
-                                searchPlaceholder: "搜索品牌",
-                                columns: [
-                                  {
-                                    key: "brand",
-                                    header: "品牌",
-                                    render: (option) => (
-                                      <span className="font-medium text-[var(--color-ink)]">{option.label}</span>
-                                    ),
-                                  },
-                                ],
-                              }}
+                              value={row.selected_color}
+                              onChange={(value) => handleSelectColor(row.tempId, value)}
+                              options={skuOptions.map((item) => ({
+                                value: item.color ?? "",
+                                label: item.color ?? "标准款",
+                              }))}
+                              placeholder={
+                                !row.vehicle_id
+                                  ? "先选车型"
+                                  : productOptionsLoading
+                                    ? "颜色加载中"
+                                    : "选择颜色"
+                              }
+                              disabled={
+                                readonly ||
+                                !row.vehicle_id ||
+                                productOptionsLoading ||
+                                skuOptions.length === 0
+                              }
+                              className="order-line-control order-line-control-color"
                             />
-                            <PortalDropdown
-                              value={row.vehicle_id}
-                              onChange={(value) => handleSelectVehicle(row.tempId, value)}
-                              options={vehicleSelectOptions.filter((item) => {
-                                if (!row.selected_brand) return true;
-                                const optionVehicle = vehicleMap[item.value];
-                                return optionVehicle?.brand === row.selected_brand;
-                              })}
-                              placeholder={`选择车型 ${index + 1}`}
-                              disabled={readonly || !row.selected_brand || vehicleOptionsQuery.isLoading}
-                              className="h-11 flex-1 rounded-xl"
-                              loading={vehicleOptionsQuery.isLoading || vehicleOptionsQuery.isFetching}
-                              onOpenChange={(nextOpen) => {
-                                if (nextOpen) {
-                                  setVehiclePickerBrand(row.selected_brand);
-                                  return;
-                                }
-                                setVehiclePickerBrand("");
-                              }}
-                              onSearchChange={setVehicleQuery}
-                              picker={{
-                                title: "选择车型",
-                                searchPlaceholder: "搜索车型、品牌、车辆大类或车型分类",
-                                loadingText: "车型加载中...",
-                                columns: [
-                                  {
-                                    key: "model",
-                                    header: "车型名称",
-                                    render: (option) => (
-                                      <span className="font-medium text-[var(--color-ink)]">{option.label}</span>
-                                    ),
-                                  },
-                                  {
-                                    key: "brand",
-                                    header: "品牌",
-                                    render: (option) => vehicleMap[option.value]?.brand ?? "—",
-                                  },
-                                  {
-                                    key: "category",
-                                    header: "车辆大类",
-                                    render: (option) => vehicleMap[option.value]?.vehicle_category ?? "—",
-                                  },
-                                  {
-                                    key: "type",
-                                    header: "车型分类",
-                                    render: (option) => vehicleMap[option.value]?.vehicle_type ?? "—",
-                                  },
-                                ],
-                              }}
-                            />
-                          </div>
-                        </td>
-                        <td className="px-4 py-3 align-middle">
-                          <PortalDropdown
-                            value={row.selected_color}
-                            onChange={(value) => handleSelectColor(row.tempId, value)}
-                            options={skuOptions.map((item) => ({
-                              value: item.color ?? "",
-                              label: item.color ?? "标准款",
-                            }))}
-                            placeholder={
-                              !row.vehicle_id
-                                ? "先选车型"
-                                : productOptionsLoading
-                                  ? "颜色加载中"
-                                  : "选择颜色"
-                            }
-                            disabled={
-                              readonly ||
-                              !row.vehicle_id ||
-                              productOptionsLoading ||
-                              skuOptions.length === 0
-                            }
-                            className={inputClassName}
-                          />
-                        </td>
-                        <td className="px-4 py-3 align-middle">
-                          <input
-                            type="number"
-                            min="1"
-                            step="1"
-                            value={row.quantity}
-                            onChange={(e) =>
-                              updateRow(row.tempId, (prev) =>
-                                syncAutoLineTotal(prev, { quantity: e.target.value })
-                              )
+                          </td>
+                          <td className="px-4 py-3 align-middle">
+                            <input
+                              type="number"
+                              min="1"
+                              step="1"
+                              value={row.quantity}
+                              onChange={(e) =>
+                                updateRow(row.tempId, (prev) =>
+                                  syncAutoLineTotal(prev, { quantity: e.target.value })
+                                )
                             }
                             disabled={readonly}
-                            className={cn(inputClassName, "text-right")}
+                            className={cn(inputClassName, "order-line-control-qty font-mono tabular-nums")}
                             placeholder="数量"
                           />
-                        </td>
-                        <td className="px-4 py-3 align-middle">
-                          <input
-                            type="number"
-                            min="0"
-                            step="0.01"
-                            value={row.unit_cost}
-                            onChange={(e) =>
-                              updateRow(row.tempId, (prev) =>
-                                syncAutoLineTotal(prev, { unit_cost: e.target.value })
-                              )
-                            }
-                            disabled={readonly}
-                            className={cn(inputClassName, "h-11 text-right")}
-                            placeholder="进价"
-                          />
-                        </td>
-                        <td className="px-4 py-3 align-middle">
-                          <input
-                            type="number"
-                            min="0"
-                            step="0.01"
-                            value={row.line_total}
-                            onChange={(e) =>
-                              updateRow(row.tempId, (prev) => ({ ...prev, line_total: e.target.value }))
-                            }
-                            disabled={readonly}
-                            className={cn(inputClassName, "h-11 text-right font-medium")}
-                            placeholder="金额"
-                          />
-                        </td>
-                        <td className="px-4 py-3 align-middle">
-                          <input
-                            value={row.remark}
-                            onChange={(e) => updateRow(row.tempId, (prev) => ({ ...prev, remark: e.target.value }))}
-                            disabled={readonly}
-                            className={inputClassName}
-                            placeholder="备注"
-                          />
-                        </td>
-                        <td className="px-4 py-3 align-middle">
-                          {!readonly ? (
-                            <div className="flex justify-center">
+                          </td>
+                          <td className="px-4 py-3 align-middle">
+                            <input
+                              type="number"
+                              min="0"
+                              step="0.01"
+                              value={row.unit_cost}
+                              onChange={(e) =>
+                                updateRow(row.tempId, (prev) =>
+                                  syncAutoLineTotal(prev, { unit_cost: e.target.value })
+                                )
+                              }
+                              disabled={readonly}
+                              className={cn(inputClassName, "order-line-control-money font-mono tabular-nums")}
+                              placeholder="0"
+                            />
+                          </td>
+                          <td className="px-4 py-3 align-middle">
+                            <input
+                              type="number"
+                              min="0"
+                              step="0.01"
+                              value={row.line_total}
+                              onChange={(e) =>
+                                updateRow(row.tempId, (prev) => ({ ...prev, line_total: e.target.value }))
+                              }
+                              disabled={readonly}
+                              className={cn(inputClassName, "order-line-control-money font-medium tabular-nums")}
+                              placeholder="0"
+                            />
+                          </td>
+                          <td className="px-4 py-3 align-middle">
+                            <input
+                              value={row.remark}
+                              onChange={(e) => updateRow(row.tempId, (prev) => ({ ...prev, remark: e.target.value }))}
+                              disabled={readonly}
+                              className={inputClassName}
+                              placeholder="备注"
+                            />
+                          </td>
+                          <td className="px-4 py-3 align-middle">
+                            {!readonly ? (
+                              <div className="flex justify-center">
+                                <button
+                                  type="button"
+                                  onClick={() => removeRow(row.tempId)}
+                                  className="rounded-lg border border-red-200 px-3 py-2 text-red-600 hover:bg-red-50"
+                                >
+                                  <Trash2 size={14} />
+                                </button>
+                              </div>
+                            ) : null}
+                          </td>
+                        </tr>
+                        {!readonly && row.tempId === form.items[form.items.length - 1]?.tempId ? (
+                          <tr>
+                            <td colSpan={7} className="px-4 pb-3 pt-0 text-center">
                               <button
-                                onClick={() => removeRow(row.tempId)}
-                                className="rounded-lg border border-red-200 px-3 py-2 text-red-600 hover:bg-red-50"
+                                type="button"
+                                onClick={addRow}
+                                className="inline-flex h-8 w-8 items-center justify-center opacity-70 transition-opacity hover:opacity-100"
+                                style={{ color: "var(--color-ink-faint)" }}
+                                aria-label="新增一行下单明细"
                               >
-                                <Trash2 size={14} />
+                                <Plus size={18} strokeWidth={1.8} />
                               </button>
-                            </div>
-                          ) : null}
-                        </td>
-                      </tr>
+                            </td>
+                          </tr>
+                        ) : null}
+                      </Fragment>
                     );
                   })}
                 </tbody>
               </table>
             </div>
-          </div>
+          </OrderDialogSection>
 
           {validationError ? (
             <div
@@ -847,22 +874,12 @@ export function PurchaseOrderDialog({
               <span>{validationError}</span>
             </div>
           ) : null}
-        </div>
+        </OrderDialogBody>
 
-        <div
-          className="flex items-center justify-between px-6 py-4"
-          style={{
-            borderTop: "1px solid var(--color-hairline)",
-            backgroundColor: "var(--color-surface-muted)",
-          }}
-        >
-          {(() => {
-            const computedTotal = form.items.reduce(
-              (sum, row) => sum + (parseMoney(row.line_total) ?? getComputedLineTotal(row)),
-              0
-            );
-            return (
-              <div className="flex items-center gap-2 text-[12.5px]" style={{ color: "var(--color-ink-muted)" }}>
+        <OrderDialogFooter>
+          <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
+            <OrderDialogSummary>
+              <div className="flex items-center gap-2 tabular-nums">
                 <span className="label-caps">应付总金额</span>
                 <input
                   type="number"
@@ -871,16 +888,15 @@ export function PurchaseOrderDialog({
                   value={form.payable_total}
                   onChange={(e) => updateForm("payable_total", e.target.value)}
                   disabled={readonly}
-                  placeholder={computedTotal > 0 ? String(computedTotal) : "自动汇总"}
-                  className="input-ink w-40 text-right font-mono tabular-nums"
+                  placeholder="0"
+                  className="input-ink order-line-control order-line-control-money text-right font-mono tabular-nums"
                   style={{ color: "var(--color-ink)" }}
                 />
               </div>
-            );
-          })()}
-          <div className="flex gap-3">
-            <button onClick={onClose} className="btn-outline">
-              取消
+            </OrderDialogSummary>
+            <div className="flex flex-wrap justify-end gap-3">
+            <button onClick={isPageMode ? handleReset : onClose} className="btn-outline">
+              {resetLabel}
             </button>
             {!readonly ? (
               <button
@@ -903,9 +919,16 @@ export function PurchaseOrderDialog({
               </button>
             ) : null}
           </div>
-        </div>
-      </div>
-    </div>
+          </div>
+        </OrderDialogFooter>
+    </OrderDialogShell>
+    <SupplierQuickCreateDialog
+      open={supplierCreateOpen}
+      initialName={supplierCreateInitialName}
+      onClose={() => setSupplierCreateOpen(false)}
+      onCreated={handleSupplierCreated}
+    />
+    </>
   );
 }
 
@@ -918,4 +941,4 @@ function Field({ label, children }: { label: string; children: React.ReactNode }
   );
 }
 
-const inputClassName = "input-ink w-full";
+const inputClassName = "input-ink order-line-control order-line-control-fill";

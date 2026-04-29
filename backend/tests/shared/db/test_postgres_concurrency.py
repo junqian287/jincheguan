@@ -18,6 +18,7 @@ from app.main import app
 from app.modules.procurement.domain.stock_in import VehicleUnit
 from app.modules.identity.domain.user import User
 from app.modules.catalog.domain.vehicle import VehicleSKU
+from tests.helpers import with_color_group
 
 DEFAULT_POSTGRES_ADMIN_URL = "postgresql+asyncpg://erp:erp_secret@localhost:5433/postgres"
 DEFAULT_USER_ID = uuid.UUID("4d7db27f-1fcb-4a7e-99a8-6a67e3e4c100")
@@ -110,21 +111,19 @@ async def postgres_client() -> AsyncIterator[tuple[AsyncClient, async_sessionmak
 
 
 async def create_vehicle_with_sku(client: AsyncClient, *, model_name: str) -> dict:
-    res = await client.post(
-        "/api/v1/vehicles",
-        json={
-            "brand": "宗申",
-            "model_name": model_name,
-            "vehicle_category": "三轮车",
-            "vehicle_type": "三开",
-            "battery_spec": "60V45Ah",
-            "cost_price": 3600,
-            "sale_price": 4399,
-            "wholesale_price": 3980,
-            "status": "在售",
-            "skus": [{"color": "并发灰"}],
-        },
-    )
+    payload = {
+        "brand": "宗申",
+        "model_name": model_name,
+        "vehicle_category": "三轮车",
+        "vehicle_type": "三开",
+        "battery_spec": "60V45Ah",
+        "cost_price": 3600,
+        "sale_price": 4399,
+        "wholesale_price": 3980,
+        "status": "在售",
+        "skus": [{"color": "并发灰"}],
+    }
+    res = await client.post("/api/v1/vehicles", json=await with_color_group(client, payload))
     assert res.status_code == 201
     return res.json()
 

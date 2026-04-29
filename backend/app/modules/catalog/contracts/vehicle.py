@@ -39,6 +39,7 @@ class SKUOut(SKUBase):
 # ─── Vehicle ─────────────────────────────────────────────────────────────────
 
 class VehicleBase(BaseModel):
+    color_group_id: uuid.UUID | None = None
     product_type: ProductType = Field("整车")
     brand: str = Field(..., max_length=50)
     model_name: str | None = Field(None, max_length=100)
@@ -60,6 +61,7 @@ class VehicleCreate(VehicleBase):
 
 
 class VehicleUpdate(BaseModel):
+    color_group_id: uuid.UUID | None = None
     product_type: ProductType | None = None
     brand: str | None = Field(None, max_length=50)
     model_name: str | None = Field(None, max_length=100)

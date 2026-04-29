@@ -7,6 +7,7 @@ import {
   createFinancialRecord,
   deleteFinancialRecord,
   fetchFinancialMeta,
+  fetchFinancialRelatedOrderDetail,
   fetchFinancialRelatedOrderOptions,
   fetchFinancialRecords,
   fetchFinancialStats,
@@ -18,12 +19,14 @@ import type {
   FinancialFilters,
   FinancialPaymentPayload,
   FinancialRecordPayload,
+  RelatedOrderType,
 } from "@/features/finance/types/financial";
 
 export const FINANCIAL_RECORDS_KEY = "financialRecords";
 export const FINANCIAL_META_KEY = "financialMeta";
 export const FINANCIAL_STATS_KEY = "financialStats";
 export const FINANCIAL_RELATED_ORDER_OPTIONS_KEY = "financialRelatedOrderOptions";
+export const FINANCIAL_RELATED_ORDER_DETAIL_KEY = "financialRelatedOrderDetail";
 export const FINANCIAL_STATEMENT_KEY = "financialStatement";
 export const FINANCIAL_AGING_KEY = "financialAging";
 
@@ -54,6 +57,25 @@ export function useFinancialRelatedOrderOptions(relatedOrderType: string, enable
     queryKey: [FINANCIAL_RELATED_ORDER_OPTIONS_KEY, relatedOrderType],
     queryFn: () => fetchFinancialRelatedOrderOptions(relatedOrderType),
     enabled,
+    staleTime: 30_000,
+  });
+}
+
+export function useFinancialRelatedOrderDetail(
+  params: { related_order_type: RelatedOrderType; related_order_id: string } | null
+) {
+  return useQuery({
+    queryKey: [
+      FINANCIAL_RELATED_ORDER_DETAIL_KEY,
+      params?.related_order_type,
+      params?.related_order_id,
+    ],
+    queryFn: () =>
+      fetchFinancialRelatedOrderDetail(
+        params?.related_order_type as RelatedOrderType,
+        params?.related_order_id as string
+      ),
+    enabled: Boolean(params?.related_order_id) && params?.related_order_type !== "无",
     staleTime: 30_000,
   });
 }

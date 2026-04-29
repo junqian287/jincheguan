@@ -41,10 +41,8 @@ export default function SettingsPage() {
     canManageBusinessSettings
       ? {
           key: "business",
-          eyebrow: "Operations",
-          num: "01",
           title: "经营参数",
-          desc: "维护默认库存预警值、经营收支分类和付款方式，前台单据会立即跟随。",
+          desc: "库存预警、收支分类、付款方式。",
           href: "/settings/business",
           icon: <SlidersHorizontal size={14} />,
         }
@@ -52,10 +50,8 @@ export default function SettingsPage() {
     canManageWarehouses
       ? {
           key: "warehouses",
-          eyebrow: "Inventory",
-          num: "02",
           title: "存货仓库",
-          desc: "在库存模块下维护主仓库、分仓库和各地仓库资料。",
+          desc: "主仓库、分仓库、业务仓库。",
           href: "/stock/warehouses",
           icon: <Warehouse size={14} />,
         }
@@ -63,10 +59,8 @@ export default function SettingsPage() {
     canManageUsers
       ? {
           key: "users",
-          eyebrow: "People",
-          num: "03",
           title: "公司账号",
-          desc: "按岗位维护员工账号，控制谁能看到销售、财务、仓库和系统设置模块。",
+          desc: "员工账号和岗位权限。",
           href: "/system-users",
           icon: <Shield size={14} />,
         }
@@ -74,18 +68,14 @@ export default function SettingsPage() {
     canViewAuditLogs
       ? {
           key: "audit",
-          eyebrow: "Compliance",
-          num: "04",
           title: "操作审计",
-          desc: "查看谁在什么时间操作了哪张单据、修改了哪些关键数据。",
+          desc: "操作记录和关键数据变更。",
           href: "/audit-logs",
           icon: <FileSearch size={14} />,
         }
       : null,
   ].filter(Boolean) as Array<{
     key: string;
-    eyebrow: string;
-    num: string;
     title: string;
     desc: string;
     href: string;
@@ -100,14 +90,13 @@ export default function SettingsPage() {
         style={{ borderBottom: "1px solid var(--color-hairline)" }}
       >
         <div className="mx-auto max-w-5xl">
-          <p className="label-caps mb-3">Settings · 设置</p>
           <h1 className="text-4xl sm:text-5xl tracking-tight">设置中心</h1>
           <p
             className="mt-3 max-w-xl text-[13px] leading-relaxed"
             style={{ color: "var(--color-ink-muted)" }}
           >
             当前角色 <span className="pill mx-1">{user?.role ?? "未登录"}</span>
-            将决定你可以看到哪些管理入口。所有员工均可调整个人导航顺序。
+            决定可见入口。
           </p>
         </div>
       </header>
@@ -125,15 +114,8 @@ export default function SettingsPage() {
                   >
                     <LayoutGrid size={12} />
                   </span>
-                  <span className="label-caps">
-                    <span className="font-mono mr-2">00</span>
-                    Personal · 个人偏好
-                  </span>
                 </div>
                 <h2 className="mt-3 text-[17px] font-medium tracking-tight">导航栏顺序</h2>
-                <p className="mt-1 text-[13px]" style={{ color: "var(--color-ink-muted)" }}>
-                  调整左侧导航栏模块的显示顺序，保存后立即生效。
-                </p>
               </div>
               <button onClick={() => setDialogOpen(true)} className="btn-ink whitespace-nowrap">
                 <ArrowUpDown size={13} />
@@ -182,14 +164,6 @@ export default function SettingsPage() {
           {/* Admin sections -------------------------------------------- */}
           {adminCards.length > 0 ? (
             <div>
-              <div className="mb-5 flex items-center gap-3">
-                <span className="label-caps">Admin · 管理</span>
-                <span
-                  className="flex-1 divider-hair"
-                  aria-hidden
-                />
-              </div>
-
               <div className="grid gap-4 md:grid-cols-2">
                 {adminCards.map((card) => (
                   <Link
@@ -210,10 +184,6 @@ export default function SettingsPage() {
                             }}
                           >
                             {card.icon}
-                          </span>
-                          <span className="label-caps">
-                            <span className="font-mono mr-2">{card.num}</span>
-                            {card.eyebrow}
                           </span>
                         </div>
                         <h3 className="mt-3 text-[16px] font-medium tracking-tight">

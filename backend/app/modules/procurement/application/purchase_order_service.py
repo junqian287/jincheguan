@@ -235,63 +235,6 @@ class PurchaseOrderService:
         await self.db.delete(order)
         await self.db.flush()
 
-    async def void_order(self, order_id: uuid.UUID) -> PurchaseOrderDetailOut:
-        order = await self._get_order_or_404(order_id, for_update=True)
-        if order.status == "已作废":
-            raise BadRequestError("该采购下单已作废")
-        if order.status == "已入库":
-            raise BadRequestError("该采购下单已标记入库，不能直接作废")
-
-        if order.status == "草稿":
-            order.status = "已作废"
-            order.voided_at = datetime.now(timezone.utc)
-            await self.db.flush()
-            out = PurchaseOrderDetailOut.model_validate(await self._get_order_or_404(order.id))
-            await log_audit_event(
-                self.db,
-                current_user=self.current_user,
-                action="void",
-                resource_type="purchase_order",
-                resource_id=order.id,
-                resource_no=order.order_no,
-                resource_name=order.supplier_name,
-                summary=f"作废采购单 {order.order_no}",
-                detail={"result": out.model_dump(mode="json")},
-            )
-            return out
-
-        finance_rows = await self._load_related_finance_records(order.id)
-        paid_row = next(
-            (
-                item
-                for item in finance_rows
-                if item.status == "已结清" or item.payment_method is not None
-            ),
-            None,
-        )
-        if paid_row is not None:
-            raise BadRequestError("该采购下单已登记付款，不能直接作废")
-
-        for item in finance_rows:
-            await self.db.delete(item)
-
-        order.status = "已作废"
-        order.voided_at = datetime.now(timezone.utc)
-        await self.db.flush()
-        out = PurchaseOrderDetailOut.model_validate(await self._get_order_or_404(order.id))
-        await log_audit_event(
-            self.db,
-            current_user=self.current_user,
-            action="void",
-            resource_type="purchase_order",
-            resource_id=order.id,
-            resource_no=order.order_no,
-            resource_name=order.supplier_name,
-            summary=f"作废采购单 {order.order_no}",
-            detail={"result": out.model_dump(mode="json")},
-        )
-        return out
-
     async def mark_inbound(self, order_id: uuid.UUID) -> PurchaseOrderDetailOut:
         order = await self._get_order_or_404(order_id, for_update=True)
         if order.status == "已入库":

@@ -1,22 +1,22 @@
 import pytest
 from httpx import AsyncClient
 
+from tests.helpers import with_color_group
+
 
 async def create_vehicle_with_sku(client: AsyncClient):
-    res = await client.post(
-        "/api/v1/vehicles",
-        json={
-            "brand": "宗申",
-            "model_name": "先锋 Pro",
-            "vehicle_category": "三轮车",
-            "vehicle_type": "全棚",
-            "battery_spec": "72V32Ah",
-            "cost_price": 5600,
-            "sale_price": 6999,
-            "status": "在售",
-            "skus": [{"color": "灰银"}],
-        },
-    )
+    payload = {
+        "brand": "宗申",
+        "model_name": "先锋 Pro",
+        "vehicle_category": "三轮车",
+        "vehicle_type": "全棚",
+        "battery_spec": "72V32Ah",
+        "cost_price": 5600,
+        "sale_price": 6999,
+        "status": "在售",
+        "skus": [{"color": "灰银"}],
+    }
+    res = await client.post("/api/v1/vehicles", json=await with_color_group(client, payload))
     assert res.status_code == 201
     return res.json()
 
@@ -209,45 +209,6 @@ async def test_purchase_order_supports_manual_line_and_total_amount(client: Asyn
 
 
 @pytest.mark.asyncio
-async def test_void_purchase_order_rejects_when_payable_is_settled(client: AsyncClient):
-    vehicle = await create_vehicle_with_sku(client)
-    await create_supplier(client, name="已结清供应商")
-    sku_id = vehicle["skus"][0]["id"]
-
-    order_res = await client.post(
-        "/api/v1/purchase-orders/confirm",
-        json={
-            "ordered_at": "2026-04-12T11:00:00Z",
-            "supplier_name": "已结清供应商",
-            "items": [{"sku_id": sku_id, "quantity": 1, "unit_cost": 5300}],
-        },
-    )
-    assert order_res.status_code == 201
-    order = order_res.json()
-
-    create_finance_res = await client.post(
-        "/api/v1/financial-records",
-        json={
-            "entry_type": "支出",
-            "category": "进货付款",
-            "amount": 5300,
-            "occurred_at": order["ordered_at"],
-            "counterparty_name": "已结清供应商",
-            "handler_name": "陈学文",
-            "status": "已结清",
-            "related_order_type": "采购下单",
-            "related_order_id": order["id"],
-            "remark": "手工补录已结清应付",
-        },
-    )
-    assert create_finance_res.status_code == 201
-
-    void_res = await client.post(f"/api/v1/purchase-orders/{order['id']}/void")
-    assert void_res.status_code == 400
-    assert "已登记付款" in void_res.json()["detail"]
-
-
-@pytest.mark.asyncio
 async def test_purchase_order_can_be_marked_inbound(client: AsyncClient):
     vehicle = await create_vehicle_with_sku(client)
     await create_supplier(client, name="到货供应商")
@@ -270,7 +231,3 @@ async def test_purchase_order_can_be_marked_inbound(client: AsyncClient):
     inbound_order = inbound_res.json()
     assert inbound_order["status"] == "已入库"
     assert inbound_order["inbound_at"] is not None
-
-    void_res = await client.post(f"/api/v1/purchase-orders/{order['id']}/void")
-    assert void_res.status_code == 400
-    assert "已标记入库" in void_res.json()["detail"]

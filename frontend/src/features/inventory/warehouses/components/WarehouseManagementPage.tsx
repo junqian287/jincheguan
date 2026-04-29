@@ -20,6 +20,7 @@ import {
   useWarehouses,
 } from "@/features/inventory/warehouses/hooks/useWarehouses";
 import { hasPermission } from "@/shared/auth/permissions";
+import { usePersistentPageState } from "@/shared/layout/hooks/usePersistentPageState";
 import type { Warehouse, WarehousePayload, WarehouseStatus } from "@/features/inventory/warehouses/types/warehouse";
 
 const WAREHOUSE_STATUSES: WarehouseStatus[] = ["启用", "停用"];
@@ -31,8 +32,8 @@ type WarehouseDialogState =
 export default function WarehouseManagementPage() {
   const { user } = useAuth();
   const canManageWarehouses = hasPermission(user, "warehouses.manage");
-  const [searchInput, setSearchInput] = useState("");
-  const [search, setSearch] = useState("");
+  const [searchInput, setSearchInput] = usePersistentPageState("warehouses.searchInput", "");
+  const [search, setSearch] = usePersistentPageState("warehouses.search", "");
   const [dialog, setDialog] = useState<WarehouseDialogState>({ open: false, warehouse: null });
 
   const { data, isLoading } = useWarehouses(search, canManageWarehouses);
@@ -78,7 +79,6 @@ export default function WarehouseManagementPage() {
           >
             <WarehouseIcon size={18} />
           </div>
-          <p className="label-caps mb-2">Access · 权限</p>
           <h2 className="font-display text-[22px] tracking-tight" style={{ color: "var(--color-ink)" }}>
             无权限访问存货仓库
           </h2>
@@ -97,11 +97,7 @@ export default function WarehouseManagementPage() {
         style={{ borderBottom: "1px solid var(--color-hairline)" }}
       >
         <div>
-          <p className="label-caps mb-2.5">Inventory · 仓库</p>
           <h1 className="text-4xl tracking-tight">存货仓库</h1>
-          <p className="mt-2 max-w-xl text-[13px]" style={{ color: "var(--color-ink-muted)" }}>
-            维护主仓库、分仓库以及各地实际业务仓库的基础联系资料与默认状态。
-          </p>
         </div>
         <button onClick={() => setDialog({ open: true, warehouse: null })} className="btn-ink">
           <Plus size={14} />
@@ -112,9 +108,9 @@ export default function WarehouseManagementPage() {
       <div className="flex-1 overflow-auto px-6 py-8 sm:px-10 lg:px-14">
         <div className="space-y-6">
           <section className="grid gap-4 md:grid-cols-3">
-            <StatCard icon={<WarehouseIcon size={16} />} eyebrow="Total · 总数" label="仓库总数" value={String(stats.total)} tone="ink" />
-            <StatCard icon={<MapPinHouse size={16} />} eyebrow="Active · 启用" label="启用仓库" value={String(stats.enabled)} tone="success" />
-            <StatCard icon={<WarehouseIcon size={16} />} eyebrow="Default · 默认" label="默认仓库" value={stats.defaultWarehouse} tone="accent" />
+            <StatCard icon={<WarehouseIcon size={16} />} label="仓库总数" value={String(stats.total)} tone="ink" />
+            <StatCard icon={<MapPinHouse size={16} />} label="启用仓库" value={String(stats.enabled)} tone="success" />
+            <StatCard icon={<WarehouseIcon size={16} />} label="默认仓库" value={stats.defaultWarehouse} tone="accent" />
           </section>
 
           <section className="card-flat p-5">
@@ -124,7 +120,7 @@ export default function WarehouseManagementPage() {
                 <div className="relative">
                   <Search
                     size={13}
-                    className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2"
+                    className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2"
                     style={{ color: "var(--color-ink-faint)" }}
                   />
                   <input
@@ -132,7 +128,7 @@ export default function WarehouseManagementPage() {
                     onChange={(e) => setSearchInput(e.target.value)}
                     onKeyDown={(e) => e.key === "Enter" && setSearch(searchInput.trim())}
                     placeholder="名称 / 联系人 / 电话 / 地址"
-                    className="input-ink w-full pl-8 sm:max-w-md"
+                    className="input-ink w-full pr-8 sm:max-w-md"
                   />
                 </div>
               </div>
@@ -145,7 +141,6 @@ export default function WarehouseManagementPage() {
           <section className="card-flat overflow-hidden">
             <div className="flex items-center justify-between px-5 py-4" style={{ borderBottom: "1px solid var(--color-hairline)" }}>
               <div>
-                <p className="label-caps mb-0.5">Warehouses · 仓库列表</p>
                 <p className="text-[13px]" style={{ color: "var(--color-ink-muted)" }}>
                   共 <span className="font-mono tabular-nums">{warehouses.length}</span> 条记录
                 </p>
@@ -301,12 +296,8 @@ function WarehouseDialog({
                 <WarehouseIcon size={18} />
               </div>
               <div>
-                <p className="label-caps mb-0.5">{warehouse ? "Edit · 编辑" : "New · 新建"}</p>
                 <div className="font-display text-[20px] tracking-tight" style={{ color: "var(--color-ink)" }}>
                   {warehouse ? "编辑仓库" : "新建仓库"}
-                </div>
-                <div className="mt-0.5 text-[12px]" style={{ color: "var(--color-ink-muted)" }}>
-                  维护主仓库、分仓库和各地仓库的基础联系资料。
                 </div>
               </div>
             </div>
@@ -392,13 +383,11 @@ function WarehouseDialog({
 
 function StatCard({
   icon,
-  eyebrow,
   label,
   value,
   tone = "ink",
 }: {
   icon: ReactNode;
-  eyebrow?: string;
   label: string;
   value: string;
   tone?: "ink" | "success" | "warning" | "accent" | "danger";
@@ -415,7 +404,6 @@ function StatCard({
     <div className="card-flat p-5">
       <div className="flex items-start justify-between">
         <div>
-          {eyebrow ? <p className="label-caps mb-1.5">{eyebrow}</p> : null}
           <div className="text-[12px]" style={{ color: "var(--color-ink-muted)" }}>
             {label}
           </div>

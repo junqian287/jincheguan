@@ -5,10 +5,12 @@ from sqlalchemy import (
     CheckConstraint,
     DateTime,
     ForeignKey,
+    Index,
     Integer,
     Numeric,
     String,
     func,
+    text,
 )
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
@@ -62,6 +64,14 @@ class Vehicle(Base):
             "status IN ('在售', '停售')",
             name="ck_vehicles_status",
         ),
+        Index(
+            "uq_vehicles_owner_model_name_normalized",
+            "owner_user_id",
+            "model_name_normalized",
+            unique=True,
+            postgresql_where=text("product_type = '整车'"),
+            sqlite_where=text("product_type = '整车'"),
+        ),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(
@@ -73,11 +83,20 @@ class Vehicle(Base):
         nullable=False,
         index=True,
     )
+    color_group_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("color_groups.id"),
+        nullable=True,
+        index=True,
+    )
     product_type: Mapped[str] = mapped_column(
         String(10), nullable=False, default="整车", server_default="整车", index=True
     )
     brand: Mapped[str] = mapped_column(String(50), nullable=False, index=True)
     model_name: Mapped[str] = mapped_column(String(100), nullable=False)
+    model_name_normalized: Mapped[str] = mapped_column(
+        String(100), nullable=False, default="", server_default=""
+    )
     compatible_model: Mapped[str | None] = mapped_column(String(100), nullable=True)
     vehicle_category: Mapped[str | None] = mapped_column(
         String(10), nullable=True
@@ -118,6 +137,7 @@ class Vehicle(Base):
         cascade="all, delete-orphan",
         lazy="selectin",
     )
+    color_group: Mapped["ColorGroup | None"] = relationship("ColorGroup")
 
 
 class VehicleTypeOrder(Base):

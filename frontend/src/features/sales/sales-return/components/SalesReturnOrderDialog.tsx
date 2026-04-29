@@ -2,13 +2,26 @@
 
 import { useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { AlertCircle, FileDown, Loader2, Printer, Save, X } from "lucide-react";
+import { AlertCircle, FileDown, Loader2, Plus, Printer, Save } from "lucide-react";
 import { useAuth } from "@/shared/auth";
-import { PortalDropdown } from "@/shared/ui";
+import { hasPermission } from "@/shared/auth/permissions";
+import {
+  OrderDialogBody,
+  OrderDialogFooter,
+  OrderDialogHeader,
+  OrderDialogInfoSection,
+  OrderDialogSection,
+  OrderDialogShell,
+  OrderDialogSummary,
+  PortalDropdown,
+  type OrderDialogPresentation,
+} from "@/shared/ui";
 import { fetchCounterparties } from "@/features/partners/api/counterparties";
+import { CounterpartyQuickCreateDialog } from "@/features/partners";
 import { matchesCounterpartyForBusiness, type SalesBusinessType } from "@/features/sales/lib/business";
 import { useSalesReturnReturnableOrders } from "@/features/sales/sales-return/hooks/useSalesReturnOrders";
 import { buildWarehouseOptions, pickWarehouseName } from "@/features/inventory/warehouses/lib/warehouse-options";
+import { applyCurrentHandlerName } from "@/shared/orders/handlerName";
 import { formatPrice } from "@/shared/lib/utils";
 import type {
   SalesReturnMeta,
@@ -16,6 +29,7 @@ import type {
   SalesReturnOrderItemInput,
   SalesReturnSourceOrderOption,
 } from "@/features/sales/sales-return/types/sales-return";
+import type { CounterpartyRole } from "@/features/partners/types/counterparty";
 
 interface DraftRow {
   tempId: string;
@@ -58,6 +72,8 @@ interface SalesReturnOrderDialogProps {
   moduleLabel: string;
   customerLabel: string;
   busy: boolean;
+  presentation?: OrderDialogPresentation;
+  onReset?: () => void;
   onClose: () => void;
   onSaveDraft: (payload: SalesReturnDialogPayload) => Promise<void>;
   onConfirm: (payload: SalesReturnDialogPayload) => Promise<void>;
@@ -147,6 +163,8 @@ export function SalesReturnOrderDialog({
   moduleLabel,
   customerLabel,
   busy,
+  presentation = "dialog",
+  onReset,
   onClose,
   onSaveDraft,
   onConfirm,
@@ -154,29 +172,50 @@ export function SalesReturnOrderDialog({
   onExport,
 }: SalesReturnOrderDialogProps) {
   const { user } = useAuth();
+  const canCreateCounterparty = hasPermission(user, "counterparties.manage");
+  const quickCounterpartyRole: CounterpartyRole = businessType === "批发" ? "经销商" : "客户";
   const currentHandlerName = user?.real_name?.trim() || meta?.handlers[0] || DEFAULT_HANDLER;
-  const [form, setForm] = useState<FormState>(() => mapOrderToForm(order, meta));
+  const readonly = mode === "view";
+  const isPageMode = presentation === "page";
+  const handleReset = onReset ?? onClose;
+  const currentHandlerNameRef = useRef(currentHandlerName);
+  const [form, setForm] = useState<FormState>(() =>
+    applyCurrentHandlerName(mapOrderToForm(order, meta), currentHandlerName, readonly)
+  );
   const [validationError, setValidationError] = useState<string | null>(null);
   const [customerQuery, setCustomerQuery] = useState("");
   const [customerDropdownOpen, setCustomerDropdownOpen] = useState(false);
+  const [quickCounterpartyOpen, setQuickCounterpartyOpen] = useState(false);
+  const [quickCounterpartyInitialName, setQuickCounterpartyInitialName] = useState("");
   const [selectedStockOutOrderId, setSelectedStockOutOrderId] = useState<string | null>(null);
-  const readonly = mode === "view";
   const customerBoxRef = useRef<HTMLDivElement>(null);
   const deferredCustomerQuery = useDeferredValue(customerQuery);
 
   useEffect(() => {
+    currentHandlerNameRef.current = currentHandlerName;
+  }, [currentHandlerName]);
+
+  useEffect(() => {
     if (!open) return;
-    setForm(mapOrderToForm(order, meta));
+    setForm(
+      applyCurrentHandlerName(
+        mapOrderToForm(order, meta),
+        currentHandlerNameRef.current,
+        readonly
+      )
+    );
     setValidationError(null);
     setCustomerQuery(order?.customer_name ?? "");
     setCustomerDropdownOpen(false);
+    setQuickCounterpartyOpen(false);
+    setQuickCounterpartyInitialName("");
     setSelectedStockOutOrderId(order?.source_stock_out_order_id ?? null);
-  }, [open, order, meta]);
+  }, [open, order, meta, readonly]);
 
   useEffect(() => {
-    if (!open || mode === "view") return;
-    setForm((prev) => ({ ...prev, handler_name: currentHandlerName }));
-  }, [currentHandlerName, mode, open]);
+    if (!open || readonly) return;
+    setForm((prev) => applyCurrentHandlerName(prev, currentHandlerName, readonly));
+  }, [currentHandlerName, open, readonly]);
 
   useEffect(() => {
     if (!open || readonly) return;
@@ -288,6 +327,23 @@ export function SalesReturnOrderDialog({
     });
   }
 
+  function handleOpenQuickCounterparty(searchInput: string) {
+    setQuickCounterpartyInitialName(searchInput);
+    setCustomerDropdownOpen(false);
+    setQuickCounterpartyOpen(true);
+  }
+
+  function handleCounterpartyCreated(counterpartyName: string) {
+    setCustomerQuery(counterpartyName);
+    setSelectedStockOutOrderId(null);
+    setForm((prev) => ({
+      ...prev,
+      customer_name: counterpartyName,
+      items: [makeRow()],
+    }));
+    setValidationError(null);
+  }
+
   function buildPayload(): SalesReturnDialogPayload {
     const errors: string[] = [];
     const cleanedRows = form.items.filter(rowHasContent);
@@ -337,7 +393,7 @@ export function SalesReturnOrderDialog({
     try {
       setValidationError(null);
       await onSaveDraft(buildPayload());
-      onClose();
+      if (!isPageMode) onClose();
     } catch (error) {
       setValidationError(error instanceof Error ? error.message : "保存草稿失败");
     }
@@ -347,7 +403,7 @@ export function SalesReturnOrderDialog({
     try {
       setValidationError(null);
       await onConfirm(buildPayload());
-      onClose();
+      if (!isPageMode) onClose();
     } catch (error) {
       setValidationError(error instanceof Error ? error.message : "确认退货失败");
     }
@@ -367,37 +423,23 @@ export function SalesReturnOrderDialog({
     { vehicleTypes: 0, quantity: 0, amount: 0 }
   );
 
-  const modeLabel = mode === "create" ? "New · 新建" : mode === "edit" ? "Edit · 编辑" : "View · 详情";
   const titleText =
     mode === "create"
       ? `新建${moduleLabel}退货单`
       : mode === "edit"
         ? `编辑${moduleLabel}退货单`
         : `${moduleLabel}退货单详情`;
+  const resetLabel = readonly ? "关闭" : isPageMode ? (mode === "edit" ? "放弃填写" : "清空") : "取消";
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center px-4 py-4">
-      <div
-        className="absolute inset-0 backdrop-blur-sm"
-        style={{ backgroundColor: "rgba(12, 13, 16, 0.55)" }}
-        onClick={onClose}
-      />
-      <div
-        className="card-editorial relative flex h-[88vh] w-full max-w-[1240px] flex-col overflow-hidden animate-fade-in-up"
-        style={{ borderRadius: "var(--radius-2xl)" }}
-      >
-        <div
-          className="flex items-start justify-between px-6 py-5"
-          style={{ borderBottom: "1px solid var(--color-hairline)" }}
-        >
-          <div>
-            <p className="label-caps mb-1">Sales Return · {modeLabel}</p>
-            <h3 className="font-display text-[20px] tracking-tight" style={{ color: "var(--color-ink)" }}>
-              {titleText}
-            </h3>
-          </div>
-          <div className="flex items-center gap-2">
-            {readonly && order ? (
+    <>
+    <OrderDialogShell presentation={presentation} onOverlayClick={onClose}>
+        <OrderDialogHeader
+          title={titleText}
+          onClose={onClose}
+          showClose={!isPageMode}
+          actions={
+            readonly && order ? (
               <>
                 <button onClick={onExport} className="btn-outline">
                   <FileDown size={14} />
@@ -408,28 +450,13 @@ export function SalesReturnOrderDialog({
                   打印 / PDF
                 </button>
               </>
-            ) : null}
-            <button
-              onClick={onClose}
-              className="btn-ghost p-2"
-              style={{ color: "var(--color-ink-muted)" }}
-              aria-label="关闭"
-            >
-              <X size={16} />
-            </button>
-          </div>
-        </div>
+            ) : null
+          }
+        />
 
-        <div className="flex-1 overflow-auto px-6 py-4">
+        <OrderDialogBody>
           <div className="space-y-2">
-            <section
-              className="px-4 py-3"
-              style={{
-                borderRadius: "var(--radius-md)",
-                border: "1px solid var(--color-hairline)",
-                backgroundColor: "var(--color-surface-muted)",
-              }}
-            >
+            <OrderDialogInfoSection>
               <div className="grid grid-cols-1 gap-2 md:grid-cols-[150px_240px_180px_auto] md:items-end">
                 <InlineField label="退货日期">
                   <input type="date" value={form.return_date} onChange={(e) => updateForm("return_date", e.target.value)} className={compactInputClassName()} disabled={readonly} />
@@ -500,6 +527,23 @@ export function SalesReturnOrderDialog({
                             搜不到{customerLabel}
                           </div>
                         )}
+                        {canCreateCounterparty ? (
+                          <button
+                            type="button"
+                            onMouseDown={(event) => {
+                              event.preventDefault();
+                              handleOpenQuickCounterparty(customerQuery);
+                            }}
+                            className="flex w-full items-center gap-2 px-3 py-2 text-left text-[13px] transition-colors"
+                            style={{
+                              borderTop: "1px solid var(--color-hairline)",
+                              color: "var(--color-ink)",
+                            }}
+                          >
+                            <Plus size={14} />
+                            新增{customerLabel}
+                          </button>
+                        ) : null}
                       </div>
                     ) : null}
                   </div>
@@ -518,7 +562,7 @@ export function SalesReturnOrderDialog({
                   />
                 </InlineField>
               </div>
-            </section>
+            </OrderDialogInfoSection>
 
             {!readonly && form.customer_name.trim() ? (
               <section
@@ -611,21 +655,7 @@ export function SalesReturnOrderDialog({
               </section>
             ) : null}
 
-            <section
-              className="flex min-h-[520px] flex-col overflow-hidden"
-              style={{
-                borderRadius: "var(--radius-lg)",
-                border: "1px solid var(--color-hairline)",
-                backgroundColor: "var(--color-surface)",
-              }}
-            >
-              <div
-                className="flex items-center justify-between px-5 py-3"
-                style={{ borderBottom: "1px solid var(--color-hairline)" }}
-              >
-                <p className="label-caps">退货商品明细</p>
-              </div>
-              <div className="flex-1 overflow-y-auto px-5 py-4">
+            <OrderDialogSection title="退货商品明细" bodyClassName="px-5 py-4">
                 {!readonly && form.customer_name.trim() && returnableOrdersQuery.isLoading ? (
                   <div className="py-16 text-center" style={{ color: "var(--color-ink-faint)" }}>
                     <Loader2 size={16} className="mx-auto animate-spin" />
@@ -660,7 +690,7 @@ export function SalesReturnOrderDialog({
                                   className="mt-1 text-[12px]"
                                   style={{ color: "var(--color-ink-muted)" }}
                                 >
-                                  原单商品锁定，直接勾选本次退货的车架号
+                                  勾选本次退货车架号
                                 </div>
                               </div>
                               <span className="pill font-mono tabular-nums">已选 {quantity} 台</span>
@@ -671,11 +701,8 @@ export function SalesReturnOrderDialog({
                             <div>
                               <p className="label-caps mb-2">原销售商品</p>
                               <div
-                                className="flex min-h-9 items-center px-3 text-[13px]"
+                                className="order-line-control order-line-control-muted"
                                 style={{
-                                  borderRadius: "var(--radius-md)",
-                                  border: "1px solid var(--color-hairline)",
-                                  backgroundColor: "var(--color-surface-muted)",
                                   color: "var(--color-ink)",
                                 }}
                               >
@@ -685,12 +712,7 @@ export function SalesReturnOrderDialog({
                             <div>
                               <p className="label-caps mb-2">可退车架号</p>
                               <div
-                                className="min-h-[64px] p-3"
-                                style={{
-                                  borderRadius: "var(--radius-md)",
-                                  border: "1px solid var(--color-hairline)",
-                                  backgroundColor: "var(--color-surface)",
-                                }}
+                                className="order-frame-list-control"
                               >
                                 {row.available_frame_numbers.length === 0 ? (
                                   <div className="text-[12.5px]" style={{ color: "var(--color-ink-faint)" }}>
@@ -738,11 +760,8 @@ export function SalesReturnOrderDialog({
                             <div>
                               <p className="label-caps mb-2">数量</p>
                               <div
-                                className="flex h-9 items-center justify-center text-[13px] font-mono tabular-nums"
+                                className="order-line-control order-line-control-qty order-line-control-muted justify-center font-mono tabular-nums"
                                 style={{
-                                  borderRadius: "var(--radius-md)",
-                                  border: "1px solid var(--color-hairline)",
-                                  backgroundColor: "var(--color-surface-muted)",
                                   color: "var(--color-ink)",
                                 }}
                               >
@@ -752,11 +771,8 @@ export function SalesReturnOrderDialog({
                             <div>
                               <p className="label-caps mb-2">单价</p>
                               <div
-                                className="flex h-9 items-center justify-center text-[13px] font-mono tabular-nums"
+                                className="order-line-control order-line-control-money order-line-control-muted justify-center font-mono tabular-nums"
                                 style={{
-                                  borderRadius: "var(--radius-md)",
-                                  border: "1px solid var(--color-hairline)",
-                                  backgroundColor: "var(--color-surface-muted)",
                                   color: "var(--color-ink)",
                                 }}
                               >
@@ -766,11 +782,10 @@ export function SalesReturnOrderDialog({
                             <div>
                               <p className="label-caps mb-2">小计</p>
                               <div
-                                className="px-3 py-2 text-center"
+                                className="order-line-control order-line-control-auto order-line-control-muted justify-center text-center"
                                 style={{
-                                  borderRadius: "var(--radius-md)",
-                                  border: "1px solid var(--color-hairline)",
-                                  backgroundColor: "var(--color-surface-muted)",
+                                  height: "auto",
+                                  minHeight: "44px",
                                 }}
                               >
                                 <div
@@ -793,18 +808,12 @@ export function SalesReturnOrderDialog({
                     })}
                   </div>
                 )}
-              </div>
-            </section>
-          </div>
-        </div>
+            </OrderDialogSection>
 
-        <div
-          className="px-6 py-4"
-          style={{
-            borderTop: "1px solid var(--color-hairline)",
-            backgroundColor: "var(--color-surface-muted)",
-          }}
-        >
+          </div>
+        </OrderDialogBody>
+
+        <OrderDialogFooter>
           {validationError ? (
             <div
               className="mb-4 flex items-start gap-2 px-4 py-3 text-[12.5px]"
@@ -821,14 +830,7 @@ export function SalesReturnOrderDialog({
           ) : null}
 
           <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
-            <div
-              className="px-4 py-3"
-              style={{
-                borderRadius: "var(--radius-md)",
-                border: "1px solid var(--color-hairline)",
-                backgroundColor: "var(--color-surface)",
-              }}
-            >
+            <OrderDialogSummary>
               <div className="flex flex-wrap items-center gap-5 text-[12.5px]" style={{ color: "var(--color-ink-muted)" }}>
                 <span className="flex items-center gap-1.5">
                   <span className="label-caps">车型数</span>
@@ -849,10 +851,10 @@ export function SalesReturnOrderDialog({
                   </strong>
                 </span>
               </div>
-            </div>
+            </OrderDialogSummary>
             <div className="flex flex-wrap justify-end gap-3">
-              <button onClick={onClose} className="btn-outline">
-                {readonly ? "关闭" : "取消"}
+              <button onClick={isPageMode ? handleReset : onClose} className="btn-outline">
+                {resetLabel}
               </button>
               {readonly ? null : (
                 <>
@@ -876,9 +878,19 @@ export function SalesReturnOrderDialog({
               )}
             </div>
           </div>
-        </div>
-      </div>
-    </div>
+        </OrderDialogFooter>
+    </OrderDialogShell>
+    <CounterpartyQuickCreateDialog
+      open={quickCounterpartyOpen}
+      role={quickCounterpartyRole}
+      initialName={quickCounterpartyInitialName}
+      onClose={() => {
+        setQuickCounterpartyOpen(false);
+        setQuickCounterpartyInitialName("");
+      }}
+      onCreated={handleCounterpartyCreated}
+    />
+    </>
   );
 }
 
@@ -892,5 +904,5 @@ function InlineField({ label, children }: { label: string; children: React.React
 }
 
 function compactInputClassName() {
-  return "input-ink w-full h-9 px-3";
+  return "input-ink order-line-control order-line-control-fill px-3";
 }

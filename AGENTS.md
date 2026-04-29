@@ -41,10 +41,12 @@ ComeBike 是电动车门店经营系统，覆盖商品、库存、采购、销�
 ## 工作规则
 - 改动前先看最近的相似实现。
 - FastAPI route 保持薄，业务规则放到模块 service。
+- 写接口 `flush` 后如需返回 ORM 数据，先 `refresh` 或重新查询，再做 `model_validate`。
 - 前端 API 数据清洗放在 feature-local API module、hook 或 shared API client，不放展示组件。
 - `shared/` 只放真正跨业务复用的基础设施或基础组件。
 - 不要重新创建旧式全局桶目录，例如全局 `services`、`components`、`lib`、`types`。
 - 改动范围收敛在本次需求和所属模块内。
+- 新增或修改写接口时，补最窄的 create/update/delete API 测试。
 
 ## 高风险区域
 碰到这些地方要额外验证：

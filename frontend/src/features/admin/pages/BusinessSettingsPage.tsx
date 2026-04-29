@@ -77,7 +77,6 @@ export default function BusinessSettingsPage() {
           >
             <SlidersHorizontal size={18} />
           </div>
-          <p className="label-caps mb-2">Access · 权限</p>
           <h2 className="font-display text-[22px] tracking-tight" style={{ color: "var(--color-ink)" }}>
             无权限访问经营参数
           </h2>
@@ -105,11 +104,7 @@ export default function BusinessSettingsPage() {
             <ArrowLeft size={12} />
             <span className="label-caps m-0">返回设置</span>
           </Link>
-          <p className="label-caps mb-2.5">Admin · 经营参数</p>
           <h1 className="text-4xl tracking-tight">业务基础设置</h1>
-          <p className="mt-2 max-w-xl text-[13px]" style={{ color: "var(--color-ink-muted)" }}>
-            维护在收支、库存模块中统一使用的基础字典：库存预警、收支分类与支付方式。
-          </p>
         </div>
         <button
           onClick={() => void handleSave()}
@@ -141,9 +136,8 @@ export default function BusinessSettingsPage() {
               {/* Main form panel */}
               <div className="space-y-5">
                 <Panel
-                  eyebrow="Inventory · 库存"
                   title="默认库存预警值"
-                  description="新建车型时，如果未单独设置预警阈值，将使用该默认值。"
+                  description="新车型未单独设置时使用。"
                 >
                   <div className="flex items-end gap-3">
                     <input
@@ -160,9 +154,8 @@ export default function BusinessSettingsPage() {
                 </Panel>
 
                 <Panel
-                  eyebrow="Income · 收入分类"
                   title="收入分类字典"
-                  description="每行一个分类，会直接出现在经营收支新增窗口里。"
+                  description="每行一个分类。"
                 >
                   <textarea
                     rows={6}
@@ -174,9 +167,8 @@ export default function BusinessSettingsPage() {
                 </Panel>
 
                 <Panel
-                  eyebrow="Expense · 支出分类"
                   title="支出分类字典"
-                  description="每行一个分类，例如：进货付款、运费、售后费用。"
+                  description="每行一个分类。"
                 >
                   <textarea
                     rows={6}
@@ -188,9 +180,8 @@ export default function BusinessSettingsPage() {
                 </Panel>
 
                 <Panel
-                  eyebrow="Payment · 支付方式"
                   title="支付方式字典"
-                  description="付款登记和经营收支弹窗会直接读取这里。"
+                  description="付款登记和收支共用。"
                 >
                   <textarea
                     rows={6}
@@ -205,19 +196,6 @@ export default function BusinessSettingsPage() {
               {/* Sticky preview aside */}
               <aside className="relative">
                 <div className="sticky top-6 space-y-5">
-                  <div
-                    className="card-flat p-5"
-                    style={{
-                      background:
-                        "linear-gradient(180deg, var(--color-accent-wash) 0%, var(--color-surface) 90%)",
-                    }}
-                  >
-                    <p className="label-caps mb-1">Preview · 生效预览</p>
-                    <p className="text-[12px]" style={{ color: "var(--color-ink-muted)" }}>
-                      下方列表实时反映保存后在业务端生效的字典内容。
-                    </p>
-                  </div>
-
                   <div className="card-flat p-5">
                     <PreviewList title="新车型默认预警值" items={[`${Number(defaultStockWarning || 0)} 台`]} tone="warning" />
                     <PreviewList title="收入分类" items={preview.income} tone="success" />
@@ -235,12 +213,10 @@ export default function BusinessSettingsPage() {
 }
 
 function Panel({
-  eyebrow,
   title,
   description,
   children,
 }: {
-  eyebrow: string;
   title: string;
   description: string;
   children: ReactNode;
@@ -249,7 +225,6 @@ function Panel({
     <section className="card-flat p-6">
       <div className="flex items-start justify-between gap-4">
         <div>
-          <p className="label-caps mb-1">{eyebrow}</p>
           <h3 className="text-[16px] font-medium tracking-tight" style={{ color: "var(--color-ink)" }}>
             {title}
           </h3>
