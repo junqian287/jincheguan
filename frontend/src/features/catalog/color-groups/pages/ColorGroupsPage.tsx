@@ -3,7 +3,6 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import {
   AlertTriangle,
-  ChevronDown,
   Loader2,
   Palette,
   Pencil,
@@ -26,6 +25,7 @@ import { useBrands } from "@/features/catalog/inventory/hooks/useVehicles";
 import { isValidColorName, normalizeColor } from "@/features/catalog/color-groups/lib/colorValidation";
 import { cn } from "@/shared/lib/utils";
 import { usePersistentPageState } from "@/shared/layout/hooks/usePersistentPageState";
+import { PortalDropdown } from "@/shared/ui";
 
 type DialogState =
   | { open: false; group: null }
@@ -373,39 +373,30 @@ function ColorGroupDialog({
 
           <div className="space-y-5 overflow-auto px-6 py-5">
             <Field label="品牌">
-              <div className="relative">
-                <select
-                  value={brand}
-                  onChange={(e) => {
-                    setBrand(e.target.value);
-                    if (error) setError(null);
-                  }}
-                  disabled={brandsLoading || brandsError || selectableBrands.length === 0}
-                  className={cn(
-                    "input-ink w-full appearance-none pr-8",
-                    (brandsLoading || brandsError || selectableBrands.length === 0) &&
-                      "cursor-not-allowed opacity-60"
-                  )}
-                >
-                  <option value="">
-                    {brandsLoading
-                      ? "品牌加载中"
-                      : selectableBrands.length > 0
-                        ? "请选择品牌"
-                        : "暂无可选品牌"}
-                  </option>
-                  {selectableBrands.map((option) => (
-                    <option key={option} value={option}>
-                      {option}
-                    </option>
-                  ))}
-                </select>
-                <ChevronDown
-                  size={13}
-                  className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2"
-                  style={{ color: "var(--color-ink-faint)" }}
-                />
-              </div>
+              <PortalDropdown
+                value={brand}
+                onChange={(value) => {
+                  setBrand(value);
+                  if (error) setError(null);
+                }}
+                disabled={brandsLoading || brandsError || selectableBrands.length === 0}
+                placeholder={
+                  brandsLoading
+                    ? "品牌加载中"
+                    : selectableBrands.length > 0
+                      ? "请选择品牌"
+                      : "暂无可选品牌"
+                }
+                options={selectableBrands.map((option) => ({
+                  value: option,
+                  label: option,
+                }))}
+                className={cn(
+                  "input-ink w-full",
+                  (brandsLoading || brandsError || selectableBrands.length === 0) &&
+                    "cursor-not-allowed opacity-60"
+                )}
+              />
             </Field>
 
             <Field label="颜色组名称">

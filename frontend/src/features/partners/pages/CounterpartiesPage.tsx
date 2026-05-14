@@ -28,10 +28,11 @@ import {
 import { useFinancialStatement } from "@/features/finance";
 import { PortalDropdown } from "@/shared/ui";
 import { cn, formatPrice } from "@/shared/lib/utils";
+import { uploadAttachment } from "@/shared/storage/api/upload";
 import { usePersistentPageState } from "@/shared/layout/hooks/usePersistentPageState";
 
 const PAGE_SIZE = 12;
-const ROLE_OPTIONS: CounterpartyRole[] = ["客户", "供应商", "经销商"];
+const ROLE_OPTIONS: CounterpartyRole[] = ["客户", "供应商", "经销商", "检测人", "检测场"];
 const SUBJECT_TYPE_OPTIONS: CounterpartySubjectType[] = ["个人", "企业"];
 
 const DEFAULT_FILTERS: CounterpartyFilters = {
@@ -47,6 +48,11 @@ const EMPTY_FORM: CounterpartyPayload = {
   contact_name: "",
   phone: "",
   address: "",
+  id_card_number: "",
+  id_card_front_key: undefined,
+  id_card_front_url: undefined,
+  id_card_back_key: undefined,
+  id_card_back_url: undefined,
   remark: "",
   status: "启用",
 };
@@ -115,6 +121,11 @@ export default function CounterpartiesPage() {
       contact_name: item.contact_name ?? "",
       phone: item.phone ?? "",
       address: item.address ?? "",
+      id_card_number: item.id_card_number ?? "",
+      id_card_front_key: item.id_card_front_key ?? undefined,
+      id_card_front_url: item.id_card_front_url ?? undefined,
+      id_card_back_key: item.id_card_back_key ?? undefined,
+      id_card_back_url: item.id_card_back_url ?? undefined,
       remark: item.remark ?? "",
       status: item.status,
     });
@@ -140,6 +151,11 @@ export default function CounterpartiesPage() {
       contact_name: form.contact_name?.trim() || undefined,
       phone: form.phone?.trim() || undefined,
       address: form.address?.trim() || undefined,
+      id_card_number: form.id_card_number?.trim() || undefined,
+      id_card_front_key: form.id_card_front_key,
+      id_card_front_url: form.id_card_front_url,
+      id_card_back_key: form.id_card_back_key,
+      id_card_back_url: form.id_card_back_url,
       remark: form.remark?.trim() || undefined,
       status: form.status,
     };
@@ -175,7 +191,7 @@ export default function CounterpartiesPage() {
         style={{ borderBottom: "1px solid var(--color-hairline)" }}
       >
         <div>
-          <h1 className="text-4xl tracking-tight">往来对象管理</h1>
+          <h1 className="text-4xl tracking-tight">往来对象</h1>
         </div>
         <button onClick={handleOpenCreate} className="btn-ink whitespace-nowrap">
           <Plus size={14} />
@@ -491,6 +507,90 @@ export default function CounterpartiesPage() {
                       onChange={(e) => setForm((prev) => ({ ...prev, address: e.target.value }))}
                       className="input-ink"
                     />
+                  </Field>
+                  <Field label="身份证号（上牌）">
+                    <input
+                      value={form.id_card_number ?? ""}
+                      onChange={(e) => setForm((prev) => ({ ...prev, id_card_number: e.target.value }))}
+                      className="input-ink font-mono"
+                      placeholder="可选"
+                    />
+                  </Field>
+                  <Field label="身份证正面">
+                    <div className="flex flex-wrap items-center gap-2">
+                      {form.id_card_front_url ? (
+                        <a
+                          href={form.id_card_front_url}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="text-[12px] underline"
+                          style={{ color: "var(--color-ink-muted)" }}
+                        >
+                          查看
+                        </a>
+                      ) : null}
+                      <label className="btn-outline cursor-pointer px-2 py-1 text-[12px]">
+                        上传
+                        <input
+                          type="file"
+                          accept="image/jpeg,image/png,image/webp"
+                          className="hidden"
+                          onChange={async (e) => {
+                            const file = e.target.files?.[0];
+                            if (!file) return;
+                            try {
+                              const r = await uploadAttachment(file, "counterparty_attachment");
+                              setForm((prev) => ({
+                                ...prev,
+                                id_card_front_key: r.object_key,
+                                id_card_front_url: r.access_url,
+                              }));
+                            } catch (err) {
+                              setFormError(err instanceof Error ? err.message : "上传失败");
+                            }
+                            e.target.value = "";
+                          }}
+                        />
+                      </label>
+                    </div>
+                  </Field>
+                  <Field label="身份证反面">
+                    <div className="flex flex-wrap items-center gap-2">
+                      {form.id_card_back_url ? (
+                        <a
+                          href={form.id_card_back_url}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="text-[12px] underline"
+                          style={{ color: "var(--color-ink-muted)" }}
+                        >
+                          查看
+                        </a>
+                      ) : null}
+                      <label className="btn-outline cursor-pointer px-2 py-1 text-[12px]">
+                        上传
+                        <input
+                          type="file"
+                          accept="image/jpeg,image/png,image/webp"
+                          className="hidden"
+                          onChange={async (e) => {
+                            const file = e.target.files?.[0];
+                            if (!file) return;
+                            try {
+                              const r = await uploadAttachment(file, "counterparty_attachment");
+                              setForm((prev) => ({
+                                ...prev,
+                                id_card_back_key: r.object_key,
+                                id_card_back_url: r.access_url,
+                              }));
+                            } catch (err) {
+                              setFormError(err instanceof Error ? err.message : "上传失败");
+                            }
+                            e.target.value = "";
+                          }}
+                        />
+                      </label>
+                    </div>
                   </Field>
                   <div className="md:col-span-2 flex flex-col gap-2">
                     <span className="label-caps">角色</span>

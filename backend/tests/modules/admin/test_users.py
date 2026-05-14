@@ -2,6 +2,7 @@ import pytest
 from httpx import AsyncClient
 
 from app.shared.security.security import create_access_token
+from app.shared.security.permissions import get_permissions_for_role
 from tests.helpers import with_color_group
 
 
@@ -11,7 +12,7 @@ async def test_admin_can_create_update_and_reset_user(client: AsyncClient):
         "/api/v1/users",
         json={
             "username": "staff01",
-            "password": "123456",
+            "password": "Staff01-pass-2024",
             "real_name": "普通用户",
             "role": "店长",
             "status": "启用",
@@ -33,9 +34,77 @@ async def test_admin_can_create_update_and_reset_user(client: AsyncClient):
 
     reset_res = await client.put(
         f"/api/v1/users/{user['id']}/reset-password",
-        json={"password": "654321"},
+        json={"password": "Staff01-reset-2024"},
     )
     assert reset_res.status_code == 204
+
+
+@pytest.mark.asyncio
+async def test_create_user_can_override_role_permissions(client: AsyncClient):
+    create_res = await client.post(
+        "/api/v1/users",
+        json={
+            "username": "custom_perm_user",
+            "password": "Custom-perm-2024",
+            "real_name": "自定义权限",
+            "role": "销售",
+            "permissions": ["finance.manage"],
+            "status": "启用",
+        },
+    )
+    assert create_res.status_code == 201
+    user = create_res.json()
+    assert user["permissions"] == ["finance.manage"]
+
+    headers = {"Authorization": f"Bearer {create_access_token(user['id'])}"}
+    finance_res = await client.get("/api/v1/financial-records", headers=headers)
+    assert finance_res.status_code == 200
+
+    sales_res = await client.get("/api/v1/stock-out-orders", headers=headers)
+    assert sales_res.status_code == 400
+    assert "没有权限" in sales_res.json()["detail"]
+
+
+@pytest.mark.asyncio
+async def test_role_permissions_are_used_as_presets(client: AsyncClient):
+    create_res = await client.post(
+        "/api/v1/users",
+        json={
+            "username": "preset_perm_user",
+            "password": "Preset-perm-2024",
+            "real_name": "预设权限",
+            "role": "销售",
+            "status": "启用",
+        },
+    )
+    assert create_res.status_code == 201
+    user = create_res.json()
+    assert user["permissions"] == get_permissions_for_role("销售")
+
+    update_res = await client.put(
+        f"/api/v1/users/{user['id']}",
+        json={"role": "财务"},
+    )
+    assert update_res.status_code == 200
+    assert update_res.json()["permissions"] == get_permissions_for_role("财务")
+
+
+@pytest.mark.asyncio
+async def test_super_admin_always_has_all_permissions(client: AsyncClient):
+    create_res = await client.post(
+        "/api/v1/users",
+        json={
+            "username": "fixed_super_admin",
+            "password": "Fixed-super-2024",
+            "real_name": "固定超管",
+            "role": "超级管理员",
+            "permissions": ["sales.manage"],
+            "status": "启用",
+        },
+    )
+    assert create_res.status_code == 201
+    user = create_res.json()
+    assert user["permissions"] == get_permissions_for_role("超级管理员")
 
 
 @pytest.mark.asyncio
@@ -45,7 +114,7 @@ async def test_user_list_supports_search_and_pagination(client: AsyncClient):
             "/api/v1/users",
             json={
                 "username": f"pageuser_{suffix}",
-                "password": "123456",
+                "password": "Pageuser-pass-2024",
                 "real_name": f"分页用户{suffix}",
                 "role": "店长",
                 "status": "启用",
@@ -69,7 +138,7 @@ async def test_company_employee_shares_business_data_scope(client: AsyncClient):
         "/api/v1/users",
         json={
             "username": "shared_staff",
-            "password": "123456",
+            "password": "Shared-staff-2024",
             "real_name": "共享员工",
             "role": "店长",
             "status": "启用",
@@ -125,7 +194,7 @@ async def test_duplicate_username_or_phone_is_rejected(client: AsyncClient):
         "/api/v1/users",
         json={
             "username": "dup_user",
-            "password": "123456",
+            "password": "Dup-user-pass-2024",
             "real_name": "重复账号A",
             "phone": "13800001111",
             "role": "店长",
@@ -138,7 +207,7 @@ async def test_duplicate_username_or_phone_is_rejected(client: AsyncClient):
         "/api/v1/users",
         json={
             "username": "dup_user",
-            "password": "123456",
+            "password": "Dup-user-pass-2024",
             "real_name": "重复账号B",
             "phone": "13800002222",
             "role": "店长",
@@ -146,13 +215,14 @@ async def test_duplicate_username_or_phone_is_rejected(client: AsyncClient):
         },
     )
     assert duplicate_username_res.status_code == 400
-    assert "用户名已存在" in duplicate_username_res.json()["detail"]
+    # 不暴露具体冲突字段，避免账号枚举侧信道
+    assert duplicate_username_res.json()["detail"] == "账号信息无法使用，请更换后重试"
 
     duplicate_phone_res = await client.post(
         "/api/v1/users",
         json={
             "username": "dup_user_phone",
-            "password": "123456",
+            "password": "Dup-user-pass-2024",
             "real_name": "重复账号C",
             "phone": "13800001111",
             "role": "店长",
@@ -160,7 +230,7 @@ async def test_duplicate_username_or_phone_is_rejected(client: AsyncClient):
         },
     )
     assert duplicate_phone_res.status_code == 400
-    assert "手机号已存在" in duplicate_phone_res.json()["detail"]
+    assert duplicate_phone_res.json()["detail"] == "账号信息无法使用，请更换后重试"
 
 
 @pytest.mark.asyncio
@@ -182,3 +252,36 @@ async def test_last_super_admin_cannot_be_demoted_or_disabled(client: AsyncClien
     )
     assert disable_res.status_code == 400
     assert "至少需要保留一个启用的超级管理员" in disable_res.json()["detail"]
+
+
+@pytest.mark.asyncio
+async def test_current_user_cannot_remove_own_user_management_permission(client: AsyncClient):
+    create_res = await client.post(
+        "/api/v1/users",
+        json={
+            "username": "second_admin",
+            "password": "Second-admin-2024",
+            "real_name": "第二管理员",
+            "role": "超级管理员",
+            "status": "启用",
+        },
+    )
+    assert create_res.status_code == 201
+
+    me_res = await client.get("/api/v1/auth/me")
+    assert me_res.status_code == 200
+    current_user = me_res.json()
+
+    remove_permission_res = await client.put(
+        f"/api/v1/users/{current_user['id']}",
+        json={"role": "店长", "permissions": ["sales.manage"]},
+    )
+    assert remove_permission_res.status_code == 400
+    assert "账号管理权限" in remove_permission_res.json()["detail"]
+
+    disable_self_res = await client.put(
+        f"/api/v1/users/{current_user['id']}",
+        json={"status": "停用"},
+    )
+    assert disable_self_res.status_code == 400
+    assert "不能停用当前登录账号" in disable_self_res.json()["detail"]

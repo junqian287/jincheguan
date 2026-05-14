@@ -1,6 +1,8 @@
-export type AttachmentUploadPurpose = "stock_in_attachment" | "financial_attachment";
+import { buildApiUrl, buildAuthHeaders } from "@/shared/lib/api/client";
 
-const API_BASE_URL = process.env.NEXT_PUBLIC_API_BASE_URL ?? "http://localhost:8001";
+export type AttachmentUploadPurpose =
+  | "financial_attachment"
+  | "counterparty_attachment";
 
 export async function uploadAttachment(
   file: File,
@@ -10,10 +12,11 @@ export async function uploadAttachment(
   formData.append("purpose", purpose);
   formData.append("file", file);
 
-  const res = await fetch(`${API_BASE_URL}/api/v1/upload/file`, {
+  const res = await fetch(buildApiUrl("/api/v1/upload/file"), {
     method: "POST",
     body: formData,
     credentials: "include",
+    headers: buildAuthHeaders(),
   });
 
   if (!res.ok) {

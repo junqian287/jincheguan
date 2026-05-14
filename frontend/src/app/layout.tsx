@@ -38,6 +38,7 @@ export default function RootLayout({
     <html
       lang="zh-CN"
       className={`${geistSans.variable} ${geistMono.variable} ${instrumentSerif.variable}`}
+      data-scroll-behavior="smooth"
     >
       <body suppressHydrationWarning>
         <Providers>

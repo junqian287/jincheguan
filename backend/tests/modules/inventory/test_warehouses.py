@@ -112,7 +112,7 @@ async def test_non_admin_can_list_but_cannot_manage_warehouses(client: AsyncClie
         "/api/v1/users",
         json={
             "username": "warehouse_staff",
-            "password": "123456",
+            "password": "Warehouse-pass-2024",
             "real_name": "仓库员工",
             "role": "仓管",
             "status": "启用",

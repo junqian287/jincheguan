@@ -45,11 +45,17 @@ export interface StockOutFrameOptions {
   available_frame_numbers: string[];
 }
 
+export interface VehicleUnitOutboundFlags {
+  needs_plate: boolean;
+  needs_inspection: boolean;
+}
+
 export interface StockOutOrderItemInput {
   sku_id: string;
   quantity: number;
   unit_price?: number;
   frame_numbers?: string[];
+  vehicle_unit_inputs?: VehicleUnitOutboundFlags[];
   remark?: string;
 }
 
@@ -67,6 +73,7 @@ export interface StockOutOrderItem {
   unit_price: string;
   line_total: string;
   frame_numbers: string[];
+  vehicle_unit_inputs?: VehicleUnitOutboundFlags[];
   remark: string | null;
   sort_order: number;
   created_at: string;

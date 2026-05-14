@@ -3,7 +3,10 @@ export * from "@/features/admin/hooks/useCompanySettings";
 export * from "@/shared/layout/hooks/useNavigation";
 export * from "@/shared/auth/hooks/useUsers";
 export {
+  ALL_PERMISSION_CODES,
+  PERMISSION_OPTIONS,
   ROLE_DESCRIPTIONS,
+  ROLE_PERMISSION_PRESETS,
   ROLE_OPTIONS,
   canAccessNavKey,
   canAccessPath,

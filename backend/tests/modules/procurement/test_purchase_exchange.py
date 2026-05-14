@@ -36,7 +36,7 @@ async def test_purchase_exchange_meta_uses_lazy_vehicle_and_product_options(clie
 @pytest.mark.asyncio
 async def test_create_purchase_exchange_draft(client):
     first_vehicle = await create_vehicle_with_sku(client)
-    second_vehicle = await create_vehicle_with_sku(client)
+    second_vehicle = await create_vehicle_with_sku(client, model_name="福悦2")
     from_sku_id = first_vehicle["skus"][0]["id"]
     to_sku_id = second_vehicle["skus"][0]["id"]
 
@@ -65,7 +65,7 @@ async def test_create_purchase_exchange_draft(client):
 @pytest.mark.asyncio
 async def test_confirm_purchase_exchange_order(client):
     first_vehicle = await create_vehicle_with_sku(client)
-    second_vehicle = await create_vehicle_with_sku(client)
+    second_vehicle = await create_vehicle_with_sku(client, model_name="福悦3")
     from_sku_id = first_vehicle["skus"][0]["id"]
     to_sku_id = second_vehicle["skus"][0]["id"]
 

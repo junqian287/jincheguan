@@ -10,6 +10,7 @@ import type {
   VehicleType,
 } from "@/features/catalog/inventory/types/vehicle";
 import { cn } from "@/shared/lib/utils";
+import { PortalDropdown } from "@/shared/ui";
 
 interface AccessoryVehiclePickerDialogProps {
   open: boolean;
@@ -128,59 +129,54 @@ export function AccessoryVehiclePickerDialog({
           <div className="grid gap-3 md:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)_minmax(0,1fr)]">
             <label className="space-y-1.5">
               <span className="label-caps block">品牌筛选</span>
-              <select
+              <PortalDropdown
                 value={brandFilter}
-                onChange={(event) => setBrandFilter(event.target.value)}
+                onChange={setBrandFilter}
+                options={[
+                  { value: ALL_OPTION, label: ALL_OPTION },
+                  ...brands.map((brand) => ({ value: brand, label: brand })),
+                ]}
                 className="input-ink w-full"
-              >
-                <option value={ALL_OPTION}>{ALL_OPTION}</option>
-                {brands.map((brand) => (
-                  <option key={brand} value={brand}>
-                    {brand}
-                  </option>
-                ))}
-              </select>
+              />
             </label>
 
             <label className="space-y-1.5">
               <span className="label-caps block">车辆大类</span>
-              <select
+              <PortalDropdown
                 value={categoryFilter}
-                onChange={(event) => {
-                  const nextValue = event.target.value as VehicleCategory | typeof ALL_OPTION;
+                onChange={(value) => {
+                  const nextValue = value as VehicleCategory | typeof ALL_OPTION;
                   setCategoryFilter(nextValue);
                   if (nextValue !== "三轮车") {
                     setVehicleTypeFilter(ALL_OPTION);
                   }
                 }}
+                options={[
+                  { value: ALL_OPTION, label: ALL_OPTION },
+                  { value: "两轮车", label: "两轮车" },
+                  { value: "三轮车", label: "三轮车" },
+                ]}
                 className="input-ink w-full"
-              >
-                <option value={ALL_OPTION}>{ALL_OPTION}</option>
-                <option value="两轮车">两轮车</option>
-                <option value="三轮车">三轮车</option>
-              </select>
+              />
             </label>
 
             <label className="space-y-1.5">
               <span className="label-caps block">车型分类</span>
-              <select
+              <PortalDropdown
                 value={vehicleTypeFilter}
-                onChange={(event) => {
-                  setVehicleTypeFilter(event.target.value as VehicleType | typeof ALL_OPTION);
+                onChange={(value) => {
+                  setVehicleTypeFilter(value as VehicleType | typeof ALL_OPTION);
                 }}
                 disabled={categoryFilter !== "三轮车"}
+                options={[
+                  { value: ALL_OPTION, label: ALL_OPTION },
+                  ...vehicleTypes.map((vehicleType) => ({ value: vehicleType, label: vehicleType })),
+                ]}
                 className={cn(
                   "input-ink w-full",
                   categoryFilter !== "三轮车" && "cursor-not-allowed opacity-60"
                 )}
-              >
-                <option value={ALL_OPTION}>{ALL_OPTION}</option>
-                {vehicleTypes.map((vehicleType) => (
-                  <option key={vehicleType} value={vehicleType}>
-                    {vehicleType}
-                  </option>
-                ))}
-              </select>
+              />
             </label>
           </div>
         </div>

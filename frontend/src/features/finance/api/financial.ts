@@ -180,8 +180,8 @@ function mapStockInOrderDetail(order: StockInOrderDetail): FinancialRelatedOrder
     total_vehicle_types: order.total_vehicle_types,
     total_quantity: order.total_quantity,
     total_amount: order.total_amount,
-    remark: order.remark,
-    attachment_count: order.attachments.length,
+    remark: null,
+    attachment_count: 0,
     items: order.items.map((item) => ({
       id: item.id,
       vehicle_name: item.vehicle_name,
@@ -195,7 +195,7 @@ function mapStockInOrderDetail(order: StockInOrderDetail): FinancialRelatedOrder
       unit_amount_label: "进价",
       line_total: item.line_total,
       frame_numbers: item.frame_numbers,
-      remark: item.remark,
+      remark: null,
     })),
   };
 }

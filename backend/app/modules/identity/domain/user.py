@@ -1,11 +1,11 @@
 import uuid
 from datetime import datetime
 
-from sqlalchemy import CheckConstraint, DateTime, Integer, String, func
+from sqlalchemy import JSON, CheckConstraint, DateTime, Integer, String, func
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
-from app.shared.security.permissions import get_permissions_for_role
+from app.shared.security.permissions import get_effective_permissions
 from app.shared.db.database import Base
 
 
@@ -28,6 +28,12 @@ class User(Base):
     real_name: Mapped[str] = mapped_column(String(50), nullable=False)
     role: Mapped[str] = mapped_column(
         String(20), nullable=False, default="店长", server_default="店长", index=True
+    )
+    permission_codes: Mapped[list[str]] = mapped_column(
+        JSON,
+        nullable=False,
+        default=list,
+        server_default="[]",
     )
     status: Mapped[str] = mapped_column(
         String(20), nullable=False, default="启用", server_default="启用", index=True
@@ -60,4 +66,4 @@ class User(Base):
 
     @property
     def permissions(self) -> list[str]:
-        return get_permissions_for_role(self.role)
+        return get_effective_permissions(self.role, self.permission_codes)

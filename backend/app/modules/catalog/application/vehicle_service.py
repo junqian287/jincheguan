@@ -885,7 +885,9 @@ class VehicleService:
         normalized = self._normalize_optional_text(value)
         if normalized is None:
             return None
-        return storage_service.normalize_object_reference(normalized)
+        return storage_service.normalize_object_reference(
+            normalized, expected_owner_user_id=self.owner_user_id
+        )
 
     @staticmethod
     def _raise_integrity_error(exc: IntegrityError) -> None:
@@ -899,11 +901,16 @@ class VehicleService:
 
     def _serialize_vehicle(self, vehicle: Vehicle) -> VehicleOut:
         payload = VehicleOut.model_validate(vehicle).model_dump()
-        payload["image_url"] = storage_service.resolve_access_url(vehicle.image_url)
+        payload["image_url"] = storage_service.resolve_access_url(
+            vehicle.image_url, expected_owner_user_id=self.owner_user_id
+        )
         payload["skus"] = [
             {
                 **sku_payload,
-                "image_url": storage_service.resolve_access_url(sku_payload.get("image_url")),
+                "image_url": storage_service.resolve_access_url(
+                    sku_payload.get("image_url"),
+                    expected_owner_user_id=self.owner_user_id,
+                ),
             }
             for sku_payload in payload["skus"]
         ]

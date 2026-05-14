@@ -2,7 +2,57 @@
 
 import type { PermissionCode, User, UserRole } from "@/shared/auth/types/user";
 
+export const ALL_PERMISSION_CODES: PermissionCode[] = [
+  "users.manage",
+  "warehouses.manage",
+  "business_settings.manage",
+  "audit.view",
+  "inventory.manage",
+  "counterparties.manage",
+  "purchase.manage",
+  "sales.manage",
+  "finance.manage",
+  "accounts.manage",
+  "inspection.manage",
+];
+
 export const ROLE_OPTIONS: UserRole[] = ["超级管理员", "店长", "销售", "财务", "仓管"];
+
+export const ROLE_PERMISSION_PRESETS: Record<UserRole, PermissionCode[]> = {
+  超级管理员: ALL_PERMISSION_CODES,
+  店长: [
+    "warehouses.manage",
+    "audit.view",
+    "inventory.manage",
+    "counterparties.manage",
+    "purchase.manage",
+    "sales.manage",
+    "finance.manage",
+    "accounts.manage",
+    "inspection.manage",
+  ],
+  销售: ["counterparties.manage", "sales.manage", "inspection.manage"],
+  财务: ["finance.manage", "accounts.manage"],
+  仓管: ["inventory.manage", "purchase.manage"],
+};
+
+export const PERMISSION_OPTIONS: Array<{
+  code: PermissionCode;
+  label: string;
+  description: string;
+}> = [
+  { code: "users.manage", label: "公司账号", description: "员工账号与授权" },
+  { code: "warehouses.manage", label: "仓库设置", description: "存货仓库维护" },
+  { code: "business_settings.manage", label: "经营参数", description: "分类和付款方式" },
+  { code: "audit.view", label: "操作审计", description: "审计记录查看" },
+  { code: "inventory.manage", label: "商品库存", description: "商品资料和库存" },
+  { code: "counterparties.manage", label: "往来对象", description: "客户供应商资料" },
+  { code: "purchase.manage", label: "采购入库", description: "采购和入库单据" },
+  { code: "sales.manage", label: "销售出库", description: "销售和出库单据" },
+  { code: "finance.manage", label: "经营收支", description: "收支记录" },
+  { code: "accounts.manage", label: "资金账户", description: "账户和流水" },
+  { code: "inspection.manage", label: "验车", description: "验车任务" },
+];
 
 export const ROLE_DESCRIPTIONS: Record<UserRole, string> = {
   超级管理员: "可管理公司账号、经营参数、审计和全部业务模块。",
@@ -34,6 +84,7 @@ const PATH_PERMISSION_RULES: Array<{ prefix: string; permission: PermissionCode 
   { prefix: "/wholesale-exchange", permission: "sales.manage" },
   { prefix: "/sales-documents", permission: "sales.manage" },
   { prefix: "/wholesale-documents", permission: "sales.manage" },
+  { prefix: "/inspection", permission: "inspection.manage" },
   { prefix: "/counterparties", permission: "counterparties.manage" },
   { prefix: "/finance", permission: "finance.manage" },
   { prefix: "/accounts", permission: "accounts.manage" },
@@ -46,6 +97,7 @@ const NAV_KEY_PERMISSION_MAP: Partial<Record<string, PermissionCode>> = {
   "stock-in": "purchase.manage",
   "stock-out": "sales.manage",
   wholesale: "sales.manage",
+  inspection: "inspection.manage",
   counterparties: "counterparties.manage",
   finance: "finance.manage",
   accounts: "accounts.manage",
@@ -83,6 +135,14 @@ export function canAccessPath(user: Pick<User, "permissions"> | null | undefined
 }
 
 export function canAccessNavKey(user: Pick<User, "permissions"> | null | undefined, key: string): boolean {
+  if (key === "reference") {
+    return hasAnyPermission(user, ["inventory.manage", "counterparties.manage"]);
+  }
+
+  if (key === "finance") {
+    return hasAnyPermission(user, ["finance.manage", "accounts.manage"]);
+  }
+
   const requiredPermission = NAV_KEY_PERMISSION_MAP[key];
   if (!requiredPermission) return true;
   return hasPermission(user, requiredPermission);

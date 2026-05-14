@@ -40,8 +40,18 @@
 | GET | /api/v1/financial-records/{record_id} | financial-records | get_financial_record | backend/app/modules/finance/api/financial_records.py |
 | PUT | /api/v1/financial-records/{record_id} | financial-records | update_financial_record | backend/app/modules/finance/api/financial_records.py |
 | POST | /api/v1/financial-records/{record_id}/pay | financial-records | pay_financial_record | backend/app/modules/finance/api/financial_records.py |
+| GET | /api/v1/inspection/pending-vehicles | inspection | list_pending_vehicles | backend/app/modules/inspection/api/inspection_tasks.py |
+| GET | /api/v1/inspection/plate-vehicles | inspection | list_plate_vehicles | backend/app/modules/inspection/api/inspection_tasks.py |
+| GET | /api/v1/inspection/tasks | inspection | list_tasks | backend/app/modules/inspection/api/inspection_tasks.py |
+| POST | /api/v1/inspection/tasks | inspection | create_task | backend/app/modules/inspection/api/inspection_tasks.py |
+| GET | /api/v1/inspection/tasks/{task_id} | inspection | get_task | backend/app/modules/inspection/api/inspection_tasks.py |
+| POST | /api/v1/inspection/tasks/{task_id}/results | inspection | submit_task_results | backend/app/modules/inspection/api/inspection_tasks.py |
+| POST | /api/v1/inspection/vehicle-units/{frame_number}/number-picked | inspection | mark_number_picked | backend/app/modules/inspection/api/inspection_tasks.py |
+| POST | /api/v1/inspection/vehicle-units/{frame_number}/plate | inspection | record_plate_number | backend/app/modules/inspection/api/inspection_tasks.py |
+| POST | /api/v1/inspection/vehicle-units/{frame_number}/ship-plate | inspection | mark_plate_shipped | backend/app/modules/inspection/api/inspection_tasks.py |
 | GET | /api/v1/navigation-items | navigation-items | list_navigation_items | backend/app/modules/admin/api/navigation.py |
 | PUT | /api/v1/navigation-items | navigation-items | update_navigation_items | backend/app/modules/admin/api/navigation.py |
+| GET | /api/v1/purchase-documents | purchase-documents | list_purchase_documents | backend/app/modules/procurement/api/documents.py |
 | GET | /api/v1/purchase-exchange-orders | purchase-exchange-orders | list_purchase_exchange_orders | backend/app/modules/procurement/api/purchase_exchange_orders.py |
 | POST | /api/v1/purchase-exchange-orders | purchase-exchange-orders | create_purchase_exchange_draft | backend/app/modules/procurement/api/purchase_exchange_orders.py |
 | POST | /api/v1/purchase-exchange-orders/confirm | purchase-exchange-orders | confirm_new_purchase_exchange_order | backend/app/modules/procurement/api/purchase_exchange_orders.py |
@@ -76,6 +86,7 @@
 | GET | /api/v1/purchase-return-orders/{order_id} | purchase-return-orders | get_purchase_return_order | backend/app/modules/procurement/api/purchase_return_orders.py |
 | PUT | /api/v1/purchase-return-orders/{order_id} | purchase-return-orders | update_purchase_return_draft | backend/app/modules/procurement/api/purchase_return_orders.py |
 | POST | /api/v1/purchase-return-orders/{order_id}/confirm | purchase-return-orders | confirm_existing_purchase_return_order | backend/app/modules/procurement/api/purchase_return_orders.py |
+| GET | /api/v1/sales-documents | sales-documents | list_sales_documents | backend/app/modules/sales/api/documents.py |
 | GET | /api/v1/sales-exchange-orders | sales-exchange-orders | list_sales_exchange_orders | backend/app/modules/sales/api/sales_exchange_orders.py |
 | POST | /api/v1/sales-exchange-orders | sales-exchange-orders | create_sales_exchange_draft | backend/app/modules/sales/api/sales_exchange_orders.py |
 | POST | /api/v1/sales-exchange-orders/confirm | sales-exchange-orders | confirm_new_sales_exchange_order | backend/app/modules/sales/api/sales_exchange_orders.py |

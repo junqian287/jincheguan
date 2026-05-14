@@ -1,12 +1,13 @@
 "use client";
 
-import { useQueries } from "@tanstack/react-query";
+import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Fragment, useDeferredValue, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { FileDown, Loader2, Plus, Printer, Save, Search, Trash2, X } from "lucide-react";
 import { useAuth } from "@/shared/auth";
 import { hasPermission } from "@/shared/auth/permissions";
 import {
   OrderDialogBody,
+  OrderDialogField,
   OrderDialogFooter,
   OrderDialogHeader,
   OrderDialogInfoSection,
@@ -26,10 +27,15 @@ import {
   useStockOutVehicleOptions,
 } from "@/features/sales/stock-out/hooks/useStockOutOrders";
 import { CounterpartyQuickCreateDialog } from "@/features/partners";
+import { fetchCounterparties, updateCounterparty } from "@/features/partners/api/counterparties";
+import { uploadAttachment } from "@/shared/storage/api/upload";
 import { AccountQuickCreateDialog } from "@/features/finance/components/AccountQuickCreateDialog";
 import type { Account } from "@/features/finance/types/account";
-import type { SalesBusinessType } from "@/features/sales/lib/business";
-import type { CounterpartyRole } from "@/features/partners/types/counterparty";
+import {
+  SALES_BUSINESS_TYPE_OPTIONS,
+  type SalesBusinessType,
+} from "@/features/sales/lib/business";
+import type { Counterparty, CounterpartyRole } from "@/features/partners/types/counterparty";
 import { buildWarehouseOptions, pickWarehouseName } from "@/features/inventory/warehouses/lib/warehouse-options";
 import { applyCurrentHandlerName } from "@/shared/orders/handlerName";
 import { formatPrice } from "@/shared/lib/utils";
@@ -54,7 +60,36 @@ interface DraftRow {
   unit_price: string;
   remark: string;
   frame_numbers: string[];
+  /**
+   * 行级"是否验车"开关。勾选后该行下方展开车主上牌资料表单；
+   * 提交时该行所有车架号写 needs_plate=needs_inspection=true。
+   * 业务上验车=上牌：勾上即代办验车与上牌。
+   */
+  needsInspection: boolean;
 }
+
+interface OwnerProfileDraft {
+  /** 当前所绑定的客户 id；未匹配到时为 null */
+  customer_id: string | null;
+  phone: string;
+  address: string;
+  id_card_number: string;
+  id_card_front_key: string;
+  id_card_front_url: string;
+  id_card_back_key: string;
+  id_card_back_url: string;
+}
+
+const EMPTY_OWNER_PROFILE: OwnerProfileDraft = {
+  customer_id: null,
+  phone: "",
+  address: "",
+  id_card_number: "",
+  id_card_front_key: "",
+  id_card_front_url: "",
+  id_card_back_key: "",
+  id_card_back_url: "",
+};
 
 interface FormState {
   outbound_type: StockOutType;
@@ -67,6 +102,8 @@ interface FormState {
   discount_amount: string;
   received_amount: string;
   items: DraftRow[];
+  /** 当前出库单客户的"上牌车主资料"草稿；勾选验车后必须齐全。 */
+  ownerProfile: OwnerProfileDraft;
 }
 
 interface StockOutFormDefaults {
@@ -84,6 +121,7 @@ interface StockOutOrderDialogProps {
   busy: boolean;
   presentation?: OrderDialogPresentation;
   onReset?: () => void;
+  onBusinessTypeChange?: (businessType: SalesBusinessType) => void;
   onClose: () => void;
   onSaveDraft: (payload: DialogPayload) => Promise<StockOutOrderDetail>;
   onConfirm: (payload: DialogPayload) => Promise<StockOutOrderDetail>;
@@ -117,8 +155,24 @@ function makeRow(overrides?: Partial<DraftRow>): DraftRow {
     unit_price: "",
     remark: "",
     frame_numbers: [],
+    needsInspection: false,
     ...overrides,
   };
+}
+
+// 客户上牌资料 — 手机号 11 位纯数字;身份证号 18 位(前 17 位数字,末位数字或大写 X)
+const PHONE_PATTERN = /^\d{11}$/;
+const ID_CARD_PATTERN = /^\d{17}[\dX]$/;
+
+function sanitizePhoneInput(raw: string): string {
+  return raw.replace(/\D/g, "").slice(0, 11);
+}
+
+function sanitizeIdCardInput(raw: string): string {
+  const upper = raw.toUpperCase();
+  const head = upper.slice(0, 17).replace(/\D/g, "");
+  const tail = upper.slice(17, 18).replace(/[^0-9X]/g, "");
+  return head + tail;
 }
 
 function todayString() {
@@ -154,6 +208,7 @@ function mapOrderToForm(
       discount_amount: "",
       received_amount: "",
       items: [makeRow()],
+      ownerProfile: { ...EMPTY_OWNER_PROFILE },
     };
   }
 
@@ -173,19 +228,25 @@ function mapOrderToForm(
     discount_amount: discountAmount > 0 ? String(discountAmount) : "",
     received_amount: String(receivedAmount),
     items: order.items.length
-        ? order.items.map((item) =>
-          makeRow({
-            sku_id: item.sku_id,
-            vehicle_id: item.vehicle_id,
-            vehicle_label: item.vehicle_name,
-            selected_color: item.sku_color ?? "",
-            quantity: String(item.quantity),
-            unit_price: item.unit_price,
-            remark: item.remark ?? "",
-            frame_numbers: item.frame_numbers ?? [],
+        ? order.items.map((item) => {
+            const inputs = item.vehicle_unit_inputs ?? [];
+            const needsInspection = inputs.some(
+              (u) => Boolean(u?.needs_plate) || Boolean(u?.needs_inspection),
+            );
+            return makeRow({
+              sku_id: item.sku_id,
+              vehicle_id: item.vehicle_id,
+              vehicle_label: item.vehicle_name,
+              selected_color: item.sku_color ?? "",
+              quantity: String(item.quantity),
+              unit_price: item.unit_price,
+              remark: item.remark ?? "",
+              frame_numbers: item.frame_numbers ?? [],
+              needsInspection,
+            });
           })
-        )
       : [makeRow()],
+    ownerProfile: { ...EMPTY_OWNER_PROFILE },
   };
 }
 
@@ -228,6 +289,7 @@ export function StockOutOrderDialog({
   busy,
   presentation = "dialog",
   onReset,
+  onBusinessTypeChange,
   onClose,
   onSaveDraft,
   onConfirm,
@@ -246,7 +308,9 @@ export function StockOutOrderDialog({
     [formDefaultHandlersKey, formDefaultWarehousesKey]
   );
   const { user } = useAuth();
+  const queryClient = useQueryClient();
   const canCreateCounterparty = hasPermission(user, "counterparties.manage");
+  const canSyncCounterparty = hasPermission(user, "counterparties.manage");
   const quickCounterpartyRole: CounterpartyRole = businessType === "批发" ? "经销商" : "客户";
   const currentHandlerName = user?.real_name?.trim() || formDefaults.handlers[0] || DEFAULT_HANDLER;
   const readOnly = mode === "view";
@@ -269,6 +333,7 @@ export function StockOutOrderDialog({
   const [createdAccounts, setCreatedAccounts] = useState<StockOutAccountOption[]>([]);
   const [vehicleSearch, setVehicleSearch] = useState("");
   const [frameSearch, setFrameSearch] = useState("");
+  const [ownerUploadError, setOwnerUploadError] = useState<string | null>(null);
   const deferredVehicleSearch = useDeferredValue(vehicleSearch);
   const deferredFrameSearch = useDeferredValue(frameSearch);
 
@@ -294,6 +359,7 @@ export function StockOutOrderDialog({
     setQuickAccountInitialName("");
     setVehicleSearch("");
     setFrameSearch("");
+    setOwnerUploadError(null);
   }, [businessType, formDefaults, open, order, readOnly]);
 
   useEffect(() => {
@@ -399,6 +465,45 @@ export function StockOutOrderDialog({
     });
     return selected;
   }, [activeFrameRow, form.items]);
+
+  // 拉取当前所选客户的已有资料（手机/地址/身份证），用于回填行内"车主上牌资料"展开栏
+  const customerNameForLookup = form.customer_name.trim();
+  const counterpartyLookupQuery = useQuery({
+    queryKey: ["counterparty-by-name-for-stockout", customerNameForLookup],
+    queryFn: () => fetchCounterparties({ search: customerNameForLookup, limit: 20 }),
+    enabled: open && !readOnly && Boolean(customerNameForLookup),
+    staleTime: 30_000,
+  });
+  const matchedCustomer = useMemo(() => {
+    if (!customerNameForLookup) return null;
+    const items = counterpartyLookupQuery.data?.items ?? [];
+    return (
+      items.find((row) => row.name.trim() === customerNameForLookup) ?? null
+    );
+  }, [counterpartyLookupQuery.data, customerNameForLookup]);
+
+  // 客户切换后，把已有的 phone/address/idcard 填进 ownerProfile（仅当切换到不同客户时覆盖）
+  useEffect(() => {
+    if (!open || readOnly) return;
+    setForm((prev) => {
+      const targetId = matchedCustomer?.id ?? null;
+      if (prev.ownerProfile.customer_id === targetId) return prev;
+      const nextProfile: OwnerProfileDraft = matchedCustomer
+        ? {
+            customer_id: matchedCustomer.id,
+            phone: matchedCustomer.phone ?? "",
+            address: matchedCustomer.address ?? "",
+            id_card_number: matchedCustomer.id_card_number ?? "",
+            id_card_front_key: matchedCustomer.id_card_front_key ?? "",
+            id_card_front_url: matchedCustomer.id_card_front_url ?? "",
+            id_card_back_key: matchedCustomer.id_card_back_key ?? "",
+            id_card_back_url: matchedCustomer.id_card_back_url ?? "",
+          }
+        : { ...EMPTY_OWNER_PROFILE };
+      return { ...prev, ownerProfile: nextProfile };
+    });
+  }, [matchedCustomer, open, readOnly]);
+
   const availableFrameNumbersForActiveRow = useMemo(
     () =>
       (frameNumbersBySku[activeFrameRow?.sku_id ?? ""] ?? []).filter(
@@ -446,6 +551,13 @@ export function StockOutOrderDialog({
 
   function updateForm<K extends keyof FormState>(key: K, value: FormState[K]) {
     setForm((prev) => ({ ...prev, [key]: value }));
+  }
+
+  function handleBusinessTypeSelect(value: string) {
+    const nextBusinessType: SalesBusinessType = value === "批发" ? "批发" : "零售";
+    if (nextBusinessType === businessType) return;
+    updateForm("outbound_type", nextBusinessType);
+    onBusinessTypeChange?.(nextBusinessType);
   }
 
   function handleOpenQuickAccount(searchInput: string) {
@@ -538,20 +650,67 @@ export function StockOutOrderDialog({
       }
       return {
         ...prev,
-        items: prev.items.map((row) =>
-          row.tempId === tempId
-            ? {
-                ...row,
-                frame_numbers: checked
-                  ? row.frame_numbers.includes(frameNumber)
-                    ? row.frame_numbers
-                    : [...row.frame_numbers, frameNumber]
-                  : row.frame_numbers.filter((item) => item !== frameNumber),
-              }
-            : row
-        ),
+        items: prev.items.map((row) => {
+          if (row.tempId !== tempId) return row;
+          const newFrames = checked
+            ? row.frame_numbers.includes(frameNumber)
+              ? row.frame_numbers
+              : [...row.frame_numbers, frameNumber]
+            : row.frame_numbers.filter((item) => item !== frameNumber);
+          return {
+            ...row,
+            frame_numbers: newFrames,
+          };
+        }),
       };
     });
+  }
+
+  function setRowInspection(tempId: string, value: boolean) {
+    setForm((prev) => ({
+      ...prev,
+      items: prev.items.map((row) =>
+        row.tempId === tempId ? { ...row, needsInspection: value } : row,
+      ),
+    }));
+  }
+
+  function updateOwnerProfile<K extends keyof OwnerProfileDraft>(
+    key: K,
+    value: OwnerProfileDraft[K],
+  ) {
+    setForm((prev) => ({
+      ...prev,
+      ownerProfile: { ...prev.ownerProfile, [key]: value },
+    }));
+  }
+
+  async function handleOwnerIdCardUpload(side: "front" | "back", file: File) {
+    setOwnerUploadError(null);
+    try {
+      const result = await uploadAttachment(file, "counterparty_attachment");
+      if (side === "front") {
+        setForm((prev) => ({
+          ...prev,
+          ownerProfile: {
+            ...prev.ownerProfile,
+            id_card_front_key: result.object_key,
+            id_card_front_url: result.access_url,
+          },
+        }));
+      } else {
+        setForm((prev) => ({
+          ...prev,
+          ownerProfile: {
+            ...prev.ownerProfile,
+            id_card_back_key: result.object_key,
+            id_card_back_url: result.access_url,
+          },
+        }));
+      }
+    } catch (err) {
+      setOwnerUploadError(err instanceof Error ? err.message : "上传失败");
+    }
   }
 
   async function handleSubmit(kind: "draft" | "confirm") {
@@ -575,6 +734,7 @@ export function StockOutOrderDialog({
     }
 
     const items: StockOutOrderItemInput[] = [];
+    let anyInspectionRow = false;
     for (const row of form.items) {
       if (!row.sku_id) continue;
       const product = productMap[row.sku_id];
@@ -589,11 +749,20 @@ export function StockOutOrderDialog({
         );
         return;
       }
+      // 验车 = 上牌:勾上后该行所有车架号 needs_plate / needs_inspection 同时置 true
+      const inspectFlag = requiresFrameTracking && row.needsInspection;
+      if (inspectFlag) anyInspectionRow = true;
       items.push({
         sku_id: row.sku_id,
         quantity,
         unit_price: parseMoney(row.unit_price),
         frame_numbers: requiresFrameTracking ? row.frame_numbers : [],
+        vehicle_unit_inputs: requiresFrameTracking
+          ? row.frame_numbers.map(() => ({
+              needs_plate: inspectFlag,
+              needs_inspection: inspectFlag,
+            }))
+          : [],
         remark: row.remark.trim() || undefined,
       });
     }
@@ -611,6 +780,67 @@ export function StockOutOrderDialog({
     if (kind === "confirm" && receivedAmount > 0 && !form.account_id) {
       setValidationError("确认出库前必须选择收款账户");
       return;
+    }
+
+    // 任意一行勾选了"是否验车"时需要校验车主资料齐全,并把最新值同步回 Counterparty
+    if (anyInspectionRow) {
+      if (!form.customer_name.trim()) {
+        setValidationError("勾选验车后必须先选择客户");
+        return;
+      }
+      if (!matchedCustomer) {
+        setValidationError(
+          "未找到与客户名一致的往来对象,请先到「往来对象」中创建该客户后再勾选验车",
+        );
+        return;
+      }
+      const profile = form.ownerProfile;
+      const missing: string[] = [];
+      if (!profile.phone.trim()) missing.push("手机号");
+      if (!profile.address.trim()) missing.push("地址");
+      if (!profile.id_card_number.trim()) missing.push("身份证号");
+      if (!profile.id_card_front_url.trim()) missing.push("身份证正面");
+      if (!profile.id_card_back_url.trim()) missing.push("身份证反面");
+      if (missing.length > 0) {
+        setValidationError(`勾选验车后必须补全车主资料：${missing.join("、")}`);
+        return;
+      }
+      const trimmedPhone = profile.phone.trim();
+      const trimmedIdCard = profile.id_card_number.trim().toUpperCase();
+      if (!PHONE_PATTERN.test(trimmedPhone)) {
+        setValidationError("手机号格式不正确，必须为 11 位数字");
+        return;
+      }
+      if (!ID_CARD_PATTERN.test(trimmedIdCard)) {
+        setValidationError(
+          "身份证号格式不正确，必须为 18 位（前 17 位数字，末位数字或大写 X）",
+        );
+        return;
+      }
+      if (!canSyncCounterparty) {
+        setValidationError("当前账号没有同步客户上牌资料的权限,请联系管理员");
+        return;
+      }
+      try {
+        await updateCounterparty(matchedCustomer.id, {
+          phone: trimmedPhone,
+          address: profile.address.trim(),
+          id_card_number: trimmedIdCard,
+          id_card_front_key: profile.id_card_front_key || undefined,
+          id_card_front_url: profile.id_card_front_url || undefined,
+          id_card_back_key: profile.id_card_back_key || undefined,
+          id_card_back_url: profile.id_card_back_url || undefined,
+        });
+        await queryClient.invalidateQueries({ queryKey: ["counterparties"] });
+        await queryClient.invalidateQueries({
+          queryKey: ["counterparty-by-name-for-stockout"],
+        });
+      } catch (error) {
+        setValidationError(
+          error instanceof Error ? error.message : "同步客户上牌资料失败",
+        );
+        return;
+      }
     }
 
     const payload: DialogPayload = {
@@ -666,21 +896,32 @@ export function StockOutOrderDialog({
 
         <OrderDialogBody>
           <OrderDialogInfoSection>
-          <div className="grid gap-4 md:grid-cols-3 xl:grid-cols-6">
-            <Field label="出库类型">
-              <div
-                className="order-line-control order-line-control-muted"
-                style={{
-                  borderRadius: "var(--radius-md)",
-                  border: "1px solid var(--color-hairline)",
-                  backgroundColor: "var(--color-surface-muted)",
-                  color: "var(--color-ink)",
-                }}
-              >
-                {form.outbound_type}
-              </div>
-            </Field>
-            <Field label="出库日期">
+          <div className="grid grid-cols-1 gap-2 md:grid-cols-[140px_150px_240px_220px_180px_220px] md:items-end">
+            <OrderDialogField label="业务类型">
+              {readOnly || !onBusinessTypeChange ? (
+                <div
+                  className="order-line-control order-line-control-muted"
+                  style={{
+                    borderRadius: "var(--radius-md)",
+                    border: "1px solid var(--color-hairline)",
+                    backgroundColor: "var(--color-surface-muted)",
+                    color: "var(--color-ink)",
+                  }}
+                >
+                  {businessType === "批发" ? "批发" : "销售"}
+                </div>
+              ) : (
+                <PortalDropdown
+                  value={businessType}
+                  onChange={handleBusinessTypeSelect}
+                  options={SALES_BUSINESS_TYPE_OPTIONS}
+                  disabled={readOnly}
+                  className="order-line-control order-line-control-fill"
+                  placeholder="选择业务类型"
+                />
+              )}
+            </OrderDialogField>
+            <OrderDialogField label="出库日期">
               <input
                 type="date"
                 value={form.outbound_date}
@@ -688,8 +929,8 @@ export function StockOutOrderDialog({
                 disabled={readOnly}
                 className="input-ink order-line-control order-line-control-fill"
               />
-            </Field>
-            <Field label={customerLabel}>
+            </OrderDialogField>
+            <OrderDialogField label={customerLabel}>
               <PortalDropdown
                 value={form.customer_name}
                 onChange={(value) => updateForm("customer_name", value)}
@@ -699,7 +940,7 @@ export function StockOutOrderDialog({
                 placeholder={`选择${customerLabel}`}
                 picker={{
                   title: `选择${customerLabel}`,
-                  searchPlaceholder: `搜索${customerLabel}`,
+                  searchPlaceholder: `搜索${customerLabel}名称`,
                   action:
                     !readOnly && canCreateCounterparty
                       ? {
@@ -718,8 +959,8 @@ export function StockOutOrderDialog({
                   ],
                 }}
               />
-            </Field>
-            <Field label="收款账户">
+            </OrderDialogField>
+            <OrderDialogField label="收款账户">
               <PortalDropdown
                 value={form.account_id}
                 onChange={(value) => updateForm("account_id", value)}
@@ -766,16 +1007,16 @@ export function StockOutOrderDialog({
                   ],
                 }}
               />
-            </Field>
-            <Field label="经办人">
+            </OrderDialogField>
+            <OrderDialogField label="经办人">
               <input
                 value={form.handler_name}
                 readOnly
                 disabled
                 className="input-ink order-line-control order-line-control-fill"
               />
-            </Field>
-            <Field label="仓库">
+            </OrderDialogField>
+            <OrderDialogField label="仓库">
               <PortalDropdown
                 value={form.warehouse_name}
                 onChange={(value) => updateForm("warehouse_name", value)}
@@ -797,26 +1038,24 @@ export function StockOutOrderDialog({
                   ],
                 }}
               />
-            </Field>
+            </OrderDialogField>
           </div>
           </OrderDialogInfoSection>
 
-          <OrderDialogSection
-            title="出库明细"
-            className="mt-6"
-          >
+          <OrderDialogSection title="出库明细">
             <div className="min-h-full overflow-x-auto">
-              <table className="w-full min-w-[1180px] table-fixed text-[13px]">
+              <table className="order-line-table w-full min-w-[1280px] table-fixed text-[13px]">
                 <colgroup>
+                  <col className="w-[15%]" />
+                  <col className="w-[12%]" />
+                  <col className="w-[22%]" />
+                  <col className="w-[9%]" />
+                  <col className="w-[9%]" />
                   <col className="w-[16%]" />
-                  <col className="w-[14%]" />
-                  <col className="w-[23%]" />
-                  <col className="w-[11%]" />
-                  <col className="w-[10%]" />
-                  <col className="w-[21%]" />
+                  <col className="w-[12%]" />
                   <col className="w-[5%]" />
                 </colgroup>
-                <thead style={{ backgroundColor: "var(--color-surface-muted)" }}>
+                <thead>
                   <tr>
                     <th className="label-caps px-4 py-3 text-left">商品</th>
                     <th className="label-caps px-4 py-3 text-left">颜色</th>
@@ -824,6 +1063,7 @@ export function StockOutOrderDialog({
                     <th className="label-caps px-4 py-3 text-left">出库数量</th>
                     <th className="label-caps px-4 py-3 text-left">单价</th>
                     <th className="label-caps px-4 py-3 text-left">备注</th>
+                    <th className="label-caps px-4 py-3 text-center">是否验车</th>
                     <th className="label-caps px-4 py-3 text-right">操作</th>
                   </tr>
                 </thead>
@@ -832,6 +1072,7 @@ export function StockOutOrderDialog({
                     const product = row.sku_id ? productMap[row.sku_id] : undefined;
                     const requiresFrameTracking = requiresFrameNumberTracking(product?.vehicle_category);
                     const rowQuantity = getRowQuantity(row, product ?? null);
+                    const hasOwnerProfilePanel = requiresFrameTracking && row.needsInspection;
                     const colorOptions =
                       (productOptionsByVehicle[row.vehicle_id] ?? []).filter(
                         (item) => item.available !== false && item.color
@@ -840,7 +1081,7 @@ export function StockOutOrderDialog({
                     return (
                       <Fragment key={row.tempId}>
                         <tr
-                          className="align-middle transition-colors"
+                          className={`order-line-row align-middle transition-colors ${hasOwnerProfilePanel ? "order-line-row-attached" : ""}`}
                           style={{ borderTop: "1px solid var(--color-hairline)" }}
                         >
                           <td className="px-4 py-4">
@@ -851,10 +1092,10 @@ export function StockOutOrderDialog({
                                 setVehicleSearch("");
                               }}
                               disabled={readOnly}
-                              className="input-ink order-line-control order-line-control-fill justify-between text-left disabled:cursor-not-allowed"
+                              className="order-picker-control input-ink order-line-control order-line-control-fill justify-between text-left disabled:cursor-not-allowed"
                             >
                               <span style={{ color: row.vehicle_id ? "var(--color-ink)" : "var(--color-ink-faint)" }}>
-                                {row.vehicle_label || "请选择商品"}
+                                {row.vehicle_label || "选择出库商品"}
                               </span>
                             </button>
                           </td>
@@ -876,9 +1117,9 @@ export function StockOutOrderDialog({
                                   value: item.color ?? "",
                                   label: item.color ?? "",
                                 }))}
-                                placeholder="请选择颜色"
+                                placeholder="选择颜色"
                                 disabled={readOnly || !row.vehicle_id}
-                                className="order-line-control order-line-control-color"
+                                className="order-picker-control order-line-control order-line-control-color"
                               />
                             ) : (
                               <div
@@ -887,7 +1128,7 @@ export function StockOutOrderDialog({
                                   color: "var(--color-ink-faint)",
                                 }}
                               >
-                                {row.vehicle_id ? "无颜色区分" : "请先选商品"}
+                                {row.vehicle_id ? "无颜色区分" : "先选择商品"}
                               </div>
                             )}
                           </td>
@@ -919,7 +1160,7 @@ export function StockOutOrderDialog({
                                   setFrameSearch("");
                                 }}
                                 disabled={readOnly}
-                                className="order-line-control order-line-control-frame order-line-control-box justify-between text-left transition-colors disabled:cursor-not-allowed"
+                                className="order-picker-control order-line-control order-line-control-frame order-line-control-box justify-between text-left transition-colors disabled:cursor-not-allowed"
                                 style={{
                                   backgroundColor: "var(--color-surface)",
                                 }}
@@ -944,7 +1185,7 @@ export function StockOutOrderDialog({
                                     </div>
                                   ) : (
                                     <span className="text-[12.5px]" style={{ color: "var(--color-ink-faint)" }}>
-                                      请选择车架号
+                                      选择车架号
                                     </span>
                                   )}
                                 </div>
@@ -965,7 +1206,7 @@ export function StockOutOrderDialog({
                                 color: "var(--color-ink-faint)",
                               }}
                               >
-                                {row.sku_id ? "暂无可选车架号" : "请先选择商品"}
+                                {row.sku_id ? "暂无可选车架号" : "先选择商品"}
                               </div>
                             )}
                           </td>
@@ -990,8 +1231,8 @@ export function StockOutOrderDialog({
                                     quantity: e.target.value.replace(/\D/g, ""),
                                   }))
                                 }
-                                className="input-ink order-line-control order-line-control-qty text-center font-mono tabular-nums"
-                                placeholder="数量"
+                                className="input-ink order-quantity-input order-line-control order-line-control-qty text-center"
+                                placeholder="台数"
                               />
                             )}
                           </td>
@@ -1012,8 +1253,38 @@ export function StockOutOrderDialog({
                                 updateRow(row.tempId, (current) => ({ ...current, remark: e.target.value }))
                               }
                               disabled={readOnly}
-                              className="input-ink order-line-control order-line-control-fill"
+                              className="input-ink order-line-control order-line-control-fill order-remark-input"
+                              placeholder="填写备注，可选"
                             />
+                          </td>
+                          <td className="px-4 py-4 text-center">
+                            {requiresFrameTracking ? (
+                              readOnly ? (
+                                <span
+                                  className="text-[12.5px]"
+                                  style={{ color: row.needsInspection ? "var(--color-ink)" : "var(--color-ink-faint)" }}
+                                >
+                                  {row.needsInspection ? "是" : "否"}
+                                </span>
+                              ) : (
+                                <label
+                                  className="inline-flex cursor-pointer items-center gap-1.5 text-[12.5px]"
+                                  style={{ color: "var(--color-ink-muted)" }}
+                                >
+                                  <input
+                                    type="checkbox"
+                                    checked={row.needsInspection}
+                                    onChange={(e) => setRowInspection(row.tempId, e.target.checked)}
+                                    style={{ accentColor: "var(--color-ink)" }}
+                                  />
+                                  代办
+                                </label>
+                              )
+                            ) : (
+                              <span className="text-[12.5px]" style={{ color: "var(--color-ink-faint)" }}>
+                                —
+                              </span>
+                            )}
                           </td>
                           <td className="px-4 py-4 text-right">
                             {!readOnly ? (
@@ -1027,22 +1298,41 @@ export function StockOutOrderDialog({
                                       : prev.items.filter((item) => item.tempId !== row.tempId),
                                   }))
                                 }
-                                className="btn-ghost p-2"
-                                style={{ color: "var(--color-danger)" }}
+                                className="order-line-remove-button"
                               >
                                 <Trash2 size={15} />
                               </button>
                             ) : null}
                           </td>
                         </tr>
+                        {hasOwnerProfilePanel ? (
+                          <tr className="order-line-owner-row">
+                            <td colSpan={8} className="px-4 pb-4 pt-2">
+                              <OwnerProfilePanel
+                                readOnly={readOnly}
+                                row={row}
+                                ownerProfile={form.ownerProfile}
+                                customerName={form.customer_name}
+                                customerLabel={customerLabel}
+                                matchedCustomer={matchedCustomer}
+                                lookupLoading={
+                                  Boolean(customerNameForLookup) &&
+                                  counterpartyLookupQuery.isFetching
+                                }
+                                ownerUploadError={ownerUploadError}
+                                onChangeProfile={updateOwnerProfile}
+                                onUpload={handleOwnerIdCardUpload}
+                              />
+                            </td>
+                          </tr>
+                        ) : null}
                         {!readOnly && row.tempId === form.items[form.items.length - 1]?.tempId ? (
                           <tr>
-                            <td colSpan={7} className="px-4 pb-3 pt-0 text-center">
+                            <td colSpan={8} className="px-4 pb-3 pt-0 text-center">
                               <button
                                 type="button"
                                 onClick={() => insertRowAfter(row.tempId)}
-                                className="inline-flex h-8 w-8 items-center justify-center opacity-70 transition-opacity hover:opacity-100"
-                                style={{ color: "var(--color-ink-faint)" }}
+                                className="order-line-add-button"
                                 aria-label="新增一行出库明细"
                               >
                                 <Plus size={18} strokeWidth={1.8} />
@@ -1093,8 +1383,8 @@ export function StockOutOrderDialog({
                       value={form.discount_amount}
                       onChange={(e) => updateForm("discount_amount", e.target.value)}
                       disabled={readOnly}
-                      placeholder="0"
-                      className="input-ink order-line-control order-line-control-summary-money px-2 text-right font-mono tabular-nums"
+                      placeholder="优惠金额"
+                      className="input-ink order-line-control order-line-control-summary-money order-summary-input px-2 text-right"
                       style={{ width: "5rem", paddingLeft: "8px", paddingRight: "8px" }}
                     />
                   </span>
@@ -1109,8 +1399,8 @@ export function StockOutOrderDialog({
                       value={readOnly ? String(receivedAmount) : form.received_amount}
                       onChange={(e) => updateForm("received_amount", e.target.value)}
                       disabled={readOnly}
-                      placeholder="0"
-                      className="input-ink order-line-control order-line-control-summary-money px-2 text-right font-mono tabular-nums"
+                      placeholder="实付金额"
+                      className="input-ink order-line-control order-line-control-summary-money order-summary-input px-2 text-right"
                       style={{ width: "5rem", paddingLeft: "8px", paddingRight: "8px" }}
                     />
                   </span>
@@ -1296,15 +1586,6 @@ export function StockOutOrderDialog({
   );
 }
 
-function Field({ label, children }: { label: string; children: ReactNode }) {
-  return (
-    <div className="flex flex-col gap-1.5">
-      <span className="label-caps">{label}</span>
-      {children}
-    </div>
-  );
-}
-
 function PickerModal({
   title,
   onClose,
@@ -1375,6 +1656,232 @@ function EmptyState({ text }: { text: string }) {
   return (
     <div className="px-4 py-12 text-center text-[12.5px]" style={{ color: "var(--color-ink-faint)" }}>
       {text}
+    </div>
+  );
+}
+
+interface OwnerProfilePanelProps {
+  readOnly: boolean;
+  row: DraftRow;
+  ownerProfile: OwnerProfileDraft;
+  customerName: string;
+  customerLabel: string;
+  matchedCustomer: Counterparty | null;
+  lookupLoading: boolean;
+  ownerUploadError: string | null;
+  onChangeProfile: <K extends keyof OwnerProfileDraft>(key: K, value: OwnerProfileDraft[K]) => void;
+  onUpload: (side: "front" | "back", file: File) => void | Promise<void>;
+}
+
+function OwnerProfilePanel({
+  readOnly,
+  row,
+  ownerProfile,
+  customerName,
+  customerLabel,
+  matchedCustomer,
+  lookupLoading,
+  ownerUploadError,
+  onChangeProfile,
+  onUpload,
+}: OwnerProfilePanelProps) {
+  const trimmedCustomer = customerName.trim();
+  const showWarning = !trimmedCustomer
+    ? `请先选择${customerLabel},验车需要绑定车主资料`
+    : !matchedCustomer && !lookupLoading
+      ? `未在「往来对象」中找到与「${trimmedCustomer}」完全一致的客户,请先创建该客户后再勾选验车`
+      : null;
+
+  return (
+    <div
+      className="rounded-lg px-4 py-4 text-[12.5px]"
+      style={{
+        backgroundColor: "var(--color-surface-muted)",
+        boxShadow: "inset 0 0 0 1px var(--color-hairline)",
+      }}
+    >
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
+        <div className="label-caps">车主上牌资料（验车 = 上牌,信息将同步到该客户档案）</div>
+        {row.frame_numbers.length > 0 ? (
+          <div className="flex flex-wrap gap-1.5">
+            {row.frame_numbers.slice(0, 4).map((fn) => (
+              <span key={fn} className="pill pill-accent font-mono tabular-nums" title={fn}>
+                {fn.length > 14 ? `…${fn.slice(-12)}` : fn}
+              </span>
+            ))}
+            {row.frame_numbers.length > 4 ? (
+              <span className="pill font-mono tabular-nums">+{row.frame_numbers.length - 4}</span>
+            ) : null}
+          </div>
+        ) : (
+          <span className="text-[12px]" style={{ color: "var(--color-ink-faint)" }}>
+            尚未选择车架号
+          </span>
+        )}
+      </div>
+
+      {showWarning ? (
+        <div
+          className="mb-3 rounded-md px-3 py-2 text-[12px]"
+          style={{
+            backgroundColor: "var(--color-warning-wash, var(--color-surface))",
+            color: "var(--color-warning, var(--color-ink-muted))",
+            border: "1px solid var(--color-hairline)",
+          }}
+        >
+          {showWarning}
+        </div>
+      ) : null}
+
+      <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
+        <OwnerField label="车主姓名">
+          <input
+            value={trimmedCustomer || ""}
+            readOnly
+            disabled
+            className="input-ink order-line-control order-line-control-fill"
+            placeholder="同出库单客户"
+          />
+        </OwnerField>
+        <OwnerField label="手机号">
+          <input
+            value={ownerProfile.phone}
+            onChange={(e) => onChangeProfile("phone", sanitizePhoneInput(e.target.value))}
+            disabled={readOnly || !matchedCustomer}
+            inputMode="numeric"
+            maxLength={11}
+            className="input-ink order-line-control order-line-control-fill font-mono tabular-nums"
+            placeholder="11 位手机号"
+          />
+        </OwnerField>
+        <OwnerField label="身份证号">
+          <input
+            value={ownerProfile.id_card_number}
+            onChange={(e) => onChangeProfile("id_card_number", sanitizeIdCardInput(e.target.value))}
+            disabled={readOnly || !matchedCustomer}
+            maxLength={18}
+            autoCapitalize="characters"
+            className="input-ink order-line-control order-line-control-fill font-mono tabular-nums uppercase"
+            placeholder="18 位身份证号码（末位允许 X）"
+          />
+        </OwnerField>
+        <OwnerField label="住址" wide>
+          <input
+            value={ownerProfile.address}
+            onChange={(e) => onChangeProfile("address", e.target.value)}
+            disabled={readOnly || !matchedCustomer}
+            className="input-ink order-line-control order-line-control-fill"
+            placeholder="详细地址"
+          />
+        </OwnerField>
+        <OwnerField label="身份证正面">
+          <IdCardUpload
+            url={ownerProfile.id_card_front_url}
+            disabled={readOnly || !matchedCustomer}
+            onPick={(file) => onUpload("front", file)}
+          />
+        </OwnerField>
+        <OwnerField label="身份证反面">
+          <IdCardUpload
+            url={ownerProfile.id_card_back_url}
+            disabled={readOnly || !matchedCustomer}
+            onPick={(file) => onUpload("back", file)}
+          />
+        </OwnerField>
+      </div>
+
+      {ownerUploadError ? (
+        <p className="mt-3 text-[12px]" style={{ color: "var(--color-danger)" }}>
+          {ownerUploadError}
+        </p>
+      ) : null}
+    </div>
+  );
+}
+
+function OwnerField({
+  label,
+  wide,
+  children,
+}: {
+  label: string;
+  wide?: boolean;
+  children: ReactNode;
+}) {
+  return (
+    <div className={`flex flex-col gap-1.5 ${wide ? "md:col-span-2 xl:col-span-3" : ""}`}>
+      <span className="label-caps">{label}</span>
+      {children}
+    </div>
+  );
+}
+
+function IdCardUpload({
+  url,
+  disabled,
+  onPick,
+}: {
+  url: string;
+  disabled: boolean;
+  onPick: (file: File) => void | Promise<void>;
+}) {
+  return (
+    <div className="flex flex-wrap items-center gap-3">
+      {url ? (
+        <a
+          href={url}
+          target="_blank"
+          rel="noreferrer"
+          title="点击查看原图"
+          className="block overflow-hidden transition-shadow hover:shadow-md"
+          style={{
+            width: "128px",
+            height: "80px",
+            borderRadius: "var(--radius-md)",
+            border: "1px solid var(--color-hairline)",
+            backgroundColor: "var(--color-surface)",
+          }}
+        >
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img
+            src={url}
+            alt="身份证"
+            className="h-full w-full object-cover"
+            loading="lazy"
+          />
+        </a>
+      ) : (
+        <div
+          className="flex items-center justify-center text-[11.5px]"
+          style={{
+            width: "128px",
+            height: "80px",
+            borderRadius: "var(--radius-md)",
+            border: "1px dashed var(--color-hairline)",
+            color: "var(--color-ink-faint)",
+            backgroundColor: "var(--color-surface)",
+          }}
+        >
+          未上传
+        </div>
+      )}
+      <label
+        className={`btn-outline cursor-pointer text-[12px] ${disabled ? "pointer-events-none opacity-50" : ""}`}
+      >
+        {url ? "重新上传" : "上传"}
+        <input
+          type="file"
+          accept="image/jpeg,image/png,image/webp"
+          className="hidden"
+          disabled={disabled}
+          onChange={async (e) => {
+            const file = e.target.files?.[0];
+            if (!file) return;
+            await onPick(file);
+            e.target.value = "";
+          }}
+        />
+      </label>
     </div>
   );
 }

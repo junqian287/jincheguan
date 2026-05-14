@@ -1,4 +1,5 @@
 import json
+import re
 import uuid
 from datetime import datetime
 from decimal import Decimal
@@ -12,6 +13,52 @@ from app.modules.audit.domain.audit_log import AuditLog
 from app.modules.identity.domain.user import User
 from app.modules.audit.contracts.audit_log import AuditLogListResponse, AuditLogOut
 from app.shared.db.query_utils import count_rows, paginate_scalars
+
+
+_REDACTED = "***"
+
+# 完整剔除的字段名（值会被替换为 _REDACTED）。
+_DROP_FIELDS = frozenset(
+    {
+        "password",
+        "current_password",
+        "new_password",
+        "password_hash",
+        "secret",
+        "token",
+        "access_token",
+        "refresh_token",
+    }
+)
+
+# 需要遮罩的字段（保留前后字符，便于业务核对）。
+_MASK_FIELDS = frozenset(
+    {
+        "phone",
+        "mobile",
+        "id_card_number",
+        "id_card",
+        "card_number",
+        "bank_account",
+    }
+)
+
+# 附件类字段：长 URL/对象键不进入审计 detail，只保留长度信息。
+_ATTACHMENT_FIELDS = frozenset(
+    {
+        "object_key",
+        "id_card_front_key",
+        "id_card_back_key",
+        "id_card_front_url",
+        "id_card_back_url",
+        "image_url",
+        "avatar_url",
+        "access_url",
+    }
+)
+
+_PHONE_PATTERN = re.compile(r"^1\d{10}$")
+_ID_CARD_PATTERN = re.compile(r"^\d{17}[\dXx]$")
 
 
 def _json_default(value: Any) -> Any:
@@ -28,10 +75,63 @@ def _json_default(value: Any) -> Any:
     raise TypeError(f"unsupported audit value type: {type(value)!r}")
 
 
+def _mask_text(value: str) -> str:
+    stripped = value.strip()
+    if len(stripped) < 4:
+        return _REDACTED
+    if len(stripped) < 8:
+        return stripped[0] + "*" * (len(stripped) - 2) + stripped[-1]
+    keep_head = 3 if _PHONE_PATTERN.match(stripped) else 4
+    keep_tail = 4
+    if len(stripped) <= keep_head + keep_tail:
+        return _REDACTED
+    return f"{stripped[:keep_head]}{'*' * (len(stripped) - keep_head - keep_tail)}{stripped[-keep_tail:]}"
+
+
+def _redact_attachment(value: Any) -> str | None:
+    if value is None:
+        return None
+    text = str(value)
+    if not text:
+        return None
+    return f"<redacted:{len(text)}>"
+
+
+def _looks_like_pii(value: str) -> bool:
+    return bool(_PHONE_PATTERN.match(value) or _ID_CARD_PATTERN.match(value))
+
+
+def _sanitize_node(value: Any, *, key: str | None = None) -> Any:
+    lower_key = key.lower() if isinstance(key, str) else None
+
+    if lower_key in _DROP_FIELDS:
+        return _REDACTED if value is not None else None
+
+    if isinstance(value, dict):
+        return {k: _sanitize_node(v, key=k) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_sanitize_node(item, key=key) for item in value]
+
+    if value is None or isinstance(value, (bool, int, float, Decimal)):
+        return value
+
+    if isinstance(value, str):
+        if lower_key in _ATTACHMENT_FIELDS:
+            return _redact_attachment(value)
+        if lower_key in _MASK_FIELDS:
+            return _mask_text(value) if value else value
+        # 基于内容的兜底脱敏（即便字段名变化也能挡住明显的 PII）。
+        if _looks_like_pii(value.strip()):
+            return _mask_text(value)
+        return value
+
+    return value
+
+
 def to_audit_detail(payload: Any) -> dict | list | str | int | float | bool | None:
     if payload is None:
         return None
-    return json.loads(
+    raw = json.loads(
         json.dumps(
             payload,
             ensure_ascii=False,
@@ -39,6 +139,7 @@ def to_audit_detail(payload: Any) -> dict | list | str | int | float | bool | No
             default=_json_default,
         )
     )
+    return _sanitize_node(raw)
 
 
 async def log_audit_event(

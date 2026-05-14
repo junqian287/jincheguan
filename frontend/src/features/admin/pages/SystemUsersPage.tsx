@@ -4,8 +4,11 @@ import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { KeyRound, Loader2, Plus, Search, Shield, X } from "lucide-react";
 import {
   hasPermission,
+  PERMISSION_OPTIONS,
   ROLE_DESCRIPTIONS,
+  ROLE_PERMISSION_PRESETS,
   ROLE_OPTIONS,
+  type PermissionCode,
   type User,
   type UserRole,
   type UserStatus,
@@ -19,6 +22,12 @@ import { PortalDropdown } from "@/shared/ui";
 import { usePersistentPageState } from "@/shared/layout/hooks/usePersistentPageState";
 
 const USER_STATUSES: UserStatus[] = ["启用", "停用"];
+const DEFAULT_ROLE: UserRole = "店长";
+const DEFAULT_PASSWORD = "Staff-pass-2024";
+
+function getPresetPermissions(role: UserRole) {
+  return [...ROLE_PERMISSION_PRESETS[role]];
+}
 
 type UserDialogState =
   | { open: false; mode: "create" | "edit" | "reset"; user: null }
@@ -53,6 +62,7 @@ export default function SystemUsersPage() {
     role: UserRole;
     status: UserStatus;
     password: string;
+    permissions: PermissionCode[];
   }) {
     if (dialog.mode === "create") {
       await createUserMutation.mutateAsync({
@@ -60,6 +70,7 @@ export default function SystemUsersPage() {
         real_name: form.real_name,
         phone: form.phone || undefined,
         role: form.role,
+        permissions: form.permissions,
         status: form.status,
         password: form.password,
       });
@@ -70,6 +81,7 @@ export default function SystemUsersPage() {
           real_name: form.real_name,
           phone: form.phone || undefined,
           role: form.role,
+          permissions: form.permissions,
           status: form.status,
         },
       });
@@ -350,22 +362,27 @@ function UserDialog({
     role: UserRole;
     status: UserStatus;
     password: string;
+    permissions: PermissionCode[];
   }) => Promise<void>;
 }) {
   const [username, setUsername] = useState(user?.username ?? "");
   const [realName, setRealName] = useState(user?.real_name ?? "");
   const [phone, setPhone] = useState(user?.phone ?? "");
-  const [role, setRole] = useState<UserRole>(user?.role ?? "店长");
+  const [role, setRole] = useState<UserRole>(user?.role ?? DEFAULT_ROLE);
+  const [permissions, setPermissions] = useState<PermissionCode[]>(
+    user?.permissions ?? getPresetPermissions(DEFAULT_ROLE)
+  );
   const [status, setStatus] = useState<UserStatus>(user?.status ?? "启用");
-  const [password, setPassword] = useState("123456");
+  const [password, setPassword] = useState(DEFAULT_PASSWORD);
 
   useEffect(() => {
     setUsername(user?.username ?? "");
     setRealName(user?.real_name ?? "");
     setPhone(user?.phone ?? "");
-    setRole(user?.role ?? "店长");
+    setRole(user?.role ?? DEFAULT_ROLE);
+    setPermissions(user?.permissions ?? getPresetPermissions(DEFAULT_ROLE));
     setStatus(user?.status ?? "启用");
-    setPassword("123456");
+    setPassword(DEFAULT_PASSWORD);
   }, [user, mode, open]);
 
   if (!open) return null;
@@ -376,6 +393,24 @@ function UserDialog({
     reset: { title: "重置密码" },
   } as const;
   const { title } = titleMap[mode];
+  const permissionSet = new Set(permissions);
+  const permissionsLocked = role === "超级管理员";
+
+  function handleRoleChange(nextRole: UserRole) {
+    setRole(nextRole);
+    setPermissions(getPresetPermissions(nextRole));
+  }
+
+  function togglePermission(code: PermissionCode) {
+    if (permissionsLocked) return;
+    setPermissions((current) => {
+      if (current.includes(code)) {
+        return current.filter((item) => item !== code);
+      }
+      const selected = new Set([...current, code]);
+      return PERMISSION_OPTIONS.map((item) => item.code).filter((item) => selected.has(item));
+    });
+  }
 
   return (
     <div
@@ -430,7 +465,7 @@ function UserDialog({
                 border: "1px solid var(--color-accent-wash-strong)",
               }}
             >
-              创建后共享当前公司数据；岗位决定权限。
+              创建后共享当前公司数据；岗位带出预设权限。
             </div>
 
             <div className="mt-5 grid gap-4 md:grid-cols-2">
@@ -471,7 +506,7 @@ function UserDialog({
                   <Field label="角色">
                     <PortalDropdown
                       value={role}
-                      onChange={(value) => setRole(value as UserRole)}
+                      onChange={(value) => handleRoleChange(value as UserRole)}
                       options={ROLE_OPTIONS.map((item) => ({
                         value: item,
                         label: `${item} · ${ROLE_DESCRIPTIONS[item]}`,
@@ -487,6 +522,44 @@ function UserDialog({
                       className="w-full"
                     />
                   </Field>
+                  <FieldSet label="模块权限" className="md:col-span-2">
+                    <div className="grid gap-2 sm:grid-cols-2">
+                      {PERMISSION_OPTIONS.map((item) => {
+                        const checked = permissionsLocked || permissionSet.has(item.code);
+                        return (
+                          <label
+                            key={item.code}
+                            className="flex min-h-12 cursor-pointer items-center gap-3 rounded-md px-3 py-2.5 text-[13px]"
+                            style={{
+                              backgroundColor: checked
+                                ? "var(--color-accent-wash)"
+                                : "var(--color-surface-muted)",
+                              border: "1px solid var(--color-hairline)",
+                              color: "var(--color-ink)",
+                              opacity: permissionsLocked ? 0.88 : 1,
+                            }}
+                          >
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              disabled={permissionsLocked}
+                              onChange={() => togglePermission(item.code)}
+                              className="h-4 w-4 accent-[var(--color-accent)]"
+                            />
+                            <span className="min-w-0">
+                              <span className="block font-medium leading-5">{item.label}</span>
+                              <span
+                                className="block truncate text-[11px] leading-4"
+                                style={{ color: "var(--color-ink-muted)" }}
+                              >
+                                {item.description}
+                              </span>
+                            </span>
+                          </label>
+                        );
+                      })}
+                    </div>
+                  </FieldSet>
                 </>
               ) : null}
               {mode === "create" || mode === "reset" ? (
@@ -510,7 +583,17 @@ function UserDialog({
                 取消
               </button>
               <button
-                onClick={() => void onSubmit({ username, real_name: realName, phone, role, status, password })}
+                onClick={() =>
+                  void onSubmit({
+                    username,
+                    real_name: realName,
+                    phone,
+                    role,
+                    status,
+                    password,
+                    permissions: permissionsLocked ? getPresetPermissions(role) : permissions,
+                  })
+                }
                 disabled={busy}
                 className="btn-ink disabled:opacity-60"
               >
@@ -539,6 +622,23 @@ function Field({
       <span className="label-caps">{label}</span>
       {children}
     </label>
+  );
+}
+
+function FieldSet({
+  label,
+  children,
+  className,
+}: {
+  label: string;
+  children: ReactNode;
+  className?: string;
+}) {
+  return (
+    <div className={`flex flex-col gap-1.5 ${className ?? ""}`}>
+      <span className="label-caps">{label}</span>
+      {children}
+    </div>
   );
 }
 

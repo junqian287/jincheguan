@@ -16,6 +16,7 @@ from app.modules.procurement.api import (
     stock_in_orders_router,
 )
 from app.modules.reporting.api import dashboard_router
+from app.modules.inspection.api import inspection_router
 from app.modules.sales.api import (
     sales_documents_router,
     sales_exchange_orders_router,
@@ -48,5 +49,6 @@ protected_router.include_router(vehicles_router)
 protected_router.include_router(warehouses_router)
 protected_router.include_router(stock_in_orders_router)
 protected_router.include_router(stock_out_orders_router)
+protected_router.include_router(inspection_router)
 protected_router.include_router(upload_router)
 api_router.include_router(protected_router)

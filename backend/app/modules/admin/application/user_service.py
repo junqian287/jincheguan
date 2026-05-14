@@ -5,7 +5,8 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.shared.web.exceptions import BadRequestError, NotFoundError
-from app.shared.security.security import get_password_hash
+from app.shared.security.permissions import has_permission, normalize_permission_codes
+from app.shared.security.security import assert_password_strength, get_password_hash
 from app.modules.identity.domain.user import User
 from app.modules.identity.contracts.user import (
     UserCreate,
@@ -41,16 +42,25 @@ class UserService:
         return UserListResponse(total=total, items=[UserOut.model_validate(item) for item in items])
 
     async def create_user(self, data: UserCreate) -> UserOut:
-        await self._ensure_unique(None, data.username.strip(), self._normalize_optional_text(data.phone))
+        normalized_username = data.username.strip()
+        normalized_phone = self._normalize_optional_text(data.phone)
+        assert_password_strength(
+            data.password,
+            username=normalized_username,
+            phone=normalized_phone,
+        )
+        await self._ensure_unique(None, normalized_username, normalized_phone)
         await self._ensure_current_user_company_scope()
+        permission_codes = self._normalize_permissions(data.role, data.permissions)
         user = User(
             tenant_id=self.company_id,
             company_name=self.current_user.company_name or self.current_user.real_name.strip(),
-            username=data.username.strip(),
-            phone=self._normalize_optional_text(data.phone),
+            username=normalized_username,
+            phone=normalized_phone,
             password_hash=get_password_hash(data.password),
             real_name=data.real_name.strip(),
             role=data.role,
+            permission_codes=permission_codes,
             status=data.status,
         )
         self.db.add(user)
@@ -78,13 +88,16 @@ class UserService:
         before = UserOut.model_validate(user).model_dump(mode="json")
         next_role = data.role if data.role is not None else user.role
         next_status = data.status if data.status is not None else user.status
+        next_permissions = self._resolve_next_permissions(user, next_role, data)
         await self._ensure_company_admin_guard(user, next_role, next_status)
+        self._ensure_self_management_guard(user, next_permissions, next_status)
         if data.phone is not None:
             user.phone = self._normalize_optional_text(data.phone)
         if data.real_name is not None:
             user.real_name = data.real_name.strip()
         if data.role is not None:
             user.role = data.role
+        user.permission_codes = next_permissions
         if data.status is not None:
             user.status = data.status
         await self._ensure_unique(user.id, user.username, user.phone)
@@ -113,6 +126,11 @@ class UserService:
     async def reset_password(self, user_id: uuid.UUID, data: UserResetPassword) -> None:
         await self._ensure_current_user_company_scope()
         user = await self._get_user_or_404(user_id)
+        assert_password_strength(
+            data.password,
+            username=user.username,
+            phone=user.phone,
+        )
         user.password_hash = get_password_hash(data.password)
         user.auth_version += 1
         await self.db.flush()
@@ -144,15 +162,15 @@ class UserService:
         if user_id is not None:
             stmt = stmt.where(User.id != user_id)
         result = await self.db.execute(stmt)
-        for row in result.scalars().all():
-            if row.username.casefold() == username.casefold():
-                raise BadRequestError("用户名已存在")
-            if phone and row.phone == phone:
-                raise BadRequestError("手机号已存在")
+        if any(True for _ in result.scalars().all()):
+            raise BadRequestError("账号信息无法使用，请更换后重试")
 
     async def _ensure_current_user_company_scope(self) -> None:
         if self.current_user.tenant_id is None:
             self.current_user.tenant_id = self.current_user.id
+            await self.db.flush()
+        if self.current_user.permission_codes is None:
+            self.current_user.permission_codes = self._normalize_permissions(self.current_user.role, None)
             await self.db.flush()
         self.company_id = self.current_user.company_id
 
@@ -174,13 +192,43 @@ class UserService:
         if remaining_admins == 0:
             raise BadRequestError("公司至少需要保留一个启用的超级管理员")
 
+    def _resolve_next_permissions(
+        self,
+        user: User,
+        next_role: str,
+        data: UserUpdate,
+    ) -> list[str]:
+        if data.permissions is not None:
+            return self._normalize_permissions(next_role, data.permissions)
+        if data.role is not None:
+            return self._normalize_permissions(next_role, None)
+        return self._normalize_permissions(next_role, user.permission_codes)
+
+    def _ensure_self_management_guard(
+        self,
+        user: User,
+        next_permissions: list[str],
+        next_status: str,
+    ) -> None:
+        if user.id != self.current_user.id:
+            return
+        if next_status != "启用":
+            raise BadRequestError("不能停用当前登录账号")
+        if not has_permission(next_permissions, "users.manage"):
+            raise BadRequestError("不能移除当前登录账号的账号管理权限")
+
+    @staticmethod
+    def _normalize_permissions(role: str, permissions: list[str] | None) -> list[str]:
+        try:
+            return normalize_permission_codes(role, permissions)
+        except ValueError as exc:
+            raise BadRequestError(str(exc)) from exc
+
     @staticmethod
     def _raise_identity_integrity_error(exc: IntegrityError) -> None:
         message = str(exc.orig).lower()
-        if "username" in message:
-            raise BadRequestError("用户名已存在") from exc
-        if "phone" in message:
-            raise BadRequestError("手机号已存在") from exc
+        if "username" in message or "phone" in message:
+            raise BadRequestError("账号信息无法使用，请更换后重试") from exc
         raise
 
     @staticmethod

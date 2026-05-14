@@ -921,7 +921,10 @@ class FinanceService:
     ) -> list[dict[str, str | int | None]]:
         normalized: list[dict[str, str | int | None]] = []
         for attachment in attachments or []:
-            object_key = storage_service.normalize_object_reference(attachment.object_key)
+            object_key = storage_service.normalize_object_reference(
+                attachment.object_key,
+                expected_owner_user_id=self.owner_user_id,
+            )
             if object_key is None:
                 raise BadRequestError("附件对象标识无效")
             normalized.append(
@@ -940,15 +943,17 @@ class FinanceService:
     ) -> list[FinancialAttachment]:
         items: list[FinancialAttachment] = []
         for attachment in attachments or []:
-            object_key = storage_service.normalize_object_reference(
-                str(attachment.get("object_key") or "")
-            )
+            raw_key = str(attachment.get("object_key") or "")
+            object_key = storage_service.normalize_object_reference(raw_key)
             if object_key is None:
                 continue
+            access_url = storage_service.resolve_access_url(
+                object_key, expected_owner_user_id=self.owner_user_id
+            )
             items.append(
                 FinancialAttachment(
                     object_key=object_key,
-                    access_url=storage_service.resolve_access_url(object_key),
+                    access_url=access_url,
                     file_name=str(attachment.get("file_name") or object_key.rsplit("/", 1)[-1]),
                     content_type=self._normalize_optional_text(
                         attachment.get("content_type") if isinstance(attachment.get("content_type"), str) else None

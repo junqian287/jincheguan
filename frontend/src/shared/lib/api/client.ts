@@ -1,7 +1,17 @@
-import axios, { type AxiosRequestConfig } from "axios";
+import axios, { AxiosHeaders, type AxiosRequestConfig } from "axios";
+
+export const API_BASE_URL = process.env.NEXT_PUBLIC_API_BASE_URL?.trim() || "";
+const CSRF_COOKIE_NAME = "ev_erp_csrf_token";
+const CSRF_HEADER_NAME = "X-CSRF-Token";
+const UNSAFE_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
+
+export function buildApiUrl(path: string): string {
+  if (!API_BASE_URL) return path;
+  return new URL(path, API_BASE_URL).toString();
+}
 
 export const apiClient = axios.create({
-  baseURL: process.env.NEXT_PUBLIC_API_BASE_URL ?? "http://localhost:8001",
+  baseURL: API_BASE_URL,
   headers: { "Content-Type": "application/json" },
   timeout: 15000,
   withCredentials: true,
@@ -29,8 +39,28 @@ export function withIdempotency(
   };
 }
 
+function readCookie(name: string): string | null {
+  if (typeof document === "undefined") return null;
+  const prefix = `${name}=`;
+  const item = document.cookie
+    .split(";")
+    .map((part) => part.trim())
+    .find((part) => part.startsWith(prefix));
+  if (!item) return null;
+  return decodeURIComponent(item.slice(prefix.length));
+}
+
+export function getCsrfToken(): string | null {
+  return readCookie(CSRF_COOKIE_NAME);
+}
+
 export function buildAuthHeaders(headers?: HeadersInit): Headers {
-  return new Headers(headers);
+  const nextHeaders = new Headers(headers);
+  const csrfToken = getCsrfToken();
+  if (csrfToken) {
+    nextHeaders.set(CSRF_HEADER_NAME, csrfToken);
+  }
+  return nextHeaders;
 }
 
 function normalizeErrorDetail(detail: unknown): string | null {
@@ -93,17 +123,28 @@ async function clearServerSession() {
   if (typeof window === "undefined" || isClearingServerSession) return;
   isClearingServerSession = true;
   try {
-    const logoutUrl = new URL(
-      "/api/v1/auth/logout",
-      apiClient.defaults.baseURL ?? window.location.origin
-    ).toString();
-    await fetch(logoutUrl, { method: "POST", credentials: "include" });
+    await fetch(buildApiUrl("/api/v1/auth/logout"), {
+      method: "POST",
+      credentials: "include",
+      headers: buildAuthHeaders(),
+    });
   } catch {
     // ignore cleanup failure and still force local logout
   } finally {
     isClearingServerSession = false;
   }
 }
+
+apiClient.interceptors.request.use((config) => {
+  const method = (config.method ?? "get").toUpperCase();
+  const csrfToken = getCsrfToken();
+  if (csrfToken && UNSAFE_METHODS.has(method)) {
+    const headers = AxiosHeaders.from(config.headers);
+    headers.set(CSRF_HEADER_NAME, csrfToken);
+    config.headers = headers;
+  }
+  return config;
+});
 
 apiClient.interceptors.response.use(
   (res) => res,

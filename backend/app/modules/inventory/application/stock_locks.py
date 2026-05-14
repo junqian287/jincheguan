@@ -3,6 +3,7 @@ from collections import defaultdict
 from typing import Iterable
 
 from sqlalchemy import select
+from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.modules.catalog.domain.vehicle import Vehicle, VehicleSKU
@@ -56,6 +57,32 @@ async def lock_vehicle_units_by_frame_numbers(
     result = await db.execute(stmt)
     rows = list(result.scalars().all())
     return {row.frame_number: row for row in rows}
+
+
+async def lock_frame_number_keys(
+    db: AsyncSession,
+    frame_numbers: Iterable[str],
+) -> None:
+    """Serialize operations for frame numbers even before rows exist.
+
+    PostgreSQL row locks cannot lock a missing VehicleUnit row. Without this
+    transaction-level advisory lock, two concurrent stock-in confirmations can
+    both validate the same new frame number as available and only fail later on
+    the primary-key insert.
+    """
+    normalized_frames = _unique_sorted(frame_numbers)
+    if not normalized_frames:
+        return
+
+    bind = db.get_bind()
+    if bind.dialect.name != "postgresql":
+        return
+
+    for frame_number in normalized_frames:
+        await db.execute(
+            text("SELECT pg_advisory_xact_lock(hashtextextended(:frame_number, 0))"),
+            {"frame_number": str(frame_number)},
+        )
 
 
 async def lock_vehicle_units_by_skus(

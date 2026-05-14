@@ -140,23 +140,40 @@ export default function PurchaseDocumentsPage() {
     const kind = searchParams.get("kind");
     const id = searchParams.get("id");
     const status = searchParams.get("status");
-    const nextFilters: Partial<typeof filters> = {};
-    if (kind && DOCUMENT_KIND_SET.has(kind as "all" | PurchaseDocumentKind)) {
-      nextFilters.kind = kind;
-    }
-    if (status) nextFilters.status = status;
-    if (Object.keys(nextFilters).length > 0) {
-      setFilters((prev) => ({ ...prev, ...nextFilters }));
+    const hasDocumentKind = kind && kind !== "all" && DOCUMENT_KIND_SET.has(kind as PurchaseDocumentKind);
+    if (id && hasDocumentKind) {
+      setFilters({
+        kind,
+        status: status ?? "全部",
+        counterparty_name: "全部",
+        search: "",
+        start_date: "",
+        end_date: "",
+      });
+      setSearchInput("");
       setPage(0);
-    }
-    if (id && kind && kind !== "all" && DOCUMENT_KIND_SET.has(kind as PurchaseDocumentKind)) {
       setActiveDocument({
         kind: kind as PurchaseDocumentKind,
         id,
         mode: status === "草稿" ? "edit" : "view",
       });
+      return;
     }
-  }, [filters, searchParams, setFilters, setPage]);
+
+    const hasUrlFilters = Boolean(kind || status);
+    if (hasUrlFilters) {
+      setFilters({
+        kind: kind && DOCUMENT_KIND_SET.has(kind as "all" | PurchaseDocumentKind) ? kind : "all",
+        status: status ?? "全部",
+        counterparty_name: "全部",
+        search: "",
+        start_date: "",
+        end_date: "",
+      });
+      setSearchInput("");
+      setPage(0);
+    }
+  }, [searchParams, setFilters, setPage, setSearchInput]);
 
   const documentQuery = usePurchaseDocuments({
     ...filters,

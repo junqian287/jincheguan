@@ -3,7 +3,7 @@ from datetime import datetime
 from decimal import Decimal
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 StockOutOrderStatus = Literal["草稿", "已出库", "已作废"]
 StockOutType = Literal["批发", "零售", "其他"]
@@ -53,11 +53,20 @@ class StockOutFrameOptionsOut(BaseModel):
     available_frame_numbers: list[str] = Field(default_factory=list)
 
 
+class VehicleUnitOutboundFlags(BaseModel):
+    """与 frame_numbers 按下标对齐的单车出库代办标记。"""
+
+    needs_plate: bool = False
+    needs_inspection: bool = False
+    owner_counterparty_id: uuid.UUID | None = None
+
+
 class StockOutOrderItemInput(BaseModel):
     sku_id: uuid.UUID
     quantity: int = Field(..., gt=0)
     unit_price: Decimal | None = Field(None, ge=0)
     frame_numbers: list[str] = Field(default_factory=list)
+    vehicle_unit_inputs: list[VehicleUnitOutboundFlags] = Field(default_factory=list)
     remark: str | None = Field(None, max_length=200)
 
 
@@ -91,9 +100,22 @@ class StockOutOrderItemOut(BaseModel):
     unit_price: Decimal
     line_total: Decimal
     frame_numbers: list[str] = Field(default_factory=list)
+    vehicle_unit_inputs: list[VehicleUnitOutboundFlags] = Field(default_factory=list)
     remark: str | None = None
     sort_order: int
     created_at: datetime
+
+    @field_validator("vehicle_unit_inputs", mode="before")
+    @classmethod
+    def _coerce_vehicle_unit_inputs(cls, value: object) -> object:
+        if value is None:
+            return []
+        if isinstance(value, list):
+            return [
+                VehicleUnitOutboundFlags.model_validate(item) if isinstance(item, dict) else item
+                for item in value
+            ]
+        return value
 
 
 class StockOutOrderSummaryOut(BaseModel):

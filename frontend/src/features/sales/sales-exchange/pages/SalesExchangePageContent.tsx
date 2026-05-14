@@ -23,11 +23,12 @@ import { OrderFormPage } from "@/shared/orders";
 type FormState = { mode: "create" | "edit"; orderId: string | null };
 
 export function SalesExchangePageContent({
-  businessType,
+  businessType: initialBusinessType = "零售",
 }: {
-  businessType: SalesBusinessType;
-  exportPrefix: string;
+  businessType?: SalesBusinessType;
+  exportPrefix?: string;
 }) {
+  const [businessType, setBusinessType] = useState<SalesBusinessType>(initialBusinessType);
   const moduleLabel = getModuleLabelForBusiness(businessType);
   const customerLabel = getCounterpartyLabelForBusiness(businessType);
   const [formState, setFormState] = useState<FormState>({ mode: "create", orderId: null });
@@ -49,6 +50,12 @@ export function SalesExchangePageContent({
     setDialogSeed(null);
     setFormState({ mode: "create", orderId: null });
     setFormRevision((current) => current + 1);
+  }
+
+  function handleBusinessTypeChange(nextBusinessType: SalesBusinessType) {
+    if (nextBusinessType === businessType) return;
+    setBusinessType(nextBusinessType);
+    resetForm();
   }
 
   async function handleSaveDraft(payload: SalesExchangeDialogPayload) {
@@ -75,7 +82,7 @@ export function SalesExchangePageContent({
   return (
     <OrderFormPage>
       <SalesExchangeOrderDialog
-        key={formRevision}
+        key={`${businessType}-${formRevision}`}
         open
         mode={formState.mode}
         order={formState.mode === "edit" ? dialogSeed : null}
@@ -85,6 +92,7 @@ export function SalesExchangePageContent({
         customerLabel={customerLabel}
         busy={dialogBusy}
         presentation="page"
+        onBusinessTypeChange={handleBusinessTypeChange}
         onReset={resetForm}
         onClose={resetForm}
         onSaveDraft={handleSaveDraft}

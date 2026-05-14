@@ -5,11 +5,17 @@ from fastapi import APIRouter, File, Form, HTTPException, UploadFile
 from app.modules.files.contracts.upload import UploadedFileResponse
 from app.modules.identity.application.auth_service import CurrentUserDep
 from app.shared.config.settings import settings
+from app.shared.security.permissions import PermissionCode, has_permission
 from app.shared.storage.service import storage_service
+from app.shared.web.exceptions import BadRequestError
 
 router = APIRouter(prefix="/upload", tags=["upload"])
 
-UploadPurpose = Literal["vehicle_image", "stock_in_attachment", "financial_attachment"]
+UploadPurpose = Literal[
+    "vehicle_image",
+    "financial_attachment",
+    "counterparty_attachment",
+]
 
 ATTACHMENT_ALLOWED_CONTENT_TYPES = {
     "application/pdf",
@@ -33,19 +39,35 @@ IMAGE_ALLOWED_CONTENT_TYPES = {
 def _resolve_upload_policy(purpose: UploadPurpose) -> tuple[str, set[str], int]:
     if purpose == "vehicle_image":
         return ("vehicle-images", IMAGE_ALLOWED_CONTENT_TYPES, settings.UPLOAD_IMAGE_MAX_BYTES)
-    if purpose == "stock_in_attachment":
-        return (
-            "stock-in-attachments",
-            ATTACHMENT_ALLOWED_CONTENT_TYPES,
-            settings.UPLOAD_ATTACHMENT_MAX_BYTES,
-        )
     if purpose == "financial_attachment":
         return (
             "financial-attachments",
             ATTACHMENT_ALLOWED_CONTENT_TYPES,
             settings.UPLOAD_ATTACHMENT_MAX_BYTES,
         )
+    if purpose == "counterparty_attachment":
+        return (
+            "counterparty-attachments",
+            ATTACHMENT_ALLOWED_CONTENT_TYPES,
+            settings.UPLOAD_ATTACHMENT_MAX_BYTES,
+        )
     raise HTTPException(status_code=400, detail="不支持的上传类型")
+
+
+def _required_permission_for_purpose(purpose: UploadPurpose) -> PermissionCode:
+    if purpose == "vehicle_image":
+        return "inventory.manage"
+    if purpose == "financial_attachment":
+        return "finance.manage"
+    if purpose == "counterparty_attachment":
+        return "counterparties.manage"
+    raise HTTPException(status_code=400, detail="不支持的上传类型")
+
+
+def _ensure_upload_permission(*, current_user: CurrentUserDep, purpose: UploadPurpose) -> None:
+    required_permission = _required_permission_for_purpose(purpose)
+    if not has_permission(current_user.permissions, required_permission):
+        raise BadRequestError("当前账号没有权限执行该操作")
 
 
 def _validate_upload_metadata(
@@ -88,6 +110,7 @@ async def _upload_file(
     current_user: CurrentUserDep,
     purpose: UploadPurpose,
 ) -> UploadedFileResponse:
+    _ensure_upload_permission(current_user=current_user, purpose=purpose)
     filename, content_type, max_bytes, category = _validate_upload_metadata(
         filename=file.filename,
         content_type=file.content_type,

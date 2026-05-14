@@ -1,6 +1,5 @@
 import { apiClient, withIdempotency } from "@/shared/lib/api/client";
 import type {
-  StockInAttachment,
   StockInFilters,
   StockInMeta,
   StockInOrderDetail,
@@ -18,8 +17,6 @@ export interface StockInUpsertPayload {
   supplier_name?: string;
   handler_name?: string;
   warehouse_name?: string;
-  remark?: string;
-  attachments?: StockInAttachment[];
   items: StockInOrderItemInput[];
 }
 

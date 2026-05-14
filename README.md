@@ -39,6 +39,30 @@ npm run dev
 - Redis：localhost:6380
 - MinIO 控制台：http://localhost:9003（账号/密码：minioadmin/minioadmin）
 
+## Docker 开发模式
+
+如果不想在本机安装 Python / Node 依赖，又希望改代码后立刻生效，用开发容器：
+
+```bash
+docker compose down
+docker compose --profile dev up -d --build
+```
+
+这个模式会启动：
+
+- `backend-dev`：挂载 `backend/` 本地源码，使用 `uvicorn --reload`
+- `frontend-dev`：挂载 `frontend/` 本地源码，使用 `npm run dev`
+- `db`、`redis`、`minio`：仍然由 Docker 管理
+
+开发时访问仍然是：http://localhost:3100
+
+这种模式下，修改前端代码后刷新页面就会看到变化，不需要重新 build 前端镜像。
+如果改了 `frontend/package.json` 或 `frontend/package-lock.json`，重启前端开发容器：
+
+```bash
+docker compose restart frontend-dev
+```
+
 ## 全 Docker 模式
 
 上线前自测或演示时，用全 Docker：
@@ -49,6 +73,29 @@ docker compose --profile full up -d --build
 
 全 Docker 会同时启动前端、后端、PostgreSQL、Redis、MinIO。
 后端容器启动时会自动执行 Alembic 数据库迁移。
+全 Docker 的前端是构建后的生产包，不挂载本地源码；日常改前端不要用这个模式。
+
+## 上线前安全检查
+
+上线或预发环境至少确认这些环境变量已经替换为真实值：
+
+- `SECRET_KEY`：使用强随机串，例如 `openssl rand -hex 48`
+- `PII_FERNET_KEYS`：使用 Fernet key，执行 `python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"` 生成
+- `INITIAL_ADMIN_USERNAME`、`INITIAL_ADMIN_PASSWORD`：生产首次管理员，必须和本地 `admin/admin123` 不同
+- `POSTGRES_PASSWORD`、`DATABASE_URL`、`MINIO_ROOT_USER`、`MINIO_ROOT_PASSWORD`、`S3_ACCESS_KEY`、`S3_SECRET_KEY`：不要使用示例默认值
+- `CORS_ORIGINS`、`AUTH_COOKIE_SECURE`、`AUTH_COOKIE_SAMESITE`、`AUTH_COOKIE_DOMAIN`：按真实 HTTPS 域名配置
+- `TRUST_PROXY_HEADERS`：只有后端不对公网直连、且可信反向代理会覆盖 `X-Forwarded-For` 时才设为 `true`
+- `PUBLIC_REGISTRATION_ENABLED`：如果生产环境不允许外部自助开户注册，设为 `false`
+- `EXPOSE_OPENAPI_IN_PRODUCTION`：生产默认保持 `false`
+
+数据库迁移要在同一套 `PII_FERNET_KEYS` 环境下执行：
+
+```bash
+cd backend
+alembic upgrade head
+```
+
+这样 `0056` 迁移才能把旧身份证号明文一并加密。
 
 ## 分支协作
 
@@ -92,6 +139,16 @@ uvicorn app.main:app --reload --port 8001
 ./scripts/backup_postgres.sh
 ```
 
+### 手动备份 MinIO 图片和附件
+```bash
+./scripts/backup_minio.sh
+```
+
+### 生产巡检
+```bash
+./scripts/audit_production.sh
+```
+
 ### 恢复 PostgreSQL
 ```bash
 ./scripts/restore_postgres.sh ./backups/postgres-20260415-210000.sql.gz
@@ -119,6 +176,15 @@ python3 scripts/check_docs.py
 python3 scripts/check_boundaries.py
 python3 scripts/generate_docs.py --check
 ```
+
+前端核心页面冒烟检查：
+
+```bash
+cd frontend
+npm run smoke
+```
+
+这个命令会注册一个本地测试账号，登录后访问经营总览、商品、颜色组、采购、入库、销售、财务、设置等核心页面，并检查是否出现 `Network Error`、加载失败或 500 级接口错误。
 
 ---
 

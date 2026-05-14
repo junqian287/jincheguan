@@ -86,6 +86,28 @@ const QUICK_CREATE_CONFIG: Record<CounterpartyRole, CounterpartyQuickCreateConfi
     errorMessage: "经销商创建失败",
     remarkPlaceholder: "合作条款 / 结算方式",
   },
+  检测人: {
+    eyebrow: "检测人",
+    title: "新增检测代办人",
+    closeLabel: "关闭",
+    nameLabel: "姓名 / 简称",
+    namePlaceholder: "代办人称呼",
+    subjectType: "个人",
+    nameRequiredMessage: "请填写名称",
+    errorMessage: "创建失败",
+    remarkPlaceholder: "联系方式备注",
+  },
+  检测场: {
+    eyebrow: "检测场",
+    title: "新增检测场",
+    closeLabel: "关闭",
+    nameLabel: "检测场名称",
+    namePlaceholder: "检测场全称",
+    subjectType: "企业",
+    nameRequiredMessage: "请填写检测场名称",
+    errorMessage: "创建失败",
+    remarkPlaceholder: "地址 / 电话备注",
+  },
 };
 
 export function CounterpartyQuickCreateDialog({

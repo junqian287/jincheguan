@@ -1,6 +1,11 @@
+import re
 import uuid
 from datetime import datetime, timezone
 from decimal import Decimal
+
+# 客户上牌资料 — 手机号 11 位纯数字;身份证号 18 位(前 17 位数字,末位数字或大写 X)
+_PHONE_PATTERN = re.compile(r"^\d{11}$")
+_ID_CARD_PATTERN = re.compile(r"^\d{17}[\dX]$")
 
 from sqlalchemy import and_, case, delete, distinct, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -29,6 +34,7 @@ from app.modules.sales.contracts.stock_out import (
     StockOutProductOption,
     StockOutStatsOut,
     StockOutVehicleOption,
+    VehicleUnitOutboundFlags,
 )
 from app.shared.db.query_utils import (
     count_rows,
@@ -45,6 +51,7 @@ from app.modules.inventory.application.stock_locks import (
 )
 from app.modules.partners.application.query_helpers import list_counterparty_names_by_role_rules
 from app.shared.idempotency.service import execute_idempotent_request
+from app.shared.security.pii_crypto import decrypt_id_card_number
 from app.modules.inventory.application.warehouse_service import (
     list_enabled_warehouse_names,
     resolve_warehouse_name,
@@ -534,6 +541,25 @@ class StockOutService:
                 raise BadRequestError(f"车架号重复：{duplicate_frame}")
             seen_frame_numbers.update(frame_numbers)
 
+            unit_inputs_raw = list(item.vehicle_unit_inputs or [])
+            if requires_frame_tracking:
+                if len(unit_inputs_raw) == 0:
+                    unit_payload = [VehicleUnitOutboundFlags().model_dump(mode="json") for _ in frame_numbers]
+                elif len(unit_inputs_raw) != len(frame_numbers):
+                    raise BadRequestError(
+                        f"{product['vehicle_name']}{f' · {product['sku_color']}' if product['sku_color'] else ''} "
+                        "代办上牌/验车设置项数必须与车架号数量一致"
+                    )
+                else:
+                    unit_payload = [u.model_dump(mode="json") for u in unit_inputs_raw]
+            else:
+                if unit_inputs_raw:
+                    raise BadRequestError(
+                        f"{product['vehicle_name']}{f' · {product['sku_color']}' if product['sku_color'] else ''} "
+                        "非整车类无需填写单车代办信息"
+                    )
+                unit_payload = []
+
             unit_price = Decimal(str(item.unit_price or product["default_unit_price"] or 0))
             line_total = unit_price * item.quantity
             order.items.append(
@@ -550,6 +576,7 @@ class StockOutService:
                     unit_price=unit_price,
                     line_total=line_total,
                     frame_numbers=frame_numbers,
+                    vehicle_unit_inputs=unit_payload,
                     remark=self._normalize_optional_text(item.remark),
                     sort_order=index,
                 )
@@ -597,6 +624,7 @@ class StockOutService:
 
     async def _confirm_order(self, order: StockOutOrder) -> None:
         self._ensure_confirmable(order)
+        await self._validate_plate_prerequisites(order)
         sku_map = await lock_owned_skus(
             self.db,
             owner_user_id=self.owner_user_id,
@@ -652,6 +680,8 @@ class StockOutService:
                     f"{item.vehicle_name}{f' · {item.sku_color}' if item.sku_color else ''} 无需选择车架号"
                 )
 
+        default_counterparty_id = await self._resolve_counterparty_id(order.customer_name)
+
         for item in order.items:
             sku = sku_map[item.sku_id]
             units = (
@@ -680,13 +710,29 @@ class StockOutService:
                     remark=item.remark or "确认出库",
                 )
             )
-            for unit in units:
+            for idx, unit in enumerate(units):
+                flags = StockOutService._get_unit_flags_from_item(item, idx)
+                needs_plate = bool(flags.get("needs_plate"))
+                needs_insp = bool(flags.get("needs_inspection"))
+                owner_raw = flags.get("owner_counterparty_id")
+                owner_id: uuid.UUID | None
+                if owner_raw in (None, ""):
+                    owner_id = None
+                else:
+                    owner_id = uuid.UUID(str(owner_raw)) if not isinstance(owner_raw, uuid.UUID) else owner_raw
                 unit.status = "out_stock"
                 unit.outbound_order_id = order.id
                 unit.outbound_order_no = order.order_no
                 unit.outbound_type = order.outbound_type
                 unit.customer_name = order.customer_name
                 unit.outbound_at = order.outbound_at
+                unit.owner_counterparty_id = owner_id or default_counterparty_id
+                unit.needs_plate = needs_plate
+                unit.needs_inspection = needs_insp
+                unit.inspection_status = "pending" if needs_insp else "na"
+                unit.plate_status = "pending" if needs_plate else "na"
+                unit.plate_number = None
+                unit.current_inspection_task_id = None
 
         order.status = "已出库"
         order.confirmed_at = datetime.now(timezone.utc)
@@ -1003,6 +1049,68 @@ class StockOutService:
         )
         counterparty = result.scalar_one_or_none()
         return counterparty.id if counterparty is not None else None
+
+    async def _get_counterparty_by_name(self, customer_name: str | None) -> Counterparty | None:
+        if not customer_name:
+            return None
+        result = await self.db.execute(
+            select(Counterparty).where(
+                Counterparty.owner_user_id == self.owner_user_id,
+                Counterparty.name == customer_name,
+            )
+        )
+        return result.scalar_one_or_none()
+
+    @staticmethod
+    def _ensure_counterparty_plate_ready(counterparty: Counterparty) -> None:
+        try:
+            id_plain = decrypt_id_card_number(counterparty.id_card_number)
+        except (ValueError, RuntimeError) as exc:
+            raise BadRequestError("客户身份证数据异常，请在往来对象中重新保存身份证号") from exc
+        if not (counterparty.phone and counterparty.address and id_plain):
+            raise BadRequestError("代办上牌需完整填写客户电话、住址、身份证号，并上传身份证正反面")
+        if not (
+            (counterparty.id_card_front_key or counterparty.id_card_front_url)
+            and (counterparty.id_card_back_key or counterparty.id_card_back_url)
+        ):
+            raise BadRequestError("代办上牌需完整填写客户电话、住址、身份证号，并上传身份证正反面")
+        phone = (counterparty.phone or "").strip()
+        if not _PHONE_PATTERN.match(phone):
+            raise BadRequestError("客户手机号格式不正确，必须为 11 位数字")
+        id_card = (id_plain or "").strip().upper()
+        if not _ID_CARD_PATTERN.match(id_card):
+            raise BadRequestError(
+                "客户身份证号格式不正确，必须为 18 位（前 17 位数字，末位数字或大写 X）"
+            )
+
+    async def _validate_plate_prerequisites(self, order: StockOutOrder) -> None:
+        any_plate = False
+        for line in order.items:
+            if not _requires_frame_tracking(line.vehicle_category):
+                continue
+            for idx, _ in enumerate(line.frame_numbers):
+                flags = StockOutService._get_unit_flags_from_item(line, idx)
+                if bool(flags.get("needs_plate")):
+                    any_plate = True
+                    break
+            if any_plate:
+                break
+        if not any_plate:
+            return
+        if not order.customer_name:
+            raise BadRequestError("已勾选代办上牌，必须选择客户")
+        counterparty = await self._get_counterparty_by_name(order.customer_name)
+        if counterparty is None:
+            raise BadRequestError("已勾选代办上牌，请先在往来对象中建立该客户并完善资料")
+        self._ensure_counterparty_plate_ready(counterparty)
+
+    @staticmethod
+    def _get_unit_flags_from_item(item: StockOutOrderItem, index: int) -> dict:
+        raw = item.vehicle_unit_inputs or []
+        if index < 0 or index >= len(raw):
+            return {}
+        entry = raw[index]
+        return entry if isinstance(entry, dict) else {}
 
     async def _attach_special_status(self, orders: list[StockOutOrder]) -> None:
         if not orders:

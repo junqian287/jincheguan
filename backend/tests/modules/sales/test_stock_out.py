@@ -12,7 +12,7 @@ from tests.helpers import with_color_group
 async def create_vehicle_with_sku(client: AsyncClient):
     payload = {
         "brand": "宗申",
-        "model_name": "T1",
+        "model_name": f"T1-{uuid.uuid4().hex[:8]}",
         "vehicle_category": "三轮车",
         "vehicle_type": "三开",
         "battery_spec": "60V45Ah",
@@ -266,7 +266,7 @@ async def test_stock_out_meta_is_lightweight_and_uses_lazy_option_endpoints(clie
     vehicle_option = next(
         item for item in vehicle_options_res.json() if item["vehicle_id"] == vehicle["id"]
     )
-    assert vehicle_option["label"] == "T1"
+    assert vehicle_option["label"] == vehicle["model_name"]
     assert vehicle_option["available"] is True
 
     product_options_res = await client.get(
@@ -491,3 +491,252 @@ async def test_confirm_stock_out_allows_resell_after_sales_return(client: AsyncC
     )
     assert second_sale_res.status_code == 201
     assert second_sale_res.json()["status"] == "已出库"
+
+
+@pytest.mark.asyncio
+async def test_confirm_stock_out_rejects_plate_without_counterparty_docs(client: AsyncClient):
+    vehicle = await create_vehicle_with_sku(client)
+    account = await create_account(client)
+    sku_id = vehicle["skus"][0]["id"]
+    frame_numbers = ["L6T00000000000901"]
+    await confirm_stock_in(client, sku_id, frame_numbers)
+
+    await client.post(
+        "/api/v1/counterparties",
+        json={
+            "subject_type": "个人",
+            "name": "上牌客户甲",
+            "roles": ["客户"],
+            "phone": "13900001111",
+            "status": "启用",
+        },
+    )
+
+    res = await client.post(
+        "/api/v1/stock-out-orders/confirm",
+        json={
+            "outbound_type": "零售",
+            "outbound_at": "2026-04-03T15:00:00Z",
+            "customer_name": "上牌客户甲",
+            "account_id": account["id"],
+            "handler_name": "陈学文",
+            "items": [
+                {
+                    "sku_id": sku_id,
+                    "quantity": 1,
+                    "unit_price": 4399,
+                    "frame_numbers": frame_numbers,
+                    "vehicle_unit_inputs": [{"needs_plate": True, "needs_inspection": False}],
+                }
+            ],
+        },
+    )
+    assert res.status_code == 400
+    assert "上牌" in res.json()["detail"]
+
+
+@pytest.mark.asyncio
+async def test_confirm_stock_out_writes_vehicle_unit_plate_flags(client: AsyncClient, db_session):
+    vehicle = await create_vehicle_with_sku(client)
+    account = await create_account(client)
+    sku_id = vehicle["skus"][0]["id"]
+    frame_numbers = ["L6T00000000000902"]
+    await confirm_stock_in(client, sku_id, frame_numbers)
+
+    cp_res = await client.post(
+        "/api/v1/counterparties",
+        json={
+            "subject_type": "个人",
+            "name": "上牌客户乙",
+            "roles": ["客户"],
+            "phone": "13900002222",
+            "address": "上海市浦东新区",
+            "id_card_number": "310101199001011234",
+            "id_card_front_key": "tenants/4d7db27f-1fcb-4a7e-99a8-6a67e3e4c100/counterparty-attachments/k1.jpg",
+            "id_card_front_url": None,
+            "id_card_back_key": "tenants/4d7db27f-1fcb-4a7e-99a8-6a67e3e4c100/counterparty-attachments/k2.jpg",
+            "id_card_back_url": None,
+            "status": "启用",
+        },
+    )
+    assert cp_res.status_code == 201
+
+    res = await client.post(
+        "/api/v1/stock-out-orders/confirm",
+        json={
+            "outbound_type": "零售",
+            "outbound_at": "2026-04-03T16:00:00Z",
+            "customer_name": "上牌客户乙",
+            "account_id": account["id"],
+            "handler_name": "陈学文",
+            "items": [
+                {
+                    "sku_id": sku_id,
+                    "quantity": 1,
+                    "unit_price": 4399,
+                    "frame_numbers": frame_numbers,
+                    "vehicle_unit_inputs": [{"needs_plate": True, "needs_inspection": True}],
+                }
+            ],
+        },
+    )
+    assert res.status_code == 201
+
+    unit = (
+        await db_session.execute(
+            select(VehicleUnit).where(VehicleUnit.frame_number == frame_numbers[0])
+        )
+    ).scalar_one()
+    assert unit.needs_plate is True
+    assert unit.needs_inspection is True
+    assert unit.inspection_status == "pending"
+    assert unit.plate_status == "pending"
+
+
+@pytest.mark.asyncio
+async def test_confirm_stock_out_rejects_plate_with_invalid_phone(client: AsyncClient):
+    vehicle = await create_vehicle_with_sku(client)
+    account = await create_account(client)
+    sku_id = vehicle["skus"][0]["id"]
+    frame_numbers = ["L6T00000000000903"]
+    await confirm_stock_in(client, sku_id, frame_numbers)
+
+    # 手机号不是 11 位纯数字（带连字符）
+    cp_res = await client.post(
+        "/api/v1/counterparties",
+        json={
+            "subject_type": "个人",
+            "name": "上牌客户丙",
+            "roles": ["客户"],
+            "phone": "139-0000-3333",
+            "address": "上海市浦东新区",
+            "id_card_number": "310101199001011234",
+            "id_card_front_key": "tenants/4d7db27f-1fcb-4a7e-99a8-6a67e3e4c100/counterparty-attachments/k1.jpg",
+            "id_card_front_url": None,
+            "id_card_back_key": "tenants/4d7db27f-1fcb-4a7e-99a8-6a67e3e4c100/counterparty-attachments/k2.jpg",
+            "id_card_back_url": None,
+            "status": "启用",
+        },
+    )
+    assert cp_res.status_code == 201
+
+    res = await client.post(
+        "/api/v1/stock-out-orders/confirm",
+        json={
+            "outbound_type": "零售",
+            "outbound_at": "2026-04-03T17:00:00Z",
+            "customer_name": "上牌客户丙",
+            "account_id": account["id"],
+            "handler_name": "陈学文",
+            "items": [
+                {
+                    "sku_id": sku_id,
+                    "quantity": 1,
+                    "unit_price": 4399,
+                    "frame_numbers": frame_numbers,
+                    "vehicle_unit_inputs": [{"needs_plate": True, "needs_inspection": True}],
+                }
+            ],
+        },
+    )
+    assert res.status_code == 400
+    assert "手机号" in res.json()["detail"]
+
+
+@pytest.mark.asyncio
+async def test_confirm_stock_out_rejects_plate_with_invalid_id_card(client: AsyncClient):
+    vehicle = await create_vehicle_with_sku(client)
+    account = await create_account(client)
+    sku_id = vehicle["skus"][0]["id"]
+    frame_numbers = ["L6T00000000000904"]
+    await confirm_stock_in(client, sku_id, frame_numbers)
+
+    # 身份证号位数不足
+    cp_res = await client.post(
+        "/api/v1/counterparties",
+        json={
+            "subject_type": "个人",
+            "name": "上牌客户丁",
+            "roles": ["客户"],
+            "phone": "13900004444",
+            "address": "上海市浦东新区",
+            "id_card_number": "31010119900101",
+            "id_card_front_key": "tenants/4d7db27f-1fcb-4a7e-99a8-6a67e3e4c100/counterparty-attachments/k1.jpg",
+            "id_card_front_url": None,
+            "id_card_back_key": "tenants/4d7db27f-1fcb-4a7e-99a8-6a67e3e4c100/counterparty-attachments/k2.jpg",
+            "id_card_back_url": None,
+            "status": "启用",
+        },
+    )
+    assert cp_res.status_code == 201
+
+    res = await client.post(
+        "/api/v1/stock-out-orders/confirm",
+        json={
+            "outbound_type": "零售",
+            "outbound_at": "2026-04-03T18:00:00Z",
+            "customer_name": "上牌客户丁",
+            "account_id": account["id"],
+            "handler_name": "陈学文",
+            "items": [
+                {
+                    "sku_id": sku_id,
+                    "quantity": 1,
+                    "unit_price": 4399,
+                    "frame_numbers": frame_numbers,
+                    "vehicle_unit_inputs": [{"needs_plate": True, "needs_inspection": True}],
+                }
+            ],
+        },
+    )
+    assert res.status_code == 400
+    assert "身份证" in res.json()["detail"]
+
+
+@pytest.mark.asyncio
+async def test_confirm_stock_out_accepts_id_card_with_trailing_x(client: AsyncClient, db_session):
+    vehicle = await create_vehicle_with_sku(client)
+    account = await create_account(client)
+    sku_id = vehicle["skus"][0]["id"]
+    frame_numbers = ["L6T00000000000905"]
+    await confirm_stock_in(client, sku_id, frame_numbers)
+
+    # 18 位身份证号末位是大写 X，应通过校验
+    cp_res = await client.post(
+        "/api/v1/counterparties",
+        json={
+            "subject_type": "个人",
+            "name": "上牌客户戊",
+            "roles": ["客户"],
+            "phone": "13900005555",
+            "address": "上海市浦东新区",
+            "id_card_number": "11010119800101567X",
+            "id_card_front_key": "tenants/4d7db27f-1fcb-4a7e-99a8-6a67e3e4c100/counterparty-attachments/k1.jpg",
+            "id_card_front_url": None,
+            "id_card_back_key": "tenants/4d7db27f-1fcb-4a7e-99a8-6a67e3e4c100/counterparty-attachments/k2.jpg",
+            "id_card_back_url": None,
+            "status": "启用",
+        },
+    )
+    assert cp_res.status_code == 201
+
+    res = await client.post(
+        "/api/v1/stock-out-orders/confirm",
+        json={
+            "outbound_type": "零售",
+            "outbound_at": "2026-04-03T19:00:00Z",
+            "customer_name": "上牌客户戊",
+            "account_id": account["id"],
+            "handler_name": "陈学文",
+            "items": [
+                {
+                    "sku_id": sku_id,
+                    "quantity": 1,
+                    "unit_price": 4399,
+                    "frame_numbers": frame_numbers,
+                    "vehicle_unit_inputs": [{"needs_plate": True, "needs_inspection": True}],
+                }
+            ],
+        },
+    )
+    assert res.status_code == 201

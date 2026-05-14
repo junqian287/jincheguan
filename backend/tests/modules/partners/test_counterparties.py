@@ -26,6 +26,34 @@ async def test_create_counterparty_and_reject_duplicate_name(client: AsyncClient
 
 
 @pytest.mark.asyncio
+async def test_create_counterparty_inspection_roles(client: AsyncClient):
+    res = await client.post(
+        "/api/v1/counterparties",
+        json={
+            "subject_type": "企业",
+            "name": "测试检测场",
+            "roles": ["检测场"],
+            "status": "启用",
+        },
+    )
+    assert res.status_code == 201
+    assert "检测场" in res.json()["roles"]
+
+    res2 = await client.post(
+        "/api/v1/counterparties",
+        json={
+            "subject_type": "个人",
+            "name": "测试代办",
+            "roles": ["检测人"],
+            "phone": "13900009999",
+            "status": "启用",
+        },
+    )
+    assert res2.status_code == 201
+    assert "检测人" in res2.json()["roles"]
+
+
+@pytest.mark.asyncio
 async def test_create_individual_counterparty(client: AsyncClient):
     create_res = await client.post(
         "/api/v1/counterparties",
@@ -67,6 +95,41 @@ async def test_update_counterparty_returns_refreshed_timestamps(client: AsyncCli
     assert body["roles"] == ["供应商", "客户"]
     assert body["status"] == "停用"
     assert body["updated_at"]
+
+
+@pytest.mark.asyncio
+async def test_update_counterparty_accepts_partial_payload_and_masked_id_card(client: AsyncClient):
+    create_res = await client.post(
+        "/api/v1/counterparties",
+        json={
+            "subject_type": "个人",
+            "name": "局部更新客户",
+            "roles": ["客户"],
+            "phone": "13900001234",
+            "id_card_number": "11010119900101567X",
+            "status": "启用",
+        },
+    )
+    assert create_res.status_code == 201
+    created = create_res.json()
+    masked_id_card = created["id_card_number"]
+    assert masked_id_card.startswith("1101")
+    assert "*" in masked_id_card
+
+    phone_res = await client.put(
+        f"/api/v1/counterparties/{created['id']}",
+        json={"phone": "13900005678"},
+    )
+    assert phone_res.status_code == 200
+    assert phone_res.json()["phone"] == "13900005678"
+    assert phone_res.json()["id_card_number"] == masked_id_card
+
+    masked_res = await client.put(
+        f"/api/v1/counterparties/{created['id']}",
+        json={"id_card_number": masked_id_card},
+    )
+    assert masked_res.status_code == 200
+    assert masked_res.json()["id_card_number"] == masked_id_card
 
 
 @pytest.mark.asyncio
@@ -125,7 +188,7 @@ async def test_counterparty_data_is_shared_within_company(client: AsyncClient):
         "/api/v1/users",
         json={
             "username": "isolated-user",
-            "password": "123456",
+            "password": "Isolated-pass-2024",
             "real_name": "隔离测试用户",
             "role": "销售",
             "status": "启用",

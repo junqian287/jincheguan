@@ -40,7 +40,7 @@ export interface PortalDropdownPickerConfig {
 }
 
 interface PortalDropdownProps {
-  value: string;
+  value?: string | null;
   onChange: (value: string) => void;
   options: PortalDropdownOption[];
   placeholder?: string;
@@ -69,7 +69,7 @@ export function PortalDropdown({
   if (picker) {
     return (
       <PickerDropdown
-        value={value}
+        value={value ?? null}
         onChange={onChange}
         options={options}
         placeholder={placeholder}
@@ -84,7 +84,8 @@ export function PortalDropdown({
     );
   }
 
-  const normalizedValue = value === "" ? EMPTY_OPTION_VALUE : value;
+  const currentValue = typeof value === "string" ? value : "";
+  const normalizedValue = currentValue === "" ? EMPTY_OPTION_VALUE : currentValue;
   const normalizedOptions = options.map((option) => ({
     ...option,
     value: option.value === "" ? EMPTY_OPTION_VALUE : option.value,
@@ -92,7 +93,7 @@ export function PortalDropdown({
 
   return (
     <Select.Root
-      value={normalizedValue || undefined}
+      value={normalizedValue}
       onValueChange={(nextValue) =>
         onChange(nextValue === EMPTY_OPTION_VALUE ? "" : nextValue)
       }
@@ -101,7 +102,7 @@ export function PortalDropdown({
       <Select.Trigger
         disabled={disabled}
         className={cn(
-          "input-ink flex w-full items-center justify-between text-left",
+          "portal-dropdown-trigger input-ink flex w-full items-center justify-between text-left",
           hasError && "input-ink-error",
           disabled && "cursor-not-allowed opacity-60",
           className
@@ -185,9 +186,11 @@ function PickerDropdown({
   const [searchInput, setSearchInput] = useState("");
   const deferredSearchInput = useDeferredValue(searchInput);
 
+  const currentValue = typeof value === "string" ? value : "";
+
   const selectedOption = useMemo(
-    () => options.find((option) => option.value === value),
-    [options, value]
+    () => options.find((option) => option.value === currentValue),
+    [currentValue, options]
   );
 
   const filteredOptions = useMemo(() => {
@@ -226,7 +229,7 @@ function PickerDropdown({
         disabled={disabled}
         onClick={() => handleOpen(true)}
         className={cn(
-          "input-ink flex w-full items-center justify-between text-left",
+          "portal-dropdown-trigger portal-picker-trigger input-ink flex w-full items-center justify-between text-left",
           hasError && "input-ink-error",
           disabled && "cursor-not-allowed opacity-60",
           className
@@ -244,7 +247,7 @@ function PickerDropdown({
             color: disabled ? "var(--color-ink-faint)" : "var(--color-ink-muted)",
           }}
         >
-          <Plus size={15} strokeWidth={1.8} />
+          <Search size={14} strokeWidth={1.8} />
         </span>
       </button>
 

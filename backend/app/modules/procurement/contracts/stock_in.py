@@ -8,14 +8,6 @@ from pydantic import BaseModel, ConfigDict, Field
 StockInOrderStatus = Literal["草稿", "已入库", "已作废"]
 
 
-class StockInAttachment(BaseModel):
-    object_key: str
-    access_url: str | None = None
-    file_name: str = Field(..., max_length=255)
-    content_type: str | None = Field(None, max_length=200)
-    file_size: int | None = Field(None, ge=0)
-
-
 class StockInProductOption(BaseModel):
     sku_id: uuid.UUID
     vehicle_id: uuid.UUID
@@ -50,7 +42,6 @@ class StockInOrderItemInput(BaseModel):
     quantity: int = Field(..., gt=0)
     unit_cost: Decimal | None = Field(None, ge=0)
     frame_numbers: list[str] = Field(default_factory=list)
-    remark: str | None = Field(None, max_length=200)
 
 
 class StockInOrderUpsert(BaseModel):
@@ -58,8 +49,6 @@ class StockInOrderUpsert(BaseModel):
     supplier_name: str | None = Field(None, max_length=100)
     handler_name: str | None = Field(None, max_length=50)
     warehouse_name: str | None = Field(None, max_length=50)
-    remark: str | None = Field(None, max_length=500)
-    attachments: list[StockInAttachment] = Field(default_factory=list)
     items: list[StockInOrderItemInput] = Field(default_factory=list)
 
 
@@ -79,7 +68,6 @@ class StockInOrderItemOut(BaseModel):
     unit_cost: Decimal
     line_total: Decimal
     frame_numbers: list[str] = Field(default_factory=list)
-    remark: str | None = None
     sort_order: int
     created_at: datetime
 
@@ -94,8 +82,6 @@ class StockInOrderSummaryOut(BaseModel):
     supplier_name: str | None = None
     handler_name: str | None = None
     warehouse_name: str
-    remark: str | None = None
-    attachments: list[StockInAttachment] = Field(default_factory=list)
     total_vehicle_types: int
     total_quantity: int
     total_amount: Decimal

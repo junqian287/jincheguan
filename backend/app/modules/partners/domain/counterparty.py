@@ -37,6 +37,11 @@ class Counterparty(Base):
     contact_name: Mapped[str | None] = mapped_column(String(50), nullable=True)
     phone: Mapped[str | None] = mapped_column(String(50), nullable=True)
     address: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    id_card_number: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    id_card_front_key: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    id_card_front_url: Mapped[str | None] = mapped_column(String(1024), nullable=True)
+    id_card_back_key: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    id_card_back_url: Mapped[str | None] = mapped_column(String(1024), nullable=True)
     remark: Mapped[str | None] = mapped_column(String(500), nullable=True)
     status: Mapped[str] = mapped_column(
         String(20), nullable=False, default="启用", server_default="启用", index=True

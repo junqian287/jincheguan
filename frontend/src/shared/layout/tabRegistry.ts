@@ -10,6 +10,7 @@ import {
   INVENTORY_GROUP,
   NAV_ITEM_MAP,
   PURCHASE_GROUP,
+  REFERENCE_GROUP,
   SALES_GROUP,
   STOCK_GROUP,
   WHOLESALE_GROUP,
@@ -28,6 +29,11 @@ const groupedRoutes: WorkspaceTabInfo[] = [
   ...INVENTORY_GROUP.children.map((item) => ({
     href: item.href,
     label: `${INVENTORY_GROUP.label}${item.label}`,
+    icon: item.icon,
+  })),
+  ...REFERENCE_GROUP.children.map((item) => ({
+    href: item.href,
+    label: item.label,
     icon: item.icon,
   })),
   ...PURCHASE_GROUP.children.map((item) => ({
@@ -63,6 +69,11 @@ const directRoutes: WorkspaceTabInfo[] = [
     href: NAV_ITEM_MAP.counterparties.href,
     label: NAV_ITEM_MAP.counterparties.label,
     icon: NAV_ITEM_MAP.counterparties.icon,
+  },
+  {
+    href: NAV_ITEM_MAP.inspection.href,
+    label: NAV_ITEM_MAP.inspection.label,
+    icon: NAV_ITEM_MAP.inspection.icon,
   },
   {
     href: NAV_ITEM_MAP.finance.href,

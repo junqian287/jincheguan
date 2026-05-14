@@ -1,5 +1,6 @@
 import pytest
 from httpx import AsyncClient
+from datetime import datetime, timezone
 
 from tests.helpers import with_color_group
 
@@ -24,6 +25,13 @@ async def create_vehicle_with_sku(client: AsyncClient):
 
 @pytest.mark.asyncio
 async def test_create_financial_record_and_stats(client: AsyncClient):
+    occurred_at = datetime.now(timezone.utc).replace(
+        day=1,
+        hour=9,
+        minute=0,
+        second=0,
+        microsecond=0,
+    )
     account_res = await client.post(
         "/api/v1/accounts",
         json={"name": "经营微信", "account_type": "微信", "initial_balance": 0, "status": "启用"},
@@ -39,12 +47,12 @@ async def test_create_financial_record_and_stats(client: AsyncClient):
     create_res = await client.post(
         "/api/v1/financial-records",
         json={
-            "entry_type": "收入",
-            "category": "零售收款",
-            "amount": 5200,
-            "occurred_at": "2026-04-08T09:00:00Z",
-            "account_id": account["id"],
-            "counterparty_name": "客户甲",
+                "entry_type": "收入",
+                "category": "零售收款",
+                "amount": 5200,
+                "occurred_at": occurred_at.isoformat().replace("+00:00", "Z"),
+                "account_id": account["id"],
+                "counterparty_name": "客户甲",
             "handler_name": "陈学文",
             "payment_method": "微信",
             "status": "未结清",
