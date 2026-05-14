@@ -33,7 +33,11 @@ type UserDialogState =
   | { open: false; mode: "create" | "edit" | "reset"; user: null }
   | { open: true; mode: "create" | "edit" | "reset"; user: User | null };
 
-export default function SystemUsersPage() {
+export default function SystemUsersPage({
+  embedded = false,
+}: {
+  embedded?: boolean;
+} = {}) {
   const { user } = useAuth();
   const canManageSystemUsers = hasPermission(user, "users.manage");
   const [searchInput, setSearchInput] = usePersistentPageState("system-users.searchInput", "");
@@ -129,11 +133,17 @@ export default function SystemUsersPage() {
     <div className="flex h-full flex-col" style={{ backgroundColor: "var(--color-canvas)" }}>
       {/* Editorial header */}
       <header
-        className="flex flex-col gap-4 px-6 pt-8 pb-6 sm:flex-row sm:items-end sm:justify-between sm:px-10 lg:px-14"
+        className={
+          embedded
+            ? "flex flex-col gap-4 pb-5 sm:flex-row sm:items-end sm:justify-between"
+            : "flex flex-col gap-4 px-6 pt-8 pb-6 sm:flex-row sm:items-end sm:justify-between sm:px-10 lg:px-14"
+        }
         style={{ borderBottom: "1px solid var(--color-hairline)" }}
       >
         <div>
-          <h1 className="text-4xl tracking-tight">公司账号</h1>
+          <h1 className={embedded ? "text-[28px] font-medium tracking-tight" : "text-4xl tracking-tight"}>
+            公司账号
+          </h1>
         </div>
         <button
           onClick={() => setDialog({ open: true, mode: "create", user: null })}
@@ -144,7 +154,7 @@ export default function SystemUsersPage() {
         </button>
       </header>
 
-      <div className="flex-1 overflow-auto px-6 py-8 sm:px-10 lg:px-14">
+      <div className={embedded ? "flex-1 overflow-auto py-5" : "flex-1 overflow-auto px-6 py-8 sm:px-10 lg:px-14"}>
         <div className="space-y-6">
           {/* Stat strip */}
           <section className="grid gap-3 sm:grid-cols-3">

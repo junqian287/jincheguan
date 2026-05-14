@@ -73,7 +73,11 @@ function formatDateTime(value: string) {
   });
 }
 
-export default function AuditLogsPage() {
+export default function AuditLogsPage({
+  embedded = false,
+}: {
+  embedded?: boolean;
+} = {}) {
   const { user } = useAuth();
   const canView = hasPermission(user, "audit.view");
   const [filters, setFilters] = usePersistentPageState("audit-logs.filters", {
@@ -149,19 +153,27 @@ export default function AuditLogsPage() {
       <div className="flex h-full flex-col" style={{ backgroundColor: "var(--color-canvas)" }}>
         {/* Editorial header */}
         <header
-          className="flex flex-col gap-4 px-6 pt-8 pb-6 sm:flex-row sm:items-end sm:justify-between sm:px-10 lg:px-14"
+          className={
+            embedded
+              ? "flex flex-col gap-4 pb-5 sm:flex-row sm:items-end sm:justify-between"
+              : "flex flex-col gap-4 px-6 pt-8 pb-6 sm:flex-row sm:items-end sm:justify-between sm:px-10 lg:px-14"
+          }
           style={{ borderBottom: "1px solid var(--color-hairline)" }}
         >
           <div>
-            <h1 className="text-4xl tracking-tight">操作审计</h1>
+            <h1 className={embedded ? "text-[28px] font-medium tracking-tight" : "text-4xl tracking-tight"}>
+              操作审计
+            </h1>
           </div>
-          <Link href="/settings" className="btn-outline">
-            <ArrowLeft size={13} />
-            返回设置
-          </Link>
+          {!embedded ? (
+            <Link href="/settings" className="btn-outline">
+              <ArrowLeft size={13} />
+              返回设置
+            </Link>
+          ) : null}
         </header>
 
-        <div className="flex-1 overflow-auto px-6 py-8 sm:px-10 lg:px-14">
+        <div className={embedded ? "flex-1 overflow-auto py-5" : "flex-1 overflow-auto px-6 py-8 sm:px-10 lg:px-14"}>
           <div className="space-y-6">
             {/* Stat strip */}
             <section className="grid gap-3 sm:grid-cols-3">

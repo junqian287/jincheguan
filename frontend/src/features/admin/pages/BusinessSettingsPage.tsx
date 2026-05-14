@@ -21,7 +21,11 @@ function fromMultilineValue(value: string) {
     .filter(Boolean);
 }
 
-export default function BusinessSettingsPage() {
+export default function BusinessSettingsPage({
+  embedded = false,
+}: {
+  embedded?: boolean;
+} = {}) {
   const { user } = useAuth();
   const canManage = hasPermission(user, "business_settings.manage");
   const { data, isLoading } = useCompanySettings(canManage);
@@ -92,19 +96,27 @@ export default function BusinessSettingsPage() {
     <div className="flex h-full flex-col" style={{ backgroundColor: "var(--color-canvas)" }}>
       {/* Editorial header */}
       <header
-        className="flex flex-col gap-4 px-6 pt-8 pb-6 sm:flex-row sm:items-end sm:justify-between sm:px-10 lg:px-14"
+        className={
+          embedded
+            ? "flex flex-col gap-4 pb-5 sm:flex-row sm:items-end sm:justify-between"
+            : "flex flex-col gap-4 px-6 pt-8 pb-6 sm:flex-row sm:items-end sm:justify-between sm:px-10 lg:px-14"
+        }
         style={{ borderBottom: "1px solid var(--color-hairline)" }}
       >
         <div>
-          <Link
-            href="/settings"
-            className="inline-flex items-center gap-1.5 text-[12px] mb-3 transition-colors"
-            style={{ color: "var(--color-ink-muted)" }}
-          >
-            <ArrowLeft size={12} />
-            <span className="label-caps m-0">返回设置</span>
-          </Link>
-          <h1 className="text-4xl tracking-tight">业务基础设置</h1>
+          {!embedded ? (
+            <Link
+              href="/settings"
+              className="inline-flex items-center gap-1.5 text-[12px] mb-3 transition-colors"
+              style={{ color: "var(--color-ink-muted)" }}
+            >
+              <ArrowLeft size={12} />
+              <span className="label-caps m-0">返回设置</span>
+            </Link>
+          ) : null}
+          <h1 className={embedded ? "text-[28px] font-medium tracking-tight" : "text-4xl tracking-tight"}>
+            业务基础设置
+          </h1>
         </div>
         <button
           onClick={() => void handleSave()}
@@ -121,7 +133,7 @@ export default function BusinessSettingsPage() {
         </button>
       </header>
 
-      <div className="flex-1 overflow-auto px-6 py-8 sm:px-10 lg:px-14">
+      <div className={embedded ? "flex-1 overflow-auto py-5" : "flex-1 overflow-auto px-6 py-8 sm:px-10 lg:px-14"}>
         <section className="max-w-6xl">
           {isLoading ? (
             <div className="card-flat py-20 text-center">
