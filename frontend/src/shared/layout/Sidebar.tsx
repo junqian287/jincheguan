@@ -4,8 +4,8 @@ import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
-  ArrowRight,
   ArrowUpDown,
+  ArrowLeft,
   ChevronRight,
   FileSearch,
   LayoutGrid,
@@ -16,6 +16,10 @@ import {
   X,
   type LucideIcon,
 } from "lucide-react";
+import BusinessSettingsPage from "@/features/admin/pages/BusinessSettingsPage";
+import SystemUsersPage from "@/features/admin/pages/SystemUsersPage";
+import AuditLogsPage from "@/features/admin/pages/AuditLogsPage";
+import WarehouseManagementPage from "@/features/inventory/warehouses/components/WarehouseManagementPage";
 import { useAuth } from "@/shared/auth";
 import {
   useNavigationItems,
@@ -41,7 +45,6 @@ interface SettingsPanelItem {
   description: string;
   icon: LucideIcon;
   href?: string;
-  action?: "navigation-order";
 }
 
 /**
@@ -95,7 +98,6 @@ export function Sidebar({
           label: "导航顺序",
           description: "调整左侧主导航模块的显示顺序。",
           icon: LayoutGrid,
-          action: "navigation-order" as const,
         },
         hasPermission(user, "business_settings.manage")
           ? {
@@ -322,19 +324,19 @@ export function Sidebar({
       </nav>
 
       {/* Settings launcher */}
-      <div className="border-t border-[color:var(--color-sidebar-hairline)] px-3 py-3">
-        <div className="flex items-center justify-between gap-3 px-1">
-          <span className="label-caps-sidebar">设置</span>
-          <button
-            type="button"
-            onClick={openSettingsPanel}
-            className="flex h-9 w-9 items-center justify-center rounded-md bg-[var(--color-sidebar-active)] text-[var(--color-sidebar-ink-muted)] shadow-[inset_0_0_0_1px_var(--color-sidebar-hairline)] transition-colors duration-[var(--duration-fast)] hover:bg-[var(--color-sidebar-hover)] hover:text-[var(--color-sidebar-ink)]"
-            aria-label="打开设置"
-            title="设置"
-          >
-            <Settings size={16} />
-          </button>
-        </div>
+      <div className="px-3 pb-3 pt-1">
+        <button
+          type="button"
+          onClick={openSettingsPanel}
+          className={cn(navRowClass, settingsOpen ? activeRowClass : inactiveRowClass)}
+          aria-label="打开设置"
+        >
+          <Settings
+            size={16}
+            className={settingsOpen ? activeIconClass : inactiveIconClass}
+          />
+          <span className="min-w-0 flex-1 truncate text-left">设置</span>
+        </button>
       </div>
 
       {settingsOpen ? (
@@ -345,7 +347,6 @@ export function Sidebar({
           navigationItems={navigationItems ?? []}
           onSelect={setActiveSettingsKey}
           onClose={() => setSettingsOpen(false)}
-          onNavigate={onNavigate}
           onOpenNavigationOrder={() => setNavigationOrderOpen(true)}
         />
       ) : null}
@@ -368,7 +369,6 @@ function SettingsPanelDialog({
   navigationItems,
   onSelect,
   onClose,
-  onNavigate,
   onOpenNavigationOrder,
 }: {
   items: SettingsPanelItem[];
@@ -377,13 +377,10 @@ function SettingsPanelDialog({
   navigationItems: NavigationItem[];
   onSelect: (key: string) => void;
   onClose: () => void;
-  onNavigate?: () => void;
   onOpenNavigationOrder: () => void;
 }) {
-  const ActiveIcon = activeItem?.icon ?? Settings;
-
   return (
-    <div className="fixed inset-0 z-40 overflow-y-auto px-4 py-6 animate-fade-in">
+    <div className="fixed inset-0 z-40 overflow-y-auto p-3 animate-fade-in">
       <button
         type="button"
         aria-label="关闭设置面板蒙层"
@@ -393,45 +390,22 @@ function SettingsPanelDialog({
       />
       <div className="relative flex min-h-full items-center justify-center">
         <section
-          className="card-editorial flex h-[min(700px,calc(100vh-3rem))] w-full max-w-4xl flex-col overflow-hidden animate-fade-in-up"
+          className="flex h-[min(820px,calc(100vh-1.5rem))] w-full max-w-6xl overflow-hidden bg-[var(--color-surface)] shadow-[0_24px_80px_-32px_rgba(12,13,16,0.35)] animate-fade-in-up"
           style={{ borderRadius: "var(--radius-2xl)" }}
         >
-          <header
-            className="flex items-center justify-between px-5 py-4"
-            style={{ borderBottom: "1px solid var(--color-hairline)" }}
+          <aside
+            className="flex w-[252px] shrink-0 flex-col bg-[var(--color-surface-muted)] px-3 py-4"
+            style={{ borderRight: "1px solid var(--color-hairline)" }}
           >
-            <div className="flex items-center gap-2.5">
-              <span
-                className="flex h-8 w-8 items-center justify-center rounded-md"
-                style={{
-                  backgroundColor: "var(--color-ink)",
-                  color: "white",
-                }}
-              >
-                <Settings size={15} />
-              </span>
-              <div>
-                <h2 className="text-[17px] font-medium tracking-tight">设置</h2>
-                <p className="mt-0.5 text-[12px]" style={{ color: "var(--color-ink-muted)" }}>
-                  账号、经营参数与系统入口
-                </p>
-              </div>
-            </div>
             <button
               type="button"
               onClick={onClose}
-              className="btn-ghost p-2"
-              aria-label="关闭设置"
+              className="mb-4 flex items-center gap-2 rounded-md px-3 py-2 text-left text-[13px] text-[var(--color-ink-muted)] transition-colors hover:bg-[var(--color-surface)] hover:text-[var(--color-ink)]"
             >
-              <X size={16} />
+              <ArrowLeft size={15} />
+              返回应用
             </button>
-          </header>
-
-          <div className="grid min-h-0 flex-1 grid-cols-1 md:grid-cols-[220px_1fr]">
-            <aside
-              className="space-y-1 overflow-auto border-b border-[var(--color-hairline)] bg-[var(--color-surface-muted)] px-3 py-4 md:border-b-0 md:border-r"
-              style={{ borderColor: "var(--color-hairline)" }}
-            >
+            <div className="space-y-1 overflow-auto">
               {items.map((item) => {
                 const Icon = item.icon;
                 const active = item.key === activeKey;
@@ -452,55 +426,91 @@ function SettingsPanelDialog({
                   </button>
                 );
               })}
-            </aside>
+            </div>
+          </aside>
 
-            <main className="min-h-0 overflow-auto px-6 py-6">
+          <main className="relative min-h-0 flex-1 overflow-hidden">
+            <button
+              type="button"
+              onClick={onClose}
+              className="absolute right-4 top-4 z-10 rounded-md p-2 text-[var(--color-ink-muted)] transition-colors hover:bg-[var(--color-surface-muted)] hover:text-[var(--color-ink)]"
+              aria-label="关闭设置"
+            >
+              <X size={16} />
+            </button>
+            <div className="h-full overflow-auto px-8 py-8 lg:px-12">
               {activeItem ? (
-                <div className="mx-auto max-w-xl">
-                  <div className="flex items-start gap-3">
-                    <span
-                      className="flex h-10 w-10 items-center justify-center rounded-md"
-                      style={{
-                        backgroundColor: "var(--color-surface-muted)",
-                        color: "var(--color-ink-muted)",
-                        boxShadow: "inset 0 0 0 1px var(--color-hairline)",
-                      }}
-                    >
-                      <ActiveIcon size={17} />
-                    </span>
-                    <div className="min-w-0">
-                      <h3 className="text-[20px] font-medium tracking-tight">{activeItem.label}</h3>
-                      <p className="mt-1 text-[13px] leading-6" style={{ color: "var(--color-ink-muted)" }}>
-                        {activeItem.description}
-                      </p>
-                    </div>
-                  </div>
-
-                  <div className="mt-6">
-                    {activeItem.action === "navigation-order" ? (
-                      <NavigationOrderPanel
-                        navigationItems={navigationItems}
-                        onOpenNavigationOrder={onOpenNavigationOrder}
-                      />
-                    ) : activeItem.href ? (
-                      <SettingsLinkPanel
-                        href={activeItem.href}
-                        label={activeItem.label}
-                        onClose={onClose}
-                        onNavigate={onNavigate}
-                      />
-                    ) : null}
-                  </div>
-                </div>
+                <SettingsPanelContent
+                  activeItem={activeItem}
+                  navigationItems={navigationItems}
+                  onOpenNavigationOrder={onOpenNavigationOrder}
+                />
               ) : (
                 <div className="flex h-full items-center justify-center text-[13px] text-[var(--color-ink-muted)]">
                   当前账号暂无可用设置项
                 </div>
               )}
-            </main>
-          </div>
+            </div>
+          </main>
         </section>
       </div>
+    </div>
+  );
+}
+
+function SettingsPanelContent({
+  activeItem,
+  navigationItems,
+  onOpenNavigationOrder,
+}: {
+  activeItem: SettingsPanelItem;
+  navigationItems: NavigationItem[];
+  onOpenNavigationOrder: () => void;
+}) {
+  if (activeItem.key === "navigation-order") {
+    return (
+      <div className="mx-auto max-w-3xl">
+        <SettingsPageHeader item={activeItem} />
+        <NavigationOrderPanel
+          navigationItems={navigationItems}
+          onOpenNavigationOrder={onOpenNavigationOrder}
+        />
+      </div>
+    );
+  }
+
+  if (activeItem.key === "business") {
+    return <BusinessSettingsPage embedded />;
+  }
+
+  if (activeItem.key === "warehouses") {
+    return <WarehouseManagementPage embedded />;
+  }
+
+  if (activeItem.key === "system-users") {
+    return <SystemUsersPage embedded />;
+  }
+
+  if (activeItem.key === "audit") {
+    return <AuditLogsPage embedded />;
+  }
+
+  return null;
+}
+
+function SettingsPageHeader({ item }: { item: SettingsPanelItem }) {
+  const Icon = item.icon;
+  return (
+    <div className="mb-8">
+      <div className="flex items-center gap-2.5">
+        <Icon size={20} className="text-[var(--color-ink)]" />
+        <h2 className="text-[28px] font-medium tracking-tight text-[var(--color-ink)]">
+          {item.label}
+        </h2>
+      </div>
+      <p className="mt-2 text-[13px] leading-6 text-[var(--color-ink-muted)]">
+        {item.description}
+      </p>
     </div>
   );
 }
@@ -540,29 +550,5 @@ function NavigationOrderPanel({
         调整顺序
       </button>
     </div>
-  );
-}
-
-function SettingsLinkPanel({
-  href,
-  label,
-  onClose,
-  onNavigate,
-}: {
-  href: string;
-  label: string;
-  onClose: () => void;
-  onNavigate?: () => void;
-}) {
-  function handleClick() {
-    onClose();
-    onNavigate?.();
-  }
-
-  return (
-    <Link href={href} onClick={handleClick} className="btn-ink inline-flex">
-      进入{label}
-      <ArrowRight size={13} />
-    </Link>
   );
 }
