@@ -1,0 +1,77 @@
+%%{init: {"theme": "base", "themeVariables": {"fontFamily": "Inter, PingFang SC, Microsoft YaHei, Arial", "primaryTextColor": "#0f172a", "lineColor": "#475569", "primaryBorderColor": "#334155"}}}%%
+flowchart LR
+    product["商品主数据<br/>vehicles<br/>vehicle_skus<br/>颜色 / 成本 / 售价 / 库存预警"]
+    parties["往来单位<br/>counterparties<br/>客户 / 供应商 / 经销商 / 车主"]
+
+    po["采购下单<br/>purchase_orders<br/>草稿 -> 已确认 -> 已入库?"]
+    inbound["入库<br/>stock_in_orders<br/>确认入库"]
+    stock["库存与单车台账<br/>vehicle_skus.stock<br/>vehicle_units"]
+    outbound["销售出库<br/>stock_out_orders<br/>确认出库"]
+
+    returns["销售退货<br/>sales_return_orders<br/>恢复库存 / 更新单车状态"]
+    exchanges["销售换货<br/>sales_exchange_orders<br/>原车 + 换出新车关联"]
+
+    finance["财务记录<br/>financial_records<br/>收入 / 支出 / 未结清 / 已结清"]
+    accountTx["账户流水<br/>account_transactions<br/>balance_before / balance_after"]
+    report["报表聚合<br/>Dashboard<br/>vehicle-status"]
+    audit["审计追踪<br/>audit_logs<br/>actor / resource / action"]
+
+    product -->|"SKU / 商品快照"| po
+    product -->|"SKU / 商品快照"| inbound
+    product -->|"SKU / 商品快照"| outbound
+    parties -->|"供应商"| po
+    parties -->|"供应商"| inbound
+    parties -->|"客户 / 经销商 / 车主"| outbound
+
+    po -->|"采购计划 / 单据来源"| inbound
+    inbound -->|"+stock<br/>写 stock_movements<br/>upsert vehicle_units"| stock
+    stock -->|"可用库存 / in_stock 车架号"| outbound
+    outbound -->|"-stock<br/>写 stock_out_movements<br/>vehicle_units -> out_stock"| stock
+
+    outbound -->|"源出库单"| returns
+    outbound -->|"源出库单"| exchanges
+    returns -->|"退货后需保持<br/>库存 + 台账 + 单据状态一致"| stock
+    exchanges -->|"换货后需保持<br/>原车 + 新车 + 状态一致"| stock
+
+    outbound -->|"自动生成销售收入"| finance
+    finance -->|"有账户且需入账时同步"| accountTx
+    stock --> report
+    po --> report
+    inbound --> report
+    outbound --> report
+    finance --> report
+
+    po -.-> audit
+    inbound -.-> audit
+    outbound -.-> audit
+    returns -.-> audit
+    exchanges -.-> audit
+    finance -.-> audit
+
+    tbd1["TBD<br/>采购退货 / 采购换货<br/>自动财务影响待确认"]
+    tbd2["TBD<br/>销售退货 / 销售换货<br/>退款或补差价规则待确认"]
+    pr["采购退货 / 采购换货<br/>purchase_return_orders<br/>purchase_exchange_orders"]
+
+    stock --> pr
+    pr --> stock
+    pr -.-> tbd1
+    returns -.-> tbd2
+    exchanges -.-> tbd2
+    tbd1 -.-> finance
+    tbd2 -.-> finance
+
+    classDef master fill:#dbeafe,stroke:#2563eb,stroke-width:1.5px,color:#172554;
+    classDef tx fill:#dcfce7,stroke:#16a34a,stroke-width:1.5px,color:#14532d;
+    classDef stock fill:#ecfccb,stroke:#65a30d,stroke-width:2px,color:#365314;
+    classDef money fill:#fef3c7,stroke:#d97706,stroke-width:1.5px,color:#78350f;
+    classDef view fill:#e0f2fe,stroke:#0891b2,stroke-width:1.5px,color:#164e63;
+    classDef audit fill:#f3e8ff,stroke:#7c3aed,stroke-width:1.5px,color:#3b0764;
+    classDef tbd fill:#fee2e2,stroke:#dc2626,stroke-dasharray: 6 4,stroke-width:2px,color:#7f1d1d;
+
+    class product,parties master;
+    class po,inbound,outbound,returns,exchanges,pr tx;
+    class stock stock;
+    class finance,accountTx money;
+    class report view;
+    class audit audit;
+    class tbd1,tbd2 tbd;

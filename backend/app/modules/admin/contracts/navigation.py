@@ -7,6 +7,7 @@ NAVIGATION_ITEM_OPTIONS = (
     ("stock", "库存"),
     ("stock-in", "采购"),
     ("stock-out", "销售"),
+    ("vehicle-status", "车辆状态"),
     ("inspection", "验车"),
     ("finance", "财务"),
 )

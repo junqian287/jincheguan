@@ -3,11 +3,12 @@ from datetime import datetime
 from decimal import Decimal
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 StockOutOrderStatus = Literal["草稿", "已出库", "已作废"]
 StockOutType = Literal["批发", "零售", "其他"]
 StockOutSpecialStatus = Literal["无", "部分退货", "已退货", "部分换货", "已换货", "部分退换", "已退换"]
+PlateHandlingType = Literal["none", "agency", "self"]
 
 
 class StockOutAccountOption(BaseModel):
@@ -54,11 +55,24 @@ class StockOutFrameOptionsOut(BaseModel):
 
 
 class VehicleUnitOutboundFlags(BaseModel):
-    """与 frame_numbers 按下标对齐的单车出库代办标记。"""
+    """与 frame_numbers 按下标对齐的单车上牌办理标记。"""
 
     needs_plate: bool = False
     needs_inspection: bool = False
     owner_counterparty_id: uuid.UUID | None = None
+    plate_handling_type: PlateHandlingType = "none"
+
+    @model_validator(mode="after")
+    def _normalize_plate_handling_type(self) -> "VehicleUnitOutboundFlags":
+        if self.plate_handling_type == "self":
+            self.needs_plate = False
+            self.needs_inspection = False
+        elif self.plate_handling_type == "agency" and not (self.needs_plate or self.needs_inspection):
+            self.needs_plate = True
+            self.needs_inspection = True
+        elif self.plate_handling_type == "none" and (self.needs_plate or self.needs_inspection):
+            self.plate_handling_type = "agency"
+        return self
 
 
 class StockOutOrderItemInput(BaseModel):

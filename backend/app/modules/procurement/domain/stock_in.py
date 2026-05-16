@@ -211,6 +211,15 @@ class VehicleUnit(Base):
         String(20), nullable=False, default="na", server_default="na", index=True
     )
     plate_number: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    plate_selection_scheduled_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    plate_selection_site_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("counterparties.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
     current_inspection_task_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True),
         ForeignKey("vehicle_inspection_tasks.id", ondelete="SET NULL"),

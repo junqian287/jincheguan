@@ -40,6 +40,7 @@ class VehicleInspectionTaskItemOut(BaseModel):
     frame_number: str
     result: str
     result_remark: str | None = None
+    result_reverted_at: datetime | None = None
 
 
 class VehicleInspectionTaskSummaryOut(BaseModel):
@@ -84,6 +85,8 @@ class PlateVehicleOut(BaseModel):
     outbound_order_no: str | None = None
     plate_status: str
     plate_number: str | None = None
+    plate_selection_scheduled_at: datetime | None = None
+    plate_selection_site_id: uuid.UUID | None = None
     inspection_status: str
     needs_inspection: bool
 
@@ -95,3 +98,8 @@ class PlateVehicleListResponse(BaseModel):
 
 class PlateRecordIn(BaseModel):
     plate_number: str = Field(..., min_length=1, max_length=20)
+
+
+class PlateSelectionScheduleIn(BaseModel):
+    scheduled_at: datetime | None = None
+    inspection_site_id: uuid.UUID | None = None

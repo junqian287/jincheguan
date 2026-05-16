@@ -3,6 +3,27 @@ import pytest
 from .test_stock_in import create_vehicle_with_sku
 
 
+async def confirm_stock_in(client, sku_id: str, frame_numbers: list[str]):
+    res = await client.post(
+        "/api/v1/stock-in-orders/confirm",
+        json={
+            "inbound_at": "2026-04-10T09:00:00Z",
+            "supplier_name": "换货前库存供应商",
+            "handler_name": "陈学文",
+            "items": [
+                {
+                    "sku_id": sku_id,
+                    "quantity": len(frame_numbers),
+                    "unit_cost": 3200,
+                    "frame_numbers": frame_numbers,
+                }
+            ],
+        },
+    )
+    assert res.status_code == 201
+    return res.json()
+
+
 @pytest.mark.asyncio
 async def test_purchase_exchange_meta_uses_lazy_vehicle_and_product_options(client):
     vehicle = await create_vehicle_with_sku(client)
@@ -68,6 +89,7 @@ async def test_confirm_purchase_exchange_order(client):
     second_vehicle = await create_vehicle_with_sku(client, model_name="福悦3")
     from_sku_id = first_vehicle["skus"][0]["id"]
     to_sku_id = second_vehicle["skus"][0]["id"]
+    await confirm_stock_in(client, from_sku_id, ["L6CGHH00000000001"])
 
     res = await client.post(
         "/api/v1/purchase-exchange-orders/confirm",
@@ -86,4 +108,20 @@ async def test_confirm_purchase_exchange_order(client):
         },
     )
     assert res.status_code == 201
-    assert res.json()["status"] == "已完成"
+    body = res.json()
+    assert body["status"] == "已完成"
+
+    vehicles_res = await client.get("/api/v1/vehicles")
+    assert vehicles_res.status_code == 200
+    source_vehicle_after = next(item for item in vehicles_res.json()["items"] if item["id"] == first_vehicle["id"])
+    target_vehicle_after = next(item for item in vehicles_res.json()["items"] if item["id"] == second_vehicle["id"])
+    assert source_vehicle_after["skus"][0]["stock"] == 0
+    assert target_vehicle_after["skus"][0]["stock"] == 1
+
+    finance_res = await client.get("/api/v1/financial-records")
+    assert finance_res.status_code == 200
+    finance_record = next(item for item in finance_res.json()["items"] if item["related_order_no"] == body["order_no"])
+    assert finance_record["related_order_type"] == "采购换货"
+    assert finance_record["entry_type"] == "收入"
+    assert finance_record["reference_amount"] == "200.00"
+    assert finance_record["unsettled_amount"] == "200.00"

@@ -2,7 +2,15 @@ import type { CounterpartyRole } from "@/features/partners/types/counterparty";
 
 export type FinancialEntryType = "收入" | "支出";
 export type FinancialRecordStatus = "已结清" | "未结清";
-export type RelatedOrderType = "无" | "入库单" | "出库单" | "采购下单";
+export type RelatedOrderType =
+  | "无"
+  | "入库单"
+  | "出库单"
+  | "采购下单"
+  | "采购退货"
+  | "采购换货"
+  | "销售退货"
+  | "销售换货";
 export type LinkedRelatedOrderType = Exclude<RelatedOrderType, "无">;
 export type FinancialAgingEntryType = "全部" | "收入" | "支出";
 

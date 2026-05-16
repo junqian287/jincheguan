@@ -181,7 +181,14 @@ async def test_purchase_order_related_financial_record_locks_core_fields(client:
         },
     )
     assert update_res.status_code == 400
-    assert "去付款" in update_res.json()["detail"] or "自动更新" in update_res.json()["detail"]
+    assert any(
+        text in update_res.json()["detail"]
+        for text in ["去付款", "自动更新", "日期绑定业务单据"]
+    )
+
+    delete_res = await client.delete(f"/api/v1/financial-records/{record['id']}")
+    assert delete_res.status_code == 400
+    assert "源单据生成" in delete_res.json()["detail"]
 
 
 @pytest.mark.asyncio

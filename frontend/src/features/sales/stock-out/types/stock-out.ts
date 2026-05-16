@@ -45,9 +45,12 @@ export interface StockOutFrameOptions {
   available_frame_numbers: string[];
 }
 
+export type PlateHandlingType = "none" | "agency" | "self";
+
 export interface VehicleUnitOutboundFlags {
   needs_plate: boolean;
   needs_inspection: boolean;
+  plate_handling_type?: PlateHandlingType;
 }
 
 export interface StockOutOrderItemInput {

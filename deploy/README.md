@@ -63,7 +63,7 @@ Required `.env` values:
 ```env
 COSCLI_CONFIG_PATH=/home/ubuntu/.cos.yaml
 COS_BACKUP_BUCKET_ALIAS=comebike-backup
-COS_BACKUP_PREFIX=comebike-erp/production/backups
+COS_BACKUP_PREFIX=comebike/production/backups
 ```
 
 Use a private COS bucket, enable versioning/lifecycle retention in Tencent Cloud, and grant the CAM key access only to this backup bucket.

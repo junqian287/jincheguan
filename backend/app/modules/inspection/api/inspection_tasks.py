@@ -9,6 +9,7 @@ from app.modules.inspection.application.inspection_service import InspectionServ
 from app.modules.inspection.contracts.inspection import (
     InspectionPendingListResponse,
     PlateRecordIn,
+    PlateSelectionScheduleIn,
     PlateVehicleListResponse,
     PlateVehicleOut,
     VehicleInspectionTaskCreate,
@@ -95,6 +96,40 @@ async def mark_number_picked(
     return await service.mark_number_picked(frame_number)
 
 
+@router.put(
+    "/vehicle-units/{frame_number}/plate-selection-schedule",
+    response_model=PlateVehicleOut,
+)
+async def update_plate_selection_schedule(
+    frame_number: str,
+    payload: PlateSelectionScheduleIn,
+    service: ServiceDep,
+) -> PlateVehicleOut:
+    return await service.update_plate_selection_schedule(frame_number, payload)
+
+
+@router.post(
+    "/vehicle-units/{frame_number}/cancel-current-inspection",
+    response_model=PlateVehicleOut,
+)
+async def cancel_current_inspection(
+    frame_number: str,
+    service: ServiceDep,
+) -> PlateVehicleOut:
+    return await service.cancel_current_inspection(frame_number)
+
+
+@router.post(
+    "/vehicle-units/{frame_number}/revert-inspection-result",
+    response_model=PlateVehicleOut,
+)
+async def revert_inspection_result(
+    frame_number: str,
+    service: ServiceDep,
+) -> PlateVehicleOut:
+    return await service.revert_inspection_result(frame_number)
+
+
 @router.post(
     "/vehicle-units/{frame_number}/plate",
     response_model=PlateVehicleOut,
@@ -108,6 +143,28 @@ async def record_plate_number(
 
 
 @router.post(
+    "/vehicle-units/{frame_number}/revert-number-picked",
+    response_model=PlateVehicleOut,
+)
+async def revert_number_picked(
+    frame_number: str,
+    service: ServiceDep,
+) -> PlateVehicleOut:
+    return await service.revert_number_picked(frame_number)
+
+
+@router.post(
+    "/vehicle-units/{frame_number}/revert-plate",
+    response_model=PlateVehicleOut,
+)
+async def revert_plate_number(
+    frame_number: str,
+    service: ServiceDep,
+) -> PlateVehicleOut:
+    return await service.revert_plate_number(frame_number)
+
+
+@router.post(
     "/vehicle-units/{frame_number}/ship-plate",
     response_model=PlateVehicleOut,
 )
@@ -116,3 +173,14 @@ async def mark_plate_shipped(
     service: ServiceDep,
 ) -> PlateVehicleOut:
     return await service.mark_plate_shipped(frame_number)
+
+
+@router.post(
+    "/vehicle-units/{frame_number}/revert-plate-shipment",
+    response_model=PlateVehicleOut,
+)
+async def revert_plate_shipment(
+    frame_number: str,
+    service: ServiceDep,
+) -> PlateVehicleOut:
+    return await service.revert_plate_shipment(frame_number)

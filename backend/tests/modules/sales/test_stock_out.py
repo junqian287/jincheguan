@@ -89,6 +89,10 @@ async def confirm_stock_in_quantity_only(
     assert res.status_code == 201
 
 
+def self_plate_inputs(frame_numbers: list[str]) -> list[dict[str, str]]:
+    return [{"plate_handling_type": "self"} for _ in frame_numbers]
+
+
 async def create_account(client: AsyncClient, name: str = "销售收款账户"):
     res = await client.post(
         "/api/v1/accounts",
@@ -125,6 +129,7 @@ async def test_confirm_stock_out_order_updates_stock(client: AsyncClient):
                     "quantity": 1,
                     "unit_price": 3980,
                     "frame_numbers": [frame_numbers[0]],
+                    "vehicle_unit_inputs": self_plate_inputs([frame_numbers[0]]),
                 }
             ],
         },
@@ -176,6 +181,7 @@ async def test_confirm_stock_out_supports_manual_total_amount(client: AsyncClien
                     "quantity": 1,
                     "unit_price": 3000,
                     "frame_numbers": frame_numbers,
+                    "vehicle_unit_inputs": self_plate_inputs(frame_numbers),
                 }
             ],
         },
@@ -222,6 +228,7 @@ async def test_confirm_stock_out_supports_discount_and_partial_receipt(client: A
                     "quantity": 1,
                     "unit_price": 3980,
                     "frame_numbers": frame_numbers,
+                    "vehicle_unit_inputs": self_plate_inputs(frame_numbers),
                 }
             ],
         },
@@ -391,6 +398,36 @@ async def test_confirm_stock_out_requires_selected_frame_numbers(client: AsyncCl
 
 
 @pytest.mark.asyncio
+async def test_confirm_stock_out_requires_plate_handling_for_vehicle(client: AsyncClient):
+    vehicle = await create_vehicle_with_sku(client)
+    account = await create_account(client, name="缺上牌方式账户")
+    sku_id = vehicle["skus"][0]["id"]
+    frame_numbers = ["L6T00000000000015"]
+    await confirm_stock_in(client, sku_id, frame_numbers)
+
+    res = await client.post(
+        "/api/v1/stock-out-orders/confirm",
+        json={
+            "outbound_type": "零售",
+            "outbound_at": "2026-04-03T11:40:00Z",
+            "customer_name": "李四",
+            "account_id": account["id"],
+            "handler_name": "陈学文",
+            "items": [
+                {
+                    "sku_id": sku_id,
+                    "quantity": 1,
+                    "unit_price": 4399,
+                    "frame_numbers": frame_numbers,
+                }
+            ],
+        },
+    )
+    assert res.status_code == 400
+    assert "上牌方式" in res.json()["detail"]
+
+
+@pytest.mark.asyncio
 async def test_confirm_stock_out_rejects_frame_already_occupied_by_other_order(client: AsyncClient, db_session):
     vehicle = await create_vehicle_with_sku(client)
     account = await create_account(client, name="占用车架号账户")
@@ -406,7 +443,15 @@ async def test_confirm_stock_out_rejects_frame_already_occupied_by_other_order(c
             "customer_name": "王亿",
             "account_id": account["id"],
             "handler_name": "陈学文",
-            "items": [{"sku_id": sku_id, "quantity": 1, "unit_price": 4399, "frame_numbers": frame_numbers}],
+            "items": [
+                {
+                    "sku_id": sku_id,
+                    "quantity": 1,
+                    "unit_price": 4399,
+                    "frame_numbers": frame_numbers,
+                    "vehicle_unit_inputs": self_plate_inputs(frame_numbers),
+                }
+            ],
         },
     )
     assert first_res.status_code == 201
@@ -436,7 +481,15 @@ async def test_confirm_stock_out_rejects_frame_already_occupied_by_other_order(c
             "customer_name": "王亿",
             "account_id": account["id"],
             "handler_name": "陈学文",
-            "items": [{"sku_id": sku_id, "quantity": 1, "unit_price": 4399, "frame_numbers": frame_numbers}],
+            "items": [
+                {
+                    "sku_id": sku_id,
+                    "quantity": 1,
+                    "unit_price": 4399,
+                    "frame_numbers": frame_numbers,
+                    "vehicle_unit_inputs": self_plate_inputs(frame_numbers),
+                }
+            ],
         },
     )
     assert duplicate_res.status_code == 400
@@ -459,7 +512,15 @@ async def test_confirm_stock_out_allows_resell_after_sales_return(client: AsyncC
             "customer_name": "王亿",
             "account_id": account["id"],
             "handler_name": "陈学文",
-            "items": [{"sku_id": sku_id, "quantity": 1, "unit_price": 4399, "frame_numbers": frame_numbers}],
+            "items": [
+                {
+                    "sku_id": sku_id,
+                    "quantity": 1,
+                    "unit_price": 4399,
+                    "frame_numbers": frame_numbers,
+                    "vehicle_unit_inputs": self_plate_inputs(frame_numbers),
+                }
+            ],
         },
     )
     assert first_sale_res.status_code == 201
@@ -473,7 +534,14 @@ async def test_confirm_stock_out_allows_resell_after_sales_return(client: AsyncC
             "source_stock_out_order_no": first_sale["order_no"],
             "customer_name": "王亿",
             "handler_name": "陈学文",
-            "items": [{"sku_id": sku_id, "quantity": 1, "unit_price": 4399, "frame_numbers": frame_numbers}],
+            "items": [
+                {
+                    "sku_id": sku_id,
+                    "quantity": 1,
+                    "unit_price": 4399,
+                    "frame_numbers": frame_numbers,
+                }
+            ],
         },
     )
     assert return_res.status_code == 201
@@ -486,7 +554,15 @@ async def test_confirm_stock_out_allows_resell_after_sales_return(client: AsyncC
             "customer_name": "李四",
             "account_id": account["id"],
             "handler_name": "陈学文",
-            "items": [{"sku_id": sku_id, "quantity": 1, "unit_price": 4399, "frame_numbers": frame_numbers}],
+            "items": [
+                {
+                    "sku_id": sku_id,
+                    "quantity": 1,
+                    "unit_price": 4399,
+                    "frame_numbers": frame_numbers,
+                    "vehicle_unit_inputs": self_plate_inputs(frame_numbers),
+                }
+            ],
         },
     )
     assert second_sale_res.status_code == 201
@@ -494,7 +570,7 @@ async def test_confirm_stock_out_allows_resell_after_sales_return(client: AsyncC
 
 
 @pytest.mark.asyncio
-async def test_confirm_stock_out_rejects_plate_without_counterparty_docs(client: AsyncClient):
+async def test_confirm_stock_out_accepts_agency_plate_without_counterparty_docs(client: AsyncClient):
     vehicle = await create_vehicle_with_sku(client)
     account = await create_account(client)
     sku_id = vehicle["skus"][0]["id"]
@@ -531,8 +607,9 @@ async def test_confirm_stock_out_rejects_plate_without_counterparty_docs(client:
             ],
         },
     )
-    assert res.status_code == 400
-    assert "上牌" in res.json()["detail"]
+    assert res.status_code == 201
+    body = res.json()
+    assert body["items"][0]["vehicle_unit_inputs"][0]["plate_handling_type"] == "agency"
 
 
 @pytest.mark.asyncio
@@ -594,7 +671,62 @@ async def test_confirm_stock_out_writes_vehicle_unit_plate_flags(client: AsyncCl
 
 
 @pytest.mark.asyncio
-async def test_confirm_stock_out_rejects_plate_with_invalid_phone(client: AsyncClient):
+async def test_confirm_stock_out_writes_self_plate_handling_without_agency_flow(client: AsyncClient, db_session):
+    vehicle = await create_vehicle_with_sku(client)
+    account = await create_account(client)
+    sku_id = vehicle["skus"][0]["id"]
+    frame_numbers = ["L6T00000000000906"]
+    await confirm_stock_in(client, sku_id, frame_numbers)
+
+    cp_res = await client.post(
+        "/api/v1/counterparties",
+        json={
+            "subject_type": "个人",
+            "name": "自办上牌客户",
+            "roles": ["客户"],
+            "status": "启用",
+        },
+    )
+    assert cp_res.status_code == 201
+
+    res = await client.post(
+        "/api/v1/stock-out-orders/confirm",
+        json={
+            "outbound_type": "零售",
+            "outbound_at": "2026-04-03T16:30:00Z",
+            "customer_name": "自办上牌客户",
+            "account_id": account["id"],
+            "handler_name": "陈学文",
+            "items": [
+                {
+                    "sku_id": sku_id,
+                    "quantity": 1,
+                    "unit_price": 4399,
+                    "frame_numbers": frame_numbers,
+                    "vehicle_unit_inputs": [{"plate_handling_type": "self"}],
+                }
+            ],
+        },
+    )
+    assert res.status_code == 201
+    body = res.json()
+    assert body["items"][0]["vehicle_unit_inputs"][0]["plate_handling_type"] == "self"
+    assert body["items"][0]["vehicle_unit_inputs"][0]["needs_plate"] is False
+    assert body["items"][0]["vehicle_unit_inputs"][0]["needs_inspection"] is False
+
+    unit = (
+        await db_session.execute(
+            select(VehicleUnit).where(VehicleUnit.frame_number == frame_numbers[0])
+        )
+    ).scalar_one()
+    assert unit.needs_plate is False
+    assert unit.needs_inspection is False
+    assert unit.inspection_status == "na"
+    assert unit.plate_status == "na"
+
+
+@pytest.mark.asyncio
+async def test_confirm_stock_out_accepts_plate_with_invalid_phone(client: AsyncClient):
     vehicle = await create_vehicle_with_sku(client)
     account = await create_account(client)
     sku_id = vehicle["skus"][0]["id"]
@@ -639,12 +771,11 @@ async def test_confirm_stock_out_rejects_plate_with_invalid_phone(client: AsyncC
             ],
         },
     )
-    assert res.status_code == 400
-    assert "手机号" in res.json()["detail"]
+    assert res.status_code == 201
 
 
 @pytest.mark.asyncio
-async def test_confirm_stock_out_rejects_plate_with_invalid_id_card(client: AsyncClient):
+async def test_confirm_stock_out_accepts_plate_with_invalid_id_card(client: AsyncClient):
     vehicle = await create_vehicle_with_sku(client)
     account = await create_account(client)
     sku_id = vehicle["skus"][0]["id"]
@@ -689,8 +820,7 @@ async def test_confirm_stock_out_rejects_plate_with_invalid_id_card(client: Asyn
             ],
         },
     )
-    assert res.status_code == 400
-    assert "身份证" in res.json()["detail"]
+    assert res.status_code == 201
 
 
 @pytest.mark.asyncio

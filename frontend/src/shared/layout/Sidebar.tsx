@@ -16,10 +16,6 @@ import {
   X,
   type LucideIcon,
 } from "lucide-react";
-import BusinessSettingsPage from "@/features/admin/pages/BusinessSettingsPage";
-import SystemUsersPage from "@/features/admin/pages/SystemUsersPage";
-import AuditLogsPage from "@/features/admin/pages/AuditLogsPage";
-import WarehouseManagementPage from "@/features/inventory/warehouses/components/WarehouseManagementPage";
 import { useAuth } from "@/shared/auth";
 import {
   useNavigationItems,
@@ -479,20 +475,19 @@ function SettingsPanelContent({
     );
   }
 
-  if (activeItem.key === "business") {
-    return <BusinessSettingsPage embedded />;
-  }
-
-  if (activeItem.key === "warehouses") {
-    return <WarehouseManagementPage embedded />;
-  }
-
-  if (activeItem.key === "system-users") {
-    return <SystemUsersPage embedded />;
-  }
-
-  if (activeItem.key === "audit") {
-    return <AuditLogsPage embedded />;
+  if (activeItem.href) {
+    return (
+      <div className="mx-auto max-w-3xl">
+        <SettingsPageHeader item={activeItem} />
+        <Link
+          href={activeItem.href}
+          className="inline-flex h-10 items-center gap-2 rounded-md bg-[var(--color-ink)] px-4 text-[13px] font-medium text-[var(--color-surface)] transition-opacity hover:opacity-90"
+        >
+          打开{activeItem.label}
+          <ChevronRight size={15} />
+        </Link>
+      </div>
+    );
   }
 
   return null;

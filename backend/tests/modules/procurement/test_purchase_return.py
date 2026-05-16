@@ -148,3 +148,11 @@ async def test_confirm_purchase_return_order_decreases_stock(client):
     vehicles_res = await client.get("/api/v1/vehicles")
     target_vehicle = next(item for item in vehicles_res.json()["items"] if item["id"] == vehicle["id"])
     assert target_vehicle["skus"][0]["stock"] == 0
+
+    finance_res = await client.get("/api/v1/financial-records")
+    assert finance_res.status_code == 200
+    finance_record = next(item for item in finance_res.json()["items"] if item["related_order_no"] == confirm_res.json()["order_no"])
+    assert finance_record["related_order_type"] == "采购退货"
+    assert finance_record["entry_type"] == "收入"
+    assert finance_record["reference_amount"] == "6400.00"
+    assert finance_record["unsettled_amount"] == "6400.00"

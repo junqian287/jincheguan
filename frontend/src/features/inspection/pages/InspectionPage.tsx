@@ -1,8 +1,10 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { ClipboardCheck, Loader2, Search } from "lucide-react";
+import { useQuery } from "@tanstack/react-query";
+import { CalendarClock, ClipboardCheck, Loader2, Search } from "lucide-react";
 import { InspectionTaskDialog } from "@/features/inspection/components/InspectionTaskDialog";
+import { fetchCounterparties } from "@/features/partners/api/counterparties";
 import {
   useInspectionTask,
   useInspectionTasks,
@@ -12,11 +14,36 @@ import {
   usePlateVehicles,
   useRecordPlateNumber,
   useSubmitInspectionResults,
+  useUpdatePlateSelectionSchedule,
 } from "@/features/inspection/hooks/useInspection";
 import { usePersistentPageState } from "@/shared/layout/hooks/usePersistentPageState";
 import { PortalDropdown } from "@/shared/ui";
 
 type TabKey = "pending" | "tasks" | "plate";
+
+function pad2(value: number) {
+  return String(value).padStart(2, "0");
+}
+
+function toDateTimeLocalInput(value: string | null) {
+  if (!value) return "";
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "";
+  return `${date.getFullYear()}-${pad2(date.getMonth() + 1)}-${pad2(date.getDate())}T${pad2(date.getHours())}:${pad2(date.getMinutes())}`;
+}
+
+function formatDateTime(value: string | null) {
+  if (!value) return "—";
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "—";
+  return `${date.getFullYear()}-${pad2(date.getMonth() + 1)}-${pad2(date.getDate())} ${pad2(date.getHours())}:${pad2(date.getMinutes())}`;
+}
+
+function resultLabel(value: string) {
+  if (value === "passed") return "通过";
+  if (value === "failed") return "未通过";
+  return "待录入";
+}
 
 export default function InspectionPage() {
   const [tab, setTab] = usePersistentPageState<TabKey>("inspection.tab", "pending");
@@ -26,18 +53,34 @@ export default function InspectionPage() {
   const [taskDialogOpen, setTaskDialogOpen] = useState(false);
   const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null);
   const [plateInputs, setPlateInputs] = useState<Record<string, string>>({});
+  const [plateScheduleInputs, setPlateScheduleInputs] = useState<Record<string, string>>({});
+  const [plateScheduleSiteInputs, setPlateScheduleSiteInputs] = useState<Record<string, string>>({});
 
   const pendingQuery = usePendingInspectionVehicles(searchPending);
   const tasksQuery = useInspectionTasks();
   const plateQuery = usePlateVehicles(searchPlate);
   const taskDetailQuery = useInspectionTask(selectedTaskId);
+  const plateSitesQuery = useQuery({
+    queryKey: ["counterparties", "检测场", "plate-selection"],
+    queryFn: () => fetchCounterparties({ role: "检测场", status: "启用", limit: 200 }),
+    enabled: tab === "plate",
+  });
 
   const submitResults = useSubmitInspectionResults();
   const pickNumber = useMarkNumberPicked();
+  const updatePlateSchedule = useUpdatePlateSelectionSchedule();
   const recordPlate = useRecordPlateNumber();
   const shipPlate = useMarkPlateShipped();
 
   const pendingRows = pendingQuery.data?.items ?? [];
+  const plateSiteOptions = useMemo(
+    () => (plateSitesQuery.data?.items ?? []).map((item) => ({ value: item.id, label: item.name })),
+    [plateSitesQuery.data?.items]
+  );
+  const plateSiteNameById = useMemo(
+    () => new Map(plateSiteOptions.map((item) => [item.value, item.label])),
+    [plateSiteOptions]
+  );
 
   function toggleFrame(fn: string) {
     setSelectedFrames((prev) => {
@@ -265,13 +308,14 @@ export default function InspectionPage() {
               />
             </div>
             <div className="card-flat overflow-hidden">
-              <table className="w-full min-w-[900px] text-[13px]">
+              <table className="w-full min-w-[1080px] text-[13px]">
                 <thead>
                   <tr style={{ borderBottom: "1px solid var(--color-hairline)" }}>
                     <th className="px-3 py-2 text-left">车架号</th>
                     <th className="px-3 py-2 text-left">车型</th>
                     <th className="px-3 py-2 text-left">客户</th>
                     <th className="px-3 py-2 text-left">号牌进度</th>
+                    <th className="px-3 py-2 text-left">选号预约</th>
                     <th className="px-3 py-2 text-left">号牌</th>
                     <th className="px-3 py-2 text-right">操作</th>
                   </tr>
@@ -279,13 +323,13 @@ export default function InspectionPage() {
                 <tbody>
                   {plateQuery.isLoading ? (
                     <tr>
-                      <td colSpan={6} className="py-16 text-center">
+                      <td colSpan={7} className="py-16 text-center">
                         <Loader2 className="mx-auto animate-spin" />
                       </td>
                     </tr>
                   ) : (plateQuery.data?.items ?? []).length === 0 ? (
                     <tr>
-                      <td colSpan={6} className="py-16 text-center" style={{ color: "var(--color-ink-muted)" }}>
+                      <td colSpan={7} className="py-16 text-center" style={{ color: "var(--color-ink-muted)" }}>
                         暂无待办上牌车辆
                       </td>
                     </tr>
@@ -299,6 +343,101 @@ export default function InspectionPage() {
                         </td>
                         <td className="px-3 py-2">{row.customer_name ?? "—"}</td>
                         <td className="px-3 py-2">{row.plate_status}</td>
+                        <td className="px-3 py-2">
+                          {row.plate_status === "pending" ? (
+                            <div className="flex flex-wrap items-center gap-2">
+                              <div className="relative">
+                                <CalendarClock
+                                  size={13}
+                                  className="pointer-events-none absolute left-2 top-1/2 -translate-y-1/2"
+                                  style={{ color: "var(--color-ink-subtle)" }}
+                                />
+                                <input
+                                  type="datetime-local"
+                                  className="input-ink h-8 w-44 pl-7 pr-2 text-[12px]"
+                                  value={
+                                    plateScheduleInputs[row.frame_number] ??
+                                    toDateTimeLocalInput(row.plate_selection_scheduled_at)
+                                  }
+                                  onChange={(e) =>
+                                    setPlateScheduleInputs((prev) => ({
+                                      ...prev,
+                                      [row.frame_number]: e.target.value,
+                                    }))
+                                  }
+                                />
+                              </div>
+                              <PortalDropdown
+                                value={
+                                  plateScheduleSiteInputs[row.frame_number] ??
+                                  row.plate_selection_site_id ??
+                                  ""
+                                }
+                                onChange={(value) =>
+                                  setPlateScheduleSiteInputs((prev) => ({
+                                    ...prev,
+                                    [row.frame_number]: value,
+                                  }))
+                                }
+                                options={plateSiteOptions}
+                                placeholder="选择检测场"
+                                className="h-8 w-40 rounded-md text-[12px]"
+                              />
+                              <button
+                                type="button"
+                                className="btn-outline px-2 py-1 text-[12px]"
+                                disabled={updatePlateSchedule.isPending}
+                                onClick={() => {
+                                  const value =
+                                    plateScheduleInputs[row.frame_number] ??
+                                    toDateTimeLocalInput(row.plate_selection_scheduled_at);
+                                  const siteId =
+                                    plateScheduleSiteInputs[row.frame_number] ??
+                                    row.plate_selection_site_id ??
+                                    "";
+                                  updatePlateSchedule.mutate({
+                                    frame: row.frame_number,
+                                    scheduled_at: value ? new Date(value).toISOString() : null,
+                                    inspection_site_id: value ? siteId || null : null,
+                                  });
+                                }}
+                              >
+                                保存
+                              </button>
+                              {row.plate_selection_scheduled_at ? (
+                                <button
+                                  type="button"
+                                  className="btn-outline px-2 py-1 text-[12px]"
+                                  disabled={updatePlateSchedule.isPending}
+                                  onClick={() => {
+                                    setPlateScheduleInputs((prev) => ({
+                                      ...prev,
+                                      [row.frame_number]: "",
+                                    }));
+                                    setPlateScheduleSiteInputs((prev) => ({
+                                      ...prev,
+                                      [row.frame_number]: "",
+                                    }));
+                                    updatePlateSchedule.mutate({
+                                      frame: row.frame_number,
+                                      scheduled_at: null,
+                                      inspection_site_id: null,
+                                    });
+                                  }}
+                                >
+                                  清除
+                                </button>
+                              ) : null}
+                            </div>
+                          ) : (
+                            <span className="font-mono text-[12px]" style={{ color: "var(--color-ink-muted)" }}>
+                              {formatDateTime(row.plate_selection_scheduled_at)}
+                              {row.plate_selection_site_id
+                                ? ` · ${plateSiteNameById.get(row.plate_selection_site_id) ?? "检测场"}`
+                                : ""}
+                            </span>
+                          )}
+                        </td>
                         <td className="px-3 py-2 font-mono">{row.plate_number ?? "—"}</td>
                         <td className="px-3 py-2 text-right">
                           <div className="flex flex-wrap justify-end gap-2">
@@ -382,7 +521,14 @@ function TaskResultForm({
 }: {
   task: {
     id: string;
-    items: { frame_number: string; result: string; id: string }[];
+    status: string;
+    items: {
+      frame_number: string;
+      result: string;
+      result_remark: string | null;
+      result_reverted_at: string | null;
+      id: string;
+    }[];
   };
   submitting: boolean;
   onSubmit: (
@@ -394,11 +540,12 @@ function TaskResultForm({
     for (const it of task.items) {
       init[it.frame_number] = {
         result: it.result === "failed" ? "failed" : "passed",
-        remark: "",
+        remark: it.result_remark ?? "",
       };
     }
     return init;
   });
+  const taskClosed = task.status === "completed" || task.status === "canceled";
 
   return (
     <div className="space-y-3">
@@ -409,6 +556,11 @@ function TaskResultForm({
           style={{ backgroundColor: "var(--color-surface-muted)" }}
         >
           <span className="font-mono text-[12px]">{it.frame_number}</span>
+          {it.result_reverted_at ? (
+            <span className="pill text-[11px]" title={`退回时间：${formatDateTime(it.result_reverted_at)}`}>
+              {resultLabel(it.result)}已退回
+            </span>
+          ) : null}
           <PortalDropdown
             value={local[it.frame_number]?.result ?? "passed"}
             onChange={(value) =>
@@ -420,6 +572,7 @@ function TaskResultForm({
                 },
               }))
             }
+            disabled={taskClosed}
             options={[
               { value: "passed", label: "通过" },
               { value: "failed", label: "未通过" },
@@ -430,6 +583,7 @@ function TaskResultForm({
             className="input-ink min-w-[8rem] flex-1 text-[12px]"
             placeholder="备注"
             value={local[it.frame_number]?.remark ?? ""}
+            disabled={taskClosed}
             onChange={(e) =>
               setLocal((prev) => ({
                 ...prev,
@@ -442,23 +596,29 @@ function TaskResultForm({
           />
         </div>
       ))}
-      <button
-        type="button"
-        className="btn-ink mt-2"
-        disabled={submitting}
-        onClick={() =>
-          onSubmit(
-            task.items.map((it) => ({
-              frame_number: it.frame_number,
-              result: local[it.frame_number]?.result ?? "passed",
-              result_remark: local[it.frame_number]?.remark?.trim() || null,
-            }))
-          )
-        }
-      >
-        {submitting ? <Loader2 className="inline h-4 w-4 animate-spin" /> : null}
-        提交验车结果
-      </button>
+      {taskClosed ? (
+        <p className="text-[12px]" style={{ color: "var(--color-ink-muted)" }}>
+          该任务已结束，结果仅作历史记录查看。
+        </p>
+      ) : (
+        <button
+          type="button"
+          className="btn-ink mt-2"
+          disabled={submitting}
+          onClick={() =>
+            onSubmit(
+              task.items.map((it) => ({
+                frame_number: it.frame_number,
+                result: local[it.frame_number]?.result ?? "passed",
+                result_remark: local[it.frame_number]?.remark?.trim() || null,
+              }))
+            )
+          }
+        >
+          {submitting ? <Loader2 className="inline h-4 w-4 animate-spin" /> : null}
+          提交验车结果
+        </button>
+      )}
     </div>
   );
 }
