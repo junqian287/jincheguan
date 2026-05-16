@@ -443,6 +443,34 @@
   }
 
   /* ---------- Inputs (base patterns) ---------- */
+  /* ---------- Register page form input ---------- */
+  .form-input {
+    height: 48px;
+    width: 100%;
+    padding: 0 14px;
+    border: 1px solid #e2e8f0;
+    border-radius: 10px;
+    background: #f8fafc;
+    color: #111111;
+    font-size: 14px;
+    outline: none;
+    transition:
+      background-color 250ms cubic-bezier(0.16, 1, 0.3, 1),
+      border-color 250ms cubic-bezier(0.16, 1, 0.3, 1),
+      box-shadow 250ms cubic-bezier(0.16, 1, 0.3, 1);
+  }
+  .form-input::placeholder {
+    color: #94a3b8;
+  }
+  .form-input:hover {
+    border-color: #cbd5e1;
+  }
+  .form-input:focus {
+    background: #ffffff;
+    border-color: transparent;
+    box-shadow: 0 0 0 2px #111111;
+  }
+
   .input-ink {
     height: 36px;
     width: 100%;
@@ -1270,4 +1298,43 @@
       scroll-behavior: auto !important;
     }
   }
+}
+
+/* =============================================================================
+   Apple-Style Landing Page — Extra Keyframes & Utilities
+   ========================================================================== */
+
+@keyframes breathe {
+  0%, 100% { transform: scale(1); opacity: 0.35; }
+  50% { transform: scale(1.15); opacity: 0.55; }
+}
+
+@keyframes marquee {
+  0% { transform: translateX(0); }
+  100% { transform: translateX(-50%); }
+}
+
+@keyframes marquee-reverse {
+  0% { transform: translateX(-50%); }
+  100% { transform: translateX(0); }
+}
+
+@keyframes float-up {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-6px); }
+}
+
+@keyframes float {
+  0%, 100% { transform: translateY(0px) rotate(0deg); }
+  50% { transform: translateY(-12px) rotate(1deg); }
+}
+
+@keyframes float-delayed {
+  0%, 100% { transform: translateY(0px) rotate(0deg); }
+  50% { transform: translateY(-10px) rotate(-1deg); }
+}
+
+@keyframes float-slow {
+  0%, 100% { transform: translateY(0px) rotate(0deg); }
+  50% { transform: translateY(-8px) rotate(0.5deg); }
 }
