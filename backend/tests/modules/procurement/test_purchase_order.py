@@ -122,7 +122,9 @@ async def test_confirm_purchase_order_creates_unsettled_payable(client: AsyncCli
     assert record["related_order_id"] == body["id"]
     assert record["related_order_no"] == body["order_no"]
     assert record["counterparty_name"] == "宗申厂家"
-    assert float(record["amount"]) == 16800
+    assert float(record["amount"]) == 0
+    assert float(record["reference_amount"]) == 16800
+    assert float(record["unsettled_amount"]) == 16800
 
 
 @pytest.mark.asyncio
@@ -205,7 +207,9 @@ async def test_purchase_order_supports_manual_line_and_total_amount(client: Asyn
 
     finance_res = await client.get("/api/v1/financial-records")
     record = next(item for item in finance_res.json()["items"] if item["related_order_no"] == body["order_no"])
-    assert float(record["amount"]) == 9999
+    assert float(record["amount"]) == 0
+    assert float(record["reference_amount"]) == 9999
+    assert float(record["unsettled_amount"]) == 9999
 
 
 @pytest.mark.asyncio

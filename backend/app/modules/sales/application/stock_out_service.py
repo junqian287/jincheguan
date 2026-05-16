@@ -29,6 +29,7 @@ from app.modules.sales.contracts.stock_out import (
     StockOutProductOption,
     StockOutStatsOut,
     StockOutVehicleOption,
+    VehicleUnitOutboundFlags,
 )
 from app.shared.db.query_utils import (
     count_rows,
@@ -534,6 +535,25 @@ class StockOutService:
                 raise BadRequestError(f"车架号重复：{duplicate_frame}")
             seen_frame_numbers.update(frame_numbers)
 
+            unit_inputs_raw = list(item.vehicle_unit_inputs or [])
+            if requires_frame_tracking:
+                if len(unit_inputs_raw) == 0:
+                    unit_payload = [VehicleUnitOutboundFlags().model_dump(mode="json") for _ in frame_numbers]
+                elif len(unit_inputs_raw) != len(frame_numbers):
+                    raise BadRequestError(
+                        f"{product['vehicle_name']}{f' · {product['sku_color']}' if product['sku_color'] else ''} "
+                        "上牌/验车设置项数必须与车架号数量一致"
+                    )
+                else:
+                    unit_payload = [u.model_dump(mode="json") for u in unit_inputs_raw]
+            else:
+                if unit_inputs_raw:
+                    raise BadRequestError(
+                        f"{product['vehicle_name']}{f' · {product['sku_color']}' if product['sku_color'] else ''} "
+                        "非整车类无需填写单车上牌/验车信息"
+                    )
+                unit_payload = []
+
             unit_price = Decimal(str(item.unit_price or product["default_unit_price"] or 0))
             line_total = unit_price * item.quantity
             order.items.append(
@@ -550,6 +570,7 @@ class StockOutService:
                     unit_price=unit_price,
                     line_total=line_total,
                     frame_numbers=frame_numbers,
+                    vehicle_unit_inputs=unit_payload,
                     remark=self._normalize_optional_text(item.remark),
                     sort_order=index,
                 )
@@ -594,9 +615,35 @@ class StockOutService:
             raise BadRequestError("确认出库前必须填写经办人")
         if not order.items:
             raise BadRequestError("确认出库前至少需要一条明细")
+        self._ensure_plate_handling_selected(order)
+
+    @staticmethod
+    def _has_selected_plate_handling(flags: dict) -> bool:
+        handling_type = flags.get("plate_handling_type")
+        if handling_type in ("agency", "self"):
+            return True
+        return bool(flags.get("needs_plate")) or bool(flags.get("needs_inspection"))
+
+    @staticmethod
+    def _ensure_plate_handling_selected(order: StockOutOrder) -> None:
+        for item in order.items:
+            if not _requires_frame_tracking(item.vehicle_category):
+                continue
+            for index, frame_number in enumerate(item.frame_numbers or []):
+                flags = StockOutService._get_unit_flags_from_item(item, index)
+                if StockOutService._has_selected_plate_handling(flags):
+                    continue
+                label = item.vehicle_name
+                if item.sku_color:
+                    label = f"{label} · {item.sku_color}"
+                raise BadRequestError(
+                    f"{label} 车架号 {frame_number} 必须选择上牌方式（代办或自办）"
+                )
 
     async def _confirm_order(self, order: StockOutOrder) -> None:
         self._ensure_confirmable(order)
+        # 出库阶段只记录上牌办理方式和已掌握的车主资料；资料可后续补全。
+        # 实际代办验车/上牌流程中的状态推进仍由 inspection 模块校验。
         sku_map = await lock_owned_skus(
             self.db,
             owner_user_id=self.owner_user_id,
@@ -652,6 +699,8 @@ class StockOutService:
                     f"{item.vehicle_name}{f' · {item.sku_color}' if item.sku_color else ''} 无需选择车架号"
                 )
 
+        default_counterparty_id = await self._resolve_counterparty_id(order.customer_name)
+
         for item in order.items:
             sku = sku_map[item.sku_id]
             units = (
@@ -680,13 +729,29 @@ class StockOutService:
                     remark=item.remark or "确认出库",
                 )
             )
-            for unit in units:
+            for idx, unit in enumerate(units):
+                flags = StockOutService._get_unit_flags_from_item(item, idx)
+                needs_plate = bool(flags.get("needs_plate"))
+                needs_insp = bool(flags.get("needs_inspection"))
+                owner_raw = flags.get("owner_counterparty_id")
+                owner_id: uuid.UUID | None
+                if owner_raw in (None, ""):
+                    owner_id = None
+                else:
+                    owner_id = uuid.UUID(str(owner_raw)) if not isinstance(owner_raw, uuid.UUID) else owner_raw
                 unit.status = "out_stock"
                 unit.outbound_order_id = order.id
                 unit.outbound_order_no = order.order_no
                 unit.outbound_type = order.outbound_type
                 unit.customer_name = order.customer_name
                 unit.outbound_at = order.outbound_at
+                unit.owner_counterparty_id = owner_id or default_counterparty_id
+                unit.needs_plate = needs_plate
+                unit.needs_inspection = needs_insp
+                unit.inspection_status = "pending" if needs_insp else "na"
+                unit.plate_status = "pending" if needs_plate else "na"
+                unit.plate_number = None
+                unit.current_inspection_task_id = None
 
         order.status = "已出库"
         order.confirmed_at = datetime.now(timezone.utc)
@@ -1003,6 +1068,14 @@ class StockOutService:
         )
         counterparty = result.scalar_one_or_none()
         return counterparty.id if counterparty is not None else None
+
+    @staticmethod
+    def _get_unit_flags_from_item(item: StockOutOrderItem, index: int) -> dict:
+        raw = item.vehicle_unit_inputs or []
+        if index < 0 or index >= len(raw):
+            return {}
+        entry = raw[index]
+        return entry if isinstance(entry, dict) else {}
 
     async def _attach_special_status(self, orders: list[StockOutOrder]) -> None:
         if not orders:

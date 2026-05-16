@@ -1,15 +1,32 @@
+import base64
+import hashlib
+import os
+import uuid
+
 import pytest
 import pytest_asyncio
-import uuid
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
+if not os.environ.get("PII_FERNET_KEYS"):
+    _raw = hashlib.sha256(b"comebike-test-suite-pii-fernet-v1").digest()
+    os.environ["PII_FERNET_KEYS"] = base64.urlsafe_b64encode(_raw).decode()
+
 from app.shared.db.database import Base, get_db
+from app.shared.security import rate_limit
 from app.shared.security.security import create_access_token, get_password_hash
 from app.main import app
 from app.modules.identity.domain.user import User
 
 TEST_DB_URL = "sqlite+aiosqlite:///:memory:"
+
+
+@pytest.fixture(autouse=True)
+def isolate_external_rate_limit_state(monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setattr(rate_limit, "_redis_client", None)
+    monkeypatch.setattr(rate_limit, "_redis_unavailable_logged", False)
+    monkeypatch.setattr(rate_limit.settings, "LOGIN_RATE_LIMIT_PER_MINUTE", 0)
+    monkeypatch.setattr(rate_limit.settings, "REGISTER_RATE_LIMIT_PER_HOUR", 0)
 
 
 @pytest_asyncio.fixture(scope="module")

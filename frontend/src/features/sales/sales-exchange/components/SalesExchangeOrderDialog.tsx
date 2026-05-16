@@ -7,6 +7,7 @@ import { useAuth } from "@/shared/auth";
 import { hasPermission } from "@/shared/auth/permissions";
 import {
   OrderDialogBody,
+  OrderDialogField,
   OrderDialogFooter,
   OrderDialogHeader,
   OrderDialogInfoSection,
@@ -19,7 +20,11 @@ import {
 } from "@/shared/ui";
 import { fetchCounterparties } from "@/features/partners/api/counterparties";
 import { CounterpartyQuickCreateDialog } from "@/features/partners";
-import { matchesCounterpartyForBusiness, type SalesBusinessType } from "@/features/sales/lib/business";
+import {
+  SALES_BUSINESS_TYPE_OPTIONS,
+  matchesCounterpartyForBusiness,
+  type SalesBusinessType,
+} from "@/features/sales/lib/business";
 import {
   fetchSalesExchangeTargetFrameOptions,
   fetchSalesExchangeTargetProductOptions,
@@ -92,6 +97,7 @@ interface SalesExchangeOrderDialogProps {
   busy: boolean;
   presentation?: OrderDialogPresentation;
   onReset?: () => void;
+  onBusinessTypeChange?: (businessType: SalesBusinessType) => void;
   onClose: () => void;
   onSaveDraft: (payload: SalesExchangeDialogPayload) => Promise<void>;
   onConfirm: (payload: SalesExchangeDialogPayload) => Promise<void>;
@@ -191,6 +197,7 @@ export function SalesExchangeOrderDialog({
   busy,
   presentation = "dialog",
   onReset,
+  onBusinessTypeChange,
   onClose,
   onSaveDraft,
   onConfirm,
@@ -491,6 +498,12 @@ export function SalesExchangeOrderDialog({
     setForm((prev) => ({ ...prev, [key]: value }));
   }
 
+  function handleBusinessTypeSelect(value: string) {
+    const nextBusinessType: SalesBusinessType = value === "批发" ? "批发" : "零售";
+    if (nextBusinessType === businessType) return;
+    onBusinessTypeChange?.(nextBusinessType);
+  }
+
   function updateRow(tempId: string, updater: (row: DraftRow) => DraftRow) {
     setForm((prev) => ({
       ...prev,
@@ -652,7 +665,6 @@ export function SalesExchangeOrderDialog({
     <>
     <OrderDialogShell presentation={presentation} onOverlayClick={onClose}>
         <OrderDialogHeader
-          eyebrow={mode === "create" ? "新建" : mode === "edit" ? "编辑" : "详情"}
           title={
             mode === "create"
               ? `新建${moduleLabel}换货单`
@@ -679,13 +691,21 @@ export function SalesExchangeOrderDialog({
         />
 
         <OrderDialogBody>
-          <div className="space-y-2">
             <OrderDialogInfoSection>
-              <div className="grid grid-cols-1 gap-2 md:grid-cols-[150px_240px_180px_auto] md:items-end">
-                <InlineField label="换货日期">
+              <div className="grid grid-cols-1 gap-2 md:grid-cols-[140px_150px_240px_180px_220px] md:items-end">
+                <OrderDialogField label="业务类型">
+                  <PortalDropdown
+                    value={businessType}
+                    onChange={handleBusinessTypeSelect}
+                    options={SALES_BUSINESS_TYPE_OPTIONS}
+                    className={compactInputClassName()}
+                    disabled={readonly || mode !== "create" || !onBusinessTypeChange}
+                  />
+                </OrderDialogField>
+                <OrderDialogField label="换货日期">
                   <input type="date" value={form.exchange_date} onChange={(e) => updateForm("exchange_date", e.target.value)} className={compactInputClassName()} disabled={readonly} />
-                </InlineField>
-                <InlineField label={customerLabel}>
+                </OrderDialogField>
+                <OrderDialogField label={customerLabel}>
                   <div ref={customerBoxRef} className="relative">
                     <input
                       value={customerQuery}
@@ -704,7 +724,7 @@ export function SalesExchangeOrderDialog({
                       onFocus={() => setCustomerDropdownOpen(true)}
                       className={compactInputClassName()}
                       disabled={readonly}
-                      placeholder={`搜索${customerLabel}`}
+                      placeholder={`搜索${customerLabel}名称`}
                     />
                     {!readonly && customerDropdownOpen ? (
                       <div
@@ -771,11 +791,11 @@ export function SalesExchangeOrderDialog({
                       </div>
                     ) : null}
                   </div>
-                </InlineField>
-                <InlineField label="经办人">
+                </OrderDialogField>
+                <OrderDialogField label="经办人">
                   <input value={form.handler_name} readOnly className={compactInputClassName()} disabled />
-                </InlineField>
-                <InlineField label="仓库">
+                </OrderDialogField>
+                <OrderDialogField label="仓库">
                   <PortalDropdown
                     value={form.warehouse_name}
                     onChange={(value) => updateForm("warehouse_name", value)}
@@ -797,7 +817,7 @@ export function SalesExchangeOrderDialog({
                       ],
                     }}
                   />
-                </InlineField>
+                </OrderDialogField>
               </div>
             </OrderDialogInfoSection>
 
@@ -832,9 +852,9 @@ export function SalesExchangeOrderDialog({
                       该{customerLabel}暂无可换货的出库单
                     </div>
                   ) : (
-                    <table className="w-full min-w-[720px] text-[13px]">
+                    <table className="order-line-table w-full min-w-[720px] text-[13px]">
                       <thead>
-                        <tr style={{ backgroundColor: "var(--color-surface-muted)" }}>
+                        <tr>
                           <th className="px-5 py-3 text-left label-caps">单据编号</th>
                           <th className="px-4 py-3 text-left label-caps">出库时间</th>
                           <th className="px-4 py-3 text-center label-caps">总数量</th>
@@ -848,7 +868,7 @@ export function SalesExchangeOrderDialog({
                             <tr
                               key={stockOutOrder.id}
                               onClick={() => handleSelectStockOutOrder(stockOutOrder)}
-                              className="cursor-pointer transition-colors"
+                              className="order-line-row cursor-pointer transition-colors"
                               style={{
                                 borderTop: "1px solid var(--color-hairline)",
                                 backgroundColor: isSelected ? "var(--color-accent-wash)" : "transparent",
@@ -892,63 +912,42 @@ export function SalesExchangeOrderDialog({
               </section>
             ) : null}
 
-            <OrderDialogSection title="换货商品明细" bodyClassName="px-5 py-4">
-                {!readonly && ((form.customer_name.trim() && customerOrdersQuery.isLoading) || selectedStockOutOrderQuery.isLoading) ? (
-                  <div className="py-16 text-center" style={{ color: "var(--color-ink-faint)" }}>
-                    <Loader2 size={16} className="mx-auto animate-spin" />
-                  </div>
-                ) : (
-                  <div className="space-y-4">
-                    {form.items.map((row, index) => {
-                      const targetProduct = targetProductMap[row.to_sku_id];
-                      const quantity = row.selected_frame_numbers.length;
-                      const differenceAmount = parseMoney(row.difference_amount);
-                      const availableTargetFrames = targetFrameNumbersBySku[row.to_sku_id] ?? [];
-                      const targetProductsForVehicle = targetProductOptionsByVehicle[row.to_vehicle_id] ?? [];
-                      const targetProductDropdownOptions: DropdownOption[] = targetProductsForVehicle.map((item) => ({
-                        value: item.sku_id,
-                        label: `${item.label} · 库存${item.current_stock}`,
-                      }));
-                      return (
-                        <div
-                          key={row.tempId}
-                          className="overflow-hidden"
-                          style={{
-                            borderRadius: "var(--radius-lg)",
-                            border: "1px solid var(--color-hairline)",
-                            backgroundColor: "var(--color-surface)",
-                          }}
-                        >
-                          <div
-                            className="px-4 py-3"
-                            style={{
-                              borderBottom: "1px solid var(--color-hairline)",
-                              backgroundColor: "var(--color-surface-muted)",
-                            }}
+            <OrderDialogSection title="换货商品明细">
+              {!readonly && ((form.customer_name.trim() && customerOrdersQuery.isLoading) || selectedStockOutOrderQuery.isLoading) ? (
+                <div className="py-16 text-center" style={{ color: "var(--color-ink-faint)" }}>
+                  <Loader2 size={16} className="mx-auto animate-spin" />
+                </div>
+              ) : (
+                <div className="min-h-full overflow-x-auto">
+                  <table className="order-line-table w-full min-w-[1180px] table-fixed text-[13px]">
+                    <thead>
+                      <tr>
+                        <th className="label-caps w-[20%] px-4 py-3 text-left">换出商品</th>
+                        <th className="label-caps w-[24%] px-4 py-3 text-left">换出车架号</th>
+                        <th className="label-caps w-[20%] px-4 py-3 text-left">换入商品</th>
+                        <th className="label-caps w-[18%] px-4 py-3 text-left">换入序列号</th>
+                        <th className="label-caps w-[8%] px-4 py-3 text-center">数量</th>
+                        <th className="label-caps w-[10%] px-4 py-3 text-center">补退差额</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {form.items.map((row) => {
+                        const targetProduct = targetProductMap[row.to_sku_id];
+                        const quantity = row.selected_frame_numbers.length;
+                        const differenceAmount = parseMoney(row.difference_amount);
+                        const availableTargetFrames = targetFrameNumbersBySku[row.to_sku_id] ?? [];
+                        const targetProductsForVehicle = targetProductOptionsByVehicle[row.to_vehicle_id] ?? [];
+                        const targetProductDropdownOptions: DropdownOption[] = targetProductsForVehicle.map((item) => ({
+                          value: item.sku_id,
+                          label: `${item.label} · 库存${item.current_stock}`,
+                        }));
+                        return (
+                          <tr
+                            key={row.tempId}
+                            className="order-line-row"
+                            style={{ borderTop: "1px solid var(--color-hairline)" }}
                           >
-                            <div className="flex items-center justify-between gap-3">
-                              <div>
-                                <p className="label-caps">第 {index + 1} 项换货</p>
-                                <div
-                                  className="mt-1 text-[12px]"
-                                  style={{ color: "var(--color-ink-muted)" }}
-                                >
-                                  原商品与换出商品
-                                </div>
-                              </div>
-                              <span className="pill font-mono tabular-nums">已选 {quantity} 台</span>
-                            </div>
-                          </div>
-
-                          <div
-                            className="grid gap-4 px-4 py-4 lg:grid-cols-[240px_1fr_110px]"
-                            style={{
-                              borderBottom: "1px solid var(--color-hairline)",
-                              backgroundColor: "var(--color-surface-muted)",
-                            }}
-                          >
-                            <div>
-                              <p className="label-caps mb-2">要换出的原商品</p>
+                            <td className="px-4 py-4 align-top">
                               <div
                                 className="order-line-control order-line-control-box"
                                 style={{
@@ -958,12 +957,9 @@ export function SalesExchangeOrderDialog({
                               >
                                 {row.from_label || "—"}
                               </div>
-                            </div>
-                            <div>
-                              <p className="label-caps mb-2">要换出的车架号</p>
-                              <div
-                                className="order-frame-list-control"
-                              >
+                            </td>
+                            <td className="px-4 py-4 align-top">
+                              <div className="order-frame-list-control">
                                 {row.available_frame_numbers.length === 0 ? (
                                   <div className="text-[12.5px]" style={{ color: "var(--color-ink-faint)" }}>
                                     暂无车架号
@@ -974,23 +970,17 @@ export function SalesExchangeOrderDialog({
                                       const checked = row.selected_frame_numbers.includes(frameNumber);
                                       return readonly ? (
                                         checked ? (
-                                          <span
-                                            key={frameNumber}
-                                            className="pill pill-accent font-mono tabular-nums"
-                                          >
+                                          <span key={frameNumber} className="pill pill-accent font-mono tabular-nums">
                                             {frameNumber}
                                           </span>
                                         ) : null
                                       ) : (
                                         <label
                                           key={frameNumber}
-                                          className="inline-flex cursor-pointer items-center gap-2 px-3 py-1.5 text-[12px] font-mono tabular-nums transition-colors"
-                                          style={{
-                                            borderRadius: "var(--radius-full)",
-                                            border: `1px solid ${checked ? "var(--color-accent)" : "var(--color-hairline)"}`,
-                                            backgroundColor: checked ? "var(--color-accent-wash)" : "var(--color-surface)",
-                                            color: checked ? "var(--color-accent)" : "var(--color-ink-muted)",
-                                          }}
+                                          className={cn(
+                                            "order-frame-choice cursor-pointer",
+                                            checked && "order-frame-choice-selected"
+                                          )}
                                         >
                                           <input
                                             type="checkbox"
@@ -1006,40 +996,14 @@ export function SalesExchangeOrderDialog({
                                   </div>
                                 )}
                               </div>
-                            </div>
-                            <div>
-                              <p className="label-caps mb-2">数量</p>
-                              <div
-                                className="order-line-control order-line-control-qty order-line-control-box justify-center font-mono tabular-nums"
-                                style={{
-                                  backgroundColor: "var(--color-surface)",
-                                  color: "var(--color-ink)",
-                                }}
-                              >
-                                {quantity || "—"}
-                              </div>
-                            </div>
-                          </div>
-
-                          <div className="grid gap-4 px-4 py-4 lg:grid-cols-[280px_1fr_160px_110px]">
-                            <div>
-                              <p className="label-caps mb-2">被换出的新商品</p>
+                            </td>
+                            <td className="px-4 py-4 align-top">
                               {readonly ? (
                                 <div className="space-y-2">
-                                  <div
-                                    className="order-line-control order-line-control-muted"
-                                    style={{
-                                      color: "var(--color-ink)",
-                                    }}
-                                  >
+                                  <div className="order-line-control order-line-control-muted" style={{ color: "var(--color-ink)" }}>
                                     {targetVehicleMap[row.to_vehicle_id]?.label ?? "—"}
                                   </div>
-                                  <div
-                                    className="order-line-control order-line-control-muted"
-                                    style={{
-                                      color: "var(--color-ink)",
-                                    }}
-                                  >
+                                  <div className="order-line-control order-line-control-muted" style={{ color: "var(--color-ink)" }}>
                                     {targetProduct?.label ?? (row.to_label || "—")}
                                   </div>
                                 </div>
@@ -1050,7 +1014,7 @@ export function SalesExchangeOrderDialog({
                                     onChange={(value) => handleSelectTargetVehicle(row.tempId, value)}
                                     options={targetVehicleDropdownOptions}
                                     placeholder="选择换入车型"
-                                    className="order-line-control order-line-control-fill"
+                                    className="order-picker-control order-line-control order-line-control-fill"
                                     disabled={!selectedStockOutOrderId || targetVehicleOptionsQuery.isLoading}
                                     loading={targetVehicleOptionsQuery.isLoading || targetVehicleOptionsQuery.isFetching}
                                     onOpenChange={(nextOpen) => {
@@ -1083,12 +1047,12 @@ export function SalesExchangeOrderDialog({
                                     options={targetProductDropdownOptions}
                                     placeholder={
                                       !row.to_vehicle_id
-                                        ? "先选车型"
+                                        ? "先选择换入车型"
                                         : (targetProductLoadingByVehicle[row.to_vehicle_id] ?? false)
-                                          ? "商品加载中"
+                                          ? "加载换入商品中"
                                           : "选择换入商品"
                                     }
-                                    className="order-line-control order-line-control-fill"
+                                    className="order-picker-control order-line-control order-line-control-fill"
                                     disabled={
                                       !selectedStockOutOrderId ||
                                       !row.to_vehicle_id ||
@@ -1097,12 +1061,9 @@ export function SalesExchangeOrderDialog({
                                   />
                                 </div>
                               )}
-                            </div>
-                            <div>
-                              <p className="label-caps mb-2">换出商品序列号</p>
-                              <div
-                                className="order-frame-list-control"
-                              >
+                            </td>
+                            <td className="px-4 py-4 align-top">
+                              <div className="order-frame-list-control">
                                 {!row.to_sku_id ? (
                                   <div className="text-[12.5px]" style={{ color: "var(--color-ink-faint)" }}>
                                     先选择换入商品
@@ -1117,23 +1078,17 @@ export function SalesExchangeOrderDialog({
                                       const checked = (row.selected_to_frame_numbers ?? []).includes(frameNumber);
                                       return readonly ? (
                                         checked ? (
-                                          <span
-                                            key={frameNumber}
-                                            className="pill pill-success font-mono tabular-nums"
-                                          >
+                                          <span key={frameNumber} className="pill pill-success font-mono tabular-nums">
                                             {frameNumber}
                                           </span>
                                         ) : null
                                       ) : (
                                         <label
                                           key={frameNumber}
-                                          className="inline-flex cursor-pointer items-center gap-2 px-3 py-1.5 text-[12px] font-mono tabular-nums transition-colors"
-                                          style={{
-                                            borderRadius: "var(--radius-full)",
-                                            border: `1px solid ${checked ? "var(--color-success)" : "var(--color-hairline)"}`,
-                                            backgroundColor: checked ? "var(--color-success-wash)" : "var(--color-surface)",
-                                            color: checked ? "var(--color-success)" : "var(--color-ink-muted)",
-                                          }}
+                                          className={cn(
+                                            "order-frame-choice cursor-pointer",
+                                            checked && "order-frame-choice-success"
+                                          )}
                                         >
                                           <input
                                             type="checkbox"
@@ -1150,15 +1105,26 @@ export function SalesExchangeOrderDialog({
                                   </div>
                                 )}
                               </div>
-                            </div>
-                            <div>
-                              <p className="label-caps mb-2">补退差额</p>
+                            </td>
+                            <td className="px-4 py-4 align-top">
+                              <div
+                                className="order-line-control order-line-control-qty order-line-control-box justify-center font-mono tabular-nums"
+                                style={{
+                                  backgroundColor: "var(--color-surface)",
+                                  color: "var(--color-ink)",
+                                }}
+                              >
+                                {quantity || "—"}
+                              </div>
+                              <div className="mt-2 text-center text-[11.5px] font-mono tabular-nums" style={{ color: "var(--color-ink-faint)" }}>
+                                {targetProduct ? `库存 ${targetProduct.current_stock}` : ""}
+                              </div>
+                            </td>
+                            <td className="px-4 py-4 align-top">
                               {readonly ? (
                                 <div
                                   className="order-line-control order-line-control-money order-line-control-muted justify-center font-mono tabular-nums"
-                                  style={{
-                                    color: "var(--color-ink)",
-                                  }}
+                                  style={{ color: "var(--color-ink)" }}
                                 >
                                   ¥{formatPrice(differenceAmount)}
                                 </div>
@@ -1173,45 +1139,21 @@ export function SalesExchangeOrderDialog({
                                   <input
                                     value={row.difference_amount}
                                     onChange={(e) => updateRow(row.tempId, (current) => ({ ...current, difference_amount: e.target.value }))}
-                                    className={cn(compactInputClassName(), "pl-7 text-center font-mono tabular-nums")}
-                                    placeholder="0"
+                                    className={cn(compactInputClassName(), "order-money-input pl-7 text-center")}
+                                    placeholder="输入差额"
                                   />
                                 </div>
                               )}
-                            </div>
-                            <div>
-                              <p className="label-caps mb-2">当前库存</p>
-                              <div
-                                className="px-3 py-2 text-center"
-                                style={{
-                                  borderRadius: "var(--radius-md)",
-                                  border: "1px solid var(--color-hairline)",
-                                  backgroundColor: "var(--color-surface-muted)",
-                                }}
-                              >
-                                <div
-                                  className="font-display tabular-nums"
-                                  style={{ fontSize: "16px", color: "var(--color-ink)" }}
-                                >
-                                  {targetProduct ? targetProduct.current_stock : "—"}
-                                </div>
-                                <div
-                                  className="mt-1 text-[11.5px] font-mono tabular-nums"
-                                  style={{ color: "var(--color-ink-faint)" }}
-                                >
-                                  {quantity > 0 ? `需选 ${quantity} 个序列号` : ""}
-                                </div>
-                              </div>
-                            </div>
-                          </div>
-                        </div>
-                      );
-                    })}
-                  </div>
-                )}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              )}
             </OrderDialogSection>
 
-          </div>
         </OrderDialogBody>
 
         <OrderDialogFooter>
@@ -1292,15 +1234,6 @@ export function SalesExchangeOrderDialog({
       onCreated={handleCounterpartyCreated}
     />
     </>
-  );
-}
-
-function InlineField({ label, children }: { label: string; children: React.ReactNode }) {
-  return (
-    <div className="flex flex-col gap-1.5">
-      <span className="label-caps">{label}</span>
-      {children}
-    </div>
   );
 }
 

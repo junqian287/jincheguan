@@ -456,7 +456,7 @@ class PurchaseOrderService:
             record_no=await self._generate_financial_record_no(),
             entry_type="支出",
             category="进货付款",
-            amount=order.total_amount,
+            amount=Decimal("0"),
             reference_amount=order.total_amount,
             occurred_at=order.ordered_at,
             counterparty_id=counterparty_id,

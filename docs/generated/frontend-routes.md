@@ -10,6 +10,7 @@
 | /counterparties | 页面 | frontend/src/app/(app)/counterparties/page.tsx |
 | /dashboard | 页面 | frontend/src/app/(app)/dashboard/page.tsx |
 | /finance | 页面 | frontend/src/app/(app)/finance/page.tsx |
+| /inspection | 页面 | frontend/src/app/(app)/inspection/page.tsx |
 | /inventory | 页面 | frontend/src/app/(app)/inventory/page.tsx |
 | /inventory/accessories | 页面 | frontend/src/app/(app)/inventory/accessories/page.tsx |
 | /inventory/batteries | 页面 | frontend/src/app/(app)/inventory/batteries/page.tsx |
@@ -34,6 +35,8 @@
 | /stock-out | 页面 | frontend/src/app/(app)/stock-out/page.tsx |
 | /stock/warehouses | 页面 | frontend/src/app/(app)/stock/warehouses/page.tsx |
 | /system-users | 页面 | frontend/src/app/(app)/system-users/page.tsx |
+| /vehicle-status | 页面 | frontend/src/app/(app)/vehicle-status/page.tsx |
+| /wholesale-documents | 页面 | frontend/src/app/(app)/wholesale-documents/page.tsx |
 | /wholesale-exchange | 页面 | frontend/src/app/(app)/wholesale-exchange/page.tsx |
 | /wholesale-out | 页面 | frontend/src/app/(app)/wholesale-out/page.tsx |
 | /wholesale-return | 页面 | frontend/src/app/(app)/wholesale-return/page.tsx |

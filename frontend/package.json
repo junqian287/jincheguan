@@ -6,7 +6,8 @@
     "dev": "next dev --port 3100",
     "build": "next build",
     "start": "next start",
-    "lint": "eslint ."
+    "lint": "eslint .",
+    "smoke": "node scripts/smoke-flows.mjs"
   },
   "dependencies": {
     "@gsap/react": "^2.1.2",

@@ -39,7 +39,7 @@ async def test_company_settings_require_business_settings_permission(client: Asy
         "/api/v1/users",
         json={
             "username": "store_manager_for_settings",
-            "password": "123456",
+            "password": "Manager-pass-2024",
             "real_name": "店长账号",
             "role": "店长",
             "status": "启用",

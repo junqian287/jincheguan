@@ -61,7 +61,7 @@
 | `--accent-hover` | `hsl(14 70% 47%)` | 悬停态 |
 | `--accent-ink` | `hsl(0 0% 100%)` | 强调色上的文本 |
 | `--accent-wash` | `hsl(14 70% 96%)` | 低饱和底色 |
-| `--accent-ring` | `hsl(14 65% 52% / 0.25)` | focus ring |
+| `--accent-ring` | `hsl(14 65% 52% / 0.25)` | 预留给少量强调态，不用于输入框 focus |
 
 ### 语义色
 
@@ -121,7 +121,7 @@
 
 - 高度 36px，圆角 6px，1px `--hairline` 边框
 - 背景 `--surface`
-- focus 时边框切到 `--ink`，ring 使用 `--accent-ring`
+- focus 时只切换为 `--color-focus-line` 边框和轻微底色，不使用外发光或橙色 ring
 - placeholder 使用 `--ink-subtle`
 
 ### 下拉 / 选择器
@@ -215,5 +215,5 @@ H1：Instrument Serif 40/1.1
 
 按钮：h-9 rounded-md bg-ink text-white
 卡片：rounded-[10px] border border-hairline bg-surface p-6
-输入：h-9 rounded-md border-hairline focus:border-ink
+输入：h-9 rounded-md border-hairline，focus 只变边框和底色，不加外发光
 ```

@@ -9,7 +9,16 @@ from app.modules.partners.contracts.counterparty import CounterpartyRole
 
 FinancialEntryType = Literal["收入", "支出"]
 FinancialRecordStatus = Literal["已结清", "未结清"]
-RelatedOrderType = Literal["无", "入库单", "出库单", "采购下单"]
+RelatedOrderType = Literal[
+    "无",
+    "入库单",
+    "出库单",
+    "采购下单",
+    "采购退货",
+    "采购换货",
+    "销售退货",
+    "销售换货",
+]
 FinancialAgingEntryType = Literal["全部", "收入", "支出"]
 
 

@@ -119,7 +119,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         ) : null}
 
         {canAccess ? (
-          <div className="min-h-full">
+          <div className="flex h-full flex-col">
             {trialDaysRemaining !== null ? <TrialBanner daysRemaining={trialDaysRemaining} /> : null}
             <WorkspaceTabs />
             {children}

@@ -1,3 +1,25 @@
+function remotePatternFromUrl(value) {
+  if (!value?.trim()) return null;
+  try {
+    const url = new URL(value.trim());
+    const pattern = {
+      protocol: url.protocol.replace(":", ""),
+      hostname: url.hostname,
+      pathname: "/**",
+    };
+    if (url.port) {
+      pattern.port = url.port;
+    }
+    return pattern;
+  } catch {
+    return null;
+  }
+}
+
+const productionAssetRemotePattern = remotePatternFromUrl(
+  process.env.NEXT_PUBLIC_ASSET_BASE_URL
+);
+
 const nextConfig = {
   eslint: {
     ignoreDuringBuilds: true,
@@ -33,6 +55,7 @@ const nextConfig = {
         hostname: "images.unsplash.com",
         pathname: "/**",
       },
+      ...(productionAssetRemotePattern ? [productionAssetRemotePattern] : []),
     ],
   },
 };

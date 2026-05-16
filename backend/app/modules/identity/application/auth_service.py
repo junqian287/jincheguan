@@ -11,8 +11,18 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.shared.config.settings import settings
 from app.shared.db.database import get_db
 from app.shared.web.exceptions import BadRequestError, NotFoundError
-from app.shared.security.permissions import PermissionCode, has_permission
-from app.shared.security.security import create_access_token, decode_access_token, get_password_hash, verify_password
+from app.shared.security.permissions import (
+    PermissionCode,
+    has_permission,
+    normalize_permission_codes,
+)
+from app.shared.security.security import (
+    assert_password_strength,
+    create_access_token,
+    decode_access_token,
+    get_password_hash,
+    verify_password,
+)
 from app.modules.identity.domain.user import User
 from app.modules.identity.contracts.auth import LoginInput, LoginOut, RegisterInput
 from app.modules.identity.contracts.user import PasswordUpdate, ProfileUpdate, UserOut
@@ -55,6 +65,11 @@ class AuthService:
             raise BadRequestError("公司名称不能为空")
         if not normalized_real_name:
             raise BadRequestError("联系人不能为空")
+        assert_password_strength(
+            data.password,
+            username=normalized_username,
+            phone=normalized_phone,
+        )
 
         await self._ensure_available_identity(
             username=normalized_username,
@@ -72,6 +87,7 @@ class AuthService:
             password_hash=get_password_hash(data.password),
             real_name=normalized_real_name,
             role="超级管理员",
+            permission_codes=normalize_permission_codes("超级管理员"),
             status="启用",
             last_login_at=now,
             trial_started_at=now,
@@ -121,6 +137,13 @@ class AuthService:
         user = await self._get_user_or_404(user_id)
         if not verify_password(data.current_password, user.password_hash):
             raise BadRequestError("当前密码不正确")
+        assert_password_strength(
+            data.new_password,
+            username=user.username,
+            phone=user.phone,
+        )
+        if verify_password(data.new_password, user.password_hash):
+            raise BadRequestError("新密码不能与当前密码相同")
         user.password_hash = get_password_hash(data.new_password)
         user.auth_version += 1
         await self.db.flush()
@@ -148,26 +171,24 @@ class AuthService:
             conditions.append(User.phone == phone)
         stmt = select(User).where(User.id != user_id, or_(*conditions))
         result = await self.db.execute(stmt)
-        for row in result.scalars().all():
-            if row.username.casefold() == username.casefold():
-                raise BadRequestError("用户名已存在")
-            if phone and row.phone == phone:
-                raise BadRequestError("手机号已存在")
+        if any(True for _ in result.scalars().all()):
+            # 不区分用户名/手机号冲突，避免账号枚举侧信道。
+            raise BadRequestError("账号信息无法使用，请更换后重试")
 
     async def _ensure_available_identity(self, username: str, phone: str | None) -> None:
         conditions = [func.lower(User.username) == username.lower()]
         if phone:
             conditions.append(User.phone == phone)
         result = await self.db.execute(select(User).where(or_(*conditions)))
-        for row in result.scalars().all():
-            if row.username.casefold() == username.casefold():
-                raise BadRequestError("用户名已存在")
-            if phone and row.phone == phone:
-                raise BadRequestError("手机号已存在")
+        if any(True for _ in result.scalars().all()):
+            raise BadRequestError("账号信息无法使用，请更换后重试")
 
     async def _ensure_company_scope(self, user: User) -> None:
         if user.tenant_id is None:
             user.tenant_id = user.id
+            await self.db.flush()
+        if user.permission_codes is None:
+            user.permission_codes = normalize_permission_codes(user.role)
             await self.db.flush()
 
     async def _update_company_name_for_scope(self, *, company_id: uuid.UUID, company_name: str) -> None:
@@ -182,10 +203,9 @@ class AuthService:
     @staticmethod
     def _raise_identity_integrity_error(exc: IntegrityError) -> None:
         message = str(exc.orig).lower()
-        if "username" in message:
-            raise BadRequestError("用户名已存在") from exc
-        if "phone" in message:
-            raise BadRequestError("手机号已存在") from exc
+        if "username" in message or "phone" in message:
+            # 不区分用户名/手机号，避免账号枚举侧信道。
+            raise BadRequestError("账号信息无法使用，请更换后重试") from exc
         raise
 
     @staticmethod
@@ -216,6 +236,17 @@ def clear_auth_cookie(response: Response) -> None:
         max_age=0,
         expires=0,
         httponly=True,
+        secure=settings.AUTH_COOKIE_SECURE,
+        samesite=settings.AUTH_COOKIE_SAMESITE,
+        domain=settings.AUTH_COOKIE_DOMAIN,
+        path="/",
+    )
+    response.set_cookie(
+        key=settings.CSRF_COOKIE_NAME,
+        value="",
+        max_age=0,
+        expires=0,
+        httponly=False,
         secure=settings.AUTH_COOKIE_SECURE,
         samesite=settings.AUTH_COOKIE_SAMESITE,
         domain=settings.AUTH_COOKIE_DOMAIN,
@@ -279,7 +310,7 @@ SuperAdminDep = Annotated[User, Depends(require_super_admin)]
 
 def require_permission(permission: PermissionCode):
     async def dependency(current_user: CurrentUserDep) -> User:
-        if not has_permission(current_user.role, permission):
+        if not has_permission(current_user.permissions, permission):
             raise BadRequestError("当前账号没有权限执行该操作")
         return current_user
 
@@ -294,5 +325,6 @@ ManageInventoryDep = Annotated[User, Depends(require_permission("inventory.manag
 ManageCounterpartiesDep = Annotated[User, Depends(require_permission("counterparties.manage"))]
 ManagePurchasesDep = Annotated[User, Depends(require_permission("purchase.manage"))]
 ManageSalesDep = Annotated[User, Depends(require_permission("sales.manage"))]
+ManageInspectionDep = Annotated[User, Depends(require_permission("inspection.manage"))]
 ManageFinanceDep = Annotated[User, Depends(require_permission("finance.manage"))]
 ManageAccountsDep = Annotated[User, Depends(require_permission("accounts.manage"))]

@@ -30,6 +30,7 @@ import {
 import { useSalesDocuments } from "@/features/documents/hooks/useBusinessDocuments";
 import type { BusinessDocumentRow, SalesDocumentKind } from "@/features/documents/api/business-documents";
 import {
+  SALES_BUSINESS_TYPE_OPTIONS,
   getCounterpartyLabelForBusiness,
   getModuleLabelForBusiness,
   type SalesBusinessType,
@@ -79,6 +80,17 @@ function firstDayOfMonthString() {
   return new Date(now.getFullYear(), now.getMonth(), 1).toISOString().slice(0, 10);
 }
 
+function createDefaultFilters() {
+  return {
+    kind: "all",
+    status: "全部",
+    counterparty_name: "全部",
+    search: "",
+    start_date: firstDayOfMonthString(),
+    end_date: todayString(),
+  };
+}
+
 function formatDateTime(value: string | null | undefined) {
   if (!value) return "-";
   return new Date(value).toLocaleString("zh-CN", {
@@ -104,26 +116,20 @@ function documentTypePill(type: string) {
 }
 
 export default function SalesDocumentsPage({
-  businessType = "零售",
+  businessType: initialBusinessType = "零售",
   title,
 }: {
   businessType?: SalesBusinessType;
   title?: string;
 } = {}) {
+  const [businessType, setBusinessType] = useState<SalesBusinessType>(initialBusinessType);
   const moduleLabel = getModuleLabelForBusiness(businessType);
   const customerLabel = getCounterpartyLabelForBusiness(businessType);
   const stateKey = businessType === "批发" ? "wholesale-documents" : "sales-documents";
   const exportPrefix = businessType === "批发" ? "wholesale-documents" : "sales-documents";
   const searchParams = useSearchParams();
   const initializedFromUrl = useRef(false);
-  const [filters, setFilters] = usePersistentPageState(`${stateKey}.filters`, {
-    kind: "all",
-    status: "全部",
-    counterparty_name: "全部",
-    search: "",
-    start_date: firstDayOfMonthString(),
-    end_date: todayString(),
-  });
+  const [filters, setFilters] = usePersistentPageState(`${stateKey}.filters`, createDefaultFilters);
   const [searchInput, setSearchInput] = usePersistentPageState(`${stateKey}.searchInput`, "");
   const [page, setPage] = usePersistentPageState(`${stateKey}.page`, 0);
   const [activeDocument, setActiveDocument] = useState<ActiveDocument | null>(null);
@@ -135,23 +141,40 @@ export default function SalesDocumentsPage({
     const kind = searchParams.get("kind");
     const id = searchParams.get("id");
     const status = searchParams.get("status");
-    const nextFilters: Partial<typeof filters> = {};
-    if (kind && DOCUMENT_KIND_SET.has(kind as "all" | SalesDocumentKind)) {
-      nextFilters.kind = kind;
-    }
-    if (status) nextFilters.status = status;
-    if (Object.keys(nextFilters).length > 0) {
-      setFilters((prev) => ({ ...prev, ...nextFilters }));
+    const hasDocumentKind = kind && kind !== "all" && DOCUMENT_KIND_SET.has(kind as SalesDocumentKind);
+    if (id && hasDocumentKind) {
+      setFilters({
+        kind,
+        status: status ?? "全部",
+        counterparty_name: "全部",
+        search: "",
+        start_date: "",
+        end_date: "",
+      });
+      setSearchInput("");
       setPage(0);
-    }
-    if (id && kind && kind !== "all" && DOCUMENT_KIND_SET.has(kind as SalesDocumentKind)) {
       setActiveDocument({
         kind: kind as SalesDocumentKind,
         id,
         mode: status === "草稿" ? "edit" : "view",
       });
+      return;
     }
-  }, [filters, searchParams, setFilters, setPage]);
+
+    const hasUrlFilters = Boolean(kind || status);
+    if (hasUrlFilters) {
+      setFilters({
+        kind: kind && DOCUMENT_KIND_SET.has(kind as "all" | SalesDocumentKind) ? kind : "all",
+        status: status ?? "全部",
+        counterparty_name: "全部",
+        search: "",
+        start_date: "",
+        end_date: "",
+      });
+      setSearchInput("");
+      setPage(0);
+    }
+  }, [searchParams, setFilters, setPage, setSearchInput]);
 
   const documentQuery = useSalesDocuments(
     {
@@ -234,15 +257,19 @@ export default function SalesDocumentsPage({
 
   function handleReset() {
     setSearchInput("");
-    setFilters({
-      kind: "all",
-      status: "全部",
-      counterparty_name: "全部",
-      search: "",
-      start_date: firstDayOfMonthString(),
-      end_date: todayString(),
-    });
+    setFilters(createDefaultFilters());
     setPage(0);
+  }
+
+  function handleBusinessTypeChange(value: string) {
+    const nextBusinessType: SalesBusinessType = value === "批发" ? "批发" : "零售";
+    if (nextBusinessType === businessType) return;
+    setBusinessType(nextBusinessType);
+    setSearchInput("");
+    setFilters(createDefaultFilters());
+    setPage(0);
+    setActiveDocument(null);
+    setPendingAction(null);
   }
 
   function exportCurrentPage() {
@@ -305,7 +332,7 @@ export default function SalesDocumentsPage({
         className="flex flex-col gap-4 px-6 pt-8 pb-6 sm:flex-row sm:items-end sm:justify-between sm:px-10 lg:px-14"
         style={{ borderBottom: "1px solid var(--color-hairline)" }}
       >
-        <h1 className="text-4xl tracking-tight">{title ?? `${moduleLabel}单据汇总`}</h1>
+        <h1 className="text-4xl tracking-tight">{title ?? "销售单据汇总"}</h1>
         <button onClick={exportCurrentPage} disabled={rows.length === 0} className="btn-outline disabled:opacity-50">
           <FileDown size={14} />
           导出当前页
@@ -323,6 +350,14 @@ export default function SalesDocumentsPage({
 
           <section className="card-flat p-5">
             <div className="flex flex-wrap items-end gap-3">
+              <FilterField label="业务类型">
+                <PortalDropdown
+                  value={businessType}
+                  onChange={handleBusinessTypeChange}
+                  options={SALES_BUSINESS_TYPE_OPTIONS}
+                  className="input-ink min-w-[140px]"
+                />
+              </FilterField>
               <FilterField label="单据类型">
                 <PortalDropdown
                   value={filters.kind}

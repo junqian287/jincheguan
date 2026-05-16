@@ -1,6 +1,8 @@
 import pytest
 from httpx import AsyncClient
 
+from app.shared.security.security import create_access_token
+
 
 async def create_purchase_document_drafts(client: AsyncClient, suffix: str):
     payloads = [
@@ -82,3 +84,55 @@ async def test_purchase_documents_list_and_filters(client: AsyncClient):
         "stock_in",
         "purchase_return",
     }
+
+
+@pytest.mark.asyncio
+async def test_purchase_documents_use_company_scope_for_employee_drafts(client: AsyncClient):
+    create_user_res = await client.post(
+        "/api/v1/users",
+        json={
+            "username": "purchase_docs_staff",
+            "password": "Purchase-docs-2024",
+            "real_name": "采购单据员工",
+            "role": "仓管",
+            "status": "启用",
+        },
+    )
+    assert create_user_res.status_code == 201
+    employee = create_user_res.json()
+    employee_headers = {"Authorization": f"Bearer {create_access_token(employee['id'])}"}
+
+    draft_res = await client.post(
+        "/api/v1/stock-in-orders",
+        headers=employee_headers,
+        json={
+            "inbound_at": "2026-04-05T09:00:00Z",
+            "supplier_name": "员工采购草稿供应商",
+            "items": [],
+        },
+    )
+    assert draft_res.status_code == 201
+    draft = draft_res.json()
+
+    employee_docs_res = await client.get(
+        "/api/v1/purchase-documents",
+        headers=employee_headers,
+        params={
+            "kind": "stock_in",
+            "status": "草稿",
+            "search": "员工采购草稿供应商",
+        },
+    )
+    assert employee_docs_res.status_code == 200
+    assert any(item["id"] == draft["id"] for item in employee_docs_res.json()["items"])
+
+    admin_docs_res = await client.get(
+        "/api/v1/purchase-documents",
+        params={
+            "kind": "stock_in",
+            "status": "草稿",
+            "search": "员工采购草稿供应商",
+        },
+    )
+    assert admin_docs_res.status_code == 200
+    assert any(item["id"] == draft["id"] for item in admin_docs_res.json()["items"])

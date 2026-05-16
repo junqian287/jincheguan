@@ -14,7 +14,6 @@ from app.modules.identity.domain.user import User
 from app.modules.catalog.domain.vehicle import Vehicle, VehicleSKU
 from app.modules.procurement.contracts.stock_in import (
     StockInMetaOut,
-    StockInAttachment,
     StockInOrderDetailOut,
     StockInOrderItemInput,
     StockInOrderListResponse,
@@ -33,12 +32,12 @@ from app.shared.db.query_utils import (
 )
 from app.modules.audit.application.audit_log_service import log_audit_event
 from app.modules.inventory.application.stock_locks import (
+    lock_frame_number_keys,
     lock_owned_skus,
     lock_vehicle_units_by_frame_numbers,
 )
 from app.modules.partners.application.query_helpers import list_counterparty_names_by_roles
 from app.shared.idempotency.service import execute_idempotent_request
-from app.shared.storage.service import storage_service
 from app.modules.inventory.application.warehouse_service import (
     list_enabled_warehouse_names,
     resolve_warehouse_name,
@@ -393,8 +392,6 @@ class StockInService:
             requested_name=data.warehouse_name,
             existing_name=order.warehouse_name,
         )
-        order.remark = self._normalize_optional_text(data.remark)
-        order.attachments = self._normalize_attachment_payload(data.attachments)
         await self._replace_items(order, data.items, require_complete=require_complete)
         self._refresh_order_totals(order)
         if require_complete:
@@ -475,7 +472,6 @@ class StockInService:
                     unit_cost=unit_cost,
                     line_total=line_total,
                     frame_numbers=frame_numbers,
-                    remark=self._normalize_optional_text(item.remark),
                     sort_order=index,
                 )
             )
@@ -504,6 +500,7 @@ class StockInService:
     async def _confirm_order(self, order: StockInOrder) -> None:
         self._ensure_confirmable(order)
         frame_numbers = [frame_number for item in order.items for frame_number in item.frame_numbers]
+        await lock_frame_number_keys(self.db, frame_numbers)
         existing_units_by_frame = await lock_vehicle_units_by_frame_numbers(self.db, frame_numbers)
         await self._validate_order_frame_numbers(order, existing_units_by_frame=existing_units_by_frame)
         sku_map = await lock_owned_skus(
@@ -535,7 +532,7 @@ class StockInService:
                     unit_cost=item.unit_cost,
                     supplier_name=order.supplier_name,
                     handler_name=order.handler_name,
-                    remark=item.remark or "确认入库",
+                    remark="确认入库",
                 )
             )
 
@@ -666,64 +663,11 @@ class StockInService:
         stripped = value.strip()
         return stripped or None
 
-    def _normalize_attachment_payload(
-        self,
-        attachments: list[StockInAttachment] | None,
-    ) -> list[dict[str, str | int | None]]:
-        normalized: list[dict[str, str | int | None]] = []
-        for attachment in attachments or []:
-            object_key = storage_service.normalize_object_reference(attachment.object_key)
-            if object_key is None:
-                raise BadRequestError("附件对象标识无效")
-            normalized.append(
-                {
-                    "object_key": object_key,
-                    "file_name": attachment.file_name,
-                    "content_type": attachment.content_type,
-                    "file_size": attachment.file_size,
-                }
-            )
-        return normalized
-
-    def _serialize_attachments(
-        self,
-        attachments: list[dict[str, str | int | None]] | None,
-    ) -> list[StockInAttachment]:
-        items: list[StockInAttachment] = []
-        for attachment in attachments or []:
-            object_key = storage_service.normalize_object_reference(
-                str(attachment.get("object_key") or "")
-            )
-            if object_key is None:
-                continue
-            items.append(
-                StockInAttachment(
-                    object_key=object_key,
-                    access_url=storage_service.resolve_access_url(object_key),
-                    file_name=str(attachment.get("file_name") or object_key.rsplit("/", 1)[-1]),
-                    content_type=self._normalize_optional_text(
-                        attachment.get("content_type") if isinstance(attachment.get("content_type"), str) else None
-                    ),
-                    file_size=int(attachment["file_size"]) if attachment.get("file_size") is not None else None,
-                )
-            )
-        return items
-
     def _serialize_order_summary(self, order: StockInOrder) -> StockInOrderSummaryOut:
-        payload = StockInOrderSummaryOut.model_validate(order).model_dump()
-        payload["attachments"] = [
-            attachment.model_dump(mode="python")
-            for attachment in self._serialize_attachments(order.attachments)
-        ]
-        return StockInOrderSummaryOut.model_validate(payload)
+        return StockInOrderSummaryOut.model_validate(order)
 
     def _serialize_order(self, order: StockInOrder) -> StockInOrderDetailOut:
-        payload = StockInOrderDetailOut.model_validate(order).model_dump()
-        payload["attachments"] = [
-            attachment.model_dump(mode="python")
-            for attachment in self._serialize_attachments(order.attachments)
-        ]
-        return StockInOrderDetailOut.model_validate(payload)
+        return StockInOrderDetailOut.model_validate(order)
 
     @staticmethod
     def _normalize_frame_numbers(values: list[str] | None) -> list[str]:

@@ -77,14 +77,9 @@ export default function LoginPage() {
         rememberMeLabel="保持登录状态"
         resetPasswordLabel="忘记密码?"
         submitLabel="登录"
-        dividerLabel="或使用以下方式继续"
-        googleLabel="使用 Google 继续"
         createAccountPrompt="还没有账号？"
         createAccountLabel="创建账号"
         onSignIn={handleSubmit}
-        onGoogleSignIn={() => {
-          toast("Google 登录暂未开放");
-        }}
         onResetPassword={() => {
           toast("暂未开放自助重置密码，请联系管理员处理。");
         }}

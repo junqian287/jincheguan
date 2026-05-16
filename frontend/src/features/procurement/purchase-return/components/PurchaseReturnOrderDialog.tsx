@@ -7,6 +7,7 @@ import { useAuth } from "@/shared/auth";
 import { hasPermission } from "@/shared/auth/permissions";
 import {
   OrderDialogBody,
+  OrderDialogField,
   OrderDialogFooter,
   OrderDialogHeader,
   OrderDialogInfoSection,
@@ -566,13 +567,12 @@ export function PurchaseReturnOrderDialog({
         />
 
         <OrderDialogBody>
-          <div className="space-y-2">
             <OrderDialogInfoSection>
-              <div className="grid grid-cols-1 gap-2 md:grid-cols-[150px_240px_180px_auto] md:items-end">
-                <InlineField label="退货日期">
+              <div className="grid grid-cols-1 gap-2 md:grid-cols-[150px_240px_180px_220px] md:items-end">
+                <OrderDialogField label="退货日期">
                   <input type="date" value={form.return_date} onChange={(e) => updateForm("return_date", e.target.value)} className={compactInputClassName()} disabled={readonly} />
-                </InlineField>
-                <InlineField label="供应商">
+                </OrderDialogField>
+                <OrderDialogField label="供应商">
                   <PortalDropdown
                     value={form.supplier_name}
                     onChange={(value) => updateForm("supplier_name", value)}
@@ -601,11 +601,11 @@ export function PurchaseReturnOrderDialog({
                       ],
                     }}
                   />
-                </InlineField>
-                <InlineField label="经办人">
+                </OrderDialogField>
+                <OrderDialogField label="经办人">
                   <input value={form.handler_name} readOnly className={compactInputClassName()} disabled />
-                </InlineField>
-                <InlineField label="仓库">
+                </OrderDialogField>
+                <OrderDialogField label="仓库">
                   <PortalDropdown
                     value={form.warehouse_name}
                     onChange={(value) => updateForm("warehouse_name", value)}
@@ -627,7 +627,7 @@ export function PurchaseReturnOrderDialog({
                       ],
                     }}
                   />
-                </InlineField>
+                </OrderDialogField>
               </div>
             </OrderDialogInfoSection>
 
@@ -635,9 +635,9 @@ export function PurchaseReturnOrderDialog({
               title="退货商品明细"
             >
               <div className="min-h-full overflow-x-auto">
-                <table className="w-full min-w-[980px] table-fixed text-[13px]">
+                <table className="order-line-table w-full min-w-[980px] table-fixed text-[13px]">
                   <thead>
-                    <tr style={{ backgroundColor: "var(--color-surface-muted)" }}>
+                    <tr>
                       <th className="label-caps w-[28%] px-5 py-3 text-left">商品信息</th>
                       <th className="label-caps w-[10%] px-4 py-3 text-center">颜色</th>
                       <th className="label-caps w-[20%] px-4 py-3 text-left">车架号</th>
@@ -669,12 +669,7 @@ export function PurchaseReturnOrderDialog({
                       const lineTotal = Number.isInteger(quantity) && quantity > 0 ? quantity * unitCost : 0;
                       return (
                         <Fragment key={row.tempId}>
-                        <tr
-                          className="transition-colors"
-                          style={{ borderTop: "1px solid var(--color-hairline)" }}
-                          onMouseEnter={(e) => (e.currentTarget.style.backgroundColor = "var(--color-surface-muted)")}
-                          onMouseLeave={(e) => (e.currentTarget.style.backgroundColor = "transparent")}
-                        >
+                        <tr className="order-line-row" style={{ borderTop: "1px solid var(--color-hairline)" }}>
                           <td className="px-5 py-4">
                             <div>
                               <PortalDropdown
@@ -682,7 +677,7 @@ export function PurchaseReturnOrderDialog({
                                 onChange={(value) => handleSelectVehicle(row.tempId, value)}
                                 options={vehicleSelectOptions}
                                 placeholder="选择车型"
-                                className="order-line-control order-line-control-fill max-w-[320px]"
+                                className="order-picker-control order-line-control order-line-control-fill"
                                 disabled={readonly || vehicleOptionsQuery.isLoading}
                                 loading={vehicleOptionsQuery.isLoading || vehicleOptionsQuery.isFetching}
                                 onOpenChange={(nextOpen) => {
@@ -691,7 +686,7 @@ export function PurchaseReturnOrderDialog({
                                 onSearchChange={setVehicleQuery}
                                 picker={{
                                   title: "选择车型",
-                                  searchPlaceholder: "车型 / 品牌 / 分类",
+                                  searchPlaceholder: "搜索车型、品牌或分类",
                                   loadingText: "车型加载中...",
                                   columns: [
                                     {
@@ -727,16 +722,16 @@ export function PurchaseReturnOrderDialog({
                                 value={colorValue}
                                 onChange={(value) => handleSelectColor(row.tempId, value)}
                                 options={colorSelectOptions}
-                                placeholder={
-                                  !row.vehicle_id
-                                    ? "先选车型"
+                                  placeholder={
+                                    !row.vehicle_id
+                                    ? "先选择车型"
                                     : productOptionsLoading
-                                      ? "颜色加载中"
+                                      ? "加载颜色中"
                                       : colorOptions.length > 0
                                         ? "选择颜色"
-                                        : "无颜色"
+                                        : "无可选颜色"
                                 }
-                                className="order-line-control order-line-control-color"
+                                className="order-picker-control order-line-control order-line-control-color"
                                 disabled={
                                   readonly ||
                                   !row.vehicle_id ||
@@ -770,10 +765,10 @@ export function PurchaseReturnOrderDialog({
                                   };
                                 })
                               }
-                              className={cn(inputClassName(), "order-line-control-frame")}
+                              className={cn(inputClassName(), "order-picker-control order-line-control-frame")}
                               placeholder={
                                 !row.sku_id
-                                  ? "先选商品"
+                                  ? "先选择商品"
                                   : rowRequiresFrameTracking
                                     ? "录入车架号后自动生成数量"
                                     : "无需车架号"
@@ -809,8 +804,8 @@ export function PurchaseReturnOrderDialog({
                                     quantity: e.target.value.replace(/\D/g, ""),
                                   }))
                                 }
-                                className={cn(inputClassName(), "order-line-control-qty text-center font-medium")}
-                                placeholder="数量"
+                                className={cn(inputClassName(), "order-quantity-input order-line-control-qty text-center")}
+                                placeholder="台数"
                               />
                             )}
                           </td>
@@ -832,9 +827,9 @@ export function PurchaseReturnOrderDialog({
                                     unit_cost: e.target.value.replace(/[^\d.]/g, ""),
                                   }))
                                 }
-                                className={cn(inputClassName(), "pl-7 text-center font-mono tabular-nums")}
+                                className={cn(inputClassName(), "order-money-input pl-7 text-center")}
                                 readOnly={readonly}
-                                placeholder="0"
+                                placeholder="输入单价"
                               />
                             </div>
                           </td>
@@ -847,8 +842,7 @@ export function PurchaseReturnOrderDialog({
                             <button
                               onClick={() => removeRow(row.tempId)}
                               disabled={readonly}
-                              className="btn-ghost p-2 disabled:cursor-not-allowed disabled:opacity-40"
-                              style={{ color: "var(--color-danger)" }}
+                              className="order-line-remove-button disabled:cursor-not-allowed disabled:opacity-40"
                             >
                               <Trash2 size={15} />
                             </button>
@@ -860,8 +854,7 @@ export function PurchaseReturnOrderDialog({
                               <button
                                 type="button"
                                 onClick={addRow}
-                                className="inline-flex h-8 w-8 items-center justify-center opacity-70 transition-opacity hover:opacity-100"
-                                style={{ color: "var(--color-ink-faint)" }}
+                                className="order-line-add-button"
                                 aria-label="新增一行退货商品明细"
                               >
                                 <Plus size={18} strokeWidth={1.8} />
@@ -877,7 +870,6 @@ export function PurchaseReturnOrderDialog({
               </div>
             </OrderDialogSection>
 
-          </div>
         </OrderDialogBody>
 
         <OrderDialogFooter>
@@ -955,15 +947,6 @@ export function PurchaseReturnOrderDialog({
       onCreated={handleSupplierCreated}
     />
     </>
-  );
-}
-
-function InlineField({ label, children }: { label: string; children: React.ReactNode }) {
-  return (
-    <div className="flex flex-col gap-1">
-      <span className="label-caps">{label}</span>
-      {children}
-    </div>
   );
 }
 

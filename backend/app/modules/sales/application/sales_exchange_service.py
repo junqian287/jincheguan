@@ -13,6 +13,8 @@ from app.modules.procurement.domain.stock_in import VehicleUnit
 from app.modules.sales.domain.stock_out import StockOutOrder
 from app.modules.identity.domain.user import User
 from app.modules.catalog.domain.vehicle import Vehicle, VehicleSKU
+from app.modules.finance.domain.finance import FinancialRecord
+from app.modules.partners.domain.counterparty import Counterparty
 from app.modules.sales.contracts.sales_exchange import (
     SalesExchangeFrameOptionsOut,
     SalesExchangeMetaOut,
@@ -576,6 +578,49 @@ class SalesExchangeService:
 
         order.status = "已完成"
         order.confirmed_at = datetime.now(timezone.utc)
+        await self._create_difference_financial_record(order)
+
+    async def _create_difference_financial_record(self, order: SalesExchangeOrder) -> None:
+        difference_amount = Decimal(str(order.total_difference_amount or 0))
+        reference_amount = abs(difference_amount)
+        if reference_amount <= 0:
+            return
+        is_receivable = difference_amount > 0
+        finance_record = FinancialRecord(
+            owner_user_id=self.owner_user_id,
+            record_no=await self._generate_financial_record_no(),
+            entry_type="收入" if is_receivable else "支出",
+            category=self._resolve_income_category(order.business_type) if is_receivable else "售后费用",
+            amount=Decimal("0"),
+            reference_amount=reference_amount,
+            occurred_at=order.exchange_at,
+            counterparty_id=await self._resolve_counterparty_id(order.customer_name),
+            counterparty_name=order.customer_name,
+            handler_name=order.handler_name,
+            payment_method=None,
+            status="未结清",
+            related_order_type="销售换货",
+            related_order_id=order.id,
+            related_order_no=order.order_no,
+            remark=f"销售换货 {order.order_no} 自动生成补退差额",
+        )
+        self.db.add(finance_record)
+
+    async def _resolve_counterparty_id(self, customer_name: str | None) -> uuid.UUID | None:
+        if not customer_name:
+            return None
+        result = await self.db.execute(
+            select(Counterparty).where(
+                Counterparty.owner_user_id == self.owner_user_id,
+                Counterparty.name == customer_name,
+            )
+        )
+        counterparty = result.scalar_one_or_none()
+        return counterparty.id if counterparty is not None else None
+
+    @staticmethod
+    def _resolve_income_category(business_type: str | None) -> str:
+        return "批发收款" if business_type == "批发" else "零售收款"
 
     async def _load_product_map(self, sku_ids: list[uuid.UUID]) -> dict[uuid.UUID, dict]:
         result = await self.db.execute(
@@ -696,6 +741,14 @@ class SalesExchangeService:
         return await next_prefixed_number(
             self.db,
             namespace="sales_exchange_order",
+            prefix=prefix,
+        )
+
+    async def _generate_financial_record_no(self) -> str:
+        prefix = f"JY{datetime.now(timezone.utc):%Y%m%d}"
+        return await next_prefixed_number(
+            self.db,
+            namespace="financial_record",
             prefix=prefix,
         )
 

@@ -7,6 +7,7 @@ import { useAuth } from "@/shared/auth";
 import { hasPermission } from "@/shared/auth/permissions";
 import {
   OrderDialogBody,
+  OrderDialogField,
   OrderDialogFooter,
   OrderDialogHeader,
   OrderDialogInfoSection,
@@ -576,8 +577,8 @@ export function PurchaseOrderDialog({
 
         <OrderDialogBody>
           <OrderDialogInfoSection>
-          <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
-            <Field label="下单日期">
+          <div className="grid grid-cols-1 gap-2 md:grid-cols-[150px_240px_180px_220px] md:items-end">
+            <OrderDialogField label="下单日期">
               <input
                 type="date"
                 value={form.ordered_date}
@@ -585,8 +586,8 @@ export function PurchaseOrderDialog({
                 disabled={readonly}
                 className={inputClassName}
               />
-            </Field>
-            <Field label="供应商">
+            </OrderDialogField>
+            <OrderDialogField label="供应商">
               <PortalDropdown
                 value={form.supplier_name}
                 onChange={(value) => updateForm("supplier_name", value)}
@@ -615,45 +616,44 @@ export function PurchaseOrderDialog({
                   ],
                 }}
               />
-            </Field>
-            <Field label="经办人">
+            </OrderDialogField>
+            <OrderDialogField label="经办人">
               <input
                 value={form.handler_name}
                 readOnly
                 disabled
                 className={inputClassName}
               />
-            </Field>
-            <Field label="备注">
+            </OrderDialogField>
+            <OrderDialogField label="备注">
               <input
                 value={form.remark}
                 onChange={(e) => updateForm("remark", e.target.value)}
                 disabled={readonly}
-                placeholder="采购说明"
+                placeholder="填写采购备注，可选"
                 className={inputClassName}
               />
-            </Field>
+            </OrderDialogField>
           </div>
           </OrderDialogInfoSection>
 
-          <OrderDialogSection
-            title="下单明细"
-            className="mt-5"
-          >
+          <OrderDialogSection title="下单明细">
             <div className="min-h-full overflow-x-auto">
-              <table className="w-full min-w-[1080px] table-fixed text-sm">
+              <table className="order-line-table w-full min-w-[1080px] table-fixed text-sm">
                 <colgroup>
-                  <col className="w-[30%]" />
-                  <col className="w-[12%]" />
+                  <col className="w-[13%]" />
+                  <col className="w-[25%]" />
+                  <col className="w-[10%]" />
                   <col className="w-[9%]" />
                   <col className="w-[10%]" />
                   <col className="w-[10%]" />
-                  <col className="w-[23%]" />
+                  <col className="w-[17%]" />
                   <col className="w-[6%]" />
                 </colgroup>
                 <thead>
-                  <tr style={{ backgroundColor: "var(--color-surface-muted)" }}>
-                    <th className="label-caps px-4 py-3 text-left">品牌 / 车型</th>
+                  <tr>
+                    <th className="label-caps px-4 py-3 text-left">品牌</th>
+                    <th className="label-caps px-4 py-3 text-left">车型</th>
                     <th className="label-caps px-4 py-3 text-left">颜色</th>
                     <th className="label-caps px-4 py-3 text-center">订购数量</th>
                     <th className="label-caps px-4 py-3 text-center">进价</th>
@@ -668,81 +668,81 @@ export function PurchaseOrderDialog({
                     const productOptionsLoading = productLoadingByVehicle[row.vehicle_id] ?? false;
                     return (
                       <Fragment key={row.tempId}>
-                        <tr style={{ borderTop: "1px solid var(--color-hairline)" }}>
+                        <tr className="order-line-row" style={{ borderTop: "1px solid var(--color-hairline)" }}>
                           <td className="px-4 py-3 align-middle">
-                            <div className="flex items-center gap-2">
-                              <PortalDropdown
-                                value={row.selected_brand}
-                                onChange={(value) => handleSelectBrand(row.tempId, value)}
-                                options={brandOptions}
-                                placeholder="品牌"
-                                disabled={readonly}
-                                className="order-line-control order-line-control-brand rounded-xl"
-                                picker={{
-                                  title: "选择品牌",
-                                  searchPlaceholder: "搜索品牌",
-                                  columns: [
-                                    {
-                                      key: "brand",
-                                      header: "品牌",
-                                      render: (option) => (
-                                        <span className="font-medium text-[var(--color-ink)]">{option.label}</span>
-                                      ),
-                                    },
-                                  ],
-                                }}
-                              />
-                              <PortalDropdown
-                                value={row.vehicle_id}
-                                onChange={(value) => handleSelectVehicle(row.tempId, value)}
-                                options={vehicleSelectOptions.filter((item) => {
-                                  if (!row.selected_brand) return true;
-                                  const optionVehicle = vehicleMap[item.value];
-                                  return optionVehicle?.brand === row.selected_brand;
-                                })}
-                                placeholder={`选择车型 ${index + 1}`}
-                                disabled={readonly || !row.selected_brand || vehicleOptionsQuery.isLoading}
-                                className="order-line-control order-line-control-fill rounded-xl"
-                                loading={vehicleOptionsQuery.isLoading || vehicleOptionsQuery.isFetching}
-                                onOpenChange={(nextOpen) => {
-                                  if (nextOpen) {
-                                    setVehiclePickerBrand(row.selected_brand);
-                                    return;
-                                  }
-                                  setVehiclePickerBrand("");
-                                }}
-                                onSearchChange={setVehicleQuery}
-                                picker={{
-                                  title: "选择车型",
-                                  searchPlaceholder: "车型 / 品牌 / 分类",
-                                  loadingText: "车型加载中...",
-                                  columns: [
-                                    {
-                                      key: "model",
-                                      header: "车型名称",
-                                      render: (option) => (
-                                        <span className="font-medium text-[var(--color-ink)]">{option.label}</span>
-                                      ),
-                                    },
-                                    {
-                                      key: "brand",
-                                      header: "品牌",
-                                      render: (option) => vehicleMap[option.value]?.brand ?? "—",
-                                    },
-                                    {
-                                      key: "category",
-                                      header: "车辆大类",
-                                      render: (option) => vehicleMap[option.value]?.vehicle_category ?? "—",
-                                    },
-                                    {
-                                      key: "type",
-                                      header: "车型分类",
-                                      render: (option) => vehicleMap[option.value]?.vehicle_type ?? "—",
-                                    },
-                                  ],
-                                }}
-                              />
-                            </div>
+                            <PortalDropdown
+                              value={row.selected_brand}
+                              onChange={(value) => handleSelectBrand(row.tempId, value)}
+                              options={brandOptions}
+                              placeholder="选择品牌"
+                              disabled={readonly}
+                              className="order-picker-control order-line-control order-line-control-fill rounded-xl"
+                              picker={{
+                                title: "选择品牌",
+                                searchPlaceholder: "搜索品牌",
+                                columns: [
+                                  {
+                                    key: "brand",
+                                    header: "品牌",
+                                    render: (option) => (
+                                      <span className="font-medium text-[var(--color-ink)]">{option.label}</span>
+                                    ),
+                                  },
+                                ],
+                              }}
+                            />
+                          </td>
+                          <td className="px-4 py-3 align-middle">
+                            <PortalDropdown
+                              value={row.vehicle_id}
+                              onChange={(value) => handleSelectVehicle(row.tempId, value)}
+                              options={vehicleSelectOptions.filter((item) => {
+                                if (!row.selected_brand) return true;
+                                const optionVehicle = vehicleMap[item.value];
+                                return optionVehicle?.brand === row.selected_brand;
+                              })}
+                              placeholder={`选择第 ${index + 1} 个车型`}
+                              disabled={readonly || !row.selected_brand || vehicleOptionsQuery.isLoading}
+                              className="order-picker-control order-line-control order-line-control-fill rounded-xl"
+                              loading={vehicleOptionsQuery.isLoading || vehicleOptionsQuery.isFetching}
+                              onOpenChange={(nextOpen) => {
+                                if (nextOpen) {
+                                  setVehiclePickerBrand(row.selected_brand);
+                                  return;
+                                }
+                                setVehiclePickerBrand("");
+                              }}
+                              onSearchChange={setVehicleQuery}
+                              picker={{
+                                title: "选择车型",
+                                searchPlaceholder: "搜索车型、品牌或分类",
+                                loadingText: "车型加载中...",
+                                columns: [
+                                  {
+                                    key: "model",
+                                    header: "车型名称",
+                                    render: (option) => (
+                                      <span className="font-medium text-[var(--color-ink)]">{option.label}</span>
+                                    ),
+                                  },
+                                  {
+                                    key: "brand",
+                                    header: "品牌",
+                                    render: (option) => vehicleMap[option.value]?.brand ?? "—",
+                                  },
+                                  {
+                                    key: "category",
+                                    header: "车辆大类",
+                                    render: (option) => vehicleMap[option.value]?.vehicle_category ?? "—",
+                                  },
+                                  {
+                                    key: "type",
+                                    header: "车型分类",
+                                    render: (option) => vehicleMap[option.value]?.vehicle_type ?? "—",
+                                  },
+                                ],
+                              }}
+                            />
                           </td>
                           <td className="px-4 py-3 align-middle">
                             <PortalDropdown
@@ -752,11 +752,11 @@ export function PurchaseOrderDialog({
                                 value: item.color ?? "",
                                 label: item.color ?? "标准款",
                               }))}
-                              placeholder={
-                                !row.vehicle_id
-                                  ? "先选车型"
+                                  placeholder={
+                                    !row.vehicle_id
+                                  ? "先选择车型"
                                   : productOptionsLoading
-                                    ? "颜色加载中"
+                                    ? "加载颜色中"
                                     : "选择颜色"
                               }
                               disabled={
@@ -765,7 +765,7 @@ export function PurchaseOrderDialog({
                                 productOptionsLoading ||
                                 skuOptions.length === 0
                               }
-                              className="order-line-control order-line-control-color"
+                              className="order-picker-control order-line-control order-line-control-color"
                             />
                           </td>
                           <td className="px-4 py-3 align-middle">
@@ -780,8 +780,8 @@ export function PurchaseOrderDialog({
                                 )
                             }
                             disabled={readonly}
-                            className={cn(inputClassName, "order-line-control-qty font-mono tabular-nums")}
-                            placeholder="数量"
+                            className={cn(inputClassName, "order-quantity-input order-line-control-qty text-center")}
+                            placeholder="台数"
                           />
                           </td>
                           <td className="px-4 py-3 align-middle">
@@ -796,8 +796,8 @@ export function PurchaseOrderDialog({
                                 )
                               }
                               disabled={readonly}
-                              className={cn(inputClassName, "order-line-control-money font-mono tabular-nums")}
-                              placeholder="0"
+                              className={cn(inputClassName, "order-money-input order-line-control-money text-right")}
+                              placeholder="输入进价"
                             />
                           </td>
                           <td className="px-4 py-3 align-middle">
@@ -810,8 +810,8 @@ export function PurchaseOrderDialog({
                                 updateRow(row.tempId, (prev) => ({ ...prev, line_total: e.target.value }))
                               }
                               disabled={readonly}
-                              className={cn(inputClassName, "order-line-control-money font-medium tabular-nums")}
-                              placeholder="0"
+                              className={cn(inputClassName, "order-money-input order-line-control-money text-right")}
+                              placeholder="输入金额"
                             />
                           </td>
                           <td className="px-4 py-3 align-middle">
@@ -819,8 +819,8 @@ export function PurchaseOrderDialog({
                               value={row.remark}
                               onChange={(e) => updateRow(row.tempId, (prev) => ({ ...prev, remark: e.target.value }))}
                               disabled={readonly}
-                              className={inputClassName}
-                              placeholder="备注"
+                              className={cn(inputClassName, "order-remark-input")}
+                              placeholder="填写备注，可选"
                             />
                           </td>
                           <td className="px-4 py-3 align-middle">
@@ -829,7 +829,7 @@ export function PurchaseOrderDialog({
                                 <button
                                   type="button"
                                   onClick={() => removeRow(row.tempId)}
-                                  className="rounded-lg border border-red-200 px-3 py-2 text-red-600 hover:bg-red-50"
+                                  className="order-line-remove-button"
                                 >
                                   <Trash2 size={14} />
                                 </button>
@@ -839,12 +839,11 @@ export function PurchaseOrderDialog({
                         </tr>
                         {!readonly && row.tempId === form.items[form.items.length - 1]?.tempId ? (
                           <tr>
-                            <td colSpan={7} className="px-4 pb-3 pt-0 text-center">
+                            <td colSpan={8} className="px-4 pb-3 pt-0 text-center">
                               <button
                                 type="button"
                                 onClick={addRow}
-                                className="inline-flex h-8 w-8 items-center justify-center opacity-70 transition-opacity hover:opacity-100"
-                                style={{ color: "var(--color-ink-faint)" }}
+                                className="order-line-add-button"
                                 aria-label="新增一行下单明细"
                               >
                                 <Plus size={18} strokeWidth={1.8} />
@@ -888,8 +887,8 @@ export function PurchaseOrderDialog({
                   value={form.payable_total}
                   onChange={(e) => updateForm("payable_total", e.target.value)}
                   disabled={readonly}
-                  placeholder="0"
-                  className="input-ink order-line-control order-line-control-money text-right font-mono tabular-nums"
+                  placeholder="输入总金额"
+                  className="input-ink order-line-control order-line-control-money order-summary-input text-right"
                   style={{ color: "var(--color-ink)" }}
                 />
               </div>
@@ -929,15 +928,6 @@ export function PurchaseOrderDialog({
       onCreated={handleSupplierCreated}
     />
     </>
-  );
-}
-
-function Field({ label, children }: { label: string; children: React.ReactNode }) {
-  return (
-    <div className="flex flex-col gap-1.5">
-      <span className="label-caps">{label}</span>
-      {children}
-    </div>
   );
 }
 

@@ -29,7 +29,11 @@ type WarehouseDialogState =
   | { open: false; warehouse: null }
   | { open: true; warehouse: Warehouse | null };
 
-export default function WarehouseManagementPage() {
+export default function WarehouseManagementPage({
+  embedded = false,
+}: {
+  embedded?: boolean;
+} = {}) {
   const { user } = useAuth();
   const canManageWarehouses = hasPermission(user, "warehouses.manage");
   const [searchInput, setSearchInput] = usePersistentPageState("warehouses.searchInput", "");
@@ -93,11 +97,17 @@ export default function WarehouseManagementPage() {
   return (
     <div className="flex h-full flex-col" style={{ backgroundColor: "var(--color-canvas)" }}>
       <header
-        className="flex flex-col gap-4 px-6 pt-8 pb-6 sm:flex-row sm:items-end sm:justify-between sm:px-10 lg:px-14"
+        className={
+          embedded
+            ? "flex flex-col gap-4 pb-5 sm:flex-row sm:items-end sm:justify-between"
+            : "flex flex-col gap-4 px-6 pt-8 pb-6 sm:flex-row sm:items-end sm:justify-between sm:px-10 lg:px-14"
+        }
         style={{ borderBottom: "1px solid var(--color-hairline)" }}
       >
         <div>
-          <h1 className="text-4xl tracking-tight">存货仓库</h1>
+          <h1 className={embedded ? "text-[28px] font-medium tracking-tight" : "text-4xl tracking-tight"}>
+            存货仓库
+          </h1>
         </div>
         <button onClick={() => setDialog({ open: true, warehouse: null })} className="btn-ink">
           <Plus size={14} />
@@ -105,7 +115,7 @@ export default function WarehouseManagementPage() {
         </button>
       </header>
 
-      <div className="flex-1 overflow-auto px-6 py-8 sm:px-10 lg:px-14">
+      <div className={embedded ? "flex-1 overflow-auto py-5" : "flex-1 overflow-auto px-6 py-8 sm:px-10 lg:px-14"}>
         <div className="space-y-6">
           <section className="grid gap-4 md:grid-cols-3">
             <StatCard icon={<WarehouseIcon size={16} />} label="仓库总数" value={String(stats.total)} tone="ink" />

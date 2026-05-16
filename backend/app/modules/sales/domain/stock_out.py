@@ -115,6 +115,7 @@ class StockOutOrderItem(Base):
         Numeric(12, 2), nullable=False, server_default="0"
     )
     frame_numbers: Mapped[list[str]] = mapped_column(JSON, nullable=False, default=list)
+    vehicle_unit_inputs: Mapped[list[dict]] = mapped_column(JSON, nullable=False, default=list)
     remark: Mapped[str | None] = mapped_column(String(200), nullable=True)
     sort_order: Mapped[int] = mapped_column(
         Integer, nullable=False, default=0, server_default="0"

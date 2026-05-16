@@ -8,6 +8,11 @@ import type {
 
 const BASE = "/api/v1/counterparties";
 
+export async function fetchCounterparty(id: string): Promise<Counterparty> {
+  const res = await apiClient.get<Counterparty>(`${BASE}/${id}`);
+  return res.data;
+}
+
 export async function fetchCounterparties(
   filters: Partial<CounterpartyFilters>
 ): Promise<CounterpartyListResponse> {

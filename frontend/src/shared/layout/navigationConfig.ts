@@ -2,12 +2,14 @@ import {
   LayoutDashboard,
   Battery,
   Boxes,
+  ClipboardCheck,
   Package,
   Warehouse,
   PackagePlus,
   ShoppingBag,
   PackageMinus,
   FileText,
+  ListChecks,
   RefreshCcw,
   Wallet,
   ShoppingCart,
@@ -23,9 +25,11 @@ import {
 export const NAV_ITEM_MAP = {
   dashboard: { href: "/dashboard", label: "经营总览", icon: LayoutDashboard },
   inventory: { href: "/inventory", label: "商品信息", icon: Package },
-  counterparties: { href: "/counterparties", label: "往来对象管理", icon: Users },
+  counterparties: { href: "/counterparties", label: "往来对象", icon: Users },
+  inspection: { href: "/inspection", label: "验车", icon: ClipboardCheck },
   stock: { href: "/stock", label: "库存", icon: Warehouse },
   "stock-in": { href: "/stock-in", label: "采购", icon: PackagePlus },
+  "vehicle-status": { href: "/vehicle-status", label: "车辆状态", icon: ListChecks },
   finance: { href: "/finance", label: "经营收支", icon: Wallet },
   accounts: { href: "/accounts", label: "资金账户", icon: Wallet },
   "system-users": { href: "/system-users", label: "系统账号", icon: Shield },
@@ -73,6 +77,7 @@ export const REFERENCE_GROUP = {
   icon: Database,
   children: [
     { href: "/reference/color-groups", label: "颜色管理", icon: Palette },
+    { href: "/counterparties", label: "往来对象", icon: Users },
   ],
 } as const;
 
@@ -83,6 +88,16 @@ export const STOCK_GROUP = {
   children: [
     { href: "/stock", label: "库存查看", icon: Boxes },
     { href: "/stock/warehouses", label: "存货仓库", icon: Warehouse },
+  ],
+} as const;
+
+export const FINANCE_GROUP = {
+  key: "finance",
+  label: "财务",
+  icon: Wallet,
+  children: [
+    { href: "/finance", label: "经营收支", icon: FileText },
+    { href: "/accounts", label: "资金账户", icon: Wallet },
   ],
 } as const;
 
@@ -99,26 +114,33 @@ export const PURCHASE_GROUP = {
   ],
 } as const;
 
+export const SETTINGS_GROUP = {
+  key: "settings",
+  label: "设置",
+  icon: Settings,
+  children: [
+    { href: "/settings", label: "设置中心", icon: Settings },
+    { href: "/system-users", label: "系统账号", icon: Shield },
+  ],
+} as const;
+
 export const NAV_GROUP_BY_KEY = {
   inventory: INVENTORY_GROUP,
   reference: REFERENCE_GROUP,
   stock: STOCK_GROUP,
   "stock-in": PURCHASE_GROUP,
   "stock-out": SALES_GROUP,
-  wholesale: WHOLESALE_GROUP,
+  finance: FINANCE_GROUP,
 } as const;
 
 export const DEFAULT_NAV_KEYS = [
   "dashboard",
   "inventory",
   "reference",
-  "counterparties",
   "stock",
   "stock-in",
   "stock-out",
-  "wholesale",
+  "vehicle-status",
+  "inspection",
   "finance",
-  "accounts",
-  "system-users",
-  "settings",
 ] as const;

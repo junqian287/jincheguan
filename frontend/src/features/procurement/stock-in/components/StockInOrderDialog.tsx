@@ -2,11 +2,12 @@
 
 import { useQueries } from "@tanstack/react-query";
 import { Fragment, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
-import { AlertCircle, FileDown, FileImage, FileText, Loader2, Plus, Printer, Save, Trash2, Upload, X } from "lucide-react";
+import { AlertCircle, FileDown, Loader2, Plus, Printer, Save, Trash2, X } from "lucide-react";
 import { useAuth } from "@/shared/auth";
 import { hasPermission } from "@/shared/auth/permissions";
 import {
   OrderDialogBody,
+  OrderDialogField,
   OrderDialogFooter,
   OrderDialogHeader,
   OrderDialogInfoSection,
@@ -28,12 +29,10 @@ import {
   mergeVehicleOptions,
 } from "@/shared/lib/vehicle-option-utils";
 import { useBrands } from "@/features/catalog/inventory/hooks/useVehicles";
-import { uploadAttachment } from "@/shared/storage/api/upload";
 import { buildWarehouseOptions, pickWarehouseName } from "@/features/inventory/warehouses/lib/warehouse-options";
 import { applyCurrentHandlerName } from "@/shared/orders/handlerName";
 import { cn, formatPrice } from "@/shared/lib/utils";
 import type {
-  StockInAttachment,
   StockInMeta,
   StockInOrderDetail,
   StockInOrderItemInput,
@@ -60,8 +59,6 @@ interface FormState {
   supplier_name: string;
   handler_name: string;
   warehouse_name: string;
-  remark: string;
-  attachments: StockInAttachment[];
   items: DraftRow[];
 }
 
@@ -85,13 +82,10 @@ export interface DialogPayload {
   supplier_name?: string;
   handler_name?: string;
   warehouse_name?: string;
-  remark?: string;
-  attachments?: StockInAttachment[];
   items: StockInOrderItemInput[];
 }
 
 const DEFAULT_HANDLER = "";
-const INITIAL_REMARK_HEIGHT = 112;
 
 function makeRow(overrides?: Partial<DraftRow>): DraftRow {
   return {
@@ -127,10 +121,6 @@ function parseMoney(value: string) {
   if (!value.trim()) return undefined;
   const num = Number(value);
   return Number.isFinite(num) ? num : undefined;
-}
-
-function normalizeRemarkText(value: unknown) {
-  return typeof value === "string" ? value : "";
 }
 
 function parseFrameNumbers(value: string) {
@@ -230,8 +220,6 @@ function mapOrderToForm(order: StockInOrderDetail | null, meta: StockInMeta | un
       supplier_name: "",
       handler_name: meta?.handlers[0] ?? DEFAULT_HANDLER,
       warehouse_name: pickWarehouseName(undefined, meta?.warehouses),
-      remark: "",
-      attachments: [],
       items: [makeRow()],
     };
   }
@@ -241,8 +229,6 @@ function mapOrderToForm(order: StockInOrderDetail | null, meta: StockInMeta | un
     supplier_name: order.supplier_name ?? "",
     handler_name: order.handler_name ?? meta?.handlers[0] ?? DEFAULT_HANDLER,
     warehouse_name: pickWarehouseName(order.warehouse_name, meta?.warehouses),
-    remark: normalizeRemarkText(order.remark),
-    attachments: order.attachments ?? [],
     items:
       order.items.length > 0
         ? order.items.map((item) =>
@@ -266,8 +252,6 @@ function getFingerprint(form: FormState) {
     supplier_name: form.supplier_name.trim(),
     handler_name: form.handler_name.trim(),
     warehouse_name: form.warehouse_name.trim(),
-    remark: normalizeRemarkText(form.remark).trim(),
-    attachments: form.attachments,
     items: form.items.map((row) => ({
       selected_brand: row.selected_brand,
       vehicle_id: row.vehicle_id,
@@ -323,16 +307,12 @@ export function StockInOrderDialog({
   const [supplierCreateOpen, setSupplierCreateOpen] = useState(false);
   const [supplierCreateInitialName, setSupplierCreateInitialName] = useState("");
   const [closePromptOpen, setClosePromptOpen] = useState(false);
-  const [attachmentsUploading, setAttachmentsUploading] = useState(false);
-  const [attachmentsDragActive, setAttachmentsDragActive] = useState(false);
   const [frameEditorRowId, setFrameEditorRowId] = useState<string | null>(null);
   const [vehicleQuery, setVehicleQuery] = useState("");
   const [vehiclePickerBrand, setVehiclePickerBrand] = useState("");
   const [vehicleOptionCache, setVehicleOptionCache] = useState<
     Record<string, StockInVehicleOption>
   >({});
-  const attachmentInputRef = useRef<HTMLInputElement>(null);
-  const remarkTextareaRef = useRef<HTMLTextAreaElement>(null);
   const deferredVehicleQuery = useDeferredValue(vehicleQuery);
   const vehicleSearchTerm = deferredVehicleQuery.trim() || vehiclePickerBrand.trim();
   const { data: brands = [] } = useBrands("全部");
@@ -372,13 +352,6 @@ export function StockInOrderDialog({
       return next;
     });
   }, [currentHandlerName, open, readOnly]);
-
-  useEffect(() => {
-    const textarea = remarkTextareaRef.current;
-    if (!textarea) return;
-    textarea.style.height = "auto";
-    textarea.style.height = `${Math.max(textarea.scrollHeight, INITIAL_REMARK_HEIGHT)}px`;
-  }, [form.remark, open]);
 
   const selectedVehicleIds = useMemo(
     () => Array.from(new Set(form.items.map((item) => item.vehicle_id).filter(Boolean))),
@@ -608,13 +581,6 @@ export function StockInOrderDialog({
     });
   }
 
-  function removeAttachment(objectKey: string) {
-    setForm((prev) => ({
-      ...prev,
-      attachments: prev.attachments.filter((item) => item.object_key !== objectKey),
-    }));
-  }
-
   function openFrameEditor(tempId: string) {
     const vehicleId = form.items.find((row) => row.tempId === tempId)?.vehicle_id;
     const vehicle = vehicleId ? vehicleMap[vehicleId] : undefined;
@@ -707,66 +673,8 @@ export function StockInOrderDialog({
       supplier_name: form.supplier_name.trim() || undefined,
       handler_name: form.handler_name.trim() || undefined,
       warehouse_name: form.warehouse_name.trim() || undefined,
-      remark: normalizeRemarkText(form.remark).trim() || undefined,
-      attachments: form.attachments,
       items,
     };
-  }
-
-  async function uploadAttachments(files: File[]) {
-    if (files.length === 0) return;
-
-    try {
-      setAttachmentsUploading(true);
-      setValidationError(null);
-
-      const uploadedAttachments: StockInAttachment[] = [];
-      for (const file of files) {
-        const { object_key, access_url } = await uploadAttachment(file, "stock_in_attachment");
-        uploadedAttachments.push({
-          object_key,
-          access_url,
-          file_name: file.name,
-          content_type: file.type || "application/octet-stream",
-          file_size: file.size,
-        });
-      }
-
-      setForm((prev) => ({
-        ...prev,
-        attachments: [...prev.attachments, ...uploadedAttachments],
-      }));
-    } catch (error) {
-      setValidationError(error instanceof Error ? error.message : "附件上传失败");
-    } finally {
-      setAttachmentsUploading(false);
-      setAttachmentsDragActive(false);
-      if (attachmentInputRef.current) {
-        attachmentInputRef.current.value = "";
-      }
-    }
-  }
-
-  async function handleAttachmentSelect(e: React.ChangeEvent<HTMLInputElement>) {
-    await uploadAttachments(Array.from(e.target.files ?? []));
-  }
-
-  function handleAttachmentDragOver(e: React.DragEvent<HTMLDivElement>) {
-    if (readOnly || attachmentsUploading) return;
-    e.preventDefault();
-    setAttachmentsDragActive(true);
-  }
-
-  function handleAttachmentDragLeave(e: React.DragEvent<HTMLDivElement>) {
-    if (readOnly) return;
-    if (e.currentTarget.contains(e.relatedTarget as Node | null)) return;
-    setAttachmentsDragActive(false);
-  }
-
-  async function handleAttachmentDrop(e: React.DragEvent<HTMLDivElement>) {
-    if (readOnly || attachmentsUploading) return;
-    e.preventDefault();
-    await uploadAttachments(Array.from(e.dataTransfer.files ?? []));
   }
 
   async function handleSaveDraft(closeAfter = false) {
@@ -861,11 +769,9 @@ export function StockInOrderDialog({
           />
 
           <OrderDialogBody>
-            <div className="space-y-2">
               <OrderDialogInfoSection>
-                <div className="flex flex-col gap-2">
-                  <div className="grid grid-cols-1 gap-2 md:grid-cols-[150px_240px_180px_auto] md:items-end">
-                    <InlineField label="入库日期">
+                <div className="grid grid-cols-1 gap-2 md:grid-cols-[150px_240px_180px_220px] md:items-end">
+                    <OrderDialogField label="入库日期">
                       <input
                         type="date"
                         value={form.inbound_date}
@@ -873,8 +779,8 @@ export function StockInOrderDialog({
                         onChange={(e) => updateForm("inbound_date", e.target.value)}
                         className={compactInputClassName(readOnly)}
                       />
-                    </InlineField>
-                    <InlineField label="供应商">
+                    </OrderDialogField>
+                    <OrderDialogField label="供应商">
                       <PortalDropdown
                         value={form.supplier_name}
                         onChange={(value) => updateForm("supplier_name", value)}
@@ -903,16 +809,16 @@ export function StockInOrderDialog({
                           ],
                         }}
                       />
-                    </InlineField>
-                    <InlineField label="经办人">
+                    </OrderDialogField>
+                    <OrderDialogField label="经办人">
                       <input
                         value={form.handler_name}
                         disabled
                         readOnly
                         className={compactInputClassName(readOnly)}
                       />
-                    </InlineField>
-                    <InlineField label="仓库">
+                    </OrderDialogField>
+                    <OrderDialogField label="仓库">
                       <PortalDropdown
                         value={form.warehouse_name}
                         onChange={(value) => updateForm("warehouse_name", value)}
@@ -934,9 +840,8 @@ export function StockInOrderDialog({
                           ],
                         }}
                       />
-                    </InlineField>
+                    </OrderDialogField>
                   </div>
-                </div>
               </OrderDialogInfoSection>
 
               <OrderDialogSection
@@ -949,19 +854,17 @@ export function StockInOrderDialog({
               >
 
                 <div className="min-h-full overflow-x-auto">
-                  <table className="w-full min-w-[980px] table-fixed text-sm">
+                  <table className="order-line-table w-full min-w-[1080px] table-fixed text-sm">
                     <thead>
-                      <tr
-                        className="text-xs uppercase tracking-[0.12em] text-[var(--color-ink-muted)]"
-                        style={{ backgroundColor: "hsl(220 14% 96%)" }}
-                      >
-                        <th className="w-[32%] px-5 py-3 text-left font-medium">商品信息</th>
-                        <th className="w-[9%] px-4 py-3 text-center font-medium">颜色</th>
-                        <th className="w-[23%] px-4 py-3 text-left font-medium">车架号</th>
-                        <th className="w-[8%] px-4 py-3 text-center font-medium">数量</th>
-                        <th className="w-[10%] px-4 py-3 text-center font-medium">进价（元）</th>
-                        <th className="w-[12%] px-4 py-3 text-center font-medium">小计（元）</th>
-                        {!readOnly && <th className="w-[6%] px-4 py-3 text-center font-medium">操作</th>}
+                      <tr>
+                        <th className="label-caps w-[12%] px-5 py-3 text-left">品牌</th>
+                        <th className="label-caps w-[24%] px-4 py-3 text-left">商品</th>
+                        <th className="label-caps w-[9%] px-4 py-3 text-center">颜色</th>
+                        <th className="label-caps w-[21%] px-4 py-3 text-left">车架号</th>
+                        <th className="label-caps w-[8%] px-4 py-3 text-center">数量</th>
+                        <th className="label-caps w-[10%] px-4 py-3 text-center">进价（元）</th>
+                        <th className="label-caps w-[10%] px-4 py-3 text-center">小计（元）</th>
+                        {!readOnly && <th className="label-caps w-[6%] px-4 py-3 text-center">操作</th>}
                       </tr>
                     </thead>
                     <tbody>
@@ -991,96 +894,98 @@ export function StockInOrderDialog({
                         return (
                           <Fragment key={row.tempId}>
                           <tr
-                            className="transition-colors"
+                            className="order-line-row"
                             style={{
                               borderTop: "1px solid var(--color-hairline)",
                               backgroundColor: "var(--color-surface)",
                             }}
-                            onMouseEnter={(e) => {
-                              e.currentTarget.style.backgroundColor = "var(--color-surface-muted)";
-                            }}
-                            onMouseLeave={(e) => {
-                              e.currentTarget.style.backgroundColor = "var(--color-surface)";
-                            }}
                           >
                             <td className="px-5 py-3 align-middle">
                               {readOnly ? (
-                                <div className="flex min-h-[68px] items-center">
+                                <div className="flex min-h-11 items-center">
+                                  <div className="font-medium text-[var(--color-ink)]">{vehicle?.brand ?? sourceItem?.brand ?? "—"}</div>
+                                </div>
+                              ) : (
+                                <div className="flex min-h-11 items-center">
+                                  <PortalDropdown
+                                    value={row.selected_brand}
+                                    onChange={(value) => handleSelectBrand(row.tempId, value)}
+                                    options={brandOptions}
+                                    placeholder="选择品牌"
+                                    className="order-picker-control order-line-control order-line-control-fill rounded-lg"
+                                    picker={{
+                                      title: "选择品牌",
+                                      searchPlaceholder: "搜索品牌",
+                                      columns: [
+                                        {
+                                          key: "brand",
+                                          header: "品牌",
+                                          render: (option) => (
+                                            <span className="font-medium text-[var(--color-ink)]">{option.label}</span>
+                                          ),
+                                        },
+                                      ],
+                                    }}
+                                  />
+                                </div>
+                              )}
+                            </td>
+                            <td className="px-4 py-3 align-middle">
+                              {readOnly ? (
+                                <div className="flex min-h-11 items-center">
                                   <div className="font-medium text-[var(--color-ink)]">{vehicle?.label ?? sourceItem?.vehicle_name ?? "—"}</div>
                                 </div>
                               ) : (
-                                <div className="flex min-h-[68px] items-center">
-                                  <div className="flex w-full max-w-[332px] items-center gap-2">
-                                    <PortalDropdown
-                                      value={row.selected_brand}
-                                      onChange={(value) => handleSelectBrand(row.tempId, value)}
-                                      options={brandOptions}
-                                      placeholder="品牌"
-                                      className="order-line-control order-line-control-brand rounded-lg"
-                                      picker={{
-                                        title: "选择品牌",
-                                        searchPlaceholder: "搜索品牌",
-                                        columns: [
-                                          {
-                                            key: "brand",
-                                            header: "品牌",
-                                            render: (option) => (
-                                              <span className="font-medium text-[var(--color-ink)]">{option.label}</span>
-                                            ),
-                                          },
-                                        ],
-                                      }}
-                                    />
-                                    <PortalDropdown
-                                      value={row.vehicle_id}
-                                      onChange={(value) => handleSelectVehicle(row.tempId, value)}
-                                      options={vehicleSelectOptions.filter((item) => {
-                                        if (!row.selected_brand) return true;
-                                        return vehicleMap[item.value]?.brand === row.selected_brand;
-                                      })}
-                                      placeholder="选择商品"
-                                      className="order-line-control order-line-control-fill rounded-lg"
-                                      disabled={!row.selected_brand}
-                                      loading={vehicleOptionsQuery.isLoading || vehicleOptionsQuery.isFetching}
-                                      onOpenChange={(nextOpen) => {
-                                        if (nextOpen) {
-                                          setVehiclePickerBrand(row.selected_brand);
-                                          return;
-                                        }
-                                        setVehiclePickerBrand("");
-                                      }}
-                                      onSearchChange={setVehicleQuery}
-                                      picker={{
-                                        title: "选择商品",
-                                        searchPlaceholder: "搜索商品、品牌、分类或规格",
-                                        loadingText: "商品加载中...",
-                                        columns: [
-                                          {
-                                            key: "model",
-                                            header: "商品名称",
-                                            render: (option) => (
-                                              <span className="font-medium text-[var(--color-ink)]">{option.label}</span>
-                                            ),
-                                          },
-                                          {
-                                            key: "brand",
-                                            header: "品牌",
-                                            render: (option) => vehicleMap[option.value]?.brand ?? "—",
-                                          },
-                                          {
-                                            key: "category",
-                                            header: "分类",
-                                            render: (option) => vehicleMap[option.value]?.vehicle_category ?? "—",
-                                          },
-                                          {
-                                            key: "type",
-                                            header: "细分",
-                                            render: (option) => vehicleMap[option.value]?.vehicle_type ?? "—",
-                                          },
-                                        ],
-                                      }}
-                                    />
-                                  </div>
+                                <div className="flex min-h-11 items-center">
+                                  <PortalDropdown
+                                    value={row.vehicle_id}
+                                    onChange={(value) => handleSelectVehicle(row.tempId, value)}
+                                    options={vehicleSelectOptions.filter((item) => {
+                                      if (!row.selected_brand) return true;
+                                      return vehicleMap[item.value]?.brand === row.selected_brand;
+                                    })}
+                                    placeholder="选择入库商品"
+                                    className="order-picker-control order-line-control order-line-control-fill rounded-lg"
+                                    disabled={!row.selected_brand}
+                                    loading={vehicleOptionsQuery.isLoading || vehicleOptionsQuery.isFetching}
+                                    onOpenChange={(nextOpen) => {
+                                      if (nextOpen) {
+                                        setVehiclePickerBrand(row.selected_brand);
+                                        return;
+                                      }
+                                      setVehiclePickerBrand("");
+                                    }}
+                                    onSearchChange={setVehicleQuery}
+                                    picker={{
+                                      title: "选择商品",
+                                      searchPlaceholder: "搜索商品、品牌、分类或规格",
+                                      loadingText: "商品加载中...",
+                                      columns: [
+                                        {
+                                          key: "model",
+                                          header: "商品名称",
+                                          render: (option) => (
+                                            <span className="font-medium text-[var(--color-ink)]">{option.label}</span>
+                                          ),
+                                        },
+                                        {
+                                          key: "brand",
+                                          header: "品牌",
+                                          render: (option) => vehicleMap[option.value]?.brand ?? "—",
+                                        },
+                                        {
+                                          key: "category",
+                                          header: "分类",
+                                          render: (option) => vehicleMap[option.value]?.vehicle_category ?? "—",
+                                        },
+                                        {
+                                          key: "type",
+                                          header: "细分",
+                                          render: (option) => vehicleMap[option.value]?.vehicle_type ?? "—",
+                                        },
+                                      ],
+                                    }}
+                                  />
                                 </div>
                               )}
                             </td>
@@ -1090,7 +995,7 @@ export function StockInOrderDialog({
                                   {sourceItem?.sku_color ?? "—"}
                                 </div>
                               ) : (
-                                <div className="flex min-h-[68px] items-center justify-center">
+                                <div className="flex min-h-11 items-center justify-center">
                                   <div className="w-full max-w-[156px]">
                                     <PortalDropdown
                                       value={colorValue}
@@ -1098,12 +1003,12 @@ export function StockInOrderDialog({
                                       options={colorSelectOptions}
                                       placeholder={
                                         productOptionsLoading
-                                          ? "加载中..."
+                                          ? "加载颜色中"
                                           : colorOptions.length > 0
                                             ? "选择颜色"
-                                            : "无颜色"
+                                            : "无可选颜色"
                                       }
-                                      className="order-line-control order-line-control-color"
+                                      className="order-picker-control order-line-control order-line-control-color"
                                       disabled={!vehicle || productOptionsLoading || colorOptions.length === 0}
                                     />
                                   </div>
@@ -1120,13 +1025,13 @@ export function StockInOrderDialog({
                                       : "无需录入"}
                                 </div>
                               ) : (
-                                <div className="flex min-h-[68px] items-center">
+                                <div className="flex min-h-11 items-center">
                                   {rowRequiresFrameTracking ? (
                                     <button
                                       type="button"
                                       onClick={() => openFrameEditor(row.tempId)}
                                       className={cn(
-                                        "input-ink order-line-control order-line-control-frame text-left",
+                                        "order-picker-control input-ink order-line-control order-line-control-frame text-left",
                                         frameNumberStats.duplicates.size > 0 && "input-ink-error"
                                       )}
                                     >
@@ -1164,7 +1069,7 @@ export function StockInOrderDialog({
                               )}
                             </td>
                             <td className="px-4 py-3 align-middle">
-                              <div className="flex min-h-[68px] items-center justify-center">
+                              <div className="flex min-h-11 items-center justify-center">
                                   {readOnly || rowRequiresFrameTracking ? (
                                     <div
                                       className="order-line-control order-line-control-qty order-line-control-muted justify-center font-mono tabular-nums"
@@ -1188,17 +1093,17 @@ export function StockInOrderDialog({
                                       }
                                       className={cn(
                                         inputClassName(readOnly),
-                                        "order-line-control-qty rounded-lg text-center font-medium"
+                                        "order-quantity-input order-line-control-qty rounded-lg text-center"
                                       )}
-                                      placeholder={frameNumbers.length > 0 ? String(frameNumbers.length) : "数量"}
+                                      placeholder="台数"
                                     />
                                   )}
                               </div>
                             </td>
                             <td className="px-4 py-3 align-middle">
-                              <div className="flex min-h-[68px] items-center justify-center">
+                              <div className="flex min-h-11 items-center justify-center">
                                   <div className="relative order-line-control-money">
-                                    <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-sm font-medium text-gray-500">
+                                    <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-sm font-medium text-[var(--color-ink-faint)]">
                                       ¥
                                     </span>
                                     <input
@@ -1214,15 +1119,15 @@ export function StockInOrderDialog({
                                       }
                                       className={cn(
                                         inputClassName(readOnly),
-                                        "h-11 w-full rounded-lg pl-8 pr-3 text-center font-medium"
+                                        "order-money-input h-11 w-full rounded-lg pl-8 pr-3 text-center"
                                       )}
-                                      placeholder="0"
+                                      placeholder="输入进价"
                                     />
                                   </div>
                               </div>
                             </td>
                             <td className="px-4 py-3 text-center align-middle">
-                              <div className="flex min-h-[68px] items-center justify-center">
+                              <div className="flex min-h-11 items-center justify-center">
                                 <div
                                   className="order-line-control order-line-control-money order-line-control-muted justify-center font-mono tabular-nums"
                                   style={{
@@ -1237,10 +1142,10 @@ export function StockInOrderDialog({
                             </td>
                             {!readOnly && (
                               <td className="px-4 py-3 text-center align-middle">
-                                <div className="flex min-h-[68px] items-center justify-center">
+                                <div className="flex min-h-11 items-center justify-center">
                                     <button
                                       onClick={() => removeRow(row.tempId)}
-                                      className="inline-flex h-9 w-9 items-center justify-center rounded-lg text-red-500 hover:bg-red-50"
+                                      className="order-line-remove-button"
                                     >
                                       <Trash2 size={16} />
                                     </button>
@@ -1250,12 +1155,11 @@ export function StockInOrderDialog({
                           </tr>
                           {!readOnly && row.tempId === form.items[form.items.length - 1]?.tempId ? (
                             <tr>
-                              <td colSpan={7} className="px-4 pb-3 pt-0 text-center">
+                              <td colSpan={8} className="px-4 pb-3 pt-0 text-center">
                                 <button
                                   type="button"
                                   onClick={addRow}
-                                  className="inline-flex h-8 w-8 items-center justify-center opacity-70 transition-opacity hover:opacity-100"
-                                  style={{ color: "var(--color-ink-faint)" }}
+                                  className="order-line-add-button"
                                   aria-label="新增一行入库商品明细"
                                 >
                                   <Plus size={18} strokeWidth={1.8} />
@@ -1270,163 +1174,6 @@ export function StockInOrderDialog({
                   </table>
                 </div>
               </OrderDialogSection>
-
-              <section
-                className="px-5 py-4"
-                style={{
-                  borderRadius: "var(--radius-lg)",
-                  border: "1px solid var(--color-hairline)",
-                  backgroundColor: "var(--color-surface)",
-                }}
-              >
-                <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_360px]">
-                  <div className="flex flex-col gap-3">
-                    <div className="flex min-h-10 items-center gap-2">
-                      <div
-                        className="h-5 w-0.5"
-                        style={{ borderRadius: "var(--radius-full)", backgroundColor: "var(--color-ink)" }}
-                      />
-                      <p className="label-caps">备注</p>
-                    </div>
-                    <div className="relative">
-                      <textarea
-                        ref={remarkTextareaRef}
-                        value={normalizeRemarkText(form.remark)}
-                        disabled={readOnly}
-                        onChange={(e) => updateForm("remark", e.target.value.slice(0, 500))}
-                        placeholder="补充说明，可选"
-                        rows={4}
-                        maxLength={500}
-                        className={cn(
-                          "input-ink w-full min-h-[112px] resize-y py-3 pb-8",
-                          readOnly && "cursor-default opacity-60"
-                        )}
-                      />
-                      <div
-                        className="pointer-events-none absolute bottom-3 right-3 text-[11px]"
-                        style={{ color: "var(--color-ink-faint)" }}
-                      >
-                        {normalizeRemarkText(form.remark).length}/500
-                      </div>
-                    </div>
-                  </div>
-
-                  <div className="flex flex-col gap-3">
-                    <div className="flex min-h-10 items-center justify-between gap-3">
-                      <div className="flex items-center gap-2">
-                        <div
-                          className="h-5 w-0.5"
-                          style={{ borderRadius: "var(--radius-full)", backgroundColor: "var(--color-ink)" }}
-                        />
-                        <p className="label-caps">附件</p>
-                      </div>
-                      <input
-                        ref={attachmentInputRef}
-                        type="file"
-                        multiple
-                        className="hidden"
-                        onChange={handleAttachmentSelect}
-                      />
-                    </div>
-
-                    <div
-                      className={cn(
-                        "p-3 transition-colors",
-                        form.attachments.length === 0 && !readOnly && "cursor-pointer",
-                        form.attachments.length === 0 && "flex min-h-[112px] items-center justify-center"
-                      )}
-                      style={{
-                        borderRadius: "var(--radius-md)",
-                        border: `1px dashed ${attachmentsDragActive ? "var(--color-ink)" : "var(--color-hairline)"}`,
-                        backgroundColor: attachmentsDragActive ? "var(--color-ink-wash)" : "var(--color-surface-muted)",
-                      }}
-                      onDragOver={handleAttachmentDragOver}
-                      onDragLeave={handleAttachmentDragLeave}
-                      onDrop={handleAttachmentDrop}
-                      onClick={() => {
-                        if (readOnly || attachmentsUploading) return;
-                        attachmentInputRef.current?.click();
-                      }}
-                    >
-                      {form.attachments.length === 0 ? (
-                        <div className="flex max-w-[240px] flex-col items-center text-center">
-                          <div
-                            className="mb-3 flex h-9 w-9 items-center justify-center"
-                            style={{
-                              borderRadius: "var(--radius-full)",
-                              backgroundColor: "var(--color-surface)",
-                              color: "var(--color-ink)",
-                              border: "1px solid var(--color-hairline)",
-                              boxShadow: "var(--shadow-sm)",
-                            }}
-                          >
-                            {attachmentsUploading ? (
-                              <Loader2 size={18} className="animate-spin" />
-                            ) : (
-                              <Upload size={18} />
-                            )}
-                          </div>
-                          <p className="text-sm font-medium text-[var(--color-ink)]">
-                            {readOnly ? "暂无附件" : attachmentsUploading ? "上传中..." : "上传附件"}
-                          </p>
-                          <p className="mt-1 text-xs leading-5 text-gray-400">
-                            {readOnly ? "暂无附件" : "点击或拖放上传附件"}
-                          </p>
-                        </div>
-                      ) : (
-                        <div className="space-y-2">
-                          {form.attachments.map((attachment) => {
-                            const isImage = (attachment.content_type ?? "").startsWith("image/");
-                            return (
-                              <div
-                                key={attachment.object_key}
-                                className="flex items-center justify-between gap-3 px-3 py-2"
-                                style={{
-                                  borderRadius: "var(--radius-md)",
-                                  border: "1px solid var(--color-hairline)",
-                                  backgroundColor: "var(--color-surface)",
-                                }}
-                              >
-                                <div className="min-w-0 flex items-center gap-2">
-                                  {isImage ? (
-                                    <FileImage size={14} style={{ color: "var(--color-ink)" }} />
-                                  ) : (
-                                    <FileText size={14} style={{ color: "var(--color-ink-muted)" }} />
-                                  )}
-                                  <div className="min-w-0">
-                                    <a
-                                      href={attachment.access_url}
-                                      target="_blank"
-                                      rel="noreferrer"
-                                      className="block truncate text-[13px] hover:underline"
-                                      style={{ color: "var(--color-ink)" }}
-                                    >
-                                      {attachment.file_name}
-                                    </a>
-                                    <p className="text-[11px]" style={{ color: "var(--color-ink-faint)" }}>
-                                      {attachment.file_size ? `${Math.max(1, Math.round(attachment.file_size / 1024))} KB` : "附件"}
-                                    </p>
-                                  </div>
-                                </div>
-                                {!readOnly && (
-                                  <button
-                                    type="button"
-                                    onClick={() => removeAttachment(attachment.object_key)}
-                                    className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-red-500 hover:bg-red-50"
-                                  >
-                                    <Trash2 size={14} />
-                                  </button>
-                                )}
-                              </div>
-                            );
-                          })}
-                        </div>
-                      )}
-                    </div>
-                  </div>
-                </div>
-              </section>
-            </div>
 
           </OrderDialogBody>
 
@@ -1593,8 +1340,8 @@ export function StockInOrderDialog({
                   rows={12}
                   placeholder={
                     frameEditorAllowedLengths?.length
-                      ? `车架号，每台 ${formatFrameNumberLengthLabel(frameEditorAllowedLengths)} 位`
-                      : "车架号，一行一个或逗号分隔"
+                      ? `每行一个车架号，需为 ${formatFrameNumberLengthLabel(frameEditorAllowedLengths)} 位`
+                      : "每行一个车架号，也可用逗号分隔"
                   }
                   className="input-ink w-full resize-y font-mono"
                   style={{ height: "auto", padding: "12px" }}
@@ -1674,21 +1421,6 @@ export function StockInOrderDialog({
         </div>
       )}
     </>
-  );
-}
-
-function InlineField({
-  label,
-  children,
-}: {
-  label: string;
-  children: React.ReactNode;
-}) {
-  return (
-    <div className="flex flex-col gap-1">
-      <span className="label-caps">{label}</span>
-      {children}
-    </div>
   );
 }
 

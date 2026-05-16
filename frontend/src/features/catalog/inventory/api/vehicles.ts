@@ -10,7 +10,7 @@ import type {
 } from "@/features/catalog/inventory/types/vehicle";
 import type { VehicleFormValues } from "@/features/catalog/inventory/schemas/vehicle";
 import { resolvePublicAssetUrl } from "@/shared/lib/assets";
-import { apiClient } from "@/shared/lib/api/client";
+import { apiClient, buildApiUrl, buildAuthHeaders } from "@/shared/lib/api/client";
 
 const BASE = "/api/v1/vehicles";
 
@@ -156,14 +156,12 @@ export async function uploadVehicleImage(
   const formData = new FormData();
   formData.append("file", file);
 
-  const res = await fetch(
-    `${process.env.NEXT_PUBLIC_API_BASE_URL ?? "http://localhost:8001"}/api/v1/upload/image`,
-    {
-      method: "POST",
-      body: formData,
-      credentials: "include",
-    }
-  );
+  const res = await fetch(buildApiUrl("/api/v1/upload/image"), {
+    method: "POST",
+    body: formData,
+    credentials: "include",
+    headers: buildAuthHeaders(),
+  });
 
   if (!res.ok) {
     let detail = "图片上传失败";

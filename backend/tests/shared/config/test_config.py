@@ -1,7 +1,14 @@
+import base64
+import hashlib
+
 import pytest
 from pydantic import ValidationError
 
 from app.shared.config.settings import Settings
+
+_PROD_PII_FERNET = base64.urlsafe_b64encode(
+    hashlib.sha256(b"pytest-production-pii-fernet").digest()
+).decode()
 
 
 def test_development_defaults_are_valid():
@@ -36,3 +43,56 @@ def test_production_rejects_localhost_cors():
             AUTH_COOKIE_SECURE=True,
             CORS_ORIGINS=["http://localhost:3000"],
         )
+
+
+def _production_kwargs(**overrides) -> dict:
+    base = dict(
+        ENVIRONMENT="production",
+        SECRET_KEY="x" * 32,
+        AUTH_COOKIE_SECURE=True,
+        CORS_ORIGINS=["https://erp.example.com"],
+        S3_ACCESS_KEY="prod-access",
+        S3_SECRET_KEY="x" * 32,
+        DATABASE_URL="postgresql+asyncpg://erp:strong-prod-password@db:5432/erp_db",
+        PII_FERNET_KEYS=_PROD_PII_FERNET,
+    )
+    base.update(overrides)
+    return base
+
+
+def test_production_rejects_wildcard_cors():
+    with pytest.raises(ValidationError, match="CORS_ORIGINS"):
+        Settings(**_production_kwargs(CORS_ORIGINS=["*"]))
+
+
+def test_production_rejects_default_minio_credentials():
+    with pytest.raises(ValidationError, match="S3_SECRET_KEY"):
+        Settings(**_production_kwargs(S3_SECRET_KEY="minioadmin"))
+
+
+def test_production_rejects_default_database_password():
+    with pytest.raises(ValidationError, match="DATABASE_URL"):
+        Settings(
+            **_production_kwargs(
+                DATABASE_URL="postgresql+asyncpg://erp:erp_secret@db:5432/erp_db"
+            )
+        )
+
+
+def test_production_accepts_strong_configuration():
+    settings = Settings(**_production_kwargs())
+    assert settings.ENVIRONMENT == "production"
+    assert settings.AUTH_COOKIE_SECURE is True
+
+
+def test_production_requires_pii_fernet_keys(monkeypatch: pytest.MonkeyPatch):
+    # conftest 会为测试套件注入 PII_FERNET_KEYS；本用例需验证「未配置密钥」在生产被拒绝。
+    monkeypatch.delenv("PII_FERNET_KEYS", raising=False)
+    kwargs = {k: v for k, v in _production_kwargs().items() if k != "PII_FERNET_KEYS"}
+    with pytest.raises(ValidationError, match="PII_FERNET_KEYS"):
+        Settings(**kwargs)
+
+
+def test_invalid_pii_fernet_key_rejected():
+    with pytest.raises(ValidationError):
+        Settings(PII_FERNET_KEYS="not-a-valid-fernet-key")

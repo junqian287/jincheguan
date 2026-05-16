@@ -203,9 +203,8 @@ export function exportStockInOrderDetailCsv(order: StockInOrderDetail) {
     ["经办人", order.handler_name ?? ""],
     ["总数量", order.total_quantity],
     ["总金额", order.total_amount],
-    ["备注", order.remark ?? ""],
     [],
-    ["车型", "颜色", "数量", "单价", "小计", "车架号", "备注"],
+    ["车型", "颜色", "数量", "单价", "小计", "车架号"],
     ...order.items.map((item) => [
       item.vehicle_name,
       item.sku_color ?? "",
@@ -213,7 +212,6 @@ export function exportStockInOrderDetailCsv(order: StockInOrderDetail) {
       item.unit_cost,
       item.line_total,
       item.frame_numbers.join("、"),
-      item.remark ?? "",
     ]),
   ]);
 }
@@ -234,7 +232,7 @@ export function printStockInOrder(order: StockInOrderDetail) {
       { label: "总数量", value: String(order.total_quantity) },
       { label: "总金额", value: `¥${formatPrice(order.total_amount)}` },
     ],
-    columns: ["车型", "颜色", "数量", "单价", "小计", "车架号", "备注"],
+    columns: ["车型", "颜色", "数量", "单价", "小计", "车架号"],
     rows: order.items.map((item) => [
       item.vehicle_name,
       item.sku_color ?? "—",
@@ -242,14 +240,8 @@ export function printStockInOrder(order: StockInOrderDetail) {
       `¥${formatPrice(item.unit_cost)}`,
       `¥${formatPrice(item.line_total)}`,
       item.frame_numbers.join("、") || "—",
-      item.remark ?? "",
     ]),
-    notes: [
-      ...(order.remark ? [`备注：${order.remark}`] : []),
-      ...(order.attachments.length > 0
-        ? [`附件：${order.attachments.map((item) => item.file_name).join("、")}`]
-        : []),
-    ],
+    notes: [],
     numericColumns: [2, 3, 4],
   });
 }

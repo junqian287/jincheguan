@@ -1,0 +1,68 @@
+%%{init: {"theme": "base", "themeVariables": {"fontFamily": "Inter, PingFang SC, Microsoft YaHei, Arial", "primaryTextColor": "#0f172a", "lineColor": "#475569", "primaryBorderColor": "#334155"}}}%%
+flowchart LR
+    operator["门店操作员 / 管理员<br/>浏览器操作"]
+
+    subgraph FE["Next.js Frontend"]
+        app["frontend/src/app<br/>App Router 薄路由装配"]
+        features["frontend/src/features/*<br/>业务页面 / API / hooks / types"]
+        feShared["frontend/src/shared<br/>认证 / 布局 / 基础 UI / API 工具"]
+        page["页面与交互<br/>表单 / 表格 / 操作按钮"]
+        hook["feature hook / API module<br/>请求参数清洗 / 响应适配"]
+    end
+
+    subgraph BE["FastAPI Backend"]
+        bootstrap["backend/app/bootstrap<br/>create app / middleware / router"]
+        api["modules/*/api<br/>FastAPI route<br/>只处理 HTTP 与契约"]
+        contracts["modules/*/contracts<br/>Pydantic request / response"]
+        service["modules/*/application<br/>业务规则 / 用例编排 / 状态流转"]
+        domain["modules/*/domain<br/>SQLAlchemy ORM / 领域数据结构"]
+        shared["backend/app/shared<br/>db / security / storage / idempotency / documents / logging"]
+    end
+
+    subgraph DATA["Persistence & External State"]
+        db[("PostgreSQL<br/>业务表 / 单据 / 库存 / 财务")]
+        objectStore[("对象存储<br/>附件 / 图片")]
+    end
+
+    subgraph SIDE["横切能力"]
+        audit["audit<br/>关键操作审计"]
+        reporting["reporting<br/>Dashboard / 聚合视图"]
+        files["files<br/>带认证上传 API"]
+    end
+
+    operator -->|"打开页面"| app
+    app --> page
+    page --> features
+    features --> hook
+    features -.-> feShared
+    hook -->|"/api/v1/*"| bootstrap
+    bootstrap --> api
+    api -->|"校验请求 / 返回响应"| contracts
+    api -->|"调用 service"| service
+    service -->|"读写 ORM"| domain
+    service -.-> shared
+    domain --> db
+    shared --> db
+    files --> objectStore
+    api -.-> files
+    service -.-> audit
+    reporting -.-> db
+    audit -.-> db
+
+    routeNote["核心约束<br/>route 保持薄<br/>业务规则放 service<br/>写接口 flush 后 refresh / 重新查询再返回"]
+    routeNote -.-> api
+    routeNote -.-> service
+
+    classDef actor fill:#f8fafc,stroke:#334155,stroke-width:2px,color:#0f172a;
+    classDef frontend fill:#dbeafe,stroke:#2563eb,stroke-width:1.5px,color:#172554;
+    classDef backend fill:#dcfce7,stroke:#16a34a,stroke-width:1.5px,color:#14532d;
+    classDef data fill:#fef3c7,stroke:#d97706,stroke-width:1.5px,color:#78350f;
+    classDef side fill:#f3e8ff,stroke:#7c3aed,stroke-width:1.5px,color:#3b0764;
+    classDef note fill:#fee2e2,stroke:#dc2626,stroke-width:1.5px,color:#7f1d1d;
+
+    class operator actor;
+    class app,features,feShared,page,hook frontend;
+    class bootstrap,api,contracts,service,domain,shared backend;
+    class db,objectStore data;
+    class audit,reporting,files side;
+    class routeNote note;

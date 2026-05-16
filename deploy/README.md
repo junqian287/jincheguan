@@ -1,0 +1,111 @@
+# ComeBike Production Deploy
+
+## Runtime Shape
+
+- Docker Compose runs PostgreSQL, Redis, MinIO, FastAPI, and Next.js.
+- Nginx exposes only `80` and `443`.
+- Compose service ports bind to `127.0.0.1` so database, Redis, MinIO, API, and frontend are not directly public.
+- Public traffic routes through one HTTPS domain:
+  - `/` -> Next.js frontend
+  - `/api/` -> FastAPI backend
+  - `/erp-assets/` -> MinIO bucket path-style URLs
+
+## Required Server Files
+
+- `.env`: copy from `deploy/production.env.example` and replace placeholders.
+- `/etc/nginx/sites-available/comebike`: render from `deploy/nginx/comebike.conf.template`.
+
+## Start
+
+```bash
+docker compose --profile full up -d --build
+docker compose --profile full ps
+curl -f http://127.0.0.1:8001/health
+```
+
+## Production Audit
+
+Run the read-only audit after changing `.env`, restarting services, or setting up a new server:
+
+```bash
+./scripts/audit_production.sh
+```
+
+The audit checks production env values, service health, host port bindings, recent PostgreSQL and MinIO backups, and backup cron entries.
+
+## First Login
+
+Production must use a separate initial administrator from local development:
+
+- Set `INITIAL_ADMIN_USERNAME` to a production-only account name, not `admin`.
+- Set `INITIAL_ADMIN_PASSWORD` to a strong production-only password, not `admin123`.
+- If a production database still contains the local default password, migration `0058` rotates it before the backend starts. If these variables are missing, migration fails instead of allowing the default password online.
+
+## Backup
+
+```bash
+./scripts/backup_postgres.sh
+./scripts/backup_minio.sh
+```
+
+Both scripts auto-load `.env` from the project root. PostgreSQL backups alone do not include uploaded images or attachments, so keep MinIO backups enabled too.
+
+To keep an off-server copy, configure `coscli` with a least-privilege Tencent Cloud CAM key and then upload local backup files to COS:
+
+```bash
+./scripts/sync_backups_to_cos.sh
+```
+
+The upload script keeps `BACKUP_DIR/.cos-uploaded.sha256` locally and skips files that were already uploaded with the same content.
+
+Required `.env` values:
+
+```env
+COSCLI_CONFIG_PATH=/home/ubuntu/.cos.yaml
+COS_BACKUP_BUCKET_ALIAS=comebike-backup
+COS_BACKUP_PREFIX=comebike/production/backups
+```
+
+Use a private COS bucket, enable versioning/lifecycle retention in Tencent Cloud, and grant the CAM key access only to this backup bucket.
+
+Recommended cron entries:
+
+```cron
+15 2 * * * ubuntu cd /opt/comebike && ./scripts/backup_postgres.sh >> /opt/comebike/backups/backup.log 2>&1 && ./scripts/verify_postgres_backup.sh >> /opt/comebike/backups/backup.log 2>&1
+35 2 * * * ubuntu cd /opt/comebike && ./scripts/backup_minio.sh >> /opt/comebike/backups/backup.log 2>&1
+50 2 * * * ubuntu cd /opt/comebike && ./scripts/sync_backups_to_cos.sh >> /opt/comebike/backups/cos-upload.log 2>&1
+```
+
+## Certificate Renewal
+
+When using Certbot with `certonly --webroot`, add a deploy hook so renewed certificates are loaded by Nginx:
+
+```bash
+sudo tee /etc/letsencrypt/renewal-hooks/deploy/reload-nginx.sh >/dev/null <<'EOF'
+#!/bin/sh
+set -eu
+systemctl reload nginx
+EOF
+sudo chmod 755 /etc/letsencrypt/renewal-hooks/deploy/reload-nginx.sh
+sudo certbot renew --dry-run --no-random-sleep-on-renew
+```
+
+## Nginx Compression
+
+The default Ubuntu Nginx config enables gzip only for HTML. Add text asset types so Next.js JavaScript/CSS and API JSON responses are compressed:
+
+```nginx
+gzip_vary on;
+gzip_proxied any;
+gzip_comp_level 5;
+gzip_min_length 1024;
+gzip_types
+    text/plain
+    text/css
+    text/javascript
+    application/javascript
+    application/json
+    application/xml
+    application/rss+xml
+    image/svg+xml;
+```

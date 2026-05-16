@@ -1,8 +1,11 @@
+import uuid
+
 import pytest
 from httpx import AsyncClient
 
 from app.shared.config.settings import settings
 from app.shared.storage.service import storage_service
+from app.shared.web.exceptions import BadRequestError
 
 
 @pytest.mark.asyncio
@@ -58,3 +61,58 @@ async def test_upload_attachment_returns_object_key_and_access_url(
         "object_key": expected_key,
         "access_url": "https://files.example.com/test.pdf",
     }
+
+
+def test_normalize_object_reference_rejects_cross_tenant_keys():
+    owner = uuid.UUID("00000000-0000-0000-0000-000000000001")
+    other_owner = uuid.UUID("00000000-0000-0000-0000-000000000002")
+
+    own_key = f"tenants/{owner}/financial-attachments/abc.pdf"
+    other_key = f"tenants/{other_owner}/financial-attachments/abc.pdf"
+
+    assert (
+        storage_service.normalize_object_reference(
+            own_key, expected_owner_user_id=owner
+        )
+        == own_key
+    )
+
+    with pytest.raises(BadRequestError):
+        storage_service.normalize_object_reference(
+            other_key, expected_owner_user_id=owner
+        )
+
+
+def test_resolve_access_url_rejects_cross_tenant_keys(monkeypatch: pytest.MonkeyPatch):
+    owner = uuid.UUID("00000000-0000-0000-0000-000000000010")
+    other_owner = uuid.UUID("00000000-0000-0000-0000-000000000011")
+
+    monkeypatch.setattr(
+        storage_service,
+        "generate_presigned_download_url",
+        lambda key: f"https://files.example.com/{key}?signed=1",
+    )
+
+    own_key = f"tenants/{owner}/counterparty-attachments/x.pdf"
+    other_key = f"tenants/{other_owner}/counterparty-attachments/x.pdf"
+
+    assert (
+        storage_service.resolve_access_url(own_key, expected_owner_user_id=owner)
+        == f"https://files.example.com/{own_key}?signed=1"
+    )
+
+    assert (
+        storage_service.resolve_access_url(other_key, expected_owner_user_id=owner)
+        is None
+    )
+
+
+def test_normalize_object_reference_passes_external_urls():
+    owner = uuid.UUID("00000000-0000-0000-0000-000000000020")
+    external = "https://cdn.example.com/banner.jpg"
+    assert (
+        storage_service.normalize_object_reference(
+            external, expected_owner_user_id=owner
+        )
+        == external
+    )

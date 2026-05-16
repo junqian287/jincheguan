@@ -10,7 +10,11 @@ from app.modules.finance.domain.account import Account, AccountTransaction
 from app.modules.partners.domain.counterparty import Counterparty
 from app.modules.finance.domain.finance import FinancialRecord
 from app.modules.procurement.domain.purchase_order import PurchaseOrder
+from app.modules.procurement.domain.purchase_return import PurchaseReturnOrder
+from app.modules.procurement.domain.purchase_exchange import PurchaseExchangeOrder
 from app.modules.procurement.domain.stock_in import StockInOrder
+from app.modules.sales.domain.sales_return import SalesReturnOrder
+from app.modules.sales.domain.sales_exchange import SalesExchangeOrder
 from app.modules.sales.domain.stock_out import StockOutOrder
 from app.modules.identity.domain.user import User
 from app.modules.finance.contracts.finance import (
@@ -42,6 +46,16 @@ from app.shared.db.query_utils import (
     utc_month_bounds,
 )
 from app.shared.storage.service import storage_service
+
+
+SOURCE_RELATED_ORDER_TYPES = {
+    "采购下单",
+    "出库单",
+    "采购退货",
+    "采购换货",
+    "销售退货",
+    "销售换货",
+}
 
 
 class FinanceService:
@@ -130,7 +144,8 @@ class FinanceService:
         item = await self._get_or_404(record_id)
         before = self._serialize_record(item).model_dump(mode="json")
         self._ensure_editable_linked_fields(item, data)
-        payload = await self._build_payload(data)
+        payload = await self._build_payload(data, existing_item=item)
+        self._ensure_settlement_amount_within_reference(item, Decimal(str(payload["amount"])))
         if item.reference_amount is not None and payload["reference_amount"] is None:
             payload["reference_amount"] = item.reference_amount
         for field, value in payload.items():
@@ -173,6 +188,12 @@ class FinanceService:
         actual_amount = Decimal(str(data.amount))
         if actual_amount < 0:
             raise BadRequestError("付款金额不能小于 0")
+        if (
+            item.related_order_type in SOURCE_RELATED_ORDER_TYPES
+            and item.reference_amount is not None
+            and actual_amount > base_amount
+        ):
+            raise BadRequestError("结算金额不能大于源单据金额")
 
         if data.account_id is not None:
             account_id, account_name = await self._account_service().validate_account(data.account_id)
@@ -207,6 +228,8 @@ class FinanceService:
 
     async def delete_record(self, record_id: uuid.UUID) -> None:
         item = await self._get_or_404(record_id)
+        if item.related_order_type in SOURCE_RELATED_ORDER_TYPES and item.related_order_id is not None:
+            raise BadRequestError("源单据生成的财务记录不能直接删除，请通过对应业务单据或结算动作处理")
         snapshot = self._serialize_record(item).model_dump(mode="json")
         result = await self.db.execute(
             select(AccountTransaction).where(
@@ -478,7 +501,7 @@ class FinanceService:
         unsettled_base_amount = case(
             (
                 and_(
-                    FinancialRecord.related_order_type.in_(["采购下单", "出库单"]),
+                    FinancialRecord.related_order_type.in_(SOURCE_RELATED_ORDER_TYPES),
                     FinancialRecord.reference_amount.is_not(None),
                     FinancialRecord.reference_amount > FinancialRecord.amount,
                 ),
@@ -486,7 +509,7 @@ class FinanceService:
             ),
             (
                 and_(
-                    FinancialRecord.related_order_type.in_(["采购下单", "出库单"]),
+                    FinancialRecord.related_order_type.in_(SOURCE_RELATED_ORDER_TYPES),
                     FinancialRecord.reference_amount.is_not(None),
                 ),
                 0,
@@ -687,12 +710,141 @@ class FinanceService:
                 for item in result.scalars().all()
             ]
 
+        if related_order_type == "采购退货":
+            stmt = (
+                select(PurchaseReturnOrder)
+                .where(
+                    PurchaseReturnOrder.owner_user_id == self.owner_user_id,
+                    PurchaseReturnOrder.status == "已退货",
+                )
+                .order_by(PurchaseReturnOrder.return_at.desc(), PurchaseReturnOrder.created_at.desc())
+                .limit(limit)
+            )
+            if normalized_search:
+                like = f"%{normalized_search}%"
+                stmt = stmt.where(
+                    or_(
+                        PurchaseReturnOrder.order_no.ilike(like),
+                        PurchaseReturnOrder.supplier_name.ilike(like),
+                    )
+                )
+            result = await self.db.execute(stmt)
+            return [
+                FinancialRelatedOrderOption(
+                    id=item.id,
+                    related_order_type="采购退货",
+                    order_no=item.order_no,
+                    counterparty_name=item.supplier_name,
+                    amount=item.total_amount,
+                    occurred_at=item.return_at,
+                )
+                for item in result.scalars().all()
+            ]
+
+        if related_order_type == "采购换货":
+            stmt = (
+                select(PurchaseExchangeOrder)
+                .where(
+                    PurchaseExchangeOrder.owner_user_id == self.owner_user_id,
+                    PurchaseExchangeOrder.status == "已完成",
+                )
+                .order_by(PurchaseExchangeOrder.exchange_at.desc(), PurchaseExchangeOrder.created_at.desc())
+                .limit(limit)
+            )
+            if normalized_search:
+                like = f"%{normalized_search}%"
+                stmt = stmt.where(
+                    or_(
+                        PurchaseExchangeOrder.order_no.ilike(like),
+                        PurchaseExchangeOrder.supplier_name.ilike(like),
+                    )
+                )
+            result = await self.db.execute(stmt)
+            return [
+                FinancialRelatedOrderOption(
+                    id=item.id,
+                    related_order_type="采购换货",
+                    order_no=item.order_no,
+                    counterparty_name=item.supplier_name,
+                    amount=abs(Decimal(str(item.total_difference_amount or 0))),
+                    occurred_at=item.exchange_at,
+                )
+                for item in result.scalars().all()
+            ]
+
+        if related_order_type == "销售退货":
+            stmt = (
+                select(SalesReturnOrder)
+                .where(
+                    SalesReturnOrder.owner_user_id == self.owner_user_id,
+                    SalesReturnOrder.status == "已退货",
+                )
+                .order_by(SalesReturnOrder.return_at.desc(), SalesReturnOrder.created_at.desc())
+                .limit(limit)
+            )
+            if normalized_search:
+                like = f"%{normalized_search}%"
+                stmt = stmt.where(
+                    or_(
+                        SalesReturnOrder.order_no.ilike(like),
+                        SalesReturnOrder.customer_name.ilike(like),
+                    )
+                )
+            result = await self.db.execute(stmt)
+            return [
+                FinancialRelatedOrderOption(
+                    id=item.id,
+                    related_order_type="销售退货",
+                    order_no=item.order_no,
+                    counterparty_name=item.customer_name,
+                    amount=item.total_amount,
+                    occurred_at=item.return_at,
+                )
+                for item in result.scalars().all()
+            ]
+
+        if related_order_type == "销售换货":
+            stmt = (
+                select(SalesExchangeOrder)
+                .where(
+                    SalesExchangeOrder.owner_user_id == self.owner_user_id,
+                    SalesExchangeOrder.status == "已完成",
+                )
+                .order_by(SalesExchangeOrder.exchange_at.desc(), SalesExchangeOrder.created_at.desc())
+                .limit(limit)
+            )
+            if normalized_search:
+                like = f"%{normalized_search}%"
+                stmt = stmt.where(
+                    or_(
+                        SalesExchangeOrder.order_no.ilike(like),
+                        SalesExchangeOrder.customer_name.ilike(like),
+                    )
+                )
+            result = await self.db.execute(stmt)
+            return [
+                FinancialRelatedOrderOption(
+                    id=item.id,
+                    related_order_type="销售换货",
+                    order_no=item.order_no,
+                    counterparty_name=item.customer_name,
+                    amount=abs(Decimal(str(item.total_difference_amount or 0))),
+                    occurred_at=item.exchange_at,
+                )
+                for item in result.scalars().all()
+            ]
+
         if related_order_type == "无":
             return []
 
         raise BadRequestError("关联单据类型不合法")
 
-    async def _build_payload(self, data: FinancialRecordUpsert) -> dict:
+    async def _build_payload(
+        self,
+        data: FinancialRecordUpsert,
+        *,
+        existing_item: FinancialRecord | None = None,
+    ) -> dict:
         category = data.category.strip()
         if not category:
             raise BadRequestError("收支分类不能为空")
@@ -701,13 +853,23 @@ class FinanceService:
             await self._company_settings_service().get_finance_options()
         )
 
-        if data.entry_type == "收入" and category not in income_categories:
+        is_existing_source_category = (
+            existing_item is not None
+            and existing_item.related_order_type in SOURCE_RELATED_ORDER_TYPES
+            and category == existing_item.category
+        )
+        if data.entry_type == "收入" and category not in income_categories and not is_existing_source_category:
             raise BadRequestError("收入分类不合法")
-        if data.entry_type == "支出" and category not in expense_categories:
+        if data.entry_type == "支出" and category not in expense_categories and not is_existing_source_category:
             raise BadRequestError("支出分类不合法")
 
         payment_method = self._normalize_optional_text(data.payment_method)
-        if payment_method is not None and payment_method not in payment_methods:
+        is_existing_source_payment_method = (
+            existing_item is not None
+            and existing_item.related_order_type in SOURCE_RELATED_ORDER_TYPES
+            and payment_method == self._normalize_optional_text(existing_item.payment_method)
+        )
+        if payment_method is not None and payment_method not in payment_methods and not is_existing_source_payment_method:
             raise BadRequestError("支付方式不合法")
 
         related_payload = await self._resolve_related_order(data.related_order_type, data.related_order_id)
@@ -821,28 +983,104 @@ class FinanceService:
                 "default_reference_amount": order.total_amount,
             }
 
+        if related_order_type == "采购退货":
+            result = await self.db.execute(
+                select(PurchaseReturnOrder).where(
+                    PurchaseReturnOrder.id == related_order_id,
+                    PurchaseReturnOrder.owner_user_id == self.owner_user_id,
+                )
+            )
+            order = result.scalar_one_or_none()
+            if order is None or order.status != "已退货":
+                raise BadRequestError("关联采购退货单不存在或未确认")
+            return {
+                "related_order_type": "采购退货",
+                "related_order_id": order.id,
+                "related_order_no": order.order_no,
+                "default_counterparty_name": order.supplier_name,
+                "default_reference_amount": order.total_amount,
+            }
+
+        if related_order_type == "采购换货":
+            result = await self.db.execute(
+                select(PurchaseExchangeOrder).where(
+                    PurchaseExchangeOrder.id == related_order_id,
+                    PurchaseExchangeOrder.owner_user_id == self.owner_user_id,
+                )
+            )
+            order = result.scalar_one_or_none()
+            if order is None or order.status != "已完成":
+                raise BadRequestError("关联采购换货单不存在或未确认")
+            return {
+                "related_order_type": "采购换货",
+                "related_order_id": order.id,
+                "related_order_no": order.order_no,
+                "default_counterparty_name": order.supplier_name,
+                "default_reference_amount": abs(Decimal(str(order.total_difference_amount or 0))),
+            }
+
+        if related_order_type == "销售退货":
+            result = await self.db.execute(
+                select(SalesReturnOrder).where(
+                    SalesReturnOrder.id == related_order_id,
+                    SalesReturnOrder.owner_user_id == self.owner_user_id,
+                )
+            )
+            order = result.scalar_one_or_none()
+            if order is None or order.status != "已退货":
+                raise BadRequestError("关联销售退货单不存在或未确认")
+            return {
+                "related_order_type": "销售退货",
+                "related_order_id": order.id,
+                "related_order_no": order.order_no,
+                "default_counterparty_name": order.customer_name,
+                "default_reference_amount": order.total_amount,
+            }
+
+        if related_order_type == "销售换货":
+            result = await self.db.execute(
+                select(SalesExchangeOrder).where(
+                    SalesExchangeOrder.id == related_order_id,
+                    SalesExchangeOrder.owner_user_id == self.owner_user_id,
+                )
+            )
+            order = result.scalar_one_or_none()
+            if order is None or order.status != "已完成":
+                raise BadRequestError("关联销售换货单不存在或未确认")
+            return {
+                "related_order_type": "销售换货",
+                "related_order_id": order.id,
+                "related_order_no": order.order_no,
+                "default_counterparty_name": order.customer_name,
+                "default_reference_amount": abs(Decimal(str(order.total_difference_amount or 0))),
+            }
+
         raise BadRequestError("关联单据类型不合法")
 
     def _ensure_editable_linked_fields(self, item: FinancialRecord, data: FinancialRecordUpsert) -> None:
-        if item.related_order_type != "采购下单" or item.related_order_id is None:
+        if item.related_order_id is None or item.related_order_type not in SOURCE_RELATED_ORDER_TYPES:
             return
 
         if data.entry_type != item.entry_type:
-            raise BadRequestError("采购下单关联记录的收支类型不能修改")
+            raise BadRequestError("源单据关联记录的收支类型不能修改")
         if data.category.strip() != item.category:
-            raise BadRequestError("采购下单关联记录的收支分类不能修改")
+            raise BadRequestError("源单据关联记录的收支分类不能修改")
         if data.related_order_type != item.related_order_type:
-            raise BadRequestError("采购下单关联记录的关联单据类型不能修改")
+            raise BadRequestError("源单据关联记录的关联单据类型不能修改")
         if data.related_order_id != item.related_order_id:
-            raise BadRequestError("采购下单关联记录的关联单据不能修改")
+            raise BadRequestError("源单据关联记录的关联单据不能修改")
         if data.counterparty_id != item.counterparty_id:
-            raise BadRequestError("采购下单关联记录的往来单位不能修改")
+            raise BadRequestError("源单据关联记录的往来单位不能修改")
+        normalized_counterparty_name = self._normalize_optional_text(data.counterparty_name)
+        if normalized_counterparty_name != item.counterparty_name:
+            raise BadRequestError("源单据关联记录的往来单位不能修改")
+        if self._as_utc(data.occurred_at or item.occurred_at) != self._as_utc(item.occurred_at):
+            raise BadRequestError("源单据关联记录的日期绑定业务单据，不能修改")
+
         if Decimal(str(data.amount)) != Decimal(str(item.amount)):
             raise BadRequestError("采购下单关联记录的金额请在去付款中修改")
         if data.status != item.status:
             raise BadRequestError("采购下单关联记录的结清状态会随付款自动更新")
-        if self._as_utc(data.occurred_at or item.occurred_at) != self._as_utc(item.occurred_at):
-            raise BadRequestError("采购下单关联记录的日期绑定下单时间，不能修改")
 
         normalized_payment_method = self._normalize_optional_text(data.payment_method)
         if normalized_payment_method != self._normalize_optional_text(item.payment_method):
@@ -850,9 +1088,12 @@ class FinanceService:
         if data.account_id != item.account_id:
             raise BadRequestError("采购下单关联记录的付款账户请在去付款中修改")
 
-        normalized_counterparty_name = self._normalize_optional_text(data.counterparty_name)
-        if normalized_counterparty_name != item.counterparty_name:
-            raise BadRequestError("采购下单关联记录的往来单位不能修改")
+    def _ensure_settlement_amount_within_reference(self, item: FinancialRecord, amount: Decimal) -> None:
+        if item.related_order_type not in SOURCE_RELATED_ORDER_TYPES or item.reference_amount is None:
+            return
+        reference_amount = Decimal(str(item.reference_amount))
+        if amount > reference_amount:
+            raise BadRequestError("结算金额不能大于源单据金额")
 
     @staticmethod
     def _get_unsettled_amount(item: FinancialRecord) -> Decimal:
@@ -860,7 +1101,7 @@ class FinanceService:
             return Decimal("0")
         amount = Decimal(str(item.amount))
         reference_amount = item.reference_amount
-        if item.related_order_type in {"采购下单", "出库单"} and reference_amount is not None:
+        if item.related_order_type in SOURCE_RELATED_ORDER_TYPES and reference_amount is not None:
             remaining = Decimal(str(reference_amount)) - amount
             return remaining if remaining > 0 else Decimal("0")
         return amount
@@ -921,7 +1162,10 @@ class FinanceService:
     ) -> list[dict[str, str | int | None]]:
         normalized: list[dict[str, str | int | None]] = []
         for attachment in attachments or []:
-            object_key = storage_service.normalize_object_reference(attachment.object_key)
+            object_key = storage_service.normalize_object_reference(
+                attachment.object_key,
+                expected_owner_user_id=self.owner_user_id,
+            )
             if object_key is None:
                 raise BadRequestError("附件对象标识无效")
             normalized.append(
@@ -940,15 +1184,17 @@ class FinanceService:
     ) -> list[FinancialAttachment]:
         items: list[FinancialAttachment] = []
         for attachment in attachments or []:
-            object_key = storage_service.normalize_object_reference(
-                str(attachment.get("object_key") or "")
-            )
+            raw_key = str(attachment.get("object_key") or "")
+            object_key = storage_service.normalize_object_reference(raw_key)
             if object_key is None:
                 continue
+            access_url = storage_service.resolve_access_url(
+                object_key, expected_owner_user_id=self.owner_user_id
+            )
             items.append(
                 FinancialAttachment(
                     object_key=object_key,
-                    access_url=storage_service.resolve_access_url(object_key),
+                    access_url=access_url,
                     file_name=str(attachment.get("file_name") or object_key.rsplit("/", 1)[-1]),
                     content_type=self._normalize_optional_text(
                         attachment.get("content_type") if isinstance(attachment.get("content_type"), str) else None

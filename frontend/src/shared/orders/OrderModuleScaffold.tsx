@@ -5,6 +5,7 @@ import { useState } from "react";
 import type { LucideIcon } from "lucide-react";
 import { ArrowRight, Boxes, CalendarRange, ClipboardList, Search, Wallet } from "lucide-react";
 import { cn } from "@/shared/lib/utils";
+import { PortalDropdown } from "@/shared/ui";
 
 interface StatItem {
   label: string;
@@ -80,6 +81,10 @@ function FilterField({ label, children }: { label: string; children: React.React
 
 const inputClassName = "input-ink min-w-[160px]";
 
+function toDropdownOptions(options: string[]) {
+  return options.map((item) => ({ value: item, label: item }));
+}
+
 export function OrderModuleScaffold({
   title,
   searchPlaceholder,
@@ -129,31 +134,28 @@ export function OrderModuleScaffold({
           <section className="card-flat p-5">
             <div className="flex flex-wrap items-end gap-3">
               <FilterField label="单据类型">
-                <select value={documentType} onChange={(e) => setDocumentType(e.target.value)} className={inputClassName}>
-                  {typeOptions.map((item) => (
-                    <option key={item} value={item}>
-                      {item}
-                    </option>
-                  ))}
-                </select>
+                <PortalDropdown
+                  value={documentType}
+                  onChange={setDocumentType}
+                  options={toDropdownOptions(typeOptions)}
+                  className={inputClassName}
+                />
               </FilterField>
               <FilterField label={partnerLabel}>
-                <select value={partner} onChange={(e) => setPartner(e.target.value)} className={inputClassName}>
-                  {partnerOptions.map((item) => (
-                    <option key={item} value={item}>
-                      {item}
-                    </option>
-                  ))}
-                </select>
+                <PortalDropdown
+                  value={partner}
+                  onChange={setPartner}
+                  options={toDropdownOptions(partnerOptions)}
+                  className={inputClassName}
+                />
               </FilterField>
               <FilterField label="状态">
-                <select value={status} onChange={(e) => setStatus(e.target.value)} className={inputClassName}>
-                  {statusOptions.map((item) => (
-                    <option key={item} value={item}>
-                      {item}
-                    </option>
-                  ))}
-                </select>
+                <PortalDropdown
+                  value={status}
+                  onChange={setStatus}
+                  options={toDropdownOptions(statusOptions)}
+                  className={inputClassName}
+                />
               </FilterField>
               <FilterField label="开始日期">
                 <input type="date" value={startDate} onChange={(e) => setStartDate(e.target.value)} className={inputClassName} />

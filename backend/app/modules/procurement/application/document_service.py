@@ -25,7 +25,7 @@ class PurchaseDocumentService:
     def __init__(self, db: AsyncSession, current_user: User):
         self.db = db
         self.current_user = current_user
-        self.owner_user_id = current_user.id
+        self.owner_user_id = current_user.scope_owner_user_id
 
     async def list_documents(
         self,

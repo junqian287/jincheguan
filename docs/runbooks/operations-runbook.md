@@ -4,6 +4,7 @@
 
 - `ENVIRONMENT=production`
 - `SECRET_KEY`：生产环境必须替换为至少 32 位强随机值
+- `INITIAL_ADMIN_USERNAME` / `INITIAL_ADMIN_PASSWORD`：生产首次管理员，必须和本地 `admin/admin123` 不同
 - `AUTH_COOKIE_SECURE=true`
 - `CORS_ORIGINS`：生产环境不要保留 `localhost/127.0.0.1`
 - `SENTRY_DSN`：启用异常上报时配置
@@ -14,6 +15,7 @@
 - 生产环境下如果还在用默认 `SECRET_KEY` 会直接启动失败
 - 生产环境下如果 `AUTH_COOKIE_SECURE=false` 会直接启动失败
 - 生产环境下如果 `CORS_ORIGINS` 还含有 `localhost` 会直接启动失败
+- 生产迁移如果发现默认管理员仍是本地密码 `admin123`，会要求配置生产专用 `INITIAL_ADMIN_USERNAME` / `INITIAL_ADMIN_PASSWORD` 后再继续
 
 ## 本地运行模式
 
@@ -67,7 +69,17 @@ docker compose --profile full up -d --build
 - 从 `docker compose` 里的 `db` 服务执行 `pg_dump`
 - 默认导出到 `./backups/`
 - 文件名格式：`postgres-YYYYMMDD-HHMMSS.sql.gz`
+- 同时生成 `.sha256` 校验文件和 `.meta` 元数据文件
+- 生成后会执行 `gzip -t` 和最小文件大小检查，避免留下明显损坏的备份
 - 会按 `BACKUP_RETENTION_DAYS` 自动清理旧备份
+
+### 验证
+
+```bash
+./scripts/verify_postgres_backup.sh ./backups/postgres-20260415-210000.sql.gz
+```
+
+不传文件时会验证最新一份 PostgreSQL 备份。验证脚本会校验 `.sha256`、检查 gzip 完整性、创建临时数据库、恢复备份、检查表数量和 `alembic_version`，最后自动删除临时数据库。
 
 ### 恢复
 
@@ -78,8 +90,74 @@ docker compose --profile full up -d --build
 恢复脚本会：
 
 - 校验备份文件存在
+- 如果存在 `.sha256`，先校验文件哈希
+- 自动执行 `gzip -t`
 - 自动解压 `.gz`
 - 通过 `psql` 恢复到当前 `docker compose` 里的数据库
+
+## MinIO 文件备份
+
+PostgreSQL 备份不包含上传图片和附件，生产环境必须同时备份 MinIO：
+
+```bash
+./scripts/backup_minio.sh
+```
+
+行为：
+
+- 自动定位 `minio` 服务挂载到 `/data` 的宿主机目录
+- 默认导出到 `./backups/`
+- 文件名格式：`minio-YYYYMMDD-HHMMSS.tar.gz`
+- 会按 `BACKUP_RETENTION_DAYS` 自动清理旧备份
+
+## COS 异地备份
+
+本机备份只能防误删和小范围故障，不能防服务器整机丢失。生产环境建议把 `./backups/` 同步到腾讯云 COS 私有桶：
+
+```bash
+./scripts/sync_backups_to_cos.sh
+```
+
+脚本会上传：
+
+- `postgres-*.sql.gz`
+- `postgres-*.sql.gz.sha256`
+- `postgres-*.sql.gz.meta`
+- `minio-*.tar.gz`
+
+脚本会在 `BACKUP_DIR` 里维护 `.cos-uploaded.sha256`，已经成功上传过且内容没变的文件会跳过，避免 COS 版本控制产生重复版本。
+
+必配环境变量：
+
+```env
+COSCLI_CONFIG_PATH=/home/ubuntu/.cos.yaml
+COS_BACKUP_BUCKET_ALIAS=comebike-backup
+COS_BACKUP_PREFIX=comebike/production/backups
+```
+
+COS 建议配置：
+
+- 存储桶保持私有读写
+- 使用 CAM 子账号密钥，不使用主账号密钥
+- 子账号只授予当前备份桶的上传、读取、列举权限
+- 开启版本控制
+- 设置生命周期规则，例如保留 90 天后转低频或清理
+
+## 生产巡检
+
+```bash
+./scripts/audit_production.sh
+```
+
+巡检会检查生产环境变量、服务运行状态、端口是否只绑定本机、近 48 小时 PostgreSQL/MinIO 备份和当前用户 crontab。
+
+备份专项巡检：
+
+```bash
+./scripts/check_backups.sh
+```
+
+这个脚本会检查最新 PostgreSQL / MinIO 备份是否存在、是否过期，并校验 PostgreSQL 备份的 `.sha256`。
 
 ## 推荐巡检项
 

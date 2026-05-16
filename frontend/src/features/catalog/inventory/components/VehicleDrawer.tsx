@@ -39,6 +39,7 @@ const EMPTY_SKU = {
 };
 
 const DUPLICATE_MODEL_NAME_MESSAGE = "车型名称已存在";
+const JINPENG_OFFICIAL_WEBSITE_URL = "https://www.jpddc.com/";
 
 function normalizeVehicleModelNameForCompare(value: string | null | undefined) {
   return (value ?? "").trim().replace(/\s+/g, " ").toLocaleLowerCase();
@@ -127,7 +128,7 @@ export function VehicleDrawer({
   const coverInputRef = useRef<HTMLInputElement>(null);
   const [coverPreview, setCoverPreview] = useState<string | null>(null);
   const [accessoryVehiclePickerOpen, setAccessoryVehiclePickerOpen] = useState(false);
-  // 首次打开后才渲染表单内容，避免 SSR/Hydration 时 <select> 默认值不一致
+  // 首次打开后才渲染表单内容，避免 SSR/Hydration 时默认值不一致。
   const [hasOpened, setHasOpened] = useState(false);
   useEffect(() => { if (open) setHasOpened(true); }, [open]);
 
@@ -637,7 +638,7 @@ export function VehicleDrawer({
                       {...register("motor_power")}
                       className={cn(inputCls(!!errors.motor_power), "pr-10")}
                     />
-                    <span className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 text-xs">kW</span>
+                    <span className="absolute right-3 top-1/2 -translate-y-1/2 text-xs text-[var(--color-ink-faint)]">kW</span>
                   </div>
                 </Field>
                 <Field label="电池规格" error={errors.battery_spec?.message}>
@@ -652,7 +653,7 @@ export function VehicleDrawer({
 
           {/* ── 价格设置（车型级别） ── */}
           <Section icon={<DollarSign size={14} />} title="价格设置">
-            <p className="text-xs text-gray-400 -mt-1">
+            <p className="-mt-1 text-xs text-[var(--color-ink-faint)]">
               {isVehicleProduct ? "价格按车型共享" : "统一价格"}
             </p>
             <div className="grid grid-cols-3 gap-3">
@@ -679,7 +680,20 @@ export function VehicleDrawer({
           </Section>
 
           {/* ── 商品主图 ── */}
-          <Section icon={<Upload size={14} />} title="商品主图">
+          <Section
+            icon={<Upload size={14} />}
+            title="商品主图"
+            titleAction={
+              <a
+                href={JINPENG_OFFICIAL_WEBSITE_URL}
+                target="_blank"
+                rel="noreferrer"
+                className="text-[12px] font-medium text-[var(--color-ink-muted)] transition-colors hover:text-[var(--color-ink)] hover:underline focus-visible:outline-none"
+              >
+                金彭官网
+              </a>
+            }
+          >
             <ImageUploader
               preview={coverPreview || watchedCover || null}
               inputRef={coverInputRef}
@@ -946,7 +960,17 @@ function ImageUploader({
 
 /* ─── 工具组件 ─── */
 
-function Section({ icon, title, children }: { icon: React.ReactNode; title: string; children: React.ReactNode }) {
+function Section({
+  icon,
+  title,
+  titleAction,
+  children,
+}: {
+  icon: React.ReactNode;
+  title: string;
+  titleAction?: React.ReactNode;
+  children: React.ReactNode;
+}) {
   return (
     <div>
       <div className="flex items-center gap-2 mb-3">
@@ -963,6 +987,7 @@ function Section({ icon, title, children }: { icon: React.ReactNode; title: stri
         <h3 className="label-caps" style={{ color: "var(--color-ink)" }}>
           {title}
         </h3>
+        {titleAction}
       </div>
       <div className="space-y-3">{children}</div>
     </div>
@@ -1025,7 +1050,10 @@ function PriceInput({
           hasError && "input-ink-error",
           "[appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
         )}
-        style={highlight ? { color: "var(--color-accent)", fontWeight: 500 } : undefined}
+        style={{
+          paddingRight: "2.75rem",
+          ...(highlight ? { color: "var(--color-accent)", fontWeight: 500 } : {}),
+        }}
       />
     </div>
   );

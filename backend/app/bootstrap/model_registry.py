@@ -6,6 +6,10 @@ from app.modules.catalog.domain.vehicle import Vehicle, VehicleSKU, VehicleTypeO
 from app.modules.finance.domain.account import Account, AccountTransaction
 from app.modules.finance.domain.finance import FinancialRecord
 from app.modules.identity.domain.user import User
+from app.modules.inspection.domain.vehicle_inspection_task import (
+    VehicleInspectionTask,
+    VehicleInspectionTaskItem,
+)
 from app.modules.inventory.domain.warehouse import Warehouse
 from app.modules.partners.domain.counterparty import Counterparty, CounterpartyRoleAssignment
 from app.modules.procurement.domain.purchase_exchange import PurchaseExchangeOrder, PurchaseExchangeOrderItem
@@ -53,4 +57,6 @@ __all__ = [
     "StockOutOrder",
     "StockOutOrderItem",
     "StockOutMovement",
+    "VehicleInspectionTask",
+    "VehicleInspectionTaskItem",
 ]

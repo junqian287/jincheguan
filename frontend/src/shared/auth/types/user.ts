@@ -8,7 +8,8 @@ export type PermissionCode =
   | "purchase.manage"
   | "sales.manage"
   | "finance.manage"
-  | "accounts.manage";
+  | "accounts.manage"
+  | "inspection.manage";
 
 export type UserRole = "超级管理员" | "店长" | "销售" | "财务" | "仓管";
 export type UserStatus = "启用" | "停用";
@@ -44,6 +45,7 @@ export interface UserCreatePayload {
   password: string;
   real_name: string;
   role: UserRole;
+  permissions?: PermissionCode[];
   status: UserStatus;
 }
 
@@ -51,6 +53,7 @@ export interface UserUpdatePayload {
   phone?: string;
   real_name?: string;
   role?: UserRole;
+  permissions?: PermissionCode[];
   status?: UserStatus;
 }
 

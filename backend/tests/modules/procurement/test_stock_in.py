@@ -56,10 +56,10 @@ async def client(db_session: AsyncSession):
     app.dependency_overrides.clear()
 
 
-async def create_vehicle_with_sku(client: AsyncClient):
+async def create_vehicle_with_sku(client: AsyncClient, model_name: str = "福悦1"):
     payload = {
         "brand": "金彭",
-        "model_name": "福悦1",
+        "model_name": model_name,
         "vehicle_category": "三轮车",
         "vehicle_type": "三开",
         "battery_spec": "60V20Ah",

@@ -11,6 +11,8 @@ from app.shared.web.exceptions import BadRequestError, NotFoundError
 from app.modules.procurement.domain.purchase_exchange import PurchaseExchangeOrder, PurchaseExchangeOrderItem
 from app.modules.identity.domain.user import User
 from app.modules.catalog.domain.vehicle import Vehicle, VehicleSKU
+from app.modules.finance.domain.finance import FinancialRecord
+from app.modules.partners.domain.counterparty import Counterparty
 from app.modules.procurement.contracts.purchase_exchange import (
     PurchaseExchangeMetaOut,
     PurchaseExchangeOrderDetailOut,
@@ -30,6 +32,7 @@ from app.shared.db.query_utils import (
     utc_month_bounds,
 )
 from app.modules.audit.application.audit_log_service import log_audit_event
+from app.modules.inventory.application.stock_locks import lock_owned_skus
 from app.modules.partners.application.query_helpers import list_counterparty_names_by_roles
 from app.modules.inventory.application.warehouse_service import (
     list_enabled_warehouse_names,
@@ -154,10 +157,7 @@ class PurchaseExchangeService:
             self.db.add(order)
             await self.db.flush()
             await self._apply_upsert(order, data)
-            self._ensure_confirmable(order)
-            order.status = "已完成"
-            order.confirmed_at = datetime.now(timezone.utc)
-            order.voided_at = None
+            await self._confirm_order(order)
             await self.db.flush()
             out = await self.get_order(order.id)
             await log_audit_event(
@@ -197,10 +197,7 @@ class PurchaseExchangeService:
                 raise BadRequestError("只有草稿单可以确认换货")
             if data is not None:
                 await self._apply_upsert(order, data)
-            self._ensure_confirmable(order)
-            order.status = "已完成"
-            order.confirmed_at = datetime.now(timezone.utc)
-            order.voided_at = None
+            await self._confirm_order(order)
             await self.db.flush()
             out = await self.get_order(order.id)
             await log_audit_event(
@@ -430,6 +427,69 @@ class PurchaseExchangeService:
         if not order.items:
             raise BadRequestError("确认换货前至少需要一条明细")
 
+    async def _confirm_order(self, order: PurchaseExchangeOrder) -> None:
+        self._ensure_confirmable(order)
+        sku_map = await lock_owned_skus(
+            self.db,
+            owner_user_id=self.owner_user_id,
+            sku_ids=[sku_id for item in order.items for sku_id in (item.from_sku_id, item.to_sku_id)],
+        )
+        for item in order.items:
+            from_sku = sku_map.get(item.from_sku_id)
+            to_sku = sku_map.get(item.to_sku_id)
+            if from_sku is None or to_sku is None:
+                raise BadRequestError("存在已失效的 SKU，无法确认换货")
+            if from_sku.stock < item.quantity:
+                label = f"{item.from_vehicle_name}{f' · {item.from_sku_color}' if item.from_sku_color else ''}"
+                raise BadRequestError(f"{label} 当前库存不足")
+
+        for item in order.items:
+            sku_map[item.from_sku_id].stock -= item.quantity
+            sku_map[item.to_sku_id].stock += item.quantity
+
+        order.status = "已完成"
+        order.confirmed_at = datetime.now(timezone.utc)
+        order.voided_at = None
+        await self._create_difference_financial_record(order)
+
+    async def _create_difference_financial_record(self, order: PurchaseExchangeOrder) -> None:
+        difference_amount = Decimal(str(order.total_difference_amount or 0))
+        reference_amount = abs(difference_amount)
+        if reference_amount <= 0:
+            return
+        is_payable = difference_amount > 0
+        finance_record = FinancialRecord(
+            owner_user_id=self.owner_user_id,
+            record_no=await self._generate_financial_record_no(),
+            entry_type="支出" if is_payable else "收入",
+            category="进货付款" if is_payable else "其他收入",
+            amount=Decimal("0"),
+            reference_amount=reference_amount,
+            occurred_at=order.exchange_at,
+            counterparty_id=await self._resolve_counterparty_id(order.supplier_name),
+            counterparty_name=order.supplier_name,
+            handler_name=order.handler_name,
+            payment_method=None,
+            status="未结清",
+            related_order_type="采购换货",
+            related_order_id=order.id,
+            related_order_no=order.order_no,
+            remark=f"采购换货 {order.order_no} 自动生成补退差额",
+        )
+        self.db.add(finance_record)
+
+    async def _resolve_counterparty_id(self, supplier_name: str | None) -> uuid.UUID | None:
+        if not supplier_name:
+            return None
+        result = await self.db.execute(
+            select(Counterparty).where(
+                Counterparty.owner_user_id == self.owner_user_id,
+                Counterparty.name == supplier_name,
+            )
+        )
+        counterparty = result.scalar_one_or_none()
+        return counterparty.id if counterparty is not None else None
+
     async def _load_product_map(self, sku_ids: list[uuid.UUID]) -> dict[uuid.UUID, dict]:
         result = await self.db.execute(
             select(VehicleSKU, Vehicle)
@@ -477,6 +537,14 @@ class PurchaseExchangeService:
         return await next_prefixed_number(
             self.db,
             namespace="purchase_exchange_order",
+            prefix=prefix,
+        )
+
+    async def _generate_financial_record_no(self) -> str:
+        prefix = f"JY{datetime.now(timezone.utc):%Y%m%d}"
+        return await next_prefixed_number(
+            self.db,
+            namespace="financial_record",
             prefix=prefix,
         )
 

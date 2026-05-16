@@ -43,6 +43,7 @@ class UserCreate(BaseModel):
     password: str = Field(..., min_length=6, max_length=64)
     real_name: str = Field(..., min_length=1, max_length=50)
     role: UserRole = "店长"
+    permissions: list[PermissionCode] | None = None
     status: UserStatus = "启用"
 
 
@@ -50,6 +51,7 @@ class UserUpdate(BaseModel):
     phone: str | None = Field(None, max_length=30)
     real_name: str | None = Field(None, min_length=1, max_length=50)
     role: UserRole | None = None
+    permissions: list[PermissionCode] | None = None
     status: UserStatus | None = None
 
 

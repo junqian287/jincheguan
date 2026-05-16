@@ -1,7 +1,7 @@
 import uuid
 from datetime import datetime
 
-from sqlalchemy import JSON, CheckConstraint, DateTime, ForeignKey, Integer, Numeric, String, func
+from sqlalchemy import JSON, Boolean, CheckConstraint, DateTime, ForeignKey, Integer, Numeric, String, func
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -37,10 +37,6 @@ class StockInOrder(Base):
     handler_name: Mapped[str | None] = mapped_column(String(50), nullable=True)
     warehouse_name: Mapped[str] = mapped_column(
         String(50), nullable=False, default="主仓库", server_default="主仓库"
-    )
-    remark: Mapped[str | None] = mapped_column(String(500), nullable=True)
-    attachments: Mapped[list[dict[str, str | int | None]]] = mapped_column(
-        JSON, nullable=False, default=list, server_default="[]"
     )
 
     total_vehicle_types: Mapped[int] = mapped_column(
@@ -105,7 +101,6 @@ class StockInOrderItem(Base):
         Numeric(12, 2), nullable=False, server_default="0"
     )
     frame_numbers: Mapped[list[str]] = mapped_column(JSON, nullable=False, default=list)
-    remark: Mapped[str | None] = mapped_column(String(200), nullable=True)
     sort_order: Mapped[int] = mapped_column(
         Integer, nullable=False, default=0, server_default="0"
     )
@@ -163,6 +158,14 @@ class VehicleUnit(Base):
             "status IN ('in_stock', 'out_stock', 'voided')",
             name="ck_vehicle_units_status",
         ),
+        CheckConstraint(
+            "inspection_status IN ('na', 'pending', 'scheduled', 'passed', 'failed')",
+            name="ck_vehicle_units_inspection_status",
+        ),
+        CheckConstraint(
+            "plate_status IN ('na', 'pending', 'numbered', 'plated', 'shipped')",
+            name="ck_vehicle_units_plate_status",
+        ),
     )
 
     frame_number: Mapped[str] = mapped_column(String(30), primary_key=True)
@@ -189,6 +192,40 @@ class VehicleUnit(Base):
     outbound_type: Mapped[str | None] = mapped_column(String(20), nullable=True)
     customer_name: Mapped[str | None] = mapped_column(String(100), nullable=True)
     outbound_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    owner_counterparty_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("counterparties.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
+    needs_plate: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default="false"
+    )
+    needs_inspection: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default="false"
+    )
+    inspection_status: Mapped[str] = mapped_column(
+        String(20), nullable=False, default="na", server_default="na", index=True
+    )
+    plate_status: Mapped[str] = mapped_column(
+        String(20), nullable=False, default="na", server_default="na", index=True
+    )
+    plate_number: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    plate_selection_scheduled_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    plate_selection_site_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("counterparties.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
+    current_inspection_task_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("vehicle_inspection_tasks.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
     voided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()

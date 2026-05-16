@@ -1,13 +1,5 @@
 export type StockInOrderStatus = "草稿" | "已入库" | "已作废";
 
-export interface StockInAttachment {
-  object_key: string;
-  access_url: string;
-  file_name: string;
-  content_type: string | null;
-  file_size: number | null;
-}
-
 export interface StockInProductOption {
   sku_id: string;
   vehicle_id: string;
@@ -42,7 +34,6 @@ export interface StockInOrderItemInput {
   quantity: number;
   unit_cost?: number;
   frame_numbers?: string[];
-  remark?: string;
 }
 
 export interface StockInOrderItem {
@@ -59,7 +50,6 @@ export interface StockInOrderItem {
   unit_cost: string;
   line_total: string;
   frame_numbers: string[];
-  remark: string | null;
   sort_order: number;
   created_at: string;
 }
@@ -72,8 +62,6 @@ export interface StockInOrderSummary {
   supplier_name: string | null;
   handler_name: string | null;
   warehouse_name: string;
-  remark: string | null;
-  attachments: StockInAttachment[];
   total_vehicle_types: number;
   total_quantity: number;
   total_amount: string;

@@ -194,6 +194,7 @@ async def test_postgres_concurrent_stock_out_confirm_blocks_double_sale(
                         "quantity": 1,
                         "unit_price": 4399,
                         "frame_numbers": [frame_number],
+                        "vehicle_unit_inputs": [{"plate_handling_type": "self"}],
                     }
                 ],
             },
@@ -225,6 +226,56 @@ async def test_postgres_concurrent_stock_out_confirm_blocks_double_sale(
         assert sku.stock == 0
         assert unit.status == "out_stock"
         assert str(unit.outbound_order_id) == success_res.json()["id"]
+
+
+@pytest.mark.asyncio
+async def test_postgres_concurrent_stock_in_confirm_blocks_duplicate_new_frame(
+    postgres_client: tuple[AsyncClient, async_sessionmaker[AsyncSession]],
+):
+    client, session_factory = postgres_client
+    vehicle = await create_vehicle_with_sku(client, model_name="并发入库车型")
+    sku_id = vehicle["skus"][0]["id"]
+    frame_number = "L6TPGSTOCKIN00001"
+
+    async def submit_stock_in(supplier_name: str):
+        return await client.post(
+            "/api/v1/stock-in-orders/confirm",
+            json={
+                "inbound_at": "2026-04-15T09:00:00Z",
+                "supplier_name": supplier_name,
+                "handler_name": "陈学文",
+                "items": [
+                    {
+                        "sku_id": sku_id,
+                        "quantity": 1,
+                        "unit_cost": 3600,
+                        "frame_numbers": [frame_number],
+                    }
+                ],
+            },
+        )
+
+    first_res, second_res = await asyncio.gather(
+        submit_stock_in("并发入库工厂A"),
+        submit_stock_in("并发入库工厂B"),
+    )
+
+    statuses = sorted([first_res.status_code, second_res.status_code])
+    assert statuses == [201, 400]
+
+    failure_res = second_res if first_res.status_code == 201 else first_res
+    assert "车架号已存在" in failure_res.json()["detail"]
+
+    async with session_factory() as session:
+        sku = (
+            await session.execute(select(VehicleSKU).where(VehicleSKU.id == uuid.UUID(sku_id)))
+        ).scalar_one()
+        units = (
+            await session.execute(select(VehicleUnit).where(VehicleUnit.frame_number == frame_number))
+        ).scalars().all()
+        assert sku.stock == 1
+        assert len(units) == 1
+        assert units[0].status == "in_stock"
 
 
 @pytest.mark.asyncio

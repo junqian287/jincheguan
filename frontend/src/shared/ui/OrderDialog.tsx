@@ -38,7 +38,10 @@ export function OrderDialogShell({
 }: OrderDialogShellProps) {
   if (presentation === "page") {
     return (
-      <div className={cn("flex h-full min-h-0 w-full flex-col overflow-hidden", className)}>
+      <div
+        data-presentation="page"
+        className={cn("order-dialog-shell flex h-full min-h-0 w-full flex-col overflow-hidden", className)}
+      >
         {children}
       </div>
     );
@@ -53,11 +56,12 @@ export function OrderDialogShell({
       />
       <div
         className={cn(
-          "card-editorial relative z-10 flex w-full flex-col overflow-hidden animate-fade-in-up",
+          "order-dialog-shell card-editorial relative z-10 flex w-full flex-col overflow-hidden animate-fade-in-up",
           widthClassName[width],
           heightClassName[height],
           className
         )}
+        data-presentation="dialog"
         style={{ borderRadius: "var(--radius-2xl)" }}
       >
         {children}
@@ -93,8 +97,7 @@ export function OrderDialogHeader({
 }: OrderDialogHeaderProps) {
   return (
     <div
-      className={cn("flex items-start justify-between gap-4 px-6 py-5", className)}
-      style={{ borderBottom: "1px solid var(--color-hairline)" }}
+      className={cn("order-dialog-header flex items-start justify-between gap-4 px-6 py-5", className)}
     >
       <div className="min-w-0">
         {eyebrow ? (
@@ -137,7 +140,7 @@ type OrderDialogBodyProps = {
 };
 
 export function OrderDialogBody({ children, className }: OrderDialogBodyProps) {
-  return <div className={cn("flex-1 overflow-auto px-6 py-4", className)}>{children}</div>;
+  return <div className={cn("order-dialog-body flex-1 overflow-auto px-6 py-4", className)}>{children}</div>;
 }
 
 type OrderDialogInfoSectionProps = {
@@ -147,16 +150,7 @@ type OrderDialogInfoSectionProps = {
 
 export function OrderDialogInfoSection({ children, className }: OrderDialogInfoSectionProps) {
   return (
-    <section
-      className={cn("px-4 py-3", className)}
-      style={{
-        borderRadius: "var(--radius-md)",
-        border: "1px solid var(--color-hairline)",
-        backgroundColor: "var(--color-surface-muted)",
-      }}
-    >
-      {children}
-    </section>
+    <section className={cn("order-info-section px-4 py-3", className)}>{children}</section>
   );
 }
 
@@ -178,20 +172,12 @@ export function OrderDialogSection({
   bodyClassName,
 }: OrderDialogSectionProps) {
   return (
-    <section
-      className={cn("flex min-h-[520px] flex-col overflow-hidden", className)}
-      style={{
-        borderRadius: "var(--radius-lg)",
-        border: "1px solid var(--color-hairline)",
-        backgroundColor: "var(--color-surface)",
-      }}
-    >
+    <section className={cn("order-section flex min-h-[520px] flex-col overflow-hidden", className)}>
       <div
-        className="flex items-center justify-between gap-4 px-5 py-3"
-        style={{ borderBottom: "1px solid var(--color-hairline)" }}
+        className="order-section-header flex items-center justify-between gap-4 px-5 py-3"
       >
-        <div className="min-w-0">
-          <div className="flex items-center gap-2">
+        <div className="flex min-w-0 items-center gap-3">
+          <div className="flex shrink-0 items-center gap-2">
             <div
               className="h-4 w-0.5"
               style={{ borderRadius: "var(--radius-full)", backgroundColor: "var(--color-ink)" }}
@@ -199,14 +185,17 @@ export function OrderDialogSection({
             <p className="label-caps">{title}</p>
           </div>
           {subtitle ? (
-            <p className="mt-1 text-[11.5px]" style={{ color: "var(--color-ink-muted)" }}>
+            <p
+              className="truncate text-[11.5px]"
+              style={{ color: "var(--color-ink-muted)" }}
+            >
               {subtitle}
             </p>
           ) : null}
         </div>
         {action}
       </div>
-      <div className={cn("flex-1 overflow-auto", bodyClassName)}>{children}</div>
+      <div className={cn("order-section-body flex-1 overflow-auto", bodyClassName)}>{children}</div>
     </section>
   );
 }
@@ -218,14 +207,7 @@ type OrderDialogFooterProps = {
 
 export function OrderDialogFooter({ children, className }: OrderDialogFooterProps) {
   return (
-    <div
-      className={cn("relative z-10 shrink-0 px-6 py-4", className)}
-      style={{
-        borderTop: "1px solid var(--color-hairline)",
-        backgroundColor: "var(--color-surface-muted)",
-        boxShadow: "0 -10px 24px rgba(15, 23, 42, 0.05)",
-      }}
-    >
+    <div className={cn("order-dialog-footer relative z-10 shrink-0 px-6 py-4", className)}>
       {children}
     </div>
   );
@@ -238,15 +220,7 @@ type OrderDialogSummaryProps = {
 
 export function OrderDialogSummary({ children, className }: OrderDialogSummaryProps) {
   return (
-    <div
-      className={cn("px-4 py-3 text-[12.5px]", className)}
-      style={{
-        borderRadius: "var(--radius-md)",
-        border: "1px solid var(--color-hairline)",
-        backgroundColor: "var(--color-surface)",
-        color: "var(--color-ink-muted)",
-      }}
-    >
+    <div className={cn("order-dialog-summary px-4 py-3 text-[12.5px]", className)}>
       {children}
     </div>
   );
@@ -260,7 +234,7 @@ type OrderDialogFieldProps = {
 
 export function OrderDialogField({ label, children, className }: OrderDialogFieldProps) {
   return (
-    <label className={cn("flex flex-col gap-1.5", className)}>
+    <label className={cn("order-form-field flex flex-col gap-1.5", className)}>
       <span className="label-caps">{label}</span>
       {children}
     </label>

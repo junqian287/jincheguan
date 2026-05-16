@@ -1,6 +1,8 @@
 import pytest
 from httpx import AsyncClient
 
+from app.shared.config.settings import settings
+
 
 @pytest.mark.asyncio
 async def test_protected_route_requires_login(unauth_client: AsyncClient):
@@ -18,6 +20,7 @@ async def test_default_admin_can_login_and_get_me(unauth_client: AsyncClient):
     token = login_res.json()["access_token"]
     set_cookie = login_res.headers.get("set-cookie", "")
     assert "ev_erp_access_token=" in set_cookie
+    assert "ev_erp_csrf_token=" in set_cookie
     assert "HttpOnly" in set_cookie
 
     me_res = await unauth_client.get(
@@ -36,7 +39,7 @@ async def test_register_creates_trial_company_admin_and_sets_cookie(unauth_clien
             "company_name": "闪行电动车",
             "username": "trial-admin@example.com",
             "phone": "13900000001",
-            "password": "trial123",
+            "password": "Trial-pass2024",
             "real_name": "刘店长",
         },
     )
@@ -68,7 +71,15 @@ async def test_login_cookie_can_access_me_and_logout_clears_session(unauth_clien
     assert me_res.status_code == 200
     assert me_res.json()["username"] == "admin"
 
-    logout_res = await unauth_client.post("/api/v1/auth/logout")
+    missing_csrf_res = await unauth_client.post("/api/v1/auth/logout")
+    assert missing_csrf_res.status_code == 403
+
+    csrf_token = unauth_client.cookies.get("ev_erp_csrf_token")
+    assert csrf_token
+    logout_res = await unauth_client.post(
+        "/api/v1/auth/logout",
+        headers={"X-CSRF-Token": csrf_token},
+    )
     assert logout_res.status_code == 204
     assert "Max-Age=0" in logout_res.headers.get("set-cookie", "")
 
@@ -94,7 +105,7 @@ async def test_update_profile_and_password(client: AsyncClient):
 
     password_res = await client.put(
         "/api/v1/auth/password",
-        json={"current_password": "admin123", "new_password": "admin456"},
+        json={"current_password": "admin123", "new_password": "Admin-pass-2024"},
     )
     assert password_res.status_code == 204
 
@@ -106,7 +117,7 @@ async def test_update_profile_and_password(client: AsyncClient):
 
     relogin_res = await client.post(
         "/api/v1/auth/login",
-        json={"username": "admin", "password": "admin456"},
+        json={"username": "admin", "password": "Admin-pass-2024"},
     )
     assert relogin_res.status_code == 200
 
@@ -117,7 +128,7 @@ async def test_admin_reset_password_invalidates_target_user_token(client: AsyncC
         "/api/v1/users",
         json={
             "username": "reset_target",
-            "password": "123456",
+            "password": "Reset-target-2024",
             "real_name": "待重置用户",
             "role": "店长",
             "status": "启用",
@@ -128,7 +139,7 @@ async def test_admin_reset_password_invalidates_target_user_token(client: AsyncC
 
     login_res = await client.post(
         "/api/v1/auth/login",
-        json={"username": "reset_target", "password": "123456"},
+        json={"username": "reset_target", "password": "Reset-target-2024"},
     )
     assert login_res.status_code == 200
     target_token = login_res.json()["access_token"]
@@ -136,7 +147,7 @@ async def test_admin_reset_password_invalidates_target_user_token(client: AsyncC
 
     reset_res = await client.put(
         f"/api/v1/users/{user['id']}/reset-password",
-        json={"password": "654321"},
+        json={"password": "Reset-target-9876"},
     )
     assert reset_res.status_code == 204
 
@@ -148,6 +159,66 @@ async def test_admin_reset_password_invalidates_target_user_token(client: AsyncC
 
     relogin_res = await client.post(
         "/api/v1/auth/login",
-        json={"username": "reset_target", "password": "654321"},
+        json={"username": "reset_target", "password": "Reset-target-9876"},
     )
     assert relogin_res.status_code == 200
+
+
+@pytest.mark.asyncio
+async def test_register_rejects_weak_password(unauth_client: AsyncClient):
+    res = await unauth_client.post(
+        "/api/v1/auth/register",
+        json={
+            "company_name": "弱密码公司",
+            "username": "weakpw_user",
+            "phone": "13900000002",
+            "password": "weakpw",
+            "real_name": "测试人",
+        },
+    )
+    assert res.status_code == 400
+    assert "密码" in res.json()["detail"]
+
+
+@pytest.mark.asyncio
+async def test_public_registration_can_be_disabled(
+    unauth_client: AsyncClient,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    monkeypatch.setattr(settings, "PUBLIC_REGISTRATION_ENABLED", False)
+    res = await unauth_client.post(
+        "/api/v1/auth/register",
+        json={
+            "company_name": "关闭注册公司",
+            "username": "closed-register-user",
+            "phone": "13900000003",
+            "password": "Closed-pass2024",
+            "real_name": "测试人",
+        },
+    )
+    assert res.status_code == 400
+    assert res.json()["detail"] == "暂未开放公开注册"
+
+
+@pytest.mark.asyncio
+async def test_register_username_conflict_returns_generic_error(unauth_client: AsyncClient):
+    payload = {
+        "company_name": "冲突公司 A",
+        "username": "conflict_user",
+        "phone": "13900000010",
+        "password": "Conflict-pass-2024",
+        "real_name": "测试人",
+    }
+    first = await unauth_client.post("/api/v1/auth/register", json=payload)
+    assert first.status_code == 201
+
+    second = await unauth_client.post(
+        "/api/v1/auth/register",
+        json={**payload, "phone": "13900000011", "company_name": "冲突公司 B"},
+    )
+    assert second.status_code == 400
+    detail = second.json()["detail"]
+    # 不暴露具体冲突字段，避免账号枚举侧信道
+    assert "用户名" not in detail
+    assert "手机号" not in detail
+    assert detail == "账号信息无法使用，请更换后重试"

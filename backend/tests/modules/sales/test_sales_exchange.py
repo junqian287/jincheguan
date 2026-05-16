@@ -1,7 +1,7 @@
 import pytest
 
 from tests.helpers import with_color_group
-from .test_stock_out import confirm_stock_in, create_account, create_vehicle_with_sku
+from .test_stock_out import confirm_stock_in, create_account, create_vehicle_with_sku, self_plate_inputs
 
 
 @pytest.mark.asyncio
@@ -97,7 +97,15 @@ async def test_confirm_sales_exchange_updates_inventory_and_special_status(clien
             "customer_name": "王亿",
             "account_id": account["id"],
             "handler_name": "陈学文",
-            "items": [{"sku_id": source_sku_id, "quantity": 1, "unit_price": 4399, "frame_numbers": sold_frame}],
+            "items": [
+                {
+                    "sku_id": source_sku_id,
+                    "quantity": 1,
+                    "unit_price": 4399,
+                    "frame_numbers": sold_frame,
+                    "vehicle_unit_inputs": self_plate_inputs(sold_frame),
+                }
+            ],
         },
     )
     assert outbound_res.status_code == 201
@@ -136,6 +144,14 @@ async def test_confirm_sales_exchange_updates_inventory_and_special_status(clien
     assert source_vehicle_after["skus"][0]["stock"] == 1
     assert replacement_vehicle_after["skus"][0]["stock"] == 0
 
+    finance_res = await client.get("/api/v1/financial-records")
+    assert finance_res.status_code == 200
+    finance_record = next(item for item in finance_res.json()["items"] if item["related_order_no"] == confirm_res.json()["order_no"])
+    assert finance_record["related_order_type"] == "销售换货"
+    assert finance_record["entry_type"] == "收入"
+    assert finance_record["reference_amount"] == "300.00"
+    assert finance_record["unsettled_amount"] == "300.00"
+
 
 @pytest.mark.asyncio
 async def test_sales_exchange_rejects_frames_from_other_source_order(client):
@@ -171,7 +187,15 @@ async def test_sales_exchange_rejects_frames_from_other_source_order(client):
             "customer_name": "王亿",
             "account_id": account["id"],
             "handler_name": "陈学文",
-            "items": [{"sku_id": source_sku_id, "quantity": 1, "unit_price": 4399, "frame_numbers": first_frames}],
+            "items": [
+                {
+                    "sku_id": source_sku_id,
+                    "quantity": 1,
+                    "unit_price": 4399,
+                    "frame_numbers": first_frames,
+                    "vehicle_unit_inputs": self_plate_inputs(first_frames),
+                }
+            ],
         },
     )
     assert first_order_res.status_code == 201
@@ -185,7 +209,15 @@ async def test_sales_exchange_rejects_frames_from_other_source_order(client):
             "customer_name": "王亿",
             "account_id": account["id"],
             "handler_name": "陈学文",
-            "items": [{"sku_id": source_sku_id, "quantity": 1, "unit_price": 4399, "frame_numbers": second_frames}],
+            "items": [
+                {
+                    "sku_id": source_sku_id,
+                    "quantity": 1,
+                    "unit_price": 4399,
+                    "frame_numbers": second_frames,
+                    "vehicle_unit_inputs": self_plate_inputs(second_frames),
+                }
+            ],
         },
     )
     assert second_order_res.status_code == 201

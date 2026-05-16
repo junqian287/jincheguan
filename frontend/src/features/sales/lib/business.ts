@@ -4,6 +4,11 @@ import type { Counterparty } from "@/features/partners/types/counterparty";
 
 export type SalesBusinessType = "零售" | "批发";
 
+export const SALES_BUSINESS_TYPE_OPTIONS: Array<{ value: SalesBusinessType; label: string }> = [
+  { value: "零售", label: "销售" },
+  { value: "批发", label: "批发" },
+];
+
 export function matchesCounterpartyForBusiness(
   item: Pick<Counterparty, "roles">,
   businessType: SalesBusinessType
