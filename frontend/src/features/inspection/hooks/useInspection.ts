@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
+  cancelCurrentInspection,
   createInspectionTask,
   fetchInspectionTask,
   fetchInspectionTasks,
@@ -8,7 +9,12 @@ import {
   markNumberPicked,
   markPlateShipped,
   recordPlateNumber,
+  revertInspectionResult,
+  revertNumberPicked,
+  revertPlate,
+  revertPlateShipment,
   submitInspectionResults,
+  updatePlateSelectionSchedule,
 } from "@/features/inspection/api/inspection";
 
 const QK = {
@@ -54,6 +60,7 @@ export function useCreateInspectionTask() {
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: QK.pending });
       void qc.invalidateQueries({ queryKey: QK.tasks });
+      void qc.invalidateQueries({ queryKey: ["vehicle-status"] });
     },
   });
 }
@@ -70,7 +77,31 @@ export function useSubmitInspectionResults() {
       void qc.invalidateQueries({ queryKey: QK.tasks });
       void qc.invalidateQueries({ queryKey: QK.task(variables.taskId) });
       void qc.invalidateQueries({ queryKey: QK.plate });
+      void qc.invalidateQueries({ queryKey: ["vehicle-status"] });
     },
+  });
+}
+
+function invalidateInspectionWorkflow(qc: ReturnType<typeof useQueryClient>) {
+  void qc.invalidateQueries({ queryKey: QK.pending });
+  void qc.invalidateQueries({ queryKey: QK.tasks });
+  void qc.invalidateQueries({ queryKey: QK.plate });
+  void qc.invalidateQueries({ queryKey: ["vehicle-status"] });
+}
+
+export function useCancelCurrentInspection() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: cancelCurrentInspection,
+    onSuccess: () => invalidateInspectionWorkflow(qc),
+  });
+}
+
+export function useRevertInspectionResult() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: revertInspectionResult,
+    onSuccess: () => invalidateInspectionWorkflow(qc),
   });
 }
 
@@ -81,7 +112,35 @@ export function useMarkNumberPicked() {
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: QK.plate });
       void qc.invalidateQueries({ queryKey: QK.pending });
+      void qc.invalidateQueries({ queryKey: ["vehicle-status"] });
     },
+  });
+}
+
+export function useUpdatePlateSelectionSchedule() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({
+      frame,
+      scheduled_at,
+      inspection_site_id,
+    }: {
+      frame: string;
+      scheduled_at: string | null;
+      inspection_site_id?: string | null;
+    }) => updatePlateSelectionSchedule(frame, { scheduled_at, inspection_site_id }),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: QK.plate });
+      void qc.invalidateQueries({ queryKey: ["vehicle-status"] });
+    },
+  });
+}
+
+export function useRevertNumberPicked() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: revertNumberPicked,
+    onSuccess: () => invalidateInspectionWorkflow(qc),
   });
 }
 
@@ -93,7 +152,16 @@ export function useRecordPlateNumber() {
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: QK.plate });
       void qc.invalidateQueries({ queryKey: QK.pending });
+      void qc.invalidateQueries({ queryKey: ["vehicle-status"] });
     },
+  });
+}
+
+export function useRevertPlate() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: revertPlate,
+    onSuccess: () => invalidateInspectionWorkflow(qc),
   });
 }
 
@@ -104,6 +172,15 @@ export function useMarkPlateShipped() {
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: QK.plate });
       void qc.invalidateQueries({ queryKey: QK.pending });
+      void qc.invalidateQueries({ queryKey: ["vehicle-status"] });
     },
+  });
+}
+
+export function useRevertPlateShipment() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: revertPlateShipment,
+    onSuccess: () => invalidateInspectionWorkflow(qc),
   });
 }

@@ -35,6 +35,7 @@
 | /stock-out | 页面 | frontend/src/app/(app)/stock-out/page.tsx |
 | /stock/warehouses | 页面 | frontend/src/app/(app)/stock/warehouses/page.tsx |
 | /system-users | 页面 | frontend/src/app/(app)/system-users/page.tsx |
+| /vehicle-status | 页面 | frontend/src/app/(app)/vehicle-status/page.tsx |
 | /wholesale-documents | 页面 | frontend/src/app/(app)/wholesale-documents/page.tsx |
 | /wholesale-exchange | 页面 | frontend/src/app/(app)/wholesale-exchange/page.tsx |
 | /wholesale-out | 页面 | frontend/src/app/(app)/wholesale-out/page.tsx |

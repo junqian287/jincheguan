@@ -78,6 +78,34 @@ export async function markNumberPicked(frameNumber: string): Promise<PlateVehicl
   return res.data;
 }
 
+export async function updatePlateSelectionSchedule(
+  frameNumber: string,
+  payload: { scheduled_at: string | null; inspection_site_id?: string | null }
+): Promise<PlateVehicleRow> {
+  const enc = encodeURIComponent(frameNumber);
+  const res = await apiClient.put<PlateVehicleRow>(
+    `${BASE}/vehicle-units/${enc}/plate-selection-schedule`,
+    payload
+  );
+  return res.data;
+}
+
+export async function cancelCurrentInspection(frameNumber: string): Promise<PlateVehicleRow> {
+  const enc = encodeURIComponent(frameNumber);
+  const res = await apiClient.post<PlateVehicleRow>(
+    `${BASE}/vehicle-units/${enc}/cancel-current-inspection`
+  );
+  return res.data;
+}
+
+export async function revertInspectionResult(frameNumber: string): Promise<PlateVehicleRow> {
+  const enc = encodeURIComponent(frameNumber);
+  const res = await apiClient.post<PlateVehicleRow>(
+    `${BASE}/vehicle-units/${enc}/revert-inspection-result`
+  );
+  return res.data;
+}
+
 export async function recordPlateNumber(frameNumber: string, plate_number: string): Promise<PlateVehicleRow> {
   const enc = encodeURIComponent(frameNumber);
   const res = await apiClient.post<PlateVehicleRow>(`${BASE}/vehicle-units/${enc}/plate`, {
@@ -86,8 +114,30 @@ export async function recordPlateNumber(frameNumber: string, plate_number: strin
   return res.data;
 }
 
+export async function revertNumberPicked(frameNumber: string): Promise<PlateVehicleRow> {
+  const enc = encodeURIComponent(frameNumber);
+  const res = await apiClient.post<PlateVehicleRow>(
+    `${BASE}/vehicle-units/${enc}/revert-number-picked`
+  );
+  return res.data;
+}
+
+export async function revertPlate(frameNumber: string): Promise<PlateVehicleRow> {
+  const enc = encodeURIComponent(frameNumber);
+  const res = await apiClient.post<PlateVehicleRow>(`${BASE}/vehicle-units/${enc}/revert-plate`);
+  return res.data;
+}
+
 export async function markPlateShipped(frameNumber: string): Promise<PlateVehicleRow> {
   const enc = encodeURIComponent(frameNumber);
   const res = await apiClient.post<PlateVehicleRow>(`${BASE}/vehicle-units/${enc}/ship-plate`);
+  return res.data;
+}
+
+export async function revertPlateShipment(frameNumber: string): Promise<PlateVehicleRow> {
+  const enc = encodeURIComponent(frameNumber);
+  const res = await apiClient.post<PlateVehicleRow>(
+    `${BASE}/vehicle-units/${enc}/revert-plate-shipment`
+  );
   return res.data;
 }

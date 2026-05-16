@@ -12,6 +12,8 @@ from app.shared.web.exceptions import BadRequestError, NotFoundError
 from app.modules.procurement.domain.purchase_return import PurchaseReturnOrder, PurchaseReturnOrderItem
 from app.modules.identity.domain.user import User
 from app.modules.catalog.domain.vehicle import Vehicle, VehicleSKU
+from app.modules.finance.domain.finance import FinancialRecord
+from app.modules.partners.domain.counterparty import Counterparty
 from app.modules.procurement.contracts.purchase_return import (
     PurchaseReturnMetaOut,
     PurchaseReturnOrderDetailOut,
@@ -492,6 +494,43 @@ class PurchaseReturnService:
         order.status = "已退货"
         order.confirmed_at = datetime.now(timezone.utc)
         order.voided_at = None
+        await self._create_refund_receivable_record(order)
+
+    async def _create_refund_receivable_record(self, order: PurchaseReturnOrder) -> None:
+        reference_amount = Decimal(str(order.total_amount or 0))
+        if reference_amount <= 0:
+            return
+        finance_record = FinancialRecord(
+            owner_user_id=self.owner_user_id,
+            record_no=await self._generate_financial_record_no(),
+            entry_type="收入",
+            category="其他收入",
+            amount=Decimal("0"),
+            reference_amount=reference_amount,
+            occurred_at=order.return_at,
+            counterparty_id=await self._resolve_counterparty_id(order.supplier_name),
+            counterparty_name=order.supplier_name,
+            handler_name=order.handler_name,
+            payment_method=None,
+            status="未结清",
+            related_order_type="采购退货",
+            related_order_id=order.id,
+            related_order_no=order.order_no,
+            remark=f"采购退货 {order.order_no} 自动生成应收退款",
+        )
+        self.db.add(finance_record)
+
+    async def _resolve_counterparty_id(self, supplier_name: str | None) -> uuid.UUID | None:
+        if not supplier_name:
+            return None
+        result = await self.db.execute(
+            select(Counterparty).where(
+                Counterparty.owner_user_id == self.owner_user_id,
+                Counterparty.name == supplier_name,
+            )
+        )
+        counterparty = result.scalar_one_or_none()
+        return counterparty.id if counterparty is not None else None
 
     async def _load_product_snapshot_map(self, sku_ids: list[uuid.UUID]) -> dict[uuid.UUID, dict]:
         result = await self.db.execute(
@@ -579,6 +618,14 @@ class PurchaseReturnService:
         return await next_prefixed_number(
             self.db,
             namespace="purchase_return_order",
+            prefix=prefix,
+        )
+
+    async def _generate_financial_record_no(self) -> str:
+        prefix = f"JY{datetime.now(timezone.utc):%Y%m%d}"
+        return await next_prefixed_number(
+            self.db,
+            namespace="financial_record",
             prefix=prefix,
         )
 

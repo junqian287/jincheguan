@@ -1,6 +1,6 @@
 import pytest
 
-from .test_stock_out import confirm_stock_in, create_account, create_vehicle_with_sku
+from .test_stock_out import confirm_stock_in, create_account, create_vehicle_with_sku, self_plate_inputs
 
 
 @pytest.mark.asyncio
@@ -18,7 +18,15 @@ async def test_create_sales_return_draft(client):
             "customer_name": "张三",
             "account_id": account["id"],
             "handler_name": "陈学文",
-            "items": [{"sku_id": sku_id, "quantity": 1, "unit_price": 4399, "frame_numbers": frame_numbers}],
+            "items": [
+                {
+                    "sku_id": sku_id,
+                    "quantity": 1,
+                    "unit_price": 4399,
+                    "frame_numbers": frame_numbers,
+                    "vehicle_unit_inputs": self_plate_inputs(frame_numbers),
+                }
+            ],
         },
     )
     stock_out_list_res = await client.get("/api/v1/stock-out-orders")
@@ -54,7 +62,15 @@ async def test_confirm_sales_return_order_increases_stock(client):
             "customer_name": "南城批发商",
             "account_id": account["id"],
             "handler_name": "陈学文",
-            "items": [{"sku_id": sku_id, "quantity": 2, "unit_price": 3980, "frame_numbers": frame_numbers}],
+            "items": [
+                {
+                    "sku_id": sku_id,
+                    "quantity": 2,
+                    "unit_price": 3980,
+                    "frame_numbers": frame_numbers,
+                    "vehicle_unit_inputs": self_plate_inputs(frame_numbers),
+                }
+            ],
         },
     )
     assert outbound_res.status_code == 201
@@ -81,6 +97,14 @@ async def test_confirm_sales_return_order_increases_stock(client):
     target_vehicle = next(item for item in vehicles_res.json()["items"] if item["id"] == vehicle["id"])
     assert target_vehicle["skus"][0]["stock"] == 2
 
+    finance_res = await client.get("/api/v1/financial-records")
+    assert finance_res.status_code == 200
+    finance_record = next(item for item in finance_res.json()["items"] if item["related_order_no"] == confirm_res.json()["order_no"])
+    assert finance_record["related_order_type"] == "销售退货"
+    assert finance_record["entry_type"] == "支出"
+    assert finance_record["reference_amount"] == "7960.00"
+    assert finance_record["unsettled_amount"] == "7960.00"
+
 
 @pytest.mark.asyncio
 async def test_sales_return_rejects_frames_from_other_source_order(client):
@@ -99,7 +123,15 @@ async def test_sales_return_rejects_frames_from_other_source_order(client):
             "customer_name": "王亿",
             "account_id": account["id"],
             "handler_name": "陈学文",
-            "items": [{"sku_id": sku_id, "quantity": 1, "unit_price": 4399, "frame_numbers": first_frames}],
+            "items": [
+                {
+                    "sku_id": sku_id,
+                    "quantity": 1,
+                    "unit_price": 4399,
+                    "frame_numbers": first_frames,
+                    "vehicle_unit_inputs": self_plate_inputs(first_frames),
+                }
+            ],
         },
     )
     assert first_order_res.status_code == 201
@@ -113,7 +145,15 @@ async def test_sales_return_rejects_frames_from_other_source_order(client):
             "customer_name": "王亿",
             "account_id": account["id"],
             "handler_name": "陈学文",
-            "items": [{"sku_id": sku_id, "quantity": 1, "unit_price": 4399, "frame_numbers": second_frames}],
+            "items": [
+                {
+                    "sku_id": sku_id,
+                    "quantity": 1,
+                    "unit_price": 4399,
+                    "frame_numbers": second_frames,
+                    "vehicle_unit_inputs": self_plate_inputs(second_frames),
+                }
+            ],
         },
     )
     assert second_order_res.status_code == 201
@@ -153,7 +193,15 @@ async def test_sales_return_meta_only_returns_currently_returnable_frames(client
             "customer_name": "王亿",
             "account_id": account["id"],
             "handler_name": "陈学文",
-            "items": [{"sku_id": sku_id, "quantity": 2, "unit_price": 4399, "frame_numbers": sold_frames}],
+            "items": [
+                {
+                    "sku_id": sku_id,
+                    "quantity": 2,
+                    "unit_price": 4399,
+                    "frame_numbers": sold_frames,
+                    "vehicle_unit_inputs": self_plate_inputs(sold_frames),
+                }
+            ],
         },
     )
     assert source_order_res.status_code == 201
@@ -202,7 +250,15 @@ async def test_confirm_sales_return_requires_source_order(client):
             "customer_name": "王亿",
             "account_id": account["id"],
             "handler_name": "陈学文",
-            "items": [{"sku_id": sku_id, "quantity": 1, "unit_price": 4399, "frame_numbers": frame_numbers}],
+            "items": [
+                {
+                    "sku_id": sku_id,
+                    "quantity": 1,
+                    "unit_price": 4399,
+                    "frame_numbers": frame_numbers,
+                    "vehicle_unit_inputs": self_plate_inputs(frame_numbers),
+                }
+            ],
         },
     )
 
@@ -236,7 +292,15 @@ async def test_sales_return_returnable_orders_can_be_filtered_by_business_type(c
             "customer_name": "双渠道客户",
             "account_id": account["id"],
             "handler_name": "陈学文",
-            "items": [{"sku_id": sku_id, "quantity": 1, "unit_price": 4399, "frame_numbers": retail_frames}],
+            "items": [
+                {
+                    "sku_id": sku_id,
+                    "quantity": 1,
+                    "unit_price": 4399,
+                    "frame_numbers": retail_frames,
+                    "vehicle_unit_inputs": self_plate_inputs(retail_frames),
+                }
+            ],
         },
     )
     assert retail_order_res.status_code == 201
@@ -249,7 +313,15 @@ async def test_sales_return_returnable_orders_can_be_filtered_by_business_type(c
             "customer_name": "双渠道客户",
             "account_id": account["id"],
             "handler_name": "陈学文",
-            "items": [{"sku_id": sku_id, "quantity": 1, "unit_price": 3980, "frame_numbers": wholesale_frames}],
+            "items": [
+                {
+                    "sku_id": sku_id,
+                    "quantity": 1,
+                    "unit_price": 3980,
+                    "frame_numbers": wholesale_frames,
+                    "vehicle_unit_inputs": self_plate_inputs(wholesale_frames),
+                }
+            ],
         },
     )
     assert wholesale_order_res.status_code == 201

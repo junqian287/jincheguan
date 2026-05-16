@@ -132,7 +132,7 @@ PostgreSQL 备份不包含上传图片和附件，生产环境必须同时备份
 ```env
 COSCLI_CONFIG_PATH=/home/ubuntu/.cos.yaml
 COS_BACKUP_BUCKET_ALIAS=comebike-backup
-COS_BACKUP_PREFIX=comebike-erp/production/backups
+COS_BACKUP_PREFIX=comebike/production/backups
 ```
 
 COS 建议配置：

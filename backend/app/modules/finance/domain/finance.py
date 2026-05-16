@@ -14,7 +14,7 @@ class FinancialRecord(Base):
         CheckConstraint("entry_type IN ('收入', '支出')", name="ck_financial_records_entry_type"),
         CheckConstraint("status IN ('已结清', '未结清')", name="ck_financial_records_status"),
         CheckConstraint(
-            "related_order_type IN ('无', '入库单', '出库单', '采购下单')",
+            "related_order_type IN ('无', '入库单', '出库单', '采购下单', '采购退货', '采购换货', '销售退货', '销售换货')",
             name="ck_financial_records_related_order_type",
         ),
     )

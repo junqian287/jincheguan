@@ -35,7 +35,7 @@ import {
   SALES_BUSINESS_TYPE_OPTIONS,
   type SalesBusinessType,
 } from "@/features/sales/lib/business";
-import type { Counterparty, CounterpartyRole } from "@/features/partners/types/counterparty";
+import type { Counterparty, CounterpartyPayload, CounterpartyRole } from "@/features/partners/types/counterparty";
 import { buildWarehouseOptions, pickWarehouseName } from "@/features/inventory/warehouses/lib/warehouse-options";
 import { applyCurrentHandlerName } from "@/shared/orders/handlerName";
 import { formatPrice } from "@/shared/lib/utils";
@@ -44,8 +44,10 @@ import type {
   StockOutMeta,
   StockOutOrderDetail,
   StockOutOrderItemInput,
+  PlateHandlingType,
   StockOutProductOption,
   StockOutType,
+  VehicleUnitOutboundFlags,
 } from "@/features/sales/stock-out/types/stock-out";
 
 type DialogMode = "create" | "edit" | "view";
@@ -61,11 +63,9 @@ interface DraftRow {
   remark: string;
   frame_numbers: string[];
   /**
-   * 行级"是否验车"开关。勾选后该行下方展开车主上牌资料表单；
-   * 提交时该行所有车架号写 needs_plate=needs_inspection=true。
-   * 业务上验车=上牌：勾上即代办验车与上牌。
+   * 行级上牌办理方式：代办会进入验车/上牌流程，自办只记录车主资料。
    */
-  needsInspection: boolean;
+  plateHandling: PlateHandlingType;
 }
 
 interface OwnerProfileDraft {
@@ -102,7 +102,7 @@ interface FormState {
   discount_amount: string;
   received_amount: string;
   items: DraftRow[];
-  /** 当前出库单客户的"上牌车主资料"草稿；勾选验车后必须齐全。 */
+  /** 当前出库单客户的"上牌车主资料"草稿；选择代办/自办后可选填并同步。 */
   ownerProfile: OwnerProfileDraft;
 }
 
@@ -155,7 +155,7 @@ function makeRow(overrides?: Partial<DraftRow>): DraftRow {
     unit_price: "",
     remark: "",
     frame_numbers: [],
-    needsInspection: false,
+    plateHandling: "none",
     ...overrides,
   };
 }
@@ -163,6 +163,10 @@ function makeRow(overrides?: Partial<DraftRow>): DraftRow {
 // 客户上牌资料 — 手机号 11 位纯数字;身份证号 18 位(前 17 位数字,末位数字或大写 X)
 const PHONE_PATTERN = /^\d{11}$/;
 const ID_CARD_PATTERN = /^\d{17}[\dX]$/;
+
+function isMaskedIdCardNumber(value: string) {
+  return value.includes("*");
+}
 
 function sanitizePhoneInput(raw: string): string {
   return raw.replace(/\D/g, "").slice(0, 11);
@@ -230,9 +234,6 @@ function mapOrderToForm(
     items: order.items.length
         ? order.items.map((item) => {
             const inputs = item.vehicle_unit_inputs ?? [];
-            const needsInspection = inputs.some(
-              (u) => Boolean(u?.needs_plate) || Boolean(u?.needs_inspection),
-            );
             return makeRow({
               sku_id: item.sku_id,
               vehicle_id: item.vehicle_id,
@@ -242,7 +243,7 @@ function mapOrderToForm(
               unit_price: item.unit_price,
               remark: item.remark ?? "",
               frame_numbers: item.frame_numbers ?? [],
-              needsInspection,
+              plateHandling: resolvePlateHandling(inputs),
             });
           })
       : [makeRow()],
@@ -254,6 +255,42 @@ function parseMoney(value: string) {
   if (!value.trim()) return undefined;
   const num = Number(value);
   return Number.isFinite(num) ? num : undefined;
+}
+
+function formatMoneyInput(value: number) {
+  if (!Number.isFinite(value)) return "";
+  return Number(value.toFixed(2)).toString();
+}
+
+function hasManualReceivedAmount(order: StockOutOrderDetail | null) {
+  if (!order?.received_amount) return false;
+  const receivedAmount = Number(order.received_amount);
+  const totalAmount = Number(order.total_amount ?? 0);
+  if (!Number.isFinite(receivedAmount) || !Number.isFinite(totalAmount)) return true;
+  return receivedAmount !== totalAmount;
+}
+
+function resolvePlateHandling(inputs: VehicleUnitOutboundFlags[]): PlateHandlingType {
+  if (inputs.some((input) => input.plate_handling_type === "self")) {
+    return "self";
+  }
+  if (
+    inputs.some(
+      (input) =>
+        input.plate_handling_type === "agency" ||
+        Boolean(input.needs_plate) ||
+        Boolean(input.needs_inspection),
+    )
+  ) {
+    return "agency";
+  }
+  return "none";
+}
+
+function getPlateHandlingLabel(value: PlateHandlingType) {
+  if (value === "agency") return "代办";
+  if (value === "self") return "自办";
+  return "未选择";
 }
 
 function parseQuantity(value: string) {
@@ -323,6 +360,9 @@ export function StockOutOrderDialog({
       applyCurrentHandlerName(mapOrderToForm(order, formDefaults, businessType), currentHandlerName, readOnly)
     )
   );
+  const [receivedAmountTouched, setReceivedAmountTouched] = useState(() =>
+    hasManualReceivedAmount(order)
+  );
   const [validationError, setValidationError] = useState<string | null>(null);
   const [vehiclePickerRowId, setVehiclePickerRowId] = useState<string | null>(null);
   const [framePickerRowId, setFramePickerRowId] = useState<string | null>(null);
@@ -336,6 +376,10 @@ export function StockOutOrderDialog({
   const [ownerUploadError, setOwnerUploadError] = useState<string | null>(null);
   const deferredVehicleSearch = useDeferredValue(vehicleSearch);
   const deferredFrameSearch = useDeferredValue(frameSearch);
+  const selectedCustomerName = form.customer_name.trim();
+  const hasSelectedCustomer = Boolean(selectedCustomerName && selectedCustomerName !== "全部");
+  const requireCustomerFirst = !readOnly && !hasSelectedCustomer;
+  const customerFirstMessage = `请先选择${customerLabel}`;
 
   useEffect(() => {
     currentHandlerNameRef.current = currentHandlerName;
@@ -350,6 +394,7 @@ export function StockOutOrderDialog({
     );
     setForm(next);
     setInitialFingerprint(getFingerprint(next));
+    setReceivedAmountTouched(hasManualReceivedAmount(order));
     setValidationError(null);
     setVehiclePickerRowId(null);
     setFramePickerRowId(null);
@@ -377,9 +422,17 @@ export function StockOutOrderDialog({
     });
   }, [currentHandlerName, open, readOnly]);
 
+  useEffect(() => {
+    if (!requireCustomerFirst) return;
+    setVehiclePickerRowId(null);
+    setFramePickerRowId(null);
+    setVehicleSearch("");
+    setFrameSearch("");
+  }, [requireCustomerFirst]);
+
   const vehicleSearchQuery = useStockOutVehicleOptions(
     deferredVehicleSearch,
-    open && !readOnly && Boolean(vehiclePickerRowId)
+    open && !readOnly && hasSelectedCustomer && Boolean(vehiclePickerRowId)
   );
   const selectedVehicleIds = useMemo(
     () => Array.from(new Set(form.items.map((item) => item.vehicle_id).filter(Boolean))),
@@ -389,7 +442,7 @@ export function StockOutOrderDialog({
     queries: selectedVehicleIds.map((vehicleId) => ({
       queryKey: [STOCK_OUT_PRODUCT_OPTIONS_KEY, vehicleId],
       queryFn: () => fetchStockOutProductOptions(vehicleId),
-      enabled: open,
+      enabled: open && (readOnly || hasSelectedCustomer),
       staleTime: 30_000,
     })),
   });
@@ -438,7 +491,7 @@ export function StockOutOrderDialog({
     queries: selectedSkuIds.map((skuId) => ({
       queryKey: [STOCK_OUT_FRAME_OPTIONS_KEY, skuId],
       queryFn: () => fetchStockOutFrameOptions(skuId),
-      enabled: open && !readOnly,
+      enabled: open && !readOnly && hasSelectedCustomer,
       staleTime: 10_000,
     })),
   });
@@ -544,13 +597,21 @@ export function StockOutOrderDialog({
   }, 0);
   const discountAmount = parseMoney(form.discount_amount) ?? 0;
   const payableAmount = Math.max(originalAmount - discountAmount, 0);
-  const receivedAmount =
-    readOnly && !form.received_amount
-      ? payableAmount
-      : parseMoney(form.received_amount) ?? payableAmount;
+  const autoReceivedAmountInput = payableAmount > 0 ? formatMoneyInput(payableAmount) : "";
+  const receivedAmountInputValue = readOnly
+    ? formatMoneyInput(parseMoney(form.received_amount) ?? payableAmount)
+    : receivedAmountTouched
+      ? form.received_amount
+      : autoReceivedAmountInput;
+  const receivedAmount = parseMoney(receivedAmountInputValue) ?? payableAmount;
 
   function updateForm<K extends keyof FormState>(key: K, value: FormState[K]) {
     setForm((prev) => ({ ...prev, [key]: value }));
+  }
+
+  function handleReceivedAmountChange(value: string) {
+    setReceivedAmountTouched(true);
+    updateForm("received_amount", value);
   }
 
   function handleBusinessTypeSelect(value: string) {
@@ -570,8 +631,34 @@ export function StockOutOrderDialog({
     setQuickCustomerOpen(true);
   }
 
+  function handleOpenVehiclePicker(tempId: string) {
+    if (requireCustomerFirst) {
+      setValidationError(customerFirstMessage);
+      return;
+    }
+    setVehiclePickerRowId(tempId);
+    setVehicleSearch("");
+  }
+
+  function handleOpenFramePicker(tempId: string) {
+    if (requireCustomerFirst) {
+      setValidationError(customerFirstMessage);
+      return;
+    }
+    setFramePickerRowId(tempId);
+    setFrameSearch("");
+  }
+
+  function handleCustomerChange(value: string) {
+    updateForm("customer_name", value);
+    if (value.trim()) {
+      setValidationError(null);
+    }
+  }
+
   function handleCounterpartyCreated(counterpartyName: string) {
     setForm((prev) => ({ ...prev, customer_name: counterpartyName }));
+    setValidationError(null);
   }
 
   function handleAccountCreated(account: Account) {
@@ -666,11 +753,11 @@ export function StockOutOrderDialog({
     });
   }
 
-  function setRowInspection(tempId: string, value: boolean) {
+  function setRowPlateHandling(tempId: string, value: PlateHandlingType) {
     setForm((prev) => ({
       ...prev,
       items: prev.items.map((row) =>
-        row.tempId === tempId ? { ...row, needsInspection: value } : row,
+        row.tempId === tempId ? { ...row, plateHandling: value } : row,
       ),
     }));
   }
@@ -714,6 +801,11 @@ export function StockOutOrderDialog({
   }
 
   async function handleSubmit(kind: "draft" | "confirm") {
+    if (!form.customer_name.trim()) {
+      setValidationError(customerFirstMessage);
+      return;
+    }
+
     const discountValue = parseMoney(form.discount_amount);
     if (form.discount_amount.trim() && (discountValue === undefined || discountValue < 0)) {
       setValidationError("优惠金额格式不正确");
@@ -723,8 +815,12 @@ export function StockOutOrderDialog({
       setValidationError("优惠金额不能大于车型售价合计");
       return;
     }
-    const receivedValue = parseMoney(form.received_amount);
-    if (form.received_amount.trim() && (receivedValue === undefined || receivedValue < 0)) {
+    if (receivedAmountTouched && !form.received_amount.trim()) {
+      setValidationError("实付金额不能为空");
+      return;
+    }
+    const receivedValue = parseMoney(receivedAmountInputValue);
+    if (receivedAmountInputValue.trim() && (receivedValue === undefined || receivedValue < 0)) {
       setValidationError("实付金额格式不正确");
       return;
     }
@@ -734,8 +830,8 @@ export function StockOutOrderDialog({
     }
 
     const items: StockOutOrderItemInput[] = [];
-    let anyInspectionRow = false;
-    for (const row of form.items) {
+    let anyPlateProfileRow = false;
+    for (const [index, row] of form.items.entries()) {
       if (!row.sku_id) continue;
       const product = productMap[row.sku_id];
       const requiresFrameTracking =
@@ -749,9 +845,13 @@ export function StockOutOrderDialog({
         );
         return;
       }
-      // 验车 = 上牌:勾上后该行所有车架号 needs_plate / needs_inspection 同时置 true
-      const inspectFlag = requiresFrameTracking && row.needsInspection;
-      if (inspectFlag) anyInspectionRow = true;
+      if (kind === "confirm" && requiresFrameTracking && row.plateHandling === "none") {
+        setValidationError(`第 ${index + 1} 行整车必须选择上牌方式（代办或自办）`);
+        return;
+      }
+      const agencyFlag = requiresFrameTracking && row.plateHandling === "agency";
+      const selfHandledFlag = requiresFrameTracking && row.plateHandling === "self";
+      if (agencyFlag || selfHandledFlag) anyPlateProfileRow = true;
       items.push({
         sku_id: row.sku_id,
         quantity,
@@ -759,8 +859,9 @@ export function StockOutOrderDialog({
         frame_numbers: requiresFrameTracking ? row.frame_numbers : [],
         vehicle_unit_inputs: requiresFrameTracking
           ? row.frame_numbers.map(() => ({
-              needs_plate: inspectFlag,
-              needs_inspection: inspectFlag,
+              needs_plate: agencyFlag,
+              needs_inspection: agencyFlag,
+              plate_handling_type: agencyFlag ? "agency" : selfHandledFlag ? "self" : "none",
             }))
           : [],
         remark: row.remark.trim() || undefined,
@@ -772,69 +873,40 @@ export function StockOutOrderDialog({
       return;
     }
 
-    if (kind === "confirm" && !form.customer_name.trim()) {
-      setValidationError(`确认出库前必须填写${customerLabel}`);
-      return;
-    }
-
     if (kind === "confirm" && receivedAmount > 0 && !form.account_id) {
       setValidationError("确认出库前必须选择收款账户");
       return;
     }
 
-    // 任意一行勾选了"是否验车"时需要校验车主资料齐全,并把最新值同步回 Counterparty
-    if (anyInspectionRow) {
-      if (!form.customer_name.trim()) {
-        setValidationError("勾选验车后必须先选择客户");
-        return;
-      }
-      if (!matchedCustomer) {
-        setValidationError(
-          "未找到与客户名一致的往来对象,请先到「往来对象」中创建该客户后再勾选验车",
-        );
-        return;
-      }
+    // 有上牌办理方式时，车主资料可选；填写了有效资料才同步回 Counterparty。
+    if (anyPlateProfileRow && matchedCustomer) {
       const profile = form.ownerProfile;
-      const missing: string[] = [];
-      if (!profile.phone.trim()) missing.push("手机号");
-      if (!profile.address.trim()) missing.push("地址");
-      if (!profile.id_card_number.trim()) missing.push("身份证号");
-      if (!profile.id_card_front_url.trim()) missing.push("身份证正面");
-      if (!profile.id_card_back_url.trim()) missing.push("身份证反面");
-      if (missing.length > 0) {
-        setValidationError(`勾选验车后必须补全车主资料：${missing.join("、")}`);
-        return;
-      }
+      const idCardInput = profile.id_card_number.trim().toUpperCase();
       const trimmedPhone = profile.phone.trim();
-      const trimmedIdCard = profile.id_card_number.trim().toUpperCase();
-      if (!PHONE_PATTERN.test(trimmedPhone)) {
-        setValidationError("手机号格式不正确，必须为 11 位数字");
-        return;
-      }
-      if (!ID_CARD_PATTERN.test(trimmedIdCard)) {
-        setValidationError(
-          "身份证号格式不正确，必须为 18 位（前 17 位数字，末位数字或大写 X）",
-        );
-        return;
-      }
-      if (!canSyncCounterparty) {
-        setValidationError("当前账号没有同步客户上牌资料的权限,请联系管理员");
-        return;
-      }
+      const idCardIsMasked = isMaskedIdCardNumber(idCardInput);
       try {
-        await updateCounterparty(matchedCustomer.id, {
-          phone: trimmedPhone,
-          address: profile.address.trim(),
-          id_card_number: trimmedIdCard,
-          id_card_front_key: profile.id_card_front_key || undefined,
-          id_card_front_url: profile.id_card_front_url || undefined,
-          id_card_back_key: profile.id_card_back_key || undefined,
-          id_card_back_url: profile.id_card_back_url || undefined,
-        });
-        await queryClient.invalidateQueries({ queryKey: ["counterparties"] });
-        await queryClient.invalidateQueries({
-          queryKey: ["counterparty-by-name-for-stockout"],
-        });
+        const counterpartyPayload: Partial<CounterpartyPayload> = {};
+        if (PHONE_PATTERN.test(trimmedPhone)) counterpartyPayload.phone = trimmedPhone;
+        if (profile.address.trim()) counterpartyPayload.address = profile.address.trim();
+        if (idCardInput && !idCardIsMasked && ID_CARD_PATTERN.test(idCardInput)) {
+          counterpartyPayload.id_card_number = idCardInput;
+        }
+        if (profile.id_card_front_key) counterpartyPayload.id_card_front_key = profile.id_card_front_key;
+        if (profile.id_card_front_url) counterpartyPayload.id_card_front_url = profile.id_card_front_url;
+        if (profile.id_card_back_key) counterpartyPayload.id_card_back_key = profile.id_card_back_key;
+        if (profile.id_card_back_url) counterpartyPayload.id_card_back_url = profile.id_card_back_url;
+
+        if (Object.keys(counterpartyPayload).length > 0) {
+          if (!canSyncCounterparty) {
+            setValidationError("当前账号没有同步客户上牌资料的权限,请联系管理员");
+            return;
+          }
+          await updateCounterparty(matchedCustomer.id, counterpartyPayload);
+          await queryClient.invalidateQueries({ queryKey: ["counterparties"] });
+          await queryClient.invalidateQueries({
+            queryKey: ["counterparty-by-name-for-stockout"],
+          });
+        }
       } catch (error) {
         setValidationError(
           error instanceof Error ? error.message : "同步客户上牌资料失败",
@@ -926,14 +998,14 @@ export function StockOutOrderDialog({
                 type="date"
                 value={form.outbound_date}
                 onChange={(e) => updateForm("outbound_date", e.target.value)}
-                disabled={readOnly}
+                disabled={readOnly || requireCustomerFirst}
                 className="input-ink order-line-control order-line-control-fill"
               />
             </OrderDialogField>
             <OrderDialogField label={customerLabel}>
               <PortalDropdown
                 value={form.customer_name}
-                onChange={(value) => updateForm("customer_name", value)}
+                onChange={handleCustomerChange}
                 options={customerOptions}
                 disabled={readOnly}
                 className="order-line-control order-line-control-fill"
@@ -965,9 +1037,9 @@ export function StockOutOrderDialog({
                 value={form.account_id}
                 onChange={(value) => updateForm("account_id", value)}
                 options={accountOptions}
-                disabled={readOnly}
+                disabled={readOnly || requireCustomerFirst}
                 className="order-line-control order-line-control-fill"
-                placeholder="选择收款账户"
+                placeholder={requireCustomerFirst ? customerFirstMessage : "选择收款账户"}
                 picker={{
                   title: "选择收款账户",
                   searchPlaceholder: "搜索账户名称或账户类型",
@@ -1021,9 +1093,9 @@ export function StockOutOrderDialog({
                 value={form.warehouse_name}
                 onChange={(value) => updateForm("warehouse_name", value)}
                 options={warehouseOptions}
-                disabled={readOnly}
+                disabled={readOnly || requireCustomerFirst}
                 className="order-line-control order-line-control-fill"
-                placeholder="选择仓库"
+                placeholder={requireCustomerFirst ? customerFirstMessage : "选择仓库"}
                 picker={{
                   title: "选择仓库",
                   searchPlaceholder: "搜索仓库",
@@ -1063,7 +1135,7 @@ export function StockOutOrderDialog({
                     <th className="label-caps px-4 py-3 text-left">出库数量</th>
                     <th className="label-caps px-4 py-3 text-left">单价</th>
                     <th className="label-caps px-4 py-3 text-left">备注</th>
-                    <th className="label-caps px-4 py-3 text-center">是否验车</th>
+                    <th className="label-caps px-4 py-3 text-center">上牌方式 *</th>
                     <th className="label-caps px-4 py-3 text-right">操作</th>
                   </tr>
                 </thead>
@@ -1072,7 +1144,7 @@ export function StockOutOrderDialog({
                     const product = row.sku_id ? productMap[row.sku_id] : undefined;
                     const requiresFrameTracking = requiresFrameNumberTracking(product?.vehicle_category);
                     const rowQuantity = getRowQuantity(row, product ?? null);
-                    const hasOwnerProfilePanel = requiresFrameTracking && row.needsInspection;
+                    const hasOwnerProfilePanel = requiresFrameTracking && row.plateHandling !== "none";
                     const colorOptions =
                       (productOptionsByVehicle[row.vehicle_id] ?? []).filter(
                         (item) => item.available !== false && item.color
@@ -1087,15 +1159,12 @@ export function StockOutOrderDialog({
                           <td className="px-4 py-4">
                             <button
                               type="button"
-                              onClick={() => {
-                                setVehiclePickerRowId(row.tempId);
-                                setVehicleSearch("");
-                              }}
-                              disabled={readOnly}
-                              className="order-picker-control input-ink order-line-control order-line-control-fill justify-between text-left disabled:cursor-not-allowed"
+                              onClick={() => handleOpenVehiclePicker(row.tempId)}
+                              disabled={readOnly || requireCustomerFirst}
+                              className="order-picker-control input-ink order-line-control order-line-control-fill justify-between text-left disabled:cursor-not-allowed disabled:opacity-60"
                             >
                               <span style={{ color: row.vehicle_id ? "var(--color-ink)" : "var(--color-ink-faint)" }}>
-                                {row.vehicle_label || "选择出库商品"}
+                                {row.vehicle_label || (requireCustomerFirst ? customerFirstMessage : "选择出库商品")}
                               </span>
                             </button>
                           </td>
@@ -1118,7 +1187,7 @@ export function StockOutOrderDialog({
                                   label: item.color ?? "",
                                 }))}
                                 placeholder="选择颜色"
-                                disabled={readOnly || !row.vehicle_id}
+                                disabled={readOnly || requireCustomerFirst || !row.vehicle_id}
                                 className="order-picker-control order-line-control order-line-control-color"
                               />
                             ) : (
@@ -1155,11 +1224,8 @@ export function StockOutOrderDialog({
                             ) : requiresFrameTracking && product && (frameNumbersBySku[row.sku_id] ?? []).length > 0 ? (
                               <button
                                 type="button"
-                                onClick={() => {
-                                  setFramePickerRowId(row.tempId);
-                                  setFrameSearch("");
-                                }}
-                                disabled={readOnly}
+                                onClick={() => handleOpenFramePicker(row.tempId)}
+                                disabled={readOnly || requireCustomerFirst}
                                 className="order-picker-control order-line-control order-line-control-frame order-line-control-box justify-between text-left transition-colors disabled:cursor-not-allowed"
                                 style={{
                                   backgroundColor: "var(--color-surface)",
@@ -1231,6 +1297,7 @@ export function StockOutOrderDialog({
                                     quantity: e.target.value.replace(/\D/g, ""),
                                   }))
                                 }
+                                disabled={readOnly || requireCustomerFirst}
                                 className="input-ink order-quantity-input order-line-control order-line-control-qty text-center"
                                 placeholder="台数"
                               />
@@ -1252,7 +1319,7 @@ export function StockOutOrderDialog({
                               onChange={(e) =>
                                 updateRow(row.tempId, (current) => ({ ...current, remark: e.target.value }))
                               }
-                              disabled={readOnly}
+                              disabled={readOnly || requireCustomerFirst}
                               className="input-ink order-line-control order-line-control-fill order-remark-input"
                               placeholder="填写备注，可选"
                             />
@@ -1262,23 +1329,49 @@ export function StockOutOrderDialog({
                               readOnly ? (
                                 <span
                                   className="text-[12.5px]"
-                                  style={{ color: row.needsInspection ? "var(--color-ink)" : "var(--color-ink-faint)" }}
+                                  style={{
+                                    color:
+                                      row.plateHandling !== "none"
+                                        ? "var(--color-ink)"
+                                        : "var(--color-ink-faint)",
+                                  }}
                                 >
-                                  {row.needsInspection ? "是" : "否"}
+                                  {getPlateHandlingLabel(row.plateHandling)}
                                 </span>
                               ) : (
-                                <label
-                                  className="inline-flex cursor-pointer items-center gap-1.5 text-[12.5px]"
-                                  style={{ color: "var(--color-ink-muted)" }}
+                                <div
+                                  className="inline-grid grid-cols-2 overflow-hidden text-[12px]"
+                                  style={{
+                                    border: "1px solid var(--color-hairline)",
+                                    borderRadius: "var(--radius-md)",
+                                    backgroundColor: "var(--color-surface)",
+                                  }}
                                 >
-                                  <input
-                                    type="checkbox"
-                                    checked={row.needsInspection}
-                                    onChange={(e) => setRowInspection(row.tempId, e.target.checked)}
-                                    style={{ accentColor: "var(--color-ink)" }}
-                                  />
-                                  代办
-                                </label>
+                                  {(["agency", "self"] as PlateHandlingType[]).map((option) => {
+                                    const active = row.plateHandling === option;
+                                    return (
+                                      <button
+                                        key={option}
+                                        type="button"
+                                        onClick={() => setRowPlateHandling(row.tempId, option)}
+                                        disabled={requireCustomerFirst}
+                                        className="px-2 py-1 transition-colors disabled:cursor-not-allowed disabled:opacity-50"
+                                        style={{
+                                          color: active ? "var(--color-ink)" : "var(--color-ink-muted)",
+                                          backgroundColor: active
+                                            ? "var(--color-accent-wash)"
+                                            : "transparent",
+                                          borderLeft:
+                                            option === "agency"
+                                              ? "none"
+                                              : "1px solid var(--color-hairline)",
+                                        }}
+                                      >
+                                        {getPlateHandlingLabel(option)}
+                                      </button>
+                                    );
+                                  })}
+                                </div>
                               )
                             ) : (
                               <span className="text-[12.5px]" style={{ color: "var(--color-ink-faint)" }}>
@@ -1298,7 +1391,8 @@ export function StockOutOrderDialog({
                                       : prev.items.filter((item) => item.tempId !== row.tempId),
                                   }))
                                 }
-                                className="order-line-remove-button"
+                                disabled={requireCustomerFirst}
+                                className="order-line-remove-button disabled:cursor-not-allowed disabled:opacity-40"
                               >
                                 <Trash2 size={15} />
                               </button>
@@ -1332,7 +1426,8 @@ export function StockOutOrderDialog({
                               <button
                                 type="button"
                                 onClick={() => insertRowAfter(row.tempId)}
-                                className="order-line-add-button"
+                                disabled={requireCustomerFirst}
+                                className="order-line-add-button disabled:cursor-not-allowed disabled:opacity-40"
                                 aria-label="新增一行出库明细"
                               >
                                 <Plus size={18} strokeWidth={1.8} />
@@ -1382,7 +1477,7 @@ export function StockOutOrderDialog({
                       step="0.01"
                       value={form.discount_amount}
                       onChange={(e) => updateForm("discount_amount", e.target.value)}
-                      disabled={readOnly}
+                      disabled={readOnly || requireCustomerFirst}
                       placeholder="优惠金额"
                       className="input-ink order-line-control order-line-control-summary-money order-summary-input px-2 text-right"
                       style={{ width: "5rem", paddingLeft: "8px", paddingRight: "8px" }}
@@ -1396,9 +1491,9 @@ export function StockOutOrderDialog({
                       type="number"
                       min={0}
                       step="0.01"
-                      value={readOnly ? String(receivedAmount) : form.received_amount}
-                      onChange={(e) => updateForm("received_amount", e.target.value)}
-                      disabled={readOnly}
+                      value={receivedAmountInputValue}
+                      onChange={(e) => handleReceivedAmountChange(e.target.value)}
+                      disabled={readOnly || requireCustomerFirst}
                       placeholder="实付金额"
                       className="input-ink order-line-control order-line-control-summary-money order-summary-input px-2 text-right"
                       style={{ width: "5rem", paddingLeft: "8px", paddingRight: "8px" }}
@@ -1419,7 +1514,7 @@ export function StockOutOrderDialog({
             {!readOnly ? (
               <button
                 onClick={() => void handleSubmit("draft")}
-                disabled={busy || !dirty}
+                disabled={busy || !dirty || requireCustomerFirst}
                 className="btn-outline disabled:cursor-not-allowed disabled:opacity-50"
               >
                 {busy ? <Loader2 size={14} className="animate-spin" /> : <Save size={14} />}
@@ -1429,7 +1524,7 @@ export function StockOutOrderDialog({
             {!readOnly ? (
               <button
                 onClick={() => void handleSubmit("confirm")}
-                disabled={busy}
+                disabled={busy || requireCustomerFirst}
                 className="btn-ink disabled:cursor-not-allowed disabled:opacity-60"
               >
                 {busy ? <Loader2 size={14} className="animate-spin" /> : null}
@@ -1441,7 +1536,7 @@ export function StockOutOrderDialog({
         </OrderDialogFooter>
     </OrderDialogShell>
 
-      {vehiclePickerRowId ? (
+      {vehiclePickerRowId && !requireCustomerFirst ? (
         <PickerModal title="选择商品" onClose={() => setVehiclePickerRowId(null)}>
           <SearchInput
             value={vehicleSearch}
@@ -1460,8 +1555,13 @@ export function StockOutOrderDialog({
                 <button
                   key={item.vehicle_id}
                   type="button"
-                  disabled={item.available === false}
+                  disabled={item.available === false || requireCustomerFirst}
                   onClick={() => {
+                    if (requireCustomerFirst) {
+                      setValidationError(customerFirstMessage);
+                      setVehiclePickerRowId(null);
+                      return;
+                    }
                     if (!activeVehicleRow) return;
                     handleSelectVehicle(activeVehicleRow.tempId, item.vehicle_id);
                     setVehiclePickerRowId(null);
@@ -1687,9 +1787,9 @@ function OwnerProfilePanel({
 }: OwnerProfilePanelProps) {
   const trimmedCustomer = customerName.trim();
   const showWarning = !trimmedCustomer
-    ? `请先选择${customerLabel},验车需要绑定车主资料`
+    ? `请先选择${customerLabel},上牌资料需要绑定车主`
     : !matchedCustomer && !lookupLoading
-      ? `未在「往来对象」中找到与「${trimmedCustomer}」完全一致的客户,请先创建该客户后再勾选验车`
+      ? `未在「往来对象」中找到与「${trimmedCustomer}」完全一致的客户，已填资料暂不能同步到客户档案`
       : null;
 
   return (
@@ -1701,7 +1801,7 @@ function OwnerProfilePanel({
       }}
     >
       <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
-        <div className="label-caps">车主上牌资料（验车 = 上牌,信息将同步到该客户档案）</div>
+        <div className="label-caps">车主上牌资料（选填，填写后同步到该客户档案）</div>
         {row.frame_numbers.length > 0 ? (
           <div className="flex flex-wrap gap-1.5">
             {row.frame_numbers.slice(0, 4).map((fn) => (

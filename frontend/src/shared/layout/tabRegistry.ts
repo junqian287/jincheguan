@@ -76,6 +76,11 @@ const directRoutes: WorkspaceTabInfo[] = [
     icon: NAV_ITEM_MAP.inspection.icon,
   },
   {
+    href: NAV_ITEM_MAP["vehicle-status"].href,
+    label: NAV_ITEM_MAP["vehicle-status"].label,
+    icon: NAV_ITEM_MAP["vehicle-status"].icon,
+  },
+  {
     href: NAV_ITEM_MAP.finance.href,
     label: NAV_ITEM_MAP.finance.label,
     icon: NAV_ITEM_MAP.finance.icon,

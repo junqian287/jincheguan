@@ -69,6 +69,11 @@ class NavigationService:
             rows = {key: row for key, row in rows.items() if key in valid_keys}
             changed = True
 
+        next_missing_sort_order = (
+            max((row.sort_order for row in rows.values()), default=-1) + 1
+            if rows
+            else 0
+        )
         for index, (key, label) in enumerate(NAVIGATION_ITEM_OPTIONS):
             existing = rows.get(key)
             if existing is None:
@@ -77,9 +82,11 @@ class NavigationService:
                         owner_user_id=self.current_user.id,
                         key=key,
                         label=label,
-                        sort_order=index,
+                        sort_order=index if not rows else next_missing_sort_order,
                     )
                 )
+                if rows:
+                    next_missing_sort_order += 1
                 changed = True
                 continue
             if existing.label != label:

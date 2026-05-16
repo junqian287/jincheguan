@@ -15,7 +15,7 @@ from app.modules.procurement.api import (
     purchase_return_orders_router,
     stock_in_orders_router,
 )
-from app.modules.reporting.api import dashboard_router
+from app.modules.reporting.api import dashboard_router, vehicle_status_router
 from app.modules.inspection.api import inspection_router
 from app.modules.sales.api import (
     sales_documents_router,
@@ -32,6 +32,7 @@ api_router.include_router(auth_router)
 protected_router.include_router(navigation_router)
 protected_router.include_router(audit_logs_router)
 protected_router.include_router(dashboard_router)
+protected_router.include_router(vehicle_status_router)
 protected_router.include_router(accounts_router)
 protected_router.include_router(company_settings_router)
 protected_router.include_router(financial_records_router)

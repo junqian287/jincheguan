@@ -1,0 +1,85 @@
+%%{init: {"theme": "base", "themeVariables": {"fontFamily": "Inter, PingFang SC, Microsoft YaHei, Arial", "primaryTextColor": "#0f172a", "lineColor": "#475569", "primaryBorderColor": "#334155"}}}%%
+flowchart LR
+    access["访问与公司作用域<br/>identity<br/>认证 / 会话 / 当前用户<br/>scope_owner_user_id"]
+
+    subgraph MASTER["主数据层"]
+        catalog["catalog<br/>vehicles / vehicle_skus<br/>color_groups"]
+        partners["partners<br/>counterparties<br/>客户 / 供应商 / 经销商 / 车主"]
+        warehouses["inventory<br/>warehouses<br/>仓库基础资料"]
+    end
+
+    subgraph TRANSACTION["交易流程层"]
+        procurement["procurement<br/>purchase_orders<br/>stock_in_orders<br/>purchase_return_orders<br/>purchase_exchange_orders"]
+        sales["sales<br/>stock_out_orders<br/>sales_return_orders<br/>sales_exchange_orders"]
+        inspection["inspection<br/>vehicle_inspection_tasks<br/>验车 / 上牌状态推进"]
+    end
+
+    subgraph STOCK["库存真相层"]
+        inventory["inventory / catalog<br/>vehicle_skus.stock<br/>vehicle_units<br/>stock_movements<br/>stock_out_movements"]
+    end
+
+    subgraph MONEY["资金层"]
+        finance["finance<br/>accounts<br/>financial_records<br/>account_transactions"]
+    end
+
+    subgraph OBSERVE["治理与观察"]
+        reporting["reporting<br/>Dashboard<br/>vehicle-status"]
+        audit["audit<br/>audit_logs<br/>actor / resource / action"]
+        files["files<br/>upload/image<br/>upload/file"]
+        admin["admin<br/>users / company_settings<br/>navigation"]
+    end
+
+    access -->|"current_user / 权限 / owner scope"| admin
+    access -->|"current_user / 权限 / owner scope"| procurement
+    access -->|"current_user / 权限 / owner scope"| sales
+    access -->|"current_user / 权限 / owner scope"| finance
+    access -->|"current_user / 权限 / owner scope"| reporting
+
+    catalog -->|"商品快照 / SKU"| procurement
+    catalog -->|"商品快照 / SKU"| sales
+    partners -->|"供应商"| procurement
+    partners -->|"客户 / 经销商 / 车主"| sales
+    partners -->|"验车点 / 验车员"| inspection
+    warehouses -->|"仓库名 / 默认仓库"| procurement
+    warehouses -->|"仓库名 / 默认仓库"| sales
+
+    procurement -->|"确认入库 +stock<br/>创建/更新 vehicle_units"| inventory
+    procurement -->|"采购退货 / 换货<br/>库存与台账一致性"| inventory
+    sales -->|"确认出库 -stock<br/>vehicle_units -> out_stock"| inventory
+    sales -->|"销售退货 / 换货<br/>库存与台账一致性"| inventory
+    inspection -->|"inspection_status<br/>plate_status"| inventory
+
+    sales -->|"自动收入记录 / 实收流水"| finance
+    finance -->|"账户余额 / 经营收支"| reporting
+    inventory -->|"库存与车辆状态"| reporting
+    procurement -->|"采购单据统计"| reporting
+    sales -->|"销售单据统计"| reporting
+
+    files -.->|"附件 / 图片 / 凭证"| catalog
+    files -.->|"证件图片"| partners
+    files -.->|"财务附件"| finance
+
+    procurement -.->|"create / update / confirm"| audit
+    sales -.->|"create / update / confirm"| audit
+    finance -.->|"pay / adjust / update"| audit
+    admin -.->|"管理动作"| audit
+
+    risk["高风险协作点<br/>库存数量 + 单车流转<br/>单据状态 + 财务联动<br/>权限作用域 + 数据隔离"]
+    risk -.-> inventory
+    risk -.-> finance
+    risk -.-> access
+
+    classDef gov fill:#f3e8ff,stroke:#7c3aed,stroke-width:1.5px,color:#3b0764;
+    classDef master fill:#dbeafe,stroke:#2563eb,stroke-width:1.5px,color:#172554;
+    classDef tx fill:#dcfce7,stroke:#16a34a,stroke-width:1.5px,color:#14532d;
+    classDef money fill:#fef3c7,stroke:#d97706,stroke-width:1.5px,color:#78350f;
+    classDef view fill:#e0f2fe,stroke:#0891b2,stroke-width:1.5px,color:#164e63;
+    classDef risk fill:#fee2e2,stroke:#dc2626,stroke-width:2px,color:#7f1d1d;
+
+    class access,admin,audit,files gov;
+    class catalog,partners,warehouses master;
+    class procurement,sales,inspection tx;
+    class inventory master;
+    class finance money;
+    class reporting view;
+    class risk risk;

@@ -1,0 +1,246 @@
+name: CI
+
+on:
+  pull_request:
+    branches:
+      - main
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    name: install lint test build
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Discover project directories
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          find . \
+            \( -path "./.git" -o -path "*/node_modules" -o -path "*/.next" \) -prune \
+            -o -name package.json -print \
+            | sort \
+            | while IFS= read -r package_file; do dirname "$package_file"; done \
+            > "$RUNNER_TEMP/node-projects.txt"
+
+          find . \
+            \( -path "./.git" -o -path "*/.venv" -o -path "*/__pycache__" \) -prune \
+            -o \( -name requirements.txt -o -name pyproject.toml \) -print \
+            | sort \
+            | while IFS= read -r python_file; do dirname "$python_file"; done \
+            | sort -u \
+            > "$RUNNER_TEMP/python-projects.txt"
+
+          echo "Node projects:"
+          if [ -s "$RUNNER_TEMP/node-projects.txt" ]; then
+            cat "$RUNNER_TEMP/node-projects.txt"
+          else
+            echo "::notice title=Node discovery::No package.json files found."
+          fi
+
+          echo "Python projects:"
+          if [ -s "$RUNNER_TEMP/python-projects.txt" ]; then
+            cat "$RUNNER_TEMP/python-projects.txt"
+          else
+            echo "::notice title=Python discovery::No requirements.txt or pyproject.toml files found."
+          fi
+
+      - name: Install Node dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          if [ ! -s "$RUNNER_TEMP/node-projects.txt" ]; then
+            echo "::notice title=Node install::No Node projects found; skipping."
+            exit 0
+          fi
+
+          while IFS= read -r project_dir; do
+            echo "::group::npm install in ${project_dir}"
+            pushd "$project_dir" >/dev/null
+            if [ -f package-lock.json ] || [ -f npm-shrinkwrap.json ]; then
+              npm ci
+            else
+              echo "::notice title=Node install::${project_dir} has no npm lockfile; using npm install."
+              npm install
+            fi
+            popd >/dev/null
+            echo "::endgroup::"
+          done < "$RUNNER_TEMP/node-projects.txt"
+
+      - name: Install Python dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          if [ ! -s "$RUNNER_TEMP/python-projects.txt" ]; then
+            echo "::notice title=Python install::No Python projects found; skipping."
+            exit 0
+          fi
+
+          python -m pip install --upgrade pip
+
+          while IFS= read -r project_dir; do
+            echo "::group::python install in ${project_dir}"
+            if [ -f "${project_dir}/requirements.txt" ]; then
+              python -m pip install -r "${project_dir}/requirements.txt"
+            fi
+            if [ -f "${project_dir}/pyproject.toml" ]; then
+              python -m pip install -e "${project_dir}"
+            fi
+            echo "::endgroup::"
+          done < "$RUNNER_TEMP/python-projects.txt"
+
+      - name: Lint Node projects
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          if [ ! -s "$RUNNER_TEMP/node-projects.txt" ]; then
+            echo "::notice title=Node lint::No Node projects found; skipping."
+            exit 0
+          fi
+
+          while IFS= read -r project_dir; do
+            echo "::group::npm lint in ${project_dir}"
+            pushd "$project_dir" >/dev/null
+            if node -e "const p=require('./package.json'); process.exit(p.scripts && p.scripts.lint ? 0 : 1)"; then
+              npm run lint
+            else
+              echo "::notice title=Missing npm lint script::${project_dir} has no lint script; running npm run lint --if-present."
+              npm run lint --if-present
+            fi
+            popd >/dev/null
+            echo "::endgroup::"
+          done < "$RUNNER_TEMP/node-projects.txt"
+
+      - name: Lint Python projects
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          if [ ! -s "$RUNNER_TEMP/python-projects.txt" ]; then
+            echo "::notice title=Python lint::No Python projects found; skipping."
+            exit 0
+          fi
+
+          while IFS= read -r project_dir; do
+            echo "::group::python lint in ${project_dir}"
+            if python -m ruff --version >/dev/null 2>&1; then
+              python -m ruff check "$project_dir"
+            elif python -m flake8 --version >/dev/null 2>&1; then
+              python -m flake8 "$project_dir"
+            else
+              echo "::notice title=Python lint::${project_dir} has no configured ruff/flake8 lint tool; running compileall syntax check."
+              python -m compileall -q "$project_dir"
+            fi
+            echo "::endgroup::"
+          done < "$RUNNER_TEMP/python-projects.txt"
+
+      - name: Test Node projects
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          if [ ! -s "$RUNNER_TEMP/node-projects.txt" ]; then
+            echo "::notice title=Node test::No Node projects found; skipping."
+            exit 0
+          fi
+
+          while IFS= read -r project_dir; do
+            echo "::group::npm test in ${project_dir}"
+            pushd "$project_dir" >/dev/null
+            if node -e "const p=require('./package.json'); process.exit(p.scripts && p.scripts.test ? 0 : 1)"; then
+              npm test
+            else
+              echo "::notice title=Missing npm test script::${project_dir} has no test script; running npm test --if-present."
+              npm test --if-present
+            fi
+            popd >/dev/null
+            echo "::endgroup::"
+          done < "$RUNNER_TEMP/node-projects.txt"
+
+      - name: Test Python projects
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          if [ ! -s "$RUNNER_TEMP/python-projects.txt" ]; then
+            echo "::notice title=Python test::No Python projects found; skipping."
+            exit 0
+          fi
+
+          while IFS= read -r project_dir; do
+            echo "::group::pytest in ${project_dir}"
+            if [ -d "${project_dir}/tests" ] || [ -f "${project_dir}/pytest.ini" ]; then
+              pushd "$project_dir" >/dev/null
+              python -m pytest
+              popd >/dev/null
+            else
+              echo "::notice title=Python test::${project_dir} has no tests directory or pytest.ini; skipping pytest."
+            fi
+            echo "::endgroup::"
+          done < "$RUNNER_TEMP/python-projects.txt"
+
+      - name: Build Node projects
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          if [ ! -s "$RUNNER_TEMP/node-projects.txt" ]; then
+            echo "::notice title=Node build::No Node projects found; skipping."
+            exit 0
+          fi
+
+          while IFS= read -r project_dir; do
+            echo "::group::npm build in ${project_dir}"
+            pushd "$project_dir" >/dev/null
+            if node -e "const p=require('./package.json'); process.exit(p.scripts && p.scripts.build ? 0 : 1)"; then
+              npm run build
+            else
+              echo "::notice title=Missing npm build script::${project_dir} has no build script; running npm run build --if-present."
+              npm run build --if-present
+            fi
+            popd >/dev/null
+            echo "::endgroup::"
+          done < "$RUNNER_TEMP/node-projects.txt"
+
+      - name: Build Python projects
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          if [ ! -s "$RUNNER_TEMP/python-projects.txt" ]; then
+            echo "::notice title=Python build::No Python projects found; skipping."
+            exit 0
+          fi
+
+          while IFS= read -r project_dir; do
+            echo "::group::python build in ${project_dir}"
+            if [ -f "${project_dir}/pyproject.toml" ]; then
+              python -m pip install build
+              python -m build "$project_dir"
+            else
+              echo "::notice title=Python build::${project_dir} has no pyproject.toml build configuration; skipping Python package build."
+            fi
+            echo "::endgroup::"
+          done < "$RUNNER_TEMP/python-projects.txt"

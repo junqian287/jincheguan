@@ -48,6 +48,19 @@ import { formatPrice } from "@/shared/lib/utils";
 import { usePersistentPageState } from "@/shared/layout/hooks/usePersistentPageState";
 
 const PAGE_SIZE = 10;
+const SOURCE_RELATED_ORDER_TYPES: RelatedOrderType[] = [
+  "采购下单",
+  "出库单",
+  "采购退货",
+  "采购换货",
+  "销售退货",
+  "销售换货",
+];
+const RELATED_ORDER_TYPE_OPTIONS: RelatedOrderType[] = [
+  "无",
+  "入库单",
+  ...SOURCE_RELATED_ORDER_TYPES,
+];
 
 function todayString() {
   return new Date().toISOString().slice(0, 10);
@@ -852,6 +865,9 @@ function FinancialRecordDialog({
   const isLockedPurchaseOrderRecord = Boolean(
     record?.related_order_type === "采购下单" && record.related_order_id
   );
+  const isSourceLinkedRecord = Boolean(
+    record?.related_order_id && SOURCE_RELATED_ORDER_TYPES.includes(record.related_order_type)
+  );
 
   useEffect(() => {
     if (!open) return;
@@ -885,6 +901,7 @@ function FinancialRecordDialog({
 
   useEffect(() => {
     if (!open) return;
+    if (isSourceLinkedRecord) return;
     if (categoryOptions.length === 0) {
       setCategory("");
       return;
@@ -892,7 +909,7 @@ function FinancialRecordDialog({
     if (!categoryOptions.includes(category)) {
       setCategory(categoryOptions[0]);
     }
-  }, [category, categoryOptions, open]);
+  }, [category, categoryOptions, isSourceLinkedRecord, open]);
 
   if (!open) return null;
 
@@ -901,19 +918,21 @@ function FinancialRecordDialog({
     if (!category.trim()) return;
     if (!Number.isFinite(normalizedAmount) || normalizedAmount <= 0) return;
     await onSubmit({
-      entry_type: isLockedPurchaseOrderRecord ? record!.entry_type : entryType,
-      category: isLockedPurchaseOrderRecord ? record!.category : category.trim(),
+      entry_type: isSourceLinkedRecord ? record!.entry_type : entryType,
+      category: isSourceLinkedRecord ? record!.category : category.trim(),
       amount: normalizedAmount,
-      occurred_at: new Date(`${occurredDate}T09:00:00`).toISOString(),
+      occurred_at: isSourceLinkedRecord
+        ? record!.occurred_at
+        : new Date(`${occurredDate}T09:00:00`).toISOString(),
       account_id: isLockedPurchaseOrderRecord ? record!.account_id || undefined : accountId || undefined,
-      counterparty_id: isLockedPurchaseOrderRecord ? record!.counterparty_id || undefined : counterpartyId || undefined,
-      counterparty_name: isLockedPurchaseOrderRecord ? record!.counterparty_name || undefined : counterpartyName || undefined,
+      counterparty_id: isSourceLinkedRecord ? record!.counterparty_id || undefined : counterpartyId || undefined,
+      counterparty_name: isSourceLinkedRecord ? record!.counterparty_name || undefined : counterpartyName || undefined,
       handler_name: handlerName.trim() || undefined,
       payment_method: record?.payment_method || undefined,
       status,
-      related_order_type: isLockedPurchaseOrderRecord ? record!.related_order_type : relatedOrderType,
+      related_order_type: isSourceLinkedRecord ? record!.related_order_type : relatedOrderType,
       related_order_id:
-        isLockedPurchaseOrderRecord
+        isSourceLinkedRecord
           ? record!.related_order_id || undefined
           : relatedOrderType === "无"
             ? undefined
@@ -938,12 +957,12 @@ function FinancialRecordDialog({
             <h3 className="text-[19px] font-medium tracking-tight">
               {record ? "编辑收支记录" : "新增收支记录"}
             </h3>
-            {isLockedPurchaseOrderRecord ? (
+            {isSourceLinkedRecord ? (
               <p
                 className="mt-2 text-[11px]"
                 style={{ color: "var(--color-warning)" }}
               >
-                采购下单生成，关键字段已锁定。
+                源单据生成，关键字段已锁定。
               </p>
             ) : null}
           </div>
@@ -966,7 +985,7 @@ function FinancialRecordDialog({
                   { value: "收入", label: "收入" },
                   { value: "支出", label: "支出" },
                 ]}
-                disabled={isLockedPurchaseOrderRecord}
+                disabled={isSourceLinkedRecord}
               />
             </Field>
             <Field label="收支分类">
@@ -974,7 +993,7 @@ function FinancialRecordDialog({
                 value={category}
                 onChange={setCategory}
                 options={categoryOptions.map((item) => ({ value: item, label: item }))}
-                disabled={isLockedPurchaseOrderRecord}
+                disabled={isSourceLinkedRecord}
               />
             </Field>
             <Field label="日期">
@@ -983,7 +1002,7 @@ function FinancialRecordDialog({
                 value={occurredDate}
                 onChange={(e) => setOccurredDate(e.target.value)}
                 className="input-ink w-full"
-                disabled={isLockedPurchaseOrderRecord}
+                disabled={isSourceLinkedRecord}
               />
             </Field>
             <Field label="金额">
@@ -1026,7 +1045,7 @@ function FinancialRecordDialog({
                     label: item.name,
                   })),
                 ]}
-                disabled={isLockedPurchaseOrderRecord}
+                disabled={isSourceLinkedRecord}
               />
             </Field>
             <Field label="结清状态">
@@ -1055,13 +1074,8 @@ function FinancialRecordDialog({
                   setRelatedOrderType(value as RelatedOrderType);
                   setRelatedOrderId("");
                 }}
-                options={[
-                  { value: "无", label: "无" },
-                  { value: "入库单", label: "入库单" },
-                  { value: "出库单", label: "出库单" },
-                  { value: "采购下单", label: "采购下单" },
-                ]}
-                disabled={isLockedPurchaseOrderRecord}
+                options={RELATED_ORDER_TYPE_OPTIONS.map((item) => ({ value: item, label: item }))}
+                disabled={isSourceLinkedRecord}
               />
             </Field>
             <Field label="关联单据">
@@ -1095,7 +1109,7 @@ function FinancialRecordDialog({
                     label: `${item.order_no} · ${item.counterparty_name ?? "未填往来单位"}`,
                   })),
                 ]}
-                disabled={relatedOrderType === "无" || isLockedPurchaseOrderRecord}
+                disabled={relatedOrderType === "无" || isSourceLinkedRecord}
               />
             </Field>
           </div>

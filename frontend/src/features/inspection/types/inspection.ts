@@ -28,6 +28,7 @@ export interface VehicleInspectionTaskItem {
   frame_number: string;
   result: string;
   result_remark: string | null;
+  result_reverted_at: string | null;
 }
 
 export interface VehicleInspectionTaskDetail extends VehicleInspectionTaskSummary {
@@ -42,6 +43,8 @@ export interface PlateVehicleRow {
   outbound_order_no: string | null;
   plate_status: string;
   plate_number: string | null;
+  plate_selection_scheduled_at: string | null;
+  plate_selection_site_id: string | null;
   inspection_status: string;
   needs_inspection: boolean;
 }

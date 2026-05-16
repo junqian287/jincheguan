@@ -46,8 +46,14 @@
 | POST | /api/v1/inspection/tasks | inspection | create_task | backend/app/modules/inspection/api/inspection_tasks.py |
 | GET | /api/v1/inspection/tasks/{task_id} | inspection | get_task | backend/app/modules/inspection/api/inspection_tasks.py |
 | POST | /api/v1/inspection/tasks/{task_id}/results | inspection | submit_task_results | backend/app/modules/inspection/api/inspection_tasks.py |
+| POST | /api/v1/inspection/vehicle-units/{frame_number}/cancel-current-inspection | inspection | cancel_current_inspection | backend/app/modules/inspection/api/inspection_tasks.py |
 | POST | /api/v1/inspection/vehicle-units/{frame_number}/number-picked | inspection | mark_number_picked | backend/app/modules/inspection/api/inspection_tasks.py |
 | POST | /api/v1/inspection/vehicle-units/{frame_number}/plate | inspection | record_plate_number | backend/app/modules/inspection/api/inspection_tasks.py |
+| PUT | /api/v1/inspection/vehicle-units/{frame_number}/plate-selection-schedule | inspection | update_plate_selection_schedule | backend/app/modules/inspection/api/inspection_tasks.py |
+| POST | /api/v1/inspection/vehicle-units/{frame_number}/revert-inspection-result | inspection | revert_inspection_result | backend/app/modules/inspection/api/inspection_tasks.py |
+| POST | /api/v1/inspection/vehicle-units/{frame_number}/revert-number-picked | inspection | revert_number_picked | backend/app/modules/inspection/api/inspection_tasks.py |
+| POST | /api/v1/inspection/vehicle-units/{frame_number}/revert-plate | inspection | revert_plate_number | backend/app/modules/inspection/api/inspection_tasks.py |
+| POST | /api/v1/inspection/vehicle-units/{frame_number}/revert-plate-shipment | inspection | revert_plate_shipment | backend/app/modules/inspection/api/inspection_tasks.py |
 | POST | /api/v1/inspection/vehicle-units/{frame_number}/ship-plate | inspection | mark_plate_shipped | backend/app/modules/inspection/api/inspection_tasks.py |
 | GET | /api/v1/navigation-items | navigation-items | list_navigation_items | backend/app/modules/admin/api/navigation.py |
 | PUT | /api/v1/navigation-items | navigation-items | update_navigation_items | backend/app/modules/admin/api/navigation.py |
@@ -138,6 +144,8 @@
 | POST | /api/v1/users | users | create_user | backend/app/modules/admin/api/users.py |
 | PUT | /api/v1/users/{user_id} | users | update_user | backend/app/modules/admin/api/users.py |
 | PUT | /api/v1/users/{user_id}/reset-password | users | reset_password | backend/app/modules/admin/api/users.py |
+| GET | /api/v1/vehicle-status | vehicle-status | list_vehicle_status | backend/app/modules/reporting/api/vehicle_status.py |
+| PUT | /api/v1/vehicle-status/vehicle-units/{frame_number}/owner-counterparty | vehicle-status | bind_owner_counterparty | backend/app/modules/reporting/api/vehicle_status.py |
 | GET | /api/v1/vehicles | vehicles | list_vehicles | backend/app/modules/catalog/api/vehicles.py |
 | POST | /api/v1/vehicles | vehicles | create_vehicle | backend/app/modules/catalog/api/vehicles.py |
 | GET | /api/v1/vehicles/brands | vehicles | list_brands | backend/app/modules/catalog/api/vehicles.py |

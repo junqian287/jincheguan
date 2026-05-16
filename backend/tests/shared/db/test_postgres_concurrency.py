@@ -194,6 +194,7 @@ async def test_postgres_concurrent_stock_out_confirm_blocks_double_sale(
                         "quantity": 1,
                         "unit_price": 4399,
                         "frame_numbers": [frame_number],
+                        "vehicle_unit_inputs": [{"plate_handling_type": "self"}],
                     }
                 ],
             },

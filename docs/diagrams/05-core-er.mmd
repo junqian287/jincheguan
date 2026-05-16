@@ -1,0 +1,90 @@
+%%{init: {"theme": "base", "themeVariables": {"fontFamily": "Inter, PingFang SC, Microsoft YaHei, Arial", "primaryTextColor": "#0f172a", "lineColor": "#475569", "primaryBorderColor": "#334155"}}}%%
+flowchart LR
+    subgraph PRODUCT["商品 / 库存"]
+        users["users<br/>id PK<br/>tenant_id<br/>role / permission_codes"]
+        vehicles["vehicles<br/>id PK<br/>owner_user_id FK<br/>brand / model_name<br/>product_type / status"]
+        skus["vehicle_skus<br/>id PK<br/>vehicle_id FK<br/>color<br/>stock"]
+        units["vehicle_units<br/>frame_number PK<br/>vehicle_id / sku_id<br/>order_no / status<br/>outbound_order_no<br/>inspection_status / plate_status"]
+        warehouses["warehouses<br/>id PK<br/>owner_user_id FK<br/>name / is_default / status"]
+    end
+
+    subgraph PROCUREMENT["采购"]
+        purchaseOrders["purchase_orders<br/>id PK<br/>order_no / status<br/>supplier_name<br/>total_quantity / total_amount"]
+        purchaseItems["purchase_order_items<br/>order_id FK<br/>vehicle_id / sku_id<br/>quantity / unit_cost"]
+        stockIn["stock_in_orders<br/>id PK<br/>order_no / status<br/>supplier_name / warehouse_name"]
+        stockInItems["stock_in_order_items<br/>order_id FK<br/>vehicle_id / sku_id<br/>quantity / frame_numbers"]
+        stockMovements["stock_movements<br/>order_id FK<br/>sku_id<br/>quantity_before/change/after"]
+        purchaseReturns["purchase_return_orders<br/>id PK<br/>order_no / status<br/>frame_numbers"]
+        purchaseExchanges["purchase_exchange_orders<br/>id PK<br/>order_no / status<br/>from_sku_id / to_sku_id"]
+    end
+
+    subgraph SALES["销售"]
+        stockOut["stock_out_orders<br/>id PK<br/>order_no / status<br/>outbound_type / customer_name<br/>account_id / received_amount"]
+        stockOutItems["stock_out_order_items<br/>order_id FK<br/>vehicle_id / sku_id<br/>quantity / frame_numbers"]
+        stockOutMovements["stock_out_movements<br/>order_id FK<br/>sku_id<br/>quantity_before/change/after"]
+        salesReturns["sales_return_orders<br/>id PK<br/>source_stock_out_order_id<br/>source_stock_out_order_no<br/>status"]
+        salesExchanges["sales_exchange_orders<br/>id PK<br/>source_stock_out_order_id<br/>source_stock_out_order_no<br/>status"]
+    end
+
+    subgraph FINANCE["财务 / 往来"]
+        counterparties["counterparties<br/>id PK<br/>owner_user_id FK<br/>name / roles / status"]
+        accounts["accounts<br/>id PK<br/>account_no<br/>name / balance / status"]
+        financialRecords["financial_records<br/>id PK<br/>record_no<br/>entry_type / status<br/>account_id / counterparty_id<br/>related_order_type / related_order_id"]
+        accountTx["account_transactions<br/>id PK<br/>account_id FK<br/>entry_type / amount<br/>balance_before / balance_after<br/>source_id / source_no"]
+    end
+
+    subgraph GOV["治理 / 单号 / 幂等"]
+        auditLogs["audit_logs<br/>id PK<br/>actor_user_id<br/>resource_type / resource_id<br/>action / summary"]
+        sequences["document_sequences<br/>namespace / prefix<br/>last_value"]
+        idempotency["idempotency_requests<br/>operation<br/>idempotency_key<br/>resource_id"]
+    end
+
+    users -->|"1:N owner_user_id"| vehicles
+    vehicles -->|"1:N"| skus
+    skus -->|"1:N sku_id"| units
+    users -->|"1:N owner_user_id"| warehouses
+
+    purchaseOrders -->|"1:N"| purchaseItems
+    stockIn -->|"1:N"| stockInItems
+    stockIn -->|"1:N"| stockMovements
+    stockIn -->|"1:N order_id"| units
+    skus -->|"被采购明细引用"| purchaseItems
+    skus -->|"被入库明细引用"| stockInItems
+
+    stockOut -->|"1:N"| stockOutItems
+    stockOut -->|"1:N"| stockOutMovements
+    stockOut -->|"1:N outbound_order_id"| units
+    skus -->|"被出库明细引用"| stockOutItems
+    stockOut -->|"源单弱关联"| salesReturns
+    stockOut -->|"源单弱关联"| salesExchanges
+
+    counterparties -->|"供应商 / 客户 / 车主"| stockIn
+    counterparties -->|"客户 / 经销商"| stockOut
+    counterparties -->|"counterparty_id"| financialRecords
+    accounts -->|"account_id"| financialRecords
+    accounts -->|"1:N"| accountTx
+    financialRecords -->|"source_id=record.id"| accountTx
+    stockOut -->|"related_order_id<br/>related_order_type=出库单"| financialRecords
+
+    sequences -.->|"生成 order_no / record_no / account_no"| purchaseOrders
+    sequences -.-> stockIn
+    sequences -.-> stockOut
+    sequences -.-> financialRecords
+    idempotency -.->|"防重复确认"| stockIn
+    idempotency -.->|"防重复确认"| stockOut
+    auditLogs -.->|"记录关键动作"| purchaseOrders
+    auditLogs -.-> stockIn
+    auditLogs -.-> stockOut
+    auditLogs -.-> financialRecords
+
+    classDef product fill:#dbeafe,stroke:#2563eb,stroke-width:1.5px,color:#172554;
+    classDef procurement fill:#dcfce7,stroke:#16a34a,stroke-width:1.5px,color:#14532d;
+    classDef sales fill:#e0f2fe,stroke:#0891b2,stroke-width:1.5px,color:#164e63;
+    classDef finance fill:#fef3c7,stroke:#d97706,stroke-width:1.5px,color:#78350f;
+    classDef gov fill:#f3e8ff,stroke:#7c3aed,stroke-width:1.5px,color:#3b0764;
+
+    class users,vehicles,skus,units,warehouses product;
+    class purchaseOrders,purchaseItems,stockIn,stockInItems,stockMovements,purchaseReturns,purchaseExchanges procurement;
+    class stockOut,stockOutItems,stockOutMovements,salesReturns,salesExchanges sales;
+    class counterparties,accounts,financialRecords,accountTx finance;
+    class auditLogs,sequences,idempotency gov;

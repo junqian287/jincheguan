@@ -1,0 +1,65 @@
+%%{init: {"theme": "base", "themeVariables": {"fontFamily": "Inter, PingFang SC, Microsoft YaHei, Arial", "primaryTextColor": "#0f172a", "lineColor": "#475569", "primaryBorderColor": "#334155"}}}%%
+flowchart LR
+    subgraph IN["确认入库 stock_in_orders"]
+        direction TB
+        inDraft["创建 / 更新草稿"]
+        inValidate["确认前校验<br/>供应商 / 经办人 / 明细"]
+        inFrame["两轮车 / 三轮车<br/>校验车架号格式与数量"]
+        inLock["锁定资源<br/>lock_frame_number_keys<br/>lock_owned_skus"]
+        inStock["+ vehicle_skus.stock"]
+        inMovement["写 stock_movements<br/>movement_type=入库确认"]
+        inUnit["upsert vehicle_units<br/>status=in_stock<br/>order_no / warehouse / supplier"]
+        inDone["stock_in_orders.status=已入库<br/>confirmed_at"]
+        inAudit["audit_logs<br/>action=confirm"]
+        inWarn["入库风险<br/>车架号重复<br/>车架号数量与入库数量不一致<br/>非车架号品类录入了车架号"]
+    end
+
+    subgraph CENTER["共享库存资源"]
+        direction TB
+        sku[("vehicle_skus<br/>sku_id / color / stock")]
+        units[("vehicle_units<br/>frame_number / sku_id / status<br/>inspection_status / plate_status")]
+        locks["库存锁 / 车架号锁<br/>防重复提交与并发占用"]
+    end
+
+    subgraph OUT["确认出库 stock_out_orders"]
+        direction TB
+        outDraft["创建 / 更新草稿"]
+        outValidate["确认前校验<br/>客户 / 经办人 / 明细<br/>实收有值必须选账户<br/>上牌方式必须选择"]
+        outLock["锁定资源<br/>lock_owned_skus<br/>lock status=in_stock vehicle_units"]
+        outCheck["检查库存与占用<br/>sku.stock >= quantity<br/>车架号属于该 SKU<br/>未被其他已出库单占用"]
+        outStock["- vehicle_skus.stock"]
+        outMovement["写 stock_out_movements<br/>movement_type=出库确认"]
+        outUnit["更新 vehicle_units<br/>status=out_stock<br/>outbound_order_no / customer<br/>inspection_status / plate_status"]
+        outDone["stock_out_orders.status=已出库<br/>confirmed_at"]
+        outFinance["自动创建 financial_records<br/>entry_type=收入<br/>related_order_type=出库单"]
+        outAccount["同步 account_transactions<br/>仅实收金额入账时"]
+        outAudit["audit_logs<br/>action=confirm"]
+        outWarn["出库风险<br/>库存不足<br/>车架号被其他已出库单占用<br/>实收金额有值但未选账户<br/>上牌方式未选择"]
+    end
+
+    inDraft --> inValidate --> inFrame --> inLock --> inStock --> inMovement --> inUnit --> inDone --> inAudit
+    inFrame -.-> inWarn
+    inLock --> locks
+    inStock -->|"+stock"| sku
+    inUnit -->|"status=in_stock"| units
+
+    locks --> outLock
+    sku -->|"可用数量"| outCheck
+    units -->|"in_stock 车架号"| outCheck
+    outDraft --> outValidate --> outLock --> outCheck --> outStock --> outMovement --> outUnit --> outDone --> outFinance --> outAccount --> outAudit
+    outValidate -.-> outWarn
+    outCheck -.-> outWarn
+    outStock -->|"-stock"| sku
+    outUnit -->|"status=out_stock"| units
+
+    classDef in fill:#dcfce7,stroke:#16a34a,stroke-width:1.5px,color:#14532d;
+    classDef out fill:#dbeafe,stroke:#2563eb,stroke-width:1.5px,color:#172554;
+    classDef center fill:#ecfccb,stroke:#65a30d,stroke-width:2px,color:#365314;
+    classDef money fill:#fef3c7,stroke:#d97706,stroke-width:1.5px,color:#78350f;
+    classDef warn fill:#fee2e2,stroke:#dc2626,stroke-width:2px,color:#7f1d1d;
+
+    class inDraft,inValidate,inFrame,inLock,inStock,inMovement,inUnit,inDone,inAudit in;
+    class outDraft,outValidate,outLock,outCheck,outStock,outMovement,outUnit,outDone,outAudit out;
+    class outFinance,outAccount money;
+    class sku,units,locks center;
+    class inWarn,outWarn warn;

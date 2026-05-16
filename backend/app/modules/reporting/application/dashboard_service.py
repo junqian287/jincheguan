@@ -290,10 +290,18 @@ class DashboardService:
         return pending_document_count, todo_items
 
     async def _get_unsettled_snapshot(self) -> tuple[Decimal, int]:
+        source_related_order_types = (
+            "采购下单",
+            "出库单",
+            "采购退货",
+            "采购换货",
+            "销售退货",
+            "销售换货",
+        )
         unsettled_base_amount = case(
             (
                 and_(
-                    FinancialRecord.related_order_type == "采购下单",
+                    FinancialRecord.related_order_type.in_(source_related_order_types),
                     FinancialRecord.reference_amount.is_not(None),
                     FinancialRecord.reference_amount > FinancialRecord.amount,
                 ),
@@ -301,7 +309,7 @@ class DashboardService:
             ),
             (
                 and_(
-                    FinancialRecord.related_order_type == "采购下单",
+                    FinancialRecord.related_order_type.in_(source_related_order_types),
                     FinancialRecord.reference_amount.is_not(None),
                     FinancialRecord.reference_amount <= FinancialRecord.amount,
                 ),
