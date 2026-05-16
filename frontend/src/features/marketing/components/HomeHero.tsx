@@ -2,17 +2,17 @@
 
 import dynamic from "next/dynamic";
 
-const ColorBendsHero = dynamic(
+const AppleStyleLanding = dynamic(
   () =>
-    import("@/features/marketing/components/ColorBendsHero").then(
-      (mod) => mod.ColorBendsHero
+    import("@/features/marketing/components/AppleStyleLanding").then(
+      (mod) => mod.AppleStyleLanding
     ),
   {
     ssr: false,
-    loading: () => <div className="min-h-screen bg-[#f6f4ef]" />,
+    loading: () => <div className="min-h-screen bg-white" />,
   }
 );
 
 export function HomeHero() {
-  return <ColorBendsHero />;
+  return <AppleStyleLanding />;
 }
