@@ -255,17 +255,24 @@ async def test_color_groups_are_isolated_by_company_scope(client: AsyncClient):
     )
     assert group_res.status_code == 201
 
-    register_res = await client.post(
-        "/api/v1/auth/register",
+    create_company_res = await client.post(
+        "/api/v1/platform/companies",
         json={
             "username": "color_group_company",
             "company_name": "颜色组隔离公司",
             "real_name": "颜色组测试管理员",
-            "password": "test123456",
+            "password": "Color-group-2026",
+            "access_status": "试用",
+            "trial_days": 7,
         },
     )
-    assert register_res.status_code == 201
-    login = register_res.json()
+    assert create_company_res.status_code == 201
+    login_res = await client.post(
+        "/api/v1/auth/login",
+        json={"username": "color_group_company", "password": "Color-group-2026"},
+    )
+    assert login_res.status_code == 200
+    login = login_res.json()
 
     client.headers["Authorization"] = f"Bearer {login['access_token']}"
     isolated_res = await client.get("/api/v1/color-groups")

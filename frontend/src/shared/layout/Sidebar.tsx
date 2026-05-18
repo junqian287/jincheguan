@@ -6,6 +6,7 @@ import { usePathname } from "next/navigation";
 import {
   ArrowUpDown,
   ArrowLeft,
+  Building2,
   ChevronRight,
   FileSearch,
   LayoutGrid,
@@ -120,6 +121,15 @@ export function Sidebar({
               description: "维护员工账号、角色和授权。",
               icon: Shield,
               href: "/system-users",
+            }
+          : null,
+        user?.is_platform_admin
+          ? {
+              key: "platform-companies",
+              label: "平台开户",
+              description: "开通客户公司、试用和正式访问权限。",
+              icon: Building2,
+              href: "/platform/companies",
             }
           : null,
         hasPermission(user, "audit.view")

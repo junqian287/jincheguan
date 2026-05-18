@@ -23,8 +23,8 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def frame_number_for(index: int) -> str:
-    return f"L6LOAD{index:011d}"
+def frame_number_for(unique_suffix: str, index: int) -> str:
+    return f"L6{unique_suffix.upper()[:4]}{index:011d}"
 
 
 @dataclass
@@ -77,6 +77,7 @@ async def login(client: httpx.AsyncClient, username: str, password: str) -> str:
 
 
 async def create_vehicle(client: httpx.AsyncClient, unique_suffix: str) -> dict:
+    color_group = await create_color_group(client, unique_suffix)
     response = await request_with_retry(
         client,
         "POST",
@@ -84,6 +85,7 @@ async def create_vehicle(client: httpx.AsyncClient, unique_suffix: str) -> dict:
         json={
             "brand": "压测品牌",
             "model_name": f"压测车型-{unique_suffix}",
+            "color_group_id": color_group["id"],
             "vehicle_category": "三轮车",
             "vehicle_type": "三开",
             "battery_spec": "60V45Ah",
@@ -92,6 +94,21 @@ async def create_vehicle(client: httpx.AsyncClient, unique_suffix: str) -> dict:
             "wholesale_price": 3980,
             "status": "在售",
             "skus": [{"color": "压测灰"}],
+        },
+    )
+    response.raise_for_status()
+    return response.json()
+
+
+async def create_color_group(client: httpx.AsyncClient, unique_suffix: str) -> dict:
+    response = await request_with_retry(
+        client,
+        "POST",
+        "/api/v1/color-groups",
+        json={
+            "brand": "压测品牌",
+            "name": f"压测色系-{unique_suffix}",
+            "colors": ["压测灰"],
         },
     )
     response.raise_for_status()
@@ -114,8 +131,13 @@ async def create_account(client: httpx.AsyncClient, unique_suffix: str) -> dict:
     return response.json()
 
 
-async def stock_in_inventory(client: httpx.AsyncClient, sku_id: str, total_orders: int) -> None:
-    frame_numbers = [frame_number_for(index) for index in range(1, total_orders + 1)]
+async def stock_in_inventory(
+    client: httpx.AsyncClient,
+    sku_id: str,
+    total_orders: int,
+    unique_suffix: str,
+) -> None:
+    frame_numbers = [frame_number_for(unique_suffix, index) for index in range(1, total_orders + 1)]
     response = await request_with_retry(
         client,
         "POST",
@@ -142,6 +164,7 @@ async def confirm_stock_out(
     *,
     sku_id: str,
     account_id: str,
+    unique_suffix: str,
     index: int,
     semaphore: asyncio.Semaphore,
 ) -> TimedResult:
@@ -160,7 +183,8 @@ async def confirm_stock_out(
                         "sku_id": sku_id,
                         "quantity": 1,
                         "unit_price": 3980,
-                        "frame_numbers": [frame_number_for(index)],
+                        "frame_numbers": [frame_number_for(unique_suffix, index)],
+                        "vehicle_unit_inputs": [{"plate_handling_type": "self"}],
                     }
                 ],
             },
@@ -200,7 +224,7 @@ async def main() -> int:
         sku_id = vehicle["skus"][0]["id"]
 
         print(f"[load-test] seeding inventory orders={args.orders}")
-        await stock_in_inventory(client, sku_id, args.orders)
+        await stock_in_inventory(client, sku_id, args.orders, unique_suffix)
 
         semaphore = asyncio.Semaphore(args.concurrency)
         started_at = time.perf_counter()
@@ -210,6 +234,7 @@ async def main() -> int:
                     client,
                     sku_id=sku_id,
                     account_id=account["id"],
+                    unique_suffix=unique_suffix,
                     index=index,
                     semaphore=semaphore,
                 )

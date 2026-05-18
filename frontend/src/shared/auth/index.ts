@@ -8,7 +8,6 @@ export {
   DEFAULT_AUTHENTICATED_PATH,
   LOGIN_PATH,
   PRICING_PATH,
-  REGISTER_PATH,
 } from "@/shared/auth/constants";
 export type * from "@/shared/auth/types/auth";
 export type * from "@/shared/auth/types/user";

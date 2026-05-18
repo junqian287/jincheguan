@@ -5,6 +5,7 @@ from sqlalchemy import JSON, CheckConstraint, DateTime, Integer, String, func
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
+from app.shared.config.settings import settings
 from app.shared.security.permissions import get_effective_permissions
 from app.shared.db.database import Base
 
@@ -21,10 +22,13 @@ class User(Base):
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     tenant_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True, index=True)
+    auth_user_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), nullable=True, unique=True, index=True
+    )
     company_name: Mapped[str | None] = mapped_column(String(100), nullable=True)
     username: Mapped[str] = mapped_column(String(50), nullable=False, unique=True, index=True)
     phone: Mapped[str | None] = mapped_column(String(30), nullable=True, unique=True, index=True)
-    password_hash: Mapped[str] = mapped_column(String(255), nullable=False)
+    password_hash: Mapped[str | None] = mapped_column(String(255), nullable=True)
     real_name: Mapped[str] = mapped_column(String(50), nullable=False)
     role: Mapped[str] = mapped_column(
         String(20), nullable=False, default="店长", server_default="店长", index=True
@@ -63,6 +67,10 @@ class User(Base):
     @property
     def is_company_admin(self) -> bool:
         return self.role == "超级管理员"
+
+    @property
+    def is_platform_admin(self) -> bool:
+        return settings.is_platform_admin_user_id(self.id)
 
     @property
     def permissions(self) -> list[str]:

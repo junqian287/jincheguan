@@ -13,6 +13,16 @@ export type PermissionCode =
 
 export type UserRole = "超级管理员" | "店长" | "销售" | "财务" | "仓管";
 export type UserStatus = "启用" | "停用";
+export type CompanyAccessStatus = "试用" | "正式" | "停用";
+
+export interface CompanyAccessSummary {
+  status: CompanyAccessStatus;
+  trial_started_at: string | null;
+  trial_ends_at: string | null;
+  activated_at: string | null;
+  suspended_at: string | null;
+  note: string | null;
+}
 
 export interface User {
   id: string;
@@ -24,8 +34,10 @@ export interface User {
   real_name: string;
   role: UserRole;
   is_company_admin: boolean;
+  is_platform_admin: boolean;
   permissions: PermissionCode[];
   status: UserStatus;
+  company_access: CompanyAccessSummary | null;
   avatar_url: string | null;
   last_login_at: string | null;
   trial_started_at: string | null;

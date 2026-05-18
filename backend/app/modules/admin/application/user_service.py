@@ -4,6 +4,7 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.shared.config.settings import settings
 from app.shared.web.exceptions import BadRequestError, NotFoundError
 from app.shared.security.permissions import has_permission, normalize_permission_codes
 from app.shared.security.security import assert_password_strength, get_password_hash
@@ -17,6 +18,12 @@ from app.modules.identity.contracts.user import (
 )
 from app.modules.audit.application.audit_log_service import log_audit_event
 from app.shared.db.query_utils import count_rows, paginate_scalars
+from app.modules.identity.application.auth_providers import (
+    AuthProviderError,
+    SupabaseAuthProvider,
+    build_supabase_auth_email,
+    build_supabase_user_metadata,
+)
 
 
 class UserService:
@@ -52,12 +59,39 @@ class UserService:
         await self._ensure_unique(None, normalized_username, normalized_phone)
         await self._ensure_current_user_company_scope()
         permission_codes = self._normalize_permissions(data.role, data.permissions)
+        user_id = uuid.uuid4()
+        supabase_user_id: uuid.UUID | None = None
+        supabase_provider: SupabaseAuthProvider | None = None
+        if settings.AUTH_PROVIDER == "supabase":
+            supabase_provider = SupabaseAuthProvider()
+            try:
+                supabase_user = await supabase_provider.create_user(
+                    email=build_supabase_auth_email(normalized_username),
+                    password=data.password,
+                    phone=normalized_phone,
+                    metadata=build_supabase_user_metadata(
+                        local_user_id=str(user_id),
+                        username=normalized_username,
+                        phone=normalized_phone,
+                        real_name=data.real_name.strip(),
+                        tenant_id=str(self.company_id),
+                        role=data.role,
+                    ),
+                )
+            except AuthProviderError as exc:
+                raise BadRequestError("账号信息无法使用，请更换后重试") from exc
+            supabase_user_id = supabase_user.id
+
         user = User(
+            id=user_id,
             tenant_id=self.company_id,
+            auth_user_id=supabase_user_id,
             company_name=self.current_user.company_name or self.current_user.real_name.strip(),
             username=normalized_username,
             phone=normalized_phone,
-            password_hash=get_password_hash(data.password),
+            password_hash=(
+                None if settings.AUTH_PROVIDER == "supabase" else get_password_hash(data.password)
+            ),
             real_name=data.real_name.strip(),
             role=data.role,
             permission_codes=permission_codes,
@@ -67,6 +101,8 @@ class UserService:
         try:
             await self.db.flush()
         except IntegrityError as exc:
+            if supabase_provider is not None and supabase_user_id is not None:
+                await self._try_delete_supabase_user(supabase_provider, supabase_user_id)
             self._raise_identity_integrity_error(exc)
         await self.db.refresh(user)
         out = UserOut.model_validate(user)
@@ -89,6 +125,7 @@ class UserService:
         next_role = data.role if data.role is not None else user.role
         next_status = data.status if data.status is not None else user.status
         next_permissions = self._resolve_next_permissions(user, next_role, data)
+        old_phone = user.phone
         await self._ensure_company_admin_guard(user, next_role, next_status)
         self._ensure_self_management_guard(user, next_permissions, next_status)
         if data.phone is not None:
@@ -101,6 +138,10 @@ class UserService:
         if data.status is not None:
             user.status = data.status
         await self._ensure_unique(user.id, user.username, user.phone)
+        phone_changed = data.phone is not None and user.phone != old_phone
+        metadata_changed = data.real_name is not None or data.role is not None or phone_changed
+        if metadata_changed:
+            await self._sync_supabase_user_identity(user, sync_phone=phone_changed)
         try:
             await self.db.flush()
         except IntegrityError as exc:
@@ -131,7 +172,11 @@ class UserService:
             username=user.username,
             phone=user.phone,
         )
-        user.password_hash = get_password_hash(data.password)
+        if settings.AUTH_PROVIDER == "supabase":
+            await self._reset_supabase_password(user, data.password)
+        user.password_hash = (
+            None if settings.AUTH_PROVIDER == "supabase" else get_password_hash(data.password)
+        )
         user.auth_version += 1
         await self.db.flush()
         await log_audit_event(
@@ -237,3 +282,47 @@ class UserService:
             return None
         stripped = value.strip()
         return stripped or None
+
+    async def _reset_supabase_password(self, user: User, password: str) -> None:
+        provider = SupabaseAuthProvider()
+        if user.auth_user_id is not None:
+            try:
+                await provider.update_user_password(user.auth_user_id, password)
+            except AuthProviderError as exc:
+                raise BadRequestError("密码重置失败，请稍后重试") from exc
+            return
+
+        try:
+            supabase_user = await provider.create_user(
+                email=build_supabase_auth_email(user.username),
+                password=password,
+                phone=user.phone,
+                metadata=build_supabase_user_metadata(user),
+            )
+        except AuthProviderError as exc:
+            raise BadRequestError("密码重置失败，请稍后重试") from exc
+        user.auth_user_id = supabase_user.id
+
+    async def _sync_supabase_user_identity(self, user: User, *, sync_phone: bool) -> None:
+        if settings.AUTH_PROVIDER != "supabase" or user.auth_user_id is None:
+            return
+        if sync_phone and not user.phone:
+            raise BadRequestError("Supabase Auth 模式下不能清空已绑定账号手机号")
+        try:
+            await SupabaseAuthProvider().update_user(
+                user.auth_user_id,
+                phone=user.phone if sync_phone else None,
+                metadata=build_supabase_user_metadata(user),
+            )
+        except AuthProviderError as exc:
+            raise BadRequestError("账号信息更新失败，请稍后重试") from exc
+
+    @staticmethod
+    async def _try_delete_supabase_user(
+        provider: SupabaseAuthProvider,
+        auth_user_id: uuid.UUID,
+    ) -> None:
+        try:
+            await provider.delete_user(auth_user_id)
+        except AuthProviderError:
+            return

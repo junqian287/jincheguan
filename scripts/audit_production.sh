@@ -80,7 +80,43 @@ check_env_value() {
   if [ "${PUBLIC_REGISTRATION_ENABLED:-}" = "false" ]; then
     ok "PUBLIC_REGISTRATION_ENABLED=false"
   else
-    warn "PUBLIC_REGISTRATION_ENABLED is not false; public self-registration may be open"
+    fail "PUBLIC_REGISTRATION_ENABLED must be false"
+  fi
+
+  if [ -n "${PLATFORM_ADMIN_USER_IDS:-}" ]; then
+    ok "PLATFORM_ADMIN_USER_IDS is set"
+  else
+    fail "PLATFORM_ADMIN_USER_IDS is required"
+  fi
+
+  if [ "${AUTH_PROVIDER:-}" = "supabase" ]; then
+    ok "AUTH_PROVIDER=supabase"
+  else
+    fail "AUTH_PROVIDER must be supabase in production"
+  fi
+
+  if is_placeholder_value "${SUPABASE_API_URL:-}" || is_placeholder_value "${SUPABASE_AUTH_URL:-}"; then
+    fail "SUPABASE_API_URL or SUPABASE_AUTH_URL still contains a template placeholder"
+  elif [ -n "${SUPABASE_API_URL:-}" ] || [ -n "${SUPABASE_AUTH_URL:-}" ]; then
+    ok "Supabase Auth URL is configured"
+  else
+    fail "SUPABASE_API_URL or SUPABASE_AUTH_URL is required"
+  fi
+
+  if is_placeholder_value "${SUPABASE_ANON_KEY:-}"; then
+    fail "SUPABASE_ANON_KEY still contains a template placeholder"
+  elif [ -n "${SUPABASE_ANON_KEY:-}" ]; then
+    ok "SUPABASE_ANON_KEY is configured"
+  else
+    fail "SUPABASE_ANON_KEY is required"
+  fi
+
+  if is_placeholder_value "${SUPABASE_SERVICE_ROLE_KEY:-}"; then
+    fail "SUPABASE_SERVICE_ROLE_KEY still contains a template placeholder"
+  elif [ -n "${SUPABASE_SERVICE_ROLE_KEY:-}" ]; then
+    ok "SUPABASE_SERVICE_ROLE_KEY is configured"
+  else
+    fail "SUPABASE_SERVICE_ROLE_KEY is required"
   fi
 
   case "${CORS_ORIGINS:-}" in

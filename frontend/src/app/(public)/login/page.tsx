@@ -2,27 +2,19 @@
 
 import Link from "next/link";
 import { useState, type FormEvent } from "react";
-import { useRouter, useSearchParams } from "next/navigation";
+import { useSearchParams } from "next/navigation";
 import { ArrowLeft } from "lucide-react";
 import { toast } from "sonner";
-import { useAuth, DEFAULT_AUTHENTICATED_PATH, REGISTER_PATH } from "@/shared/auth";
+import { useAuth, DEFAULT_AUTHENTICATED_PATH } from "@/shared/auth";
 import { SignInPage } from "@/shared/ui/SignInPage";
-
-function buildRegisterHref(search: { toString(): string }) {
-  const params = new URLSearchParams(search.toString());
-  return `${REGISTER_PATH}${params.toString() ? `?${params.toString()}` : ""}`;
-}
 
 export default function LoginPage() {
   const { login } = useAuth();
-  const router = useRouter();
   const searchParams = useSearchParams();
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
   const redirectTo = searchParams.get("next") || DEFAULT_AUTHENTICATED_PATH;
-  const registerHref = buildRegisterHref(searchParams);
-  const isTrialMode = searchParams.get("mode") === "trial";
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -60,12 +52,7 @@ export default function LoginPage() {
         title="欢迎回来"
         description={
           <>
-            输入账号信息，继续进入 ComeBike 门店经营系统。
-            {isTrialMode ? (
-              <span className="ml-1 text-[var(--color-accent)]">
-                登录后可继续你的 7 天免费试用。
-              </span>
-            ) : null}
+            输入账号信息，继续进入 金车管 门店经营系统。
           </>
         }
         accountLabel="登录账号"
@@ -77,14 +64,9 @@ export default function LoginPage() {
         rememberMeLabel="保持登录状态"
         resetPasswordLabel="忘记密码?"
         submitLabel="登录"
-        createAccountPrompt="还没有账号？"
-        createAccountLabel="创建账号"
         onSignIn={handleSubmit}
         onResetPassword={() => {
           toast("暂未开放自助重置密码，请联系管理员处理。");
-        }}
-        onCreateAccount={() => {
-          router.push(registerHref);
         }}
         errorMessage={error}
         isSubmitting={busy}

@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import {
   buildVehicleOptionsFromProducts,
   mergeVehicleOptions,
-} from "@/shared/lib/vehicle-option-utils";
+} from "./vehicle-option-utils";
 
 test("buildVehicleOptionsFromProducts keeps one vehicle option per vehicle", () => {
   const options = buildVehicleOptionsFromProducts(

@@ -18,21 +18,38 @@ LEGACY_OBJECT_KEY_PREFIXES = (
 
 class StorageService:
     def __init__(self) -> None:
+        config = self._client_config()
         self._client = boto3.client(
             "s3",
             endpoint_url=settings.S3_ENDPOINT_URL,
             aws_access_key_id=settings.S3_ACCESS_KEY,
             aws_secret_access_key=settings.S3_SECRET_KEY,
-            config=Config(signature_version="s3v4"),
+            config=config,
         )
         self._download_client = boto3.client(
             "s3",
             endpoint_url=settings.S3_PUBLIC_ENDPOINT_URL,
             aws_access_key_id=settings.S3_ACCESS_KEY,
             aws_secret_access_key=settings.S3_SECRET_KEY,
-            config=Config(signature_version="s3v4"),
+            config=config,
         )
         self._bucket = settings.S3_BUCKET_NAME
+
+    def _client_config(self) -> Config:
+        config_kwargs = {
+            "signature_version": "s3v4",
+            "request_checksum_calculation": "when_required",
+            "response_checksum_validation": "when_required",
+        }
+        if settings.S3_ADDRESSING_STYLE == "auto":
+            return Config(**config_kwargs)
+        return Config(
+            **config_kwargs,
+            s3={
+                "addressing_style": settings.S3_ADDRESSING_STYLE,
+                "payload_signing_enabled": False,
+            },
+        )
 
     def ensure_bucket(self) -> None:
         """启动时确保 bucket 存在（幂等）。"""

@@ -16,6 +16,7 @@
 | /inventory/batteries | 页面 | frontend/src/app/(app)/inventory/batteries/page.tsx |
 | /inventory/vehicles | 页面 | frontend/src/app/(app)/inventory/vehicles/page.tsx |
 | /login | 页面 | frontend/src/app/(public)/login/page.tsx |
+| /platform/companies | 页面 | frontend/src/app/(app)/platform/companies/page.tsx |
 | /pricing | 页面 | frontend/src/app/pricing/page.tsx |
 | /profile | 页面 | frontend/src/app/(app)/profile/page.tsx |
 | /purchase-documents | 页面 | frontend/src/app/(app)/purchase-documents/page.tsx |
@@ -23,7 +24,6 @@
 | /purchase-order | 页面 | frontend/src/app/(app)/purchase-order/page.tsx |
 | /purchase-return | 页面 | frontend/src/app/(app)/purchase-return/page.tsx |
 | /reference/color-groups | 页面 | frontend/src/app/(app)/reference/color-groups/page.tsx |
-| /register | 页面 | frontend/src/app/(public)/register/page.tsx |
 | /sales-documents | 页面 | frontend/src/app/(app)/sales-documents/page.tsx |
 | /sales-exchange | 页面 | frontend/src/app/(app)/sales-exchange/page.tsx |
 | /sales-return | 页面 | frontend/src/app/(app)/sales-return/page.tsx |

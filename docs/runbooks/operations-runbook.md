@@ -5,6 +5,9 @@
 - `ENVIRONMENT=production`
 - `SECRET_KEY`：生产环境必须替换为至少 32 位强随机值
 - `INITIAL_ADMIN_USERNAME` / `INITIAL_ADMIN_PASSWORD`：生产首次管理员，必须和本地 `admin/admin123` 不同
+- `PLATFORM_ADMIN_USER_IDS`：平台开户管理员 ID 列表，生产必须配置
+- `PUBLIC_REGISTRATION_ENABLED=false`：公开自助注册已下线
+- `AUTH_PROVIDER=supabase` / `AUTH_LOCAL_FALLBACK_ENABLED=false`
 - `AUTH_COOKIE_SECURE=true`
 - `CORS_ORIGINS`：生产环境不要保留 `localhost/127.0.0.1`
 - `SENTRY_DSN`：启用异常上报时配置
@@ -15,6 +18,7 @@
 - 生产环境下如果还在用默认 `SECRET_KEY` 会直接启动失败
 - 生产环境下如果 `AUTH_COOKIE_SECURE=false` 会直接启动失败
 - 生产环境下如果 `CORS_ORIGINS` 还含有 `localhost` 会直接启动失败
+- 生产环境下如果 `PUBLIC_REGISTRATION_ENABLED=true` 或缺少 `PLATFORM_ADMIN_USER_IDS` 会直接启动失败
 - 生产迁移如果发现默认管理员仍是本地密码 `admin123`，会要求配置生产专用 `INITIAL_ADMIN_USERNAME` / `INITIAL_ADMIN_PASSWORD` 后再继续
 
 ## 本地运行模式
@@ -25,7 +29,7 @@
 docker compose up -d
 ```
 
-这只启动 PostgreSQL、Redis、MinIO。前端和后端在本机跑。
+这只启动 PostgreSQL、Redis、本地 MinIO。前端和后端在本机跑。MinIO 只用于本地模拟对象存储，阿里云部署使用 OSS。
 
 上线前自测或演示时使用全 Docker：
 
@@ -33,7 +37,7 @@ docker compose up -d
 docker compose --profile full up -d --build
 ```
 
-这会同时启动前端、后端、PostgreSQL、Redis、MinIO。
+这会同时启动前端、后端、PostgreSQL、Redis、本地 MinIO。这个模式用于本机自测或演示，不是当前阿里云 OSS 生产形态。
 
 ## 慢查询日志
 
@@ -95,9 +99,18 @@ docker compose --profile full up -d --build
 - 自动解压 `.gz`
 - 通过 `psql` 恢复到当前 `docker compose` 里的数据库
 
-## MinIO 文件备份
+## OSS / 文件备份
 
-PostgreSQL 备份不包含上传图片和附件，生产环境必须同时备份 MinIO：
+PostgreSQL 备份不包含上传图片和附件。当前阿里云部署的上传文件保存在 OSS Bucket，不再通过服务器本地 MinIO 存储。
+
+阿里云 OSS 建议：
+
+- Bucket 保持私有，应用通过后端签发短期访问链接
+- 开启版本控制，降低误删和覆盖风险
+- 配置生命周期规则，按业务需要转低频或归档
+- 按需开启访问日志、告警、跨区域复制或离线备份
+
+如果是旧的自托管 MinIO 环境，才需要运行：
 
 ```bash
 ./scripts/backup_minio.sh
@@ -110,9 +123,9 @@ PostgreSQL 备份不包含上传图片和附件，生产环境必须同时备份
 - 文件名格式：`minio-YYYYMMDD-HHMMSS.tar.gz`
 - 会按 `BACKUP_RETENTION_DAYS` 自动清理旧备份
 
-## COS 异地备份
+## 异地备份
 
-本机备份只能防误删和小范围故障，不能防服务器整机丢失。生产环境建议把 `./backups/` 同步到腾讯云 COS 私有桶：
+本机备份只能防误删和小范围故障，不能防服务器整机丢失。当前阿里云部署建议把 PostgreSQL 备份同步到独立 OSS Bucket 或其他异地备份介质；旧脚本仍支持把 `./backups/` 同步到腾讯云 COS 私有桶：
 
 ```bash
 ./scripts/sync_backups_to_cos.sh
@@ -123,7 +136,7 @@ PostgreSQL 备份不包含上传图片和附件，生产环境必须同时备份
 - `postgres-*.sql.gz`
 - `postgres-*.sql.gz.sha256`
 - `postgres-*.sql.gz.meta`
-- `minio-*.tar.gz`
+- `minio-*.tar.gz`（仅旧自托管 MinIO 环境）
 
 脚本会在 `BACKUP_DIR` 里维护 `.cos-uploaded.sha256`，已经成功上传过且内容没变的文件会跳过，避免 COS 版本控制产生重复版本。
 
@@ -135,10 +148,10 @@ COS_BACKUP_BUCKET_ALIAS=comebike-backup
 COS_BACKUP_PREFIX=comebike/production/backups
 ```
 
-COS 建议配置：
+异地备份桶建议配置：
 
 - 存储桶保持私有读写
-- 使用 CAM 子账号密钥，不使用主账号密钥
+- 使用最小权限子账号密钥，不使用主账号密钥
 - 子账号只授予当前备份桶的上传、读取、列举权限
 - 开启版本控制
 - 设置生命周期规则，例如保留 90 天后转低频或清理
@@ -149,7 +162,7 @@ COS 建议配置：
 ./scripts/audit_production.sh
 ```
 
-巡检会检查生产环境变量、服务运行状态、端口是否只绑定本机、近 48 小时 PostgreSQL/MinIO 备份和当前用户 crontab。
+巡检会检查生产环境变量、服务运行状态、端口是否只绑定本机、近 48 小时 PostgreSQL/MinIO 备份和当前用户 crontab。阿里云 OSS 部署下，文件资产的健康情况需要在 OSS 控制台或后续专用巡检里确认。
 
 备份专项巡检：
 
@@ -157,7 +170,7 @@ COS 建议配置：
 ./scripts/check_backups.sh
 ```
 
-这个脚本会检查最新 PostgreSQL / MinIO 备份是否存在、是否过期，并校验 PostgreSQL 备份的 `.sha256`。
+这个脚本会检查最新 PostgreSQL / MinIO 备份是否存在、是否过期，并校验 PostgreSQL 备份的 `.sha256`。MinIO 检查仅适用于旧自托管环境。
 
 ## 推荐巡检项
 

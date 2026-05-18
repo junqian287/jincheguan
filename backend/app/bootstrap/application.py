@@ -27,7 +27,6 @@ _SECURITY_HEADERS = {
 _CSRF_SAFE_METHODS = {"GET", "HEAD", "OPTIONS", "TRACE"}
 _CSRF_EXEMPT_PATHS = {
     f"{settings.API_V1_PREFIX}/auth/login",
-    f"{settings.API_V1_PREFIX}/auth/register",
 }
 
 

@@ -1,3 +1,5 @@
+import json
+import uuid
 from typing import Literal
 
 from cryptography.fernet import Fernet
@@ -24,13 +26,17 @@ class Settings(BaseSettings):
     S3_ACCESS_KEY: str = "minioadmin"
     S3_SECRET_KEY: str = "minioadmin"
     S3_BUCKET_NAME: str = "erp-assets"
+    S3_ADDRESSING_STYLE: Literal["auto", "virtual", "path"] = "auto"
     S3_PRESIGNED_DOWNLOAD_EXPIRY: int = 600  # seconds
 
     # 安全
+    AUTH_PROVIDER: Literal["local", "supabase"] = "supabase"
+    AUTH_LOCAL_FALLBACK_ENABLED: bool = False
     SECRET_KEY: str = "change_me_in_production"
     JWT_ALGORITHM: str = "HS256"
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 120
     AUTH_COOKIE_NAME: str = "ev_erp_access_token"
+    AUTH_REFRESH_COOKIE_NAME: str = "ev_erp_refresh_token"
     AUTH_COOKIE_SECURE: bool = False
     AUTH_COOKIE_SAMESITE: str = "lax"
     AUTH_COOKIE_DOMAIN: str | None = None
@@ -44,8 +50,16 @@ class Settings(BaseSettings):
     LOGIN_RATE_LIMIT_PER_MINUTE: int = 10
     REGISTER_RATE_LIMIT_PER_HOUR: int = 5
     TRUST_PROXY_HEADERS: bool = False
-    PUBLIC_REGISTRATION_ENABLED: bool = True
+    PUBLIC_REGISTRATION_ENABLED: bool = False
+    PLATFORM_ADMIN_USER_IDS: str = ""
     EXPOSE_OPENAPI_IN_PRODUCTION: bool = False
+    SUPABASE_API_URL: str | None = None
+    SUPABASE_AUTH_URL: str | None = None
+    SUPABASE_ANON_KEY: str | None = None
+    SUPABASE_SERVICE_ROLE_KEY: str | None = None
+    SUPABASE_AUTH_EMAIL_DOMAIN: str = "auth.jincheguan.example.com"
+    SUPABASE_REQUEST_TIMEOUT_SECONDS: float = 10.0
+    SUPABASE_REFRESH_TOKEN_EXPIRE_DAYS: int = 30
     # PII 对称加密（Fernet）。逗号分隔多钥：首钥加密，全部可解密。生成：
     # python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
     PII_FERNET_KEYS: str = ""
@@ -79,7 +93,14 @@ class Settings(BaseSettings):
             raise ValueError(f"AUTH_COOKIE_SAMESITE must be one of: {', '.join(sorted(allowed))}")
         return normalized
 
-    @field_validator("AUTH_COOKIE_DOMAIN", "SENTRY_DSN")
+    @field_validator(
+        "AUTH_COOKIE_DOMAIN",
+        "SENTRY_DSN",
+        "SUPABASE_API_URL",
+        "SUPABASE_AUTH_URL",
+        "SUPABASE_ANON_KEY",
+        "SUPABASE_SERVICE_ROLE_KEY",
+    )
     @classmethod
     def normalize_optional_string(cls, value: str | None) -> str | None:
         if value is None:
@@ -98,6 +119,15 @@ class Settings(BaseSettings):
             if not token:
                 raise ValueError("PII_FERNET_KEYS must not contain empty segments")
             Fernet(token)
+        return stripped
+
+    @field_validator("PLATFORM_ADMIN_USER_IDS")
+    @classmethod
+    def validate_platform_admin_user_ids(cls, value: str) -> str:
+        stripped = (value or "").strip()
+        if not stripped:
+            return ""
+        _parse_uuid_list(stripped)
         return stripped
 
     @model_validator(mode="after")
@@ -129,7 +159,44 @@ class Settings(BaseSettings):
             raise ValueError(
                 "PII_FERNET_KEYS must be set in production (Fernet key(s) for id card encryption)"
             )
+        if self.AUTH_PROVIDER != "supabase":
+            raise ValueError("AUTH_PROVIDER must be 'supabase' in production")
+        if self.AUTH_PROVIDER == "supabase":
+            if not (self.SUPABASE_API_URL or self.SUPABASE_AUTH_URL):
+                raise ValueError("SUPABASE_API_URL or SUPABASE_AUTH_URL must be set for Supabase Auth")
+            if not self.SUPABASE_ANON_KEY:
+                raise ValueError("SUPABASE_ANON_KEY must be set for Supabase Auth")
+            if not self.SUPABASE_SERVICE_ROLE_KEY:
+                raise ValueError("SUPABASE_SERVICE_ROLE_KEY must be set for Supabase Auth")
+        if self.PUBLIC_REGISTRATION_ENABLED:
+            raise ValueError("PUBLIC_REGISTRATION_ENABLED must be false in production")
+        if not self.platform_admin_user_id_set():
+            raise ValueError("PLATFORM_ADMIN_USER_IDS must include at least one user id in production")
         return self
+
+    def platform_admin_user_id_set(self) -> set[uuid.UUID]:
+        return _parse_uuid_list(self.PLATFORM_ADMIN_USER_IDS)
+
+    def is_platform_admin_user_id(self, user_id: uuid.UUID | str) -> bool:
+        try:
+            parsed = uuid.UUID(str(user_id))
+        except (TypeError, ValueError):
+            return False
+        return parsed in self.platform_admin_user_id_set()
+
+
+def _parse_uuid_list(raw: str) -> set[uuid.UUID]:
+    stripped = (raw or "").strip()
+    if not stripped:
+        return set()
+    if stripped.startswith("["):
+        values = json.loads(stripped)
+        if not isinstance(values, list):
+            raise ValueError("PLATFORM_ADMIN_USER_IDS must be a list or comma-separated UUIDs")
+        parts = [str(item).strip() for item in values]
+    else:
+        parts = [part.strip() for part in stripped.split(",")]
+    return {uuid.UUID(part) for part in parts if part}
 
 
 settings = Settings()

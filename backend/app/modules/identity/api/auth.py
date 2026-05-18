@@ -8,17 +8,17 @@ from app.shared.db.database import get_db
 from app.shared.security.rate_limit import (
     enforce_login_rate_limit,
     record_login_failure,
-    enforce_register_rate_limit,
     reset_login_rate_limit,
 )
 from app.shared.web.exceptions import BadRequestError
-from app.modules.identity.contracts.auth import LoginInput, LoginOut, RegisterInput
+from app.modules.identity.contracts.auth import LoginInput, LoginOut
 from app.modules.identity.contracts.user import PasswordUpdate, ProfileUpdate, UserOut
 from app.modules.identity.application.auth_service import (
     AuthService,
     CurrentUserDep,
     clear_auth_cookie,
     set_auth_cookie,
+    set_supabase_session_cookies,
 )
 
 router = APIRouter(prefix="/auth", tags=["auth"])
@@ -50,27 +50,29 @@ async def login(
     client_ip = _client_ip(request)
     await enforce_login_rate_limit(identifier=data.username, client_ip=client_ip)
     try:
-        result = await service.login(data)
+        result, session = await service.login_session(data)
     except BadRequestError:
         await record_login_failure(identifier=data.username, client_ip=client_ip)
         raise
     await reset_login_rate_limit(identifier=data.username)
-    set_auth_cookie(response, result.access_token)
+    if session is not None:
+        set_supabase_session_cookies(response, session)
+    else:
+        set_auth_cookie(response, result.access_token)
     return result
 
 
-@router.post("/register", response_model=LoginOut, status_code=status.HTTP_201_CREATED)
-async def register(
-    data: RegisterInput,
+@router.post("/refresh", response_model=LoginOut)
+async def refresh_session(
     request: Request,
     response: Response,
     service: ServiceDep,
 ) -> LoginOut:
-    if not settings.PUBLIC_REGISTRATION_ENABLED:
-        raise BadRequestError("暂未开放公开注册")
-    await enforce_register_rate_limit(client_ip=_client_ip(request))
-    result = await service.register(data)
-    set_auth_cookie(response, result.access_token)
+    refresh_token = request.cookies.get(settings.AUTH_REFRESH_COOKIE_NAME)
+    if not refresh_token:
+        raise BadRequestError("登录状态已失效，请重新登录")
+    result, session = await service.refresh_supabase_session(refresh_token)
+    set_supabase_session_cookies(response, session)
     return result
 
 
@@ -98,7 +100,13 @@ async def update_password(
 
 
 @router.post("/logout", status_code=status.HTTP_204_NO_CONTENT)
-async def logout(response: Response, current_user: CurrentUserDep, service: ServiceDep) -> None:
+async def logout(
+    request: Request,
+    response: Response,
+    current_user: CurrentUserDep,
+    service: ServiceDep,
+) -> None:
+    await service.sign_out_supabase_session(request.cookies.get(settings.AUTH_COOKIE_NAME))
     await service.logout(current_user.id)
     clear_auth_cookie(response)
     return None

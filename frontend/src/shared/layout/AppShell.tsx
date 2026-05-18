@@ -7,7 +7,7 @@ import { usePathname, useSearchParams } from "next/navigation";
 import { useAuth } from "@/shared/auth";
 import { Sidebar, WorkspaceTabs } from "@/shared/layout";
 import { PRICING_PATH } from "@/shared/auth";
-import { getRequiredPermissionForPath, hasPermission } from "@/shared/auth/permissions";
+import { canAccessPath } from "@/shared/auth/permissions";
 
 const SCROLL_STATE_PREFIX = "comebike.pageScroll.v1";
 
@@ -19,15 +19,29 @@ function getTrialDaysRemaining(trialEndsAt: string | null | undefined) {
   return Math.max(0, Math.ceil(remaining / (24 * 60 * 60 * 1000)));
 }
 
+function isCompanyAccessBlocked(user: ReturnType<typeof useAuth>["user"]) {
+  const access = user?.company_access;
+  if (!access || user?.is_platform_admin) return false;
+  if (access.status === "停用") return true;
+  if (access.status === "试用") {
+    const end = access.trial_ends_at ? new Date(access.trial_ends_at).getTime() : null;
+    return end !== null && Number.isFinite(end) && end <= Date.now();
+  }
+  return false;
+}
+
 export function AppShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const searchParams = useSearchParams();
   const { user } = useAuth();
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
   const mainRef = useRef<HTMLElement | null>(null);
-  const requiredPermission = getRequiredPermissionForPath(pathname);
-  const canAccess = !requiredPermission || hasPermission(user, requiredPermission);
-  const trialDaysRemaining = getTrialDaysRemaining(user?.trial_ends_at);
+  const canAccess = canAccessPath(user, pathname);
+  const companyAccessBlocked = isCompanyAccessBlocked(user);
+  const trialDaysRemaining =
+    user?.company_access?.status === "试用"
+      ? getTrialDaysRemaining(user.company_access.trial_ends_at)
+      : null;
   const currentHref = searchParams.toString() ? `${pathname}?${searchParams.toString()}` : pathname;
 
   useEffect(() => {
@@ -118,7 +132,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           </button>
         ) : null}
 
-        {canAccess ? (
+        {companyAccessBlocked ? (
+          <CompanyAccessBlockedState />
+        ) : canAccess ? (
           <div className="flex h-full flex-col">
             {trialDaysRemaining !== null ? <TrialBanner daysRemaining={trialDaysRemaining} /> : null}
             <WorkspaceTabs />
@@ -128,6 +144,25 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           <NoAccessState />
         )}
       </main>
+    </div>
+  );
+}
+
+function CompanyAccessBlockedState() {
+  return (
+    <div className="flex h-full items-center justify-center px-8">
+      <div className="card-editorial max-w-md px-10 py-14 text-center">
+        <div className="mx-auto mb-6 flex h-12 w-12 items-center justify-center rounded-full bg-[var(--color-warning-wash)] text-[var(--color-warning)]">
+          <Lock size={20} strokeWidth={1.6} />
+        </div>
+        <h1 className="text-[28px]">当前公司暂不可用</h1>
+        <p className="mx-auto mt-3 max-w-xs text-[13.5px] leading-6 text-[var(--color-ink-muted)] text-balance">
+          试用已结束或公司账号已停用，请联系平台开通后继续使用。
+        </p>
+        <Link href={PRICING_PATH} className="btn-outline mt-6">
+          查看订阅方案
+        </Link>
+      </div>
     </div>
   );
 }

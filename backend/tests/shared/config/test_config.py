@@ -55,6 +55,12 @@ def _production_kwargs(**overrides) -> dict:
         S3_SECRET_KEY="x" * 32,
         DATABASE_URL="postgresql+asyncpg://erp:strong-prod-password@db:5432/erp_db",
         PII_FERNET_KEYS=_PROD_PII_FERNET,
+        AUTH_PROVIDER="supabase",
+        SUPABASE_API_URL="https://rds-supabase.example.com",
+        SUPABASE_ANON_KEY="anon-key",
+        SUPABASE_SERVICE_ROLE_KEY="service-role-key",
+        PLATFORM_ADMIN_USER_IDS="4d7db27f-1fcb-4a7e-99a8-6a67e3e4c100",
+        PUBLIC_REGISTRATION_ENABLED=False,
     )
     base.update(overrides)
     return base
@@ -83,6 +89,42 @@ def test_production_accepts_strong_configuration():
     settings = Settings(**_production_kwargs())
     assert settings.ENVIRONMENT == "production"
     assert settings.AUTH_COOKIE_SECURE is True
+
+
+def test_production_requires_supabase_auth_provider():
+    with pytest.raises(ValidationError, match="AUTH_PROVIDER"):
+        Settings(**_production_kwargs(AUTH_PROVIDER="local"))
+
+
+def test_production_supabase_auth_requires_provider_settings():
+    with pytest.raises(ValidationError, match="SUPABASE"):
+        Settings(
+            **_production_kwargs(
+                SUPABASE_API_URL=None,
+                SUPABASE_AUTH_URL=None,
+                SUPABASE_ANON_KEY=None,
+                SUPABASE_SERVICE_ROLE_KEY=None,
+            )
+        )
+
+
+def test_production_accepts_supabase_auth_configuration():
+    settings = Settings(
+        **_production_kwargs(
+            SUPABASE_AUTH_URL="https://rds-supabase.example.com/auth/v1",
+        )
+    )
+    assert settings.AUTH_PROVIDER == "supabase"
+
+
+def test_production_rejects_public_registration():
+    with pytest.raises(ValidationError, match="PUBLIC_REGISTRATION_ENABLED"):
+        Settings(**_production_kwargs(PUBLIC_REGISTRATION_ENABLED=True))
+
+
+def test_production_requires_platform_admin_user_ids():
+    with pytest.raises(ValidationError, match="PLATFORM_ADMIN_USER_IDS"):
+        Settings(**_production_kwargs(PLATFORM_ADMIN_USER_IDS=""))
 
 
 def test_production_requires_pii_fernet_keys(monkeypatch: pytest.MonkeyPatch):

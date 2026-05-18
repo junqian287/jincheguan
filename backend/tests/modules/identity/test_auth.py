@@ -1,7 +1,20 @@
+import uuid
+
 import pytest
 from httpx import AsyncClient
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.shared.config.settings import settings
+from app.shared.security.security import create_access_token, get_password_hash
+from app.modules.identity.application.auth_providers import (
+    SupabaseAuthSession,
+    SupabaseAuthProvider,
+    SupabaseAuthUser,
+)
+from app.modules.identity.domain.user import User
+
+DEFAULT_ADMIN_ID = uuid.UUID("4d7db27f-1fcb-4a7e-99a8-6a67e3e4c100")
 
 
 @pytest.mark.asyncio
@@ -32,8 +45,194 @@ async def test_default_admin_can_login_and_get_me(unauth_client: AsyncClient):
 
 
 @pytest.mark.asyncio
-async def test_register_creates_trial_company_admin_and_sets_cookie(unauth_client: AsyncClient):
-    register_res = await unauth_client.post(
+async def test_supabase_login_binds_existing_user_without_local_fallback(
+    unauth_client: AsyncClient,
+    db_session: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    auth_user_id = uuid.uuid4()
+    local_user = User(
+        id=uuid.uuid4(),
+        username="legacy_supabase_admin",
+        password_hash=get_password_hash("Old-local-pass-2024"),
+        real_name="迁移管理员",
+        role="超级管理员",
+        status="启用",
+    )
+    db_session.add(local_user)
+    await db_session.commit()
+
+    async def sign_in_with_password(self, identifier: str, password: str) -> SupabaseAuthSession:
+        assert identifier == "legacy_supabase_admin"
+        assert password == "Legacy-pass-2024"
+        return SupabaseAuthSession(
+            access_token="supabase-access-token",
+            refresh_token="supabase-refresh-token",
+            expires_in=3600,
+            token_type="bearer",
+            user=SupabaseAuthUser(
+                id=auth_user_id,
+                email="legacy@example.com",
+                metadata={
+                    "local_user_id": str(local_user.id),
+                    "username": "legacy_supabase_admin",
+                },
+            ),
+        )
+
+    monkeypatch.setattr(settings, "AUTH_PROVIDER", "supabase")
+    monkeypatch.setattr(settings, "AUTH_LOCAL_FALLBACK_ENABLED", False)
+    monkeypatch.setattr(SupabaseAuthProvider, "sign_in_with_password", sign_in_with_password)
+
+    res = await unauth_client.post(
+        "/api/v1/auth/login",
+        json={"username": "legacy_supabase_admin", "password": "Legacy-pass-2024"},
+    )
+    assert res.status_code == 200
+    assert res.json()["access_token"] == "supabase-access-token"
+    assert "ev_erp_refresh_token=" in res.headers.get("set-cookie", "")
+
+    result = await db_session.execute(
+        select(User).where(User.username == "legacy_supabase_admin")
+    )
+    migrated_user = result.scalar_one()
+    assert migrated_user.auth_user_id == auth_user_id
+    assert migrated_user.password_hash is None
+
+
+@pytest.mark.asyncio
+async def test_supabase_bearer_token_maps_to_local_user(
+    unauth_client: AsyncClient,
+    db_session: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    auth_user_id = uuid.uuid4()
+    local_user = User(
+        id=uuid.uuid4(),
+        auth_user_id=auth_user_id,
+        tenant_id=uuid.uuid4(),
+        username="supabase_bearer_user",
+        password_hash=get_password_hash("Bearer-pass-2024"),
+        real_name="Bearer 用户",
+        role="店长",
+        status="启用",
+    )
+    db_session.add(local_user)
+    await db_session.commit()
+
+    async def get_user_for_access_token(self, access_token: str) -> SupabaseAuthUser:
+        assert access_token == "supabase-access-token"
+        return SupabaseAuthUser(id=auth_user_id, email="bearer@example.com")
+
+    monkeypatch.setattr(settings, "AUTH_PROVIDER", "supabase")
+    monkeypatch.setattr(
+        SupabaseAuthProvider,
+        "get_user_for_access_token",
+        get_user_for_access_token,
+    )
+
+    res = await unauth_client.get(
+        "/api/v1/auth/me",
+        headers={"Authorization": "Bearer supabase-access-token"},
+    )
+    assert res.status_code == 200
+    assert res.json()["username"] == "supabase_bearer_user"
+
+
+@pytest.mark.asyncio
+async def test_supabase_refresh_cookie_issues_new_session(
+    unauth_client: AsyncClient,
+    db_session: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    auth_user_id = uuid.uuid4()
+    local_user = User(
+        id=uuid.uuid4(),
+        auth_user_id=auth_user_id,
+        tenant_id=uuid.uuid4(),
+        username="supabase_refresh_user",
+        password_hash=None,
+        real_name="Refresh 用户",
+        role="店长",
+        status="启用",
+    )
+    db_session.add(local_user)
+    await db_session.commit()
+
+    async def refresh_session(self, refresh_token: str) -> SupabaseAuthSession:
+        assert refresh_token == "old-refresh-token"
+        return SupabaseAuthSession(
+            access_token="new-access-token",
+            refresh_token="new-refresh-token",
+            expires_in=3600,
+            token_type="bearer",
+            user=SupabaseAuthUser(id=auth_user_id, email="refresh@example.com"),
+        )
+
+    monkeypatch.setattr(settings, "AUTH_PROVIDER", "supabase")
+    monkeypatch.setattr(SupabaseAuthProvider, "refresh_session", refresh_session)
+    unauth_client.cookies.set("ev_erp_refresh_token", "old-refresh-token")
+
+    res = await unauth_client.post("/api/v1/auth/refresh")
+    assert res.status_code == 200
+    assert res.json()["access_token"] == "new-access-token"
+    assert res.json()["user"]["username"] == "supabase_refresh_user"
+    set_cookie = res.headers.get("set-cookie", "")
+    assert "ev_erp_access_token=new-access-token" in set_cookie
+    assert "ev_erp_refresh_token=new-refresh-token" in set_cookie
+
+
+@pytest.mark.asyncio
+async def test_supabase_profile_update_syncs_phone_and_metadata(
+    client: AsyncClient,
+    db_session: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    auth_user_id = uuid.uuid4()
+    admin = await db_session.get(User, DEFAULT_ADMIN_ID)
+    assert admin is not None
+    admin.auth_user_id = auth_user_id
+    admin.phone = "13900001000"
+    await db_session.flush()
+
+    async def get_user_for_access_token(self, access_token: str) -> SupabaseAuthUser:
+        assert access_token == create_access_token(str(DEFAULT_ADMIN_ID))
+        return SupabaseAuthUser(id=auth_user_id, email="admin@example.com")
+
+    calls: list[dict[str, object]] = []
+
+    async def update_user(self, next_auth_user_id: uuid.UUID, **kwargs) -> SupabaseAuthUser:
+        calls.append({"auth_user_id": next_auth_user_id, **kwargs})
+        return SupabaseAuthUser(id=next_auth_user_id, phone=kwargs.get("phone"))
+
+    monkeypatch.setattr(settings, "AUTH_PROVIDER", "supabase")
+    monkeypatch.setattr(SupabaseAuthProvider, "get_user_for_access_token", get_user_for_access_token)
+    monkeypatch.setattr(SupabaseAuthProvider, "update_user", update_user)
+
+    res = await client.put(
+        "/api/v1/auth/profile",
+        json={"real_name": "陈经理", "phone": "13900001001"},
+    )
+    assert res.status_code == 200
+    assert calls == [
+        {
+            "auth_user_id": auth_user_id,
+            "phone": "13900001001",
+            "metadata": {
+                "local_user_id": str(DEFAULT_ADMIN_ID),
+                "username": "admin",
+                "phone": "13900001001",
+                "real_name": "陈经理",
+                "tenant_id": str(DEFAULT_ADMIN_ID),
+                "role": "超级管理员",
+            },
+        }
+    ]
+
+
+@pytest.mark.asyncio
+async def test_public_register_route_is_not_available(unauth_client: AsyncClient):
+    res = await unauth_client.post(
         "/api/v1/auth/register",
         json={
             "company_name": "闪行电动车",
@@ -43,19 +242,7 @@ async def test_register_creates_trial_company_admin_and_sets_cookie(unauth_clien
             "real_name": "刘店长",
         },
     )
-    assert register_res.status_code == 201
-
-    payload = register_res.json()
-    assert payload["user"]["company_name"] == "闪行电动车"
-    assert payload["user"]["role"] == "超级管理员"
-    assert payload["user"]["tenant_id"] == payload["user"]["id"]
-    assert payload["user"]["trial_started_at"] is not None
-    assert payload["user"]["trial_ends_at"] is not None
-    assert "ev_erp_access_token=" in register_res.headers.get("set-cookie", "")
-
-    me_res = await unauth_client.get("/api/v1/auth/me")
-    assert me_res.status_code == 200
-    assert me_res.json()["username"] == "trial-admin@example.com"
+    assert res.status_code == 404
 
 
 @pytest.mark.asyncio
@@ -162,63 +349,3 @@ async def test_admin_reset_password_invalidates_target_user_token(client: AsyncC
         json={"username": "reset_target", "password": "Reset-target-9876"},
     )
     assert relogin_res.status_code == 200
-
-
-@pytest.mark.asyncio
-async def test_register_rejects_weak_password(unauth_client: AsyncClient):
-    res = await unauth_client.post(
-        "/api/v1/auth/register",
-        json={
-            "company_name": "弱密码公司",
-            "username": "weakpw_user",
-            "phone": "13900000002",
-            "password": "weakpw",
-            "real_name": "测试人",
-        },
-    )
-    assert res.status_code == 400
-    assert "密码" in res.json()["detail"]
-
-
-@pytest.mark.asyncio
-async def test_public_registration_can_be_disabled(
-    unauth_client: AsyncClient,
-    monkeypatch: pytest.MonkeyPatch,
-):
-    monkeypatch.setattr(settings, "PUBLIC_REGISTRATION_ENABLED", False)
-    res = await unauth_client.post(
-        "/api/v1/auth/register",
-        json={
-            "company_name": "关闭注册公司",
-            "username": "closed-register-user",
-            "phone": "13900000003",
-            "password": "Closed-pass2024",
-            "real_name": "测试人",
-        },
-    )
-    assert res.status_code == 400
-    assert res.json()["detail"] == "暂未开放公开注册"
-
-
-@pytest.mark.asyncio
-async def test_register_username_conflict_returns_generic_error(unauth_client: AsyncClient):
-    payload = {
-        "company_name": "冲突公司 A",
-        "username": "conflict_user",
-        "phone": "13900000010",
-        "password": "Conflict-pass-2024",
-        "real_name": "测试人",
-    }
-    first = await unauth_client.post("/api/v1/auth/register", json=payload)
-    assert first.status_code == 201
-
-    second = await unauth_client.post(
-        "/api/v1/auth/register",
-        json={**payload, "phone": "13900000011", "company_name": "冲突公司 B"},
-    )
-    assert second.status_code == 400
-    detail = second.json()["detail"]
-    # 不暴露具体冲突字段，避免账号枚举侧信道
-    assert "用户名" not in detail
-    assert "手机号" not in detail
-    assert detail == "账号信息无法使用，请更换后重试"

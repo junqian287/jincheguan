@@ -130,13 +130,25 @@ export function getRequiredPermissionForPath(pathname: string): PermissionCode |
   return null;
 }
 
-export function canAccessPath(user: Pick<User, "permissions"> | null | undefined, pathname: string): boolean {
+export function canAccessPath(
+  user: Pick<User, "permissions" | "is_platform_admin"> | null | undefined,
+  pathname: string
+): boolean {
+  if (pathname === "/platform/companies" || pathname.startsWith("/platform/")) {
+    return Boolean(user?.is_platform_admin);
+  }
   const requiredPermission = getRequiredPermissionForPath(pathname);
   if (!requiredPermission) return true;
   return hasPermission(user, requiredPermission);
 }
 
-export function canAccessNavKey(user: Pick<User, "permissions"> | null | undefined, key: string): boolean {
+export function canAccessNavKey(
+  user: Pick<User, "permissions" | "is_platform_admin"> | null | undefined,
+  key: string
+): boolean {
+  if (key === "platform-companies") {
+    return Boolean(user?.is_platform_admin);
+  }
   if (key === "reference") {
     return hasAnyPermission(user, ["inventory.manage", "counterparties.manage"]);
   }

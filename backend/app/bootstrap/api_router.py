@@ -1,6 +1,11 @@
 from fastapi import APIRouter, Depends
 
-from app.modules.admin.api import company_settings_router, navigation_router, users_router
+from app.modules.admin.api import (
+    company_settings_router,
+    navigation_router,
+    platform_router,
+    users_router,
+)
 from app.modules.audit.api import audit_logs_router
 from app.modules.catalog.api import color_groups_router, vehicles_router
 from app.modules.files.api import upload_router
@@ -23,13 +28,14 @@ from app.modules.sales.api import (
     sales_return_orders_router,
     stock_out_orders_router,
 )
-from app.modules.identity.application.auth_service import get_current_user
+from app.modules.identity.application.auth_service import get_current_active_user
 
 api_router = APIRouter()
-protected_router = APIRouter(dependencies=[Depends(get_current_user)])
+protected_router = APIRouter(dependencies=[Depends(get_current_active_user)])
 
 api_router.include_router(auth_router)
 protected_router.include_router(navigation_router)
+protected_router.include_router(platform_router)
 protected_router.include_router(audit_logs_router)
 protected_router.include_router(dashboard_router)
 protected_router.include_router(vehicle_status_router)

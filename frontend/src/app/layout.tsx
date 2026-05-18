@@ -25,8 +25,8 @@ const instrumentSerif = Instrument_Serif({
 });
 
 export const metadata: Metadata = {
-  title: "ComeBike",
-  description: "ComeBike 电动车门店经营系统",
+  title: "金车管",
+  description: "金车管 电动车门店经营系统",
 };
 
 export default function RootLayout({

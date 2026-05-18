@@ -1,9 +1,40 @@
+import uuid
+
 import pytest
 from httpx import AsyncClient
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.modules.identity.application.auth_providers import SupabaseAuthProvider, SupabaseAuthUser
+from app.modules.identity.domain.user import User
+from app.shared.config.settings import settings
 from app.shared.security.security import create_access_token
 from app.shared.security.permissions import get_permissions_for_role
 from tests.helpers import with_color_group
+
+
+DEFAULT_ADMIN_ID = uuid.UUID("4d7db27f-1fcb-4a7e-99a8-6a67e3e4c100")
+
+
+async def _enable_supabase_admin_session(
+    db_session: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
+) -> uuid.UUID:
+    admin_auth_user_id = uuid.uuid4()
+    admin = await db_session.get(User, DEFAULT_ADMIN_ID)
+    assert admin is not None
+    admin.auth_user_id = admin_auth_user_id
+    await db_session.flush()
+
+    async def get_user_for_access_token(
+        self,
+        access_token: str,
+    ) -> SupabaseAuthUser:
+        assert access_token == create_access_token(str(DEFAULT_ADMIN_ID))
+        return SupabaseAuthUser(id=admin_auth_user_id, email="admin@example.com")
+
+    monkeypatch.setattr(SupabaseAuthProvider, "get_user_for_access_token", get_user_for_access_token)
+    return admin_auth_user_id
 
 
 @pytest.mark.asyncio
@@ -37,6 +68,145 @@ async def test_admin_can_create_update_and_reset_user(client: AsyncClient):
         json={"password": "Staff01-reset-2024"},
     )
     assert reset_res.status_code == 204
+
+
+@pytest.mark.asyncio
+async def test_supabase_create_user_keeps_employee_in_current_tenant(
+    client: AsyncClient,
+    db_session: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    auth_user_id = uuid.uuid4()
+
+    async def create_user(self, **kwargs) -> SupabaseAuthUser:
+        assert kwargs["password"] == "Supabase-staff-2024"
+        assert kwargs["metadata"]["tenant_id"] == "4d7db27f-1fcb-4a7e-99a8-6a67e3e4c100"
+        assert kwargs["metadata"]["role"] == "店长"
+        return SupabaseAuthUser(id=auth_user_id, email=kwargs["email"])
+
+    monkeypatch.setattr(settings, "AUTH_PROVIDER", "supabase")
+    await _enable_supabase_admin_session(db_session, monkeypatch)
+    monkeypatch.setattr(SupabaseAuthProvider, "create_user", create_user)
+
+    create_res = await client.post(
+        "/api/v1/users",
+        json={
+            "username": "supabase_staff",
+            "password": "Supabase-staff-2024",
+            "real_name": "Supabase 员工",
+            "role": "店长",
+            "status": "启用",
+        },
+    )
+    assert create_res.status_code == 201
+    body = create_res.json()
+    assert body["tenant_id"] == "4d7db27f-1fcb-4a7e-99a8-6a67e3e4c100"
+
+    result = await db_session.execute(select(User).where(User.username == "supabase_staff"))
+    created_user = result.scalar_one()
+    assert created_user.auth_user_id == auth_user_id
+    assert created_user.password_hash is None
+
+
+@pytest.mark.asyncio
+async def test_supabase_reset_password_updates_auth_user(
+    client: AsyncClient,
+    db_session: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    auth_user_id = uuid.uuid4()
+    create_res = await client.post(
+        "/api/v1/users",
+        json={
+            "username": "supabase_reset_user",
+            "password": "Supabase-reset-2024",
+            "real_name": "Supabase 重置",
+            "role": "店长",
+            "status": "启用",
+        },
+    )
+    assert create_res.status_code == 201
+    user_id = create_res.json()["id"]
+    result = await db_session.execute(select(User).where(User.id == uuid.UUID(user_id)))
+    user = result.scalar_one()
+    user.auth_user_id = auth_user_id
+    await db_session.flush()
+
+    calls: list[tuple[uuid.UUID, str]] = []
+
+    async def update_user_password(
+        self,
+        next_auth_user_id: uuid.UUID,
+        password: str,
+    ) -> SupabaseAuthUser:
+        calls.append((next_auth_user_id, password))
+        return SupabaseAuthUser(id=next_auth_user_id, email="reset@example.com")
+
+    monkeypatch.setattr(settings, "AUTH_PROVIDER", "supabase")
+    await _enable_supabase_admin_session(db_session, monkeypatch)
+    monkeypatch.setattr(SupabaseAuthProvider, "update_user_password", update_user_password)
+
+    reset_res = await client.put(
+        f"/api/v1/users/{user_id}/reset-password",
+        json={"password": "Supabase-reset-9876"},
+    )
+    assert reset_res.status_code == 204
+    assert calls == [(auth_user_id, "Supabase-reset-9876")]
+
+
+@pytest.mark.asyncio
+async def test_supabase_update_user_syncs_phone_and_metadata(
+    client: AsyncClient,
+    db_session: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    create_res = await client.post(
+        "/api/v1/users",
+        json={
+            "username": "supabase_update_user",
+            "password": "Supabase-update-2024",
+            "real_name": "Supabase 更新",
+            "role": "店长",
+            "status": "启用",
+        },
+    )
+    assert create_res.status_code == 201
+    user_id = uuid.UUID(create_res.json()["id"])
+    auth_user_id = uuid.uuid4()
+    result = await db_session.execute(select(User).where(User.id == user_id))
+    user = result.scalar_one()
+    user.auth_user_id = auth_user_id
+    await db_session.flush()
+
+    calls: list[dict[str, object]] = []
+
+    async def update_user(self, next_auth_user_id: uuid.UUID, **kwargs) -> SupabaseAuthUser:
+        calls.append({"auth_user_id": next_auth_user_id, **kwargs})
+        return SupabaseAuthUser(id=next_auth_user_id, phone=kwargs.get("phone"))
+
+    monkeypatch.setattr(settings, "AUTH_PROVIDER", "supabase")
+    await _enable_supabase_admin_session(db_session, monkeypatch)
+    monkeypatch.setattr(SupabaseAuthProvider, "update_user", update_user)
+
+    update_res = await client.put(
+        f"/api/v1/users/{user_id}",
+        json={"real_name": "Supabase 更新A", "phone": "13900002001", "role": "销售"},
+    )
+    assert update_res.status_code == 200
+    assert calls == [
+        {
+            "auth_user_id": auth_user_id,
+            "phone": "13900002001",
+            "metadata": {
+                "local_user_id": str(user_id),
+                "username": "supabase_update_user",
+                "phone": "13900002001",
+                "real_name": "Supabase 更新A",
+                "tenant_id": str(DEFAULT_ADMIN_ID),
+                "role": "销售",
+            },
+        }
+    ]
 
 
 @pytest.mark.asyncio

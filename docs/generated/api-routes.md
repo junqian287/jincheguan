@@ -16,7 +16,7 @@
 | GET | /api/v1/auth/me | auth | get_me | backend/app/modules/identity/api/auth.py |
 | PUT | /api/v1/auth/password | auth | update_password | backend/app/modules/identity/api/auth.py |
 | PUT | /api/v1/auth/profile | auth | update_profile | backend/app/modules/identity/api/auth.py |
-| POST | /api/v1/auth/register | auth | register | backend/app/modules/identity/api/auth.py |
+| POST | /api/v1/auth/refresh | auth | refresh_session | backend/app/modules/identity/api/auth.py |
 | GET | /api/v1/color-groups | color-groups | list_color_groups | backend/app/modules/catalog/api/color_groups.py |
 | POST | /api/v1/color-groups | color-groups | create_color_group | backend/app/modules/catalog/api/color_groups.py |
 | DELETE | /api/v1/color-groups/{group_id} | color-groups | delete_color_group | backend/app/modules/catalog/api/color_groups.py |
@@ -57,6 +57,9 @@
 | POST | /api/v1/inspection/vehicle-units/{frame_number}/ship-plate | inspection | mark_plate_shipped | backend/app/modules/inspection/api/inspection_tasks.py |
 | GET | /api/v1/navigation-items | navigation-items | list_navigation_items | backend/app/modules/admin/api/navigation.py |
 | PUT | /api/v1/navigation-items | navigation-items | update_navigation_items | backend/app/modules/admin/api/navigation.py |
+| GET | /api/v1/platform/companies | platform | list_companies | backend/app/modules/admin/api/platform.py |
+| POST | /api/v1/platform/companies | platform | create_company | backend/app/modules/admin/api/platform.py |
+| PUT | /api/v1/platform/companies/{company_id} | platform | update_company | backend/app/modules/admin/api/platform.py |
 | GET | /api/v1/purchase-documents | purchase-documents | list_purchase_documents | backend/app/modules/procurement/api/documents.py |
 | GET | /api/v1/purchase-exchange-orders | purchase-exchange-orders | list_purchase_exchange_orders | backend/app/modules/procurement/api/purchase_exchange_orders.py |
 | POST | /api/v1/purchase-exchange-orders | purchase-exchange-orders | create_purchase_exchange_draft | backend/app/modules/procurement/api/purchase_exchange_orders.py |

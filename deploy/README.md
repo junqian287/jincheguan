@@ -1,4 +1,6 @@
-# ComeBike Production Deploy
+# 自托管 Docker 部署（旧 MinIO 方案）
+
+当前阿里云 ECS + RDS Supabase/PostgreSQL + OSS 部署请优先看 [deploy/aliyun/README.md](aliyun/README.md)。本文件保留给“单机自托管 PostgreSQL + MinIO”的旧部署形态，不代表当前阿里云生产推荐方案。
 
 ## Runtime Shape
 
@@ -31,7 +33,7 @@ Run the read-only audit after changing `.env`, restarting services, or setting u
 ./scripts/audit_production.sh
 ```
 
-The audit checks production env values, service health, host port bindings, recent PostgreSQL and MinIO backups, and backup cron entries.
+The audit checks production env values, service health, host port bindings, recent PostgreSQL and MinIO backups, and backup cron entries. For the current Aliyun OSS deployment, uploaded assets are protected through OSS bucket settings rather than this MinIO backup check.
 
 ## First Login
 
@@ -39,7 +41,9 @@ Production must use a separate initial administrator from local development:
 
 - Set `INITIAL_ADMIN_USERNAME` to a production-only account name, not `admin`.
 - Set `INITIAL_ADMIN_PASSWORD` to a strong production-only password, not `admin123`.
+- Set `PLATFORM_ADMIN_USER_IDS` to the platform operator user id list. The seeded initial admin keeps id `4d7db27f-1fcb-4a7e-99a8-6a67e3e4c100`.
 - If a production database still contains the local default password, migration `0058` rotates it before the backend starts. If these variables are missing, migration fails instead of allowing the default password online.
+- Public self-registration is disabled. New customer companies must be opened from the platform admin page.
 
 ## Backup
 
@@ -48,9 +52,9 @@ Production must use a separate initial administrator from local development:
 ./scripts/backup_minio.sh
 ```
 
-Both scripts auto-load `.env` from the project root. PostgreSQL backups alone do not include uploaded images or attachments, so keep MinIO backups enabled too.
+Both scripts auto-load `.env` from the project root. PostgreSQL backups alone do not include uploaded images or attachments. In this self-hosted MinIO shape, keep MinIO backups enabled too; in the current Aliyun shape, uploaded assets live in OSS and should be protected by OSS versioning/lifecycle/replication policy instead.
 
-To keep an off-server copy, configure `coscli` with a least-privilege Tencent Cloud CAM key and then upload local backup files to COS:
+To keep an off-server copy for this legacy self-hosted shape, configure `coscli` with a least-privilege Tencent Cloud CAM key and then upload local backup files to COS:
 
 ```bash
 ./scripts/sync_backups_to_cos.sh

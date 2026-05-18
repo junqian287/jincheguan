@@ -4,15 +4,9 @@ import Image from "next/image";
 import Link from "next/link";
 import { useRef, useEffect, useState } from "react";
 import { ArrowUpRight, Layers, BarChart3, Wallet, ShieldCheck, Check, TrendingUp, Boxes } from "lucide-react";
-import { LOGIN_PATH, PRICING_PATH, REGISTER_PATH } from "@/shared/auth";
+import { LOGIN_PATH, PRICING_PATH } from "@/shared/auth";
 
 const EASE_PREMIUM = "cubic-bezier(0.16, 1, 0.3, 1)";
-
-function buildRegisterHref(plan: string, trial = false) {
-  const params = new URLSearchParams({ next: "/dashboard", plan, billing: "monthly" });
-  if (trial) params.set("mode", "trial");
-  return `${REGISTER_PATH}?${params.toString()}`;
-}
 
 /* ========================================================================
    1. 社会认同标签
@@ -164,11 +158,11 @@ function HeroNav() {
   return (
     <header className="fixed inset-x-0 top-0 z-50 border-b border-neutral-200/60 bg-white/80 backdrop-blur-xl">
       <nav className="mx-auto flex h-16 max-w-[1440px] items-center justify-between px-6 sm:px-10 lg:px-16">
-        <Link href="/" className="flex items-center gap-3" aria-label="回到 ComeBike 首页">
+        <Link href="/" className="flex items-center gap-3" aria-label="回到 金车管 首页">
           <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-[#111111]">
             <span className="text-xs font-bold text-white">CB</span>
           </div>
-          <span className="text-[17px] font-semibold tracking-tight text-[#111111]">ComeBike</span>
+          <span className="text-[17px] font-semibold tracking-tight text-[#111111]">金车管</span>
         </Link>
         <div className="hidden items-center gap-8 md:flex">
           <a href="#features" className="text-[13px] font-medium text-neutral-500 transition-colors duration-300 hover:text-[#111111]">
@@ -245,7 +239,7 @@ function HeroSection() {
         </p>
 
         <div className="mt-12 flex flex-col items-center justify-center gap-4 sm:flex-row">
-          <NestedCtaButton href={buildRegisterHref("trial", true)} label="开始免费试用" variant="dark" />
+          <NestedCtaButton href={LOGIN_PATH} label="登录系统" variant="dark" />
         </div>
 
         {/* 底部数据指标 */}
@@ -401,7 +395,7 @@ function MacWindow({ children, title = "门店工作台" }: { children: React.Re
           <span className="h-3 w-3 rounded-full bg-[#28c840] ring-1 ring-black/5" />
         </div>
         <div className="mx-auto flex h-6 w-48 items-center justify-center rounded-md bg-neutral-100/80 text-[11px] text-neutral-400">
-          ComeBike — {title}
+          金车管 — {title}
         </div>
       </div>
       <div className="relative overflow-hidden bg-neutral-50/50">{children}</div>
@@ -845,7 +839,7 @@ function WorkflowSection() {
                   <span className="h-3 w-3 rounded-full bg-[#28c840] ring-1 ring-black/5" />
                 </div>
                 <div className="mx-auto flex h-6 w-48 items-center justify-center rounded-md bg-neutral-100/80 text-[11px] text-neutral-400">
-                  ComeBike — {workflowSteps[activeStep].title}
+                  金车管 — {workflowSteps[activeStep].title}
                 </div>
               </div>
               <div className="relative aspect-[16/10] w-full overflow-hidden bg-neutral-100">
@@ -921,7 +915,7 @@ function CTASection() {
           先从库存、采购、销售与财务的核心链路跑顺，再逐步接入文件、权限、审计和报表。
         </p>
         <div className="mt-12 flex flex-col items-center justify-center gap-4 sm:flex-row">
-          <NestedCtaButton href={buildRegisterHref("trial", true)} label="开始免费试用" variant="light" />
+          <NestedCtaButton href={LOGIN_PATH} label="登录系统" variant="light" />
           <Link
             href={PRICING_PATH}
             className="inline-flex h-12 items-center gap-2.5 rounded-full border border-neutral-700 bg-transparent px-8 text-[14px] font-medium text-neutral-300 transition-all duration-500 hover:-translate-y-1 hover:border-neutral-500 hover:bg-neutral-900"
@@ -986,10 +980,10 @@ function MegaFooter() {
               <div className="flex h-6 w-6 items-center justify-center rounded-md bg-[#111111]">
                 <span className="text-[10px] font-bold text-white">CB</span>
               </div>
-              <span className="text-[13px] font-medium text-neutral-500">ComeBike</span>
+              <span className="text-[13px] font-medium text-neutral-500">金车管</span>
             </div>
             <p className="text-[12px] text-slate-400">
-              © {new Date().getFullYear()} ComeBike. 电动车门店经营系统。
+              © {new Date().getFullYear()} 金车管. 电动车门店经营系统。
             </p>
           </div>
         </div>

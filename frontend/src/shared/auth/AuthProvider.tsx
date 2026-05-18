@@ -6,13 +6,12 @@ import {
   fetchMe,
   login as loginRequest,
   logout as logoutRequest,
-  register as registerRequest,
 } from "@/shared/auth/api/auth";
 import {
   DEFAULT_AUTHENTICATED_PATH,
   LOGIN_PATH,
 } from "@/shared/auth/constants";
-import type { LoginPayload, RegisterPayload } from "@/shared/auth/types/auth";
+import type { LoginPayload } from "@/shared/auth/types/auth";
 import type { User } from "@/shared/auth/types/user";
 
 interface AuthContextValue {
@@ -20,7 +19,6 @@ interface AuthContextValue {
   isAuthenticated: boolean;
   isLoading: boolean;
   login: (payload: LoginPayload, redirectTo?: string) => Promise<void>;
-  register: (payload: RegisterPayload, redirectTo?: string) => Promise<void>;
   logout: () => Promise<void>;
   refreshMe: () => Promise<void>;
   setUser: (user: User | null) => void;
@@ -67,12 +65,6 @@ export function AuthProvider({
     router.replace(resolveRedirectPath(redirectTo));
   }, [router]);
 
-  const register = useCallback(async (payload: RegisterPayload, redirectTo?: string) => {
-    const result = await registerRequest(payload);
-    setUser(result.user);
-    router.replace(resolveRedirectPath(redirectTo));
-  }, [router]);
-
   const logout = useCallback(async () => {
     try {
       await logoutRequest();
@@ -109,12 +101,11 @@ export function AuthProvider({
       isAuthenticated: Boolean(user),
       isLoading,
       login,
-      register,
       logout,
       refreshMe,
       setUser,
     }),
-    [user, isLoading, login, register, logout, refreshMe]
+    [user, isLoading, login, logout, refreshMe]
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

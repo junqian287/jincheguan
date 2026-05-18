@@ -11,6 +11,8 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_asyn
 if not os.environ.get("PII_FERNET_KEYS"):
     _raw = hashlib.sha256(b"comebike-test-suite-pii-fernet-v1").digest()
     os.environ["PII_FERNET_KEYS"] = base64.urlsafe_b64encode(_raw).decode()
+os.environ.setdefault("AUTH_PROVIDER", "local")
+os.environ.setdefault("PLATFORM_ADMIN_USER_IDS", "4d7db27f-1fcb-4a7e-99a8-6a67e3e4c100")
 
 from app.shared.db.database import Base, get_db
 from app.shared.security import rate_limit

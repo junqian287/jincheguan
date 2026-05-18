@@ -42,7 +42,7 @@ export interface SignInPageProps {
 
 export function SignInPage({
   title = "欢迎回来",
-  description = "输入账号信息，继续进入 ComeBike 门店经营系统。",
+  description = "输入账号信息，继续进入 金车管 门店经营系统。",
   onSignIn,
   onResetPassword,
   onCreateAccount,
@@ -97,7 +97,7 @@ export function SignInPage({
             C
           </div>
           <span className="font-display text-[22px] leading-none tracking-[-0.01em]">
-            ComeBike
+            金车管
           </span>
         </div>
 
@@ -120,7 +120,7 @@ export function SignInPage({
           <div className="space-y-3">
             <div className="h-px w-12 bg-[var(--color-rail-ink-subtle)]/40" />
             <div className="font-mono text-[11px] leading-tight tracking-wide text-[var(--color-rail-ink-subtle)]">
-              © {new Date().getFullYear()} ComeBike.
+              © {new Date().getFullYear()} 金车管.
             </div>
           </div>
         </div>
@@ -135,7 +135,7 @@ export function SignInPage({
               C
             </div>
             <span className="font-display text-[17px] leading-none tracking-[-0.01em] text-[var(--color-ink)]">
-              ComeBike
+              金车管
             </span>
           </div>
         </div>
@@ -275,20 +275,21 @@ export function SignInPage({
               </button>
             </form>
 
-            {/* footer — create account */}
-            <p className="mt-8 text-center text-[12.5px] text-[var(--color-ink-muted)]">
-              {createAccountPrompt}{" "}
-              <button
-                type="button"
-                onClick={(event) => {
-                  event.preventDefault();
-                  onCreateAccount?.();
-                }}
-                className="font-medium text-[var(--color-ink)] underline underline-offset-[5px] decoration-[var(--color-hairline-strong)] transition hover:decoration-[var(--color-accent)] hover:text-[var(--color-accent)]"
-              >
-                {createAccountLabel}
-              </button>
-            </p>
+            {onCreateAccount ? (
+              <p className="mt-8 text-center text-[12.5px] text-[var(--color-ink-muted)]">
+                {createAccountPrompt}{" "}
+                <button
+                  type="button"
+                  onClick={(event) => {
+                    event.preventDefault();
+                    onCreateAccount();
+                  }}
+                  className="font-medium text-[var(--color-ink)] underline underline-offset-[5px] decoration-[var(--color-hairline-strong)] transition hover:decoration-[var(--color-accent)] hover:text-[var(--color-accent)]"
+                >
+                  {createAccountLabel}
+                </button>
+              </p>
+            ) : null}
           </div>
         </div>
       </section>

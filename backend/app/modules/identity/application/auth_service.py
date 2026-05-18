@@ -1,5 +1,5 @@
 import uuid
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from typing import Annotated
 
 from fastapi import Depends, HTTPException, Request, Response, status
@@ -10,6 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.shared.config.settings import settings
 from app.shared.db.database import get_db
+from app.shared.db.rls import set_rls_context, set_rls_context_for_user
 from app.shared.web.exceptions import BadRequestError, NotFoundError
 from app.shared.security.permissions import (
     PermissionCode,
@@ -24,9 +25,27 @@ from app.shared.security.security import (
     verify_password,
 )
 from app.modules.identity.domain.user import User
-from app.modules.identity.contracts.auth import LoginInput, LoginOut, RegisterInput
-from app.modules.identity.contracts.user import PasswordUpdate, ProfileUpdate, UserOut
-from app.modules.admin.application.company_settings_service import ensure_company_settings
+from app.modules.identity.contracts.auth import LoginInput, LoginOut
+from app.modules.identity.contracts.user import (
+    CompanyAccessSummary,
+    PasswordUpdate,
+    ProfileUpdate,
+    UserOut,
+)
+from app.modules.admin.application.company_access_service import (
+    company_access_denial_reason,
+    ensure_company_access_for_user,
+    is_company_access_allowed,
+)
+from app.modules.identity.application.auth_providers import (
+    AuthProviderError,
+    LocalAuthProvider,
+    SupabaseAuthProvider,
+    SupabaseAuthSession,
+    SupabaseAuthUser,
+    build_supabase_auth_email,
+    build_supabase_user_metadata,
+)
 
 bearer_scheme = HTTPBearer(auto_error=False)
 
@@ -36,82 +55,41 @@ class AuthService:
         self.db = db
 
     async def login(self, data: LoginInput) -> LoginOut:
+        result, _ = await self.login_session(data)
+        return result
+
+    async def login_session(self, data: LoginInput) -> tuple[LoginOut, SupabaseAuthSession | None]:
         normalized = data.username.strip()
-        result = await self.db.execute(
-            select(User).where(or_(User.username == normalized, User.phone == normalized))
-        )
-        user = result.scalar_one_or_none()
-        if user is None or not verify_password(data.password, user.password_hash):
-            raise BadRequestError("账号或密码错误")
+        if settings.AUTH_PROVIDER == "supabase":
+            session, user = await self._login_with_supabase(normalized, data.password)
+        else:
+            user = await self._login_with_local(normalized, data.password)
+            session = None
         if user.status != "启用":
             raise BadRequestError("该账号已停用")
         await self._ensure_company_scope(user)
+        await set_rls_context_for_user(self.db, user)
         user.last_login_at = datetime.now(timezone.utc)
         await self.db.flush()
         await self.db.refresh(user)
-        return LoginOut(
-            access_token=create_access_token(str(user.id), auth_version=user.auth_version),
-            user=UserOut.model_validate(user),
+        result = LoginOut(
+            access_token=(
+                session.access_token
+                if session is not None
+                else create_access_token(str(user.id), auth_version=user.auth_version)
+            ),
+            token_type=session.token_type if session is not None else "bearer",
+            user=await self._build_user_out(user),
         )
-
-    async def register(self, data: RegisterInput) -> LoginOut:
-        normalized_username = data.username.strip()
-        normalized_phone = self._normalize_optional_text(data.phone)
-        normalized_company_name = data.company_name.strip()
-        normalized_real_name = data.real_name.strip()
-        if not normalized_username:
-            raise BadRequestError("用户名不能为空")
-        if not normalized_company_name:
-            raise BadRequestError("公司名称不能为空")
-        if not normalized_real_name:
-            raise BadRequestError("联系人不能为空")
-        assert_password_strength(
-            data.password,
-            username=normalized_username,
-            phone=normalized_phone,
-        )
-
-        await self._ensure_available_identity(
-            username=normalized_username,
-            phone=normalized_phone,
-        )
-
-        now = datetime.now(timezone.utc)
-        user_id = uuid.uuid4()
-        user = User(
-            id=user_id,
-            tenant_id=user_id,
-            company_name=normalized_company_name,
-            username=normalized_username,
-            phone=normalized_phone,
-            password_hash=get_password_hash(data.password),
-            real_name=normalized_real_name,
-            role="超级管理员",
-            permission_codes=normalize_permission_codes("超级管理员"),
-            status="启用",
-            last_login_at=now,
-            trial_started_at=now,
-            trial_ends_at=now + timedelta(days=7),
-        )
-        self.db.add(user)
-        try:
-            await self.db.flush()
-        except IntegrityError as exc:
-            self._raise_identity_integrity_error(exc)
-
-        await ensure_company_settings(self.db, owner_user_id=user.id)
-        await self.db.refresh(user)
-        return LoginOut(
-            access_token=create_access_token(str(user.id), auth_version=user.auth_version),
-            user=UserOut.model_validate(user),
-        )
+        return result, session
 
     async def get_me(self, user_id: uuid.UUID) -> UserOut:
-        return UserOut.model_validate(await self._get_user_or_404(user_id))
+        return await self._build_user_out(await self._get_user_or_404(user_id))
 
     async def update_profile(self, user_id: uuid.UUID, data: ProfileUpdate) -> UserOut:
         user = await self._get_user_or_404(user_id)
         await self._ensure_company_scope(user)
+        old_phone = user.phone
         if data.real_name is not None:
             user.real_name = data.real_name.strip()
         if data.phone is not None:
@@ -124,27 +102,33 @@ class AuthService:
                 company_name=data.company_name.strip(),
             )
         await self._ensure_unique_identity(user.id, user.username, user.phone)
+        phone_changed = data.phone is not None and user.phone != old_phone
+        metadata_changed = data.real_name is not None or phone_changed
+        if metadata_changed:
+            await self._sync_supabase_user_identity(user, sync_phone=phone_changed)
         try:
             await self.db.flush()
         except IntegrityError as exc:
             self._raise_identity_integrity_error(exc)
         await self.db.refresh(user)
-        return UserOut.model_validate(user)
+        return await self._build_user_out(user)
 
     async def update_password(self, user_id: uuid.UUID, data: PasswordUpdate) -> None:
-        from app.shared.security.security import get_password_hash
-
         user = await self._get_user_or_404(user_id)
-        if not verify_password(data.current_password, user.password_hash):
-            raise BadRequestError("当前密码不正确")
         assert_password_strength(
             data.new_password,
             username=user.username,
             phone=user.phone,
         )
-        if verify_password(data.new_password, user.password_hash):
+        if user.password_hash and verify_password(data.new_password, user.password_hash):
             raise BadRequestError("新密码不能与当前密码相同")
-        user.password_hash = get_password_hash(data.new_password)
+        if settings.AUTH_PROVIDER == "supabase":
+            await self._update_supabase_password_with_current_password(user, data)
+        elif not user.password_hash or not verify_password(data.current_password, user.password_hash):
+            raise BadRequestError("当前密码不正确")
+        user.password_hash = (
+            None if settings.AUTH_PROVIDER == "supabase" else get_password_hash(data.new_password)
+        )
         user.auth_version += 1
         await self.db.flush()
 
@@ -153,12 +137,168 @@ class AuthService:
         user.auth_version += 1
         await self.db.flush()
 
+    async def refresh_supabase_session(self, refresh_token: str) -> tuple[LoginOut, SupabaseAuthSession]:
+        if settings.AUTH_PROVIDER != "supabase":
+            raise BadRequestError("当前认证模式不支持刷新会话")
+        try:
+            session = await SupabaseAuthProvider().refresh_session(refresh_token)
+        except AuthProviderError as exc:
+            raise BadRequestError("登录状态已失效，请重新登录") from exc
+        await set_rls_context(self.db, auth_user_id=session.user.id)
+        user = await self._get_user_by_auth_user_id(session.user.id)
+        if user is None:
+            raise BadRequestError("登录用户不存在")
+        if user.status != "启用":
+            raise BadRequestError("该账号已停用")
+        await set_rls_context_for_user(self.db, user)
+        result = LoginOut(
+            access_token=session.access_token,
+            token_type=session.token_type,
+            user=await self._build_user_out(user),
+        )
+        return result, session
+
+    async def sign_out_supabase_session(self, access_token: str | None) -> None:
+        if settings.AUTH_PROVIDER != "supabase" or not access_token:
+            return
+        try:
+            await SupabaseAuthProvider().sign_out(access_token)
+        except AuthProviderError:
+            return
+
     async def _get_user_or_404(self, user_id: uuid.UUID) -> User:
         result = await self.db.execute(select(User).where(User.id == user_id))
         user = result.scalar_one_or_none()
         if user is None:
             raise NotFoundError("用户")
         return user
+
+    async def _find_user_by_identifier(self, identifier: str) -> User | None:
+        normalized = identifier.strip()
+        result = await self.db.execute(
+            select(User).where(or_(User.username == normalized, User.phone == normalized))
+        )
+        return result.scalar_one_or_none()
+
+    async def _get_user_by_auth_user_id(self, auth_user_id: uuid.UUID) -> User | None:
+        result = await self.db.execute(select(User).where(User.auth_user_id == auth_user_id))
+        return result.scalar_one_or_none()
+
+    async def _login_with_local(self, identifier: str, password: str) -> User:
+        await set_rls_context(self.db, bypass=True)
+        user = await LocalAuthProvider(self.db).authenticate(identifier, password)
+        if user is None:
+            raise BadRequestError("账号或密码错误")
+        return user
+
+    async def _login_with_supabase(self, identifier: str, password: str) -> tuple[SupabaseAuthSession, User]:
+        provider = SupabaseAuthProvider()
+        try:
+            session = await provider.sign_in_with_password(identifier, password)
+        except AuthProviderError as exc:
+            raise BadRequestError("账号或密码错误") from exc
+
+        await set_rls_context(self.db, auth_user_id=session.user.id)
+        user = await self._get_user_by_auth_user_id(session.user.id)
+        if user is None:
+            await set_rls_context(self.db, auth_user_id=session.user.id, bypass=True)
+            user = await self._find_user_for_supabase_binding(identifier, session.user)
+            if user is not None:
+                await self._bind_supabase_user(user, session.user)
+                await self.db.flush()
+        if user is None:
+            raise BadRequestError("账号或密码错误")
+        await set_rls_context_for_user(self.db, user)
+        return session, user
+
+    async def _find_user_for_supabase_binding(
+        self,
+        identifier: str,
+        supabase_user: SupabaseAuthUser,
+    ) -> User | None:
+        metadata = supabase_user.metadata or {}
+        local_user_id = metadata.get("local_user_id")
+        if local_user_id:
+            try:
+                parsed_user_id = uuid.UUID(str(local_user_id))
+            except (TypeError, ValueError):
+                parsed_user_id = None
+            if parsed_user_id is not None:
+                result = await self.db.execute(select(User).where(User.id == parsed_user_id))
+                user = result.scalar_one_or_none()
+                if user is not None:
+                    return user
+
+        username = metadata.get("username")
+        phone = metadata.get("phone")
+        candidates = [value for value in (username, phone, identifier) if isinstance(value, str) and value.strip()]
+        for value in candidates:
+            user = await self._find_user_by_identifier(value)
+            if user is not None:
+                return user
+        return None
+
+    async def _bind_supabase_user(self, user: User, supabase_user: SupabaseAuthUser) -> None:
+        if user.auth_user_id is not None and user.auth_user_id != supabase_user.id:
+            raise BadRequestError("账号或密码错误")
+        existing = await self._get_user_by_auth_user_id(supabase_user.id)
+        if existing is not None and existing.id != user.id:
+            raise BadRequestError("账号或密码错误")
+        user.auth_user_id = supabase_user.id
+        user.password_hash = None
+
+    async def _try_create_supabase_user(
+        self,
+        provider: SupabaseAuthProvider,
+        user: User,
+        password: str,
+    ) -> None:
+        if user.auth_user_id is not None:
+            return
+        try:
+            supabase_user = await provider.create_user(
+                email=build_supabase_auth_email(user.username),
+                password=password,
+                phone=user.phone,
+                metadata=build_supabase_user_metadata(user),
+            )
+        except AuthProviderError:
+            return
+        await self._bind_supabase_user(user, supabase_user)
+
+    async def _update_supabase_password_with_current_password(
+        self,
+        user: User,
+        data: PasswordUpdate,
+    ) -> None:
+        provider = SupabaseAuthProvider()
+        if user.auth_user_id is None:
+            raise BadRequestError("当前账号尚未完成 Supabase Auth 迁移")
+
+        try:
+            session = await provider.sign_in_with_password(user.username, data.current_password)
+            if session.user.id != user.auth_user_id:
+                raise AuthProviderError("Supabase Auth user mismatch")
+        except AuthProviderError as exc:
+            raise BadRequestError("当前密码不正确") from exc
+        try:
+            await provider.update_user_password(user.auth_user_id, data.new_password)
+        except AuthProviderError as exc:
+            raise BadRequestError("密码更新失败，请稍后重试") from exc
+
+    async def _sync_supabase_user_identity(self, user: User, *, sync_phone: bool) -> None:
+        if settings.AUTH_PROVIDER != "supabase" or user.auth_user_id is None:
+            return
+        if sync_phone and not user.phone:
+            raise BadRequestError("Supabase Auth 模式下不能清空已绑定账号手机号")
+        try:
+            await SupabaseAuthProvider().update_user(
+                user.auth_user_id,
+                phone=user.phone if sync_phone else None,
+                metadata=build_supabase_user_metadata(user),
+            )
+        except AuthProviderError as exc:
+            raise BadRequestError("账号信息更新失败，请稍后重试") from exc
 
     async def _ensure_unique_identity(
         self,
@@ -191,6 +331,12 @@ class AuthService:
             user.permission_codes = normalize_permission_codes(user.role)
             await self.db.flush()
 
+    async def _build_user_out(self, user: User) -> UserOut:
+        access = await ensure_company_access_for_user(self.db, user)
+        return UserOut.model_validate(user).model_copy(
+            update={"company_access": CompanyAccessSummary.model_validate(access)},
+        )
+
     async def _update_company_name_for_scope(self, *, company_id: uuid.UUID, company_name: str) -> None:
         normalized = company_name.strip()
         if not normalized:
@@ -215,12 +361,22 @@ class AuthService:
         stripped = value.strip()
         return stripped or None
 
+    @staticmethod
+    async def _try_delete_supabase_user(
+        provider: SupabaseAuthProvider,
+        auth_user_id: uuid.UUID,
+    ) -> None:
+        try:
+            await provider.delete_user(auth_user_id)
+        except AuthProviderError:
+            return
 
-def set_auth_cookie(response: Response, token: str) -> None:
+
+def set_auth_cookie(response: Response, token: str, *, max_age: int | None = None) -> None:
     response.set_cookie(
         key=settings.AUTH_COOKIE_NAME,
         value=token,
-        max_age=settings.ACCESS_TOKEN_EXPIRE_MINUTES * 60,
+        max_age=max_age or settings.ACCESS_TOKEN_EXPIRE_MINUTES * 60,
         httponly=True,
         secure=settings.AUTH_COOKIE_SECURE,
         samesite=settings.AUTH_COOKIE_SAMESITE,
@@ -229,9 +385,40 @@ def set_auth_cookie(response: Response, token: str) -> None:
     )
 
 
+def set_refresh_cookie(response: Response, token: str | None) -> None:
+    if not token:
+        return
+    response.set_cookie(
+        key=settings.AUTH_REFRESH_COOKIE_NAME,
+        value=token,
+        max_age=settings.SUPABASE_REFRESH_TOKEN_EXPIRE_DAYS * 24 * 60 * 60,
+        httponly=True,
+        secure=settings.AUTH_COOKIE_SECURE,
+        samesite=settings.AUTH_COOKIE_SAMESITE,
+        domain=settings.AUTH_COOKIE_DOMAIN,
+        path="/",
+    )
+
+
+def set_supabase_session_cookies(response: Response, session: SupabaseAuthSession) -> None:
+    set_auth_cookie(response, session.access_token, max_age=session.expires_in)
+    set_refresh_cookie(response, session.refresh_token)
+
+
 def clear_auth_cookie(response: Response) -> None:
     response.set_cookie(
         key=settings.AUTH_COOKIE_NAME,
+        value="",
+        max_age=0,
+        expires=0,
+        httponly=True,
+        secure=settings.AUTH_COOKIE_SECURE,
+        samesite=settings.AUTH_COOKIE_SAMESITE,
+        domain=settings.AUTH_COOKIE_DOMAIN,
+        path="/",
+    )
+    response.set_cookie(
+        key=settings.AUTH_REFRESH_COOKIE_NAME,
         value="",
         max_age=0,
         expires=0,
@@ -267,6 +454,8 @@ async def get_current_user(
         token = credentials.credentials
     if not token:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="请先登录")
+    if settings.AUTH_PROVIDER == "supabase":
+        return await _get_current_user_from_supabase_token(token, db)
     try:
         payload = decode_access_token(token)
         user_id = payload.get("sub")
@@ -278,6 +467,7 @@ async def get_current_user(
             status_code=status.HTTP_401_UNAUTHORIZED, detail="登录状态无效，请重新登录"
         ) from exc
 
+    await set_rls_context(db, bypass=True)
     result = await db.execute(select(User).where(User.id == parsed_user_id))
     user = result.scalar_one_or_none()
     if user is None:
@@ -293,10 +483,46 @@ async def get_current_user(
         ) from exc
     if normalized_token_version != user.auth_version:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="登录状态已失效，请重新登录")
+    await set_rls_context_for_user(db, user)
+    return user
+
+
+async def _get_current_user_from_supabase_token(token: str, db: AsyncSession) -> User:
+    try:
+        supabase_user = await SupabaseAuthProvider().get_user_for_access_token(token)
+    except AuthProviderError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="登录状态无效，请重新登录",
+        ) from exc
+
+    await set_rls_context(db, auth_user_id=supabase_user.id)
+    result = await db.execute(select(User).where(User.auth_user_id == supabase_user.id))
+    user = result.scalar_one_or_none()
+    if user is None:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="登录用户不存在")
+    if user.status != "启用":
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="该账号已停用")
+    await set_rls_context_for_user(db, user)
     return user
 
 
 CurrentUserDep = Annotated[User, Depends(get_current_user)]
+
+
+async def get_current_active_user(current_user: CurrentUserDep, db: DbDep) -> User:
+    if current_user.is_platform_admin:
+        return current_user
+    access = await ensure_company_access_for_user(db, current_user)
+    if not is_company_access_allowed(access):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=company_access_denial_reason(access),
+        )
+    return current_user
+
+
+CurrentActiveUserDep = Annotated[User, Depends(get_current_active_user)]
 
 
 async def require_super_admin(current_user: CurrentUserDep) -> User:
@@ -306,6 +532,15 @@ async def require_super_admin(current_user: CurrentUserDep) -> User:
 
 
 SuperAdminDep = Annotated[User, Depends(require_super_admin)]
+
+
+async def require_platform_admin(current_user: CurrentUserDep) -> User:
+    if not current_user.is_platform_admin:
+        raise BadRequestError("只有平台管理员可以执行该操作")
+    return current_user
+
+
+PlatformAdminDep = Annotated[User, Depends(require_platform_admin)]
 
 
 def require_permission(permission: PermissionCode):

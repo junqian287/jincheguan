@@ -118,6 +118,7 @@ function normalizeTransportError(err: unknown): string | null {
 }
 
 let isClearingServerSession = false;
+let refreshServerSessionPromise: Promise<boolean> | null = null;
 
 async function clearServerSession() {
   if (typeof window === "undefined" || isClearingServerSession) return;
@@ -135,6 +136,23 @@ async function clearServerSession() {
   }
 }
 
+async function refreshServerSession(): Promise<boolean> {
+  if (typeof window === "undefined") return false;
+  if (!refreshServerSessionPromise) {
+    refreshServerSessionPromise = fetch(buildApiUrl("/api/v1/auth/refresh"), {
+      method: "POST",
+      credentials: "include",
+      headers: buildAuthHeaders(),
+    })
+      .then((res) => res.ok)
+      .catch(() => false)
+      .finally(() => {
+        refreshServerSessionPromise = null;
+      });
+  }
+  return refreshServerSessionPromise;
+}
+
 apiClient.interceptors.request.use((config) => {
   const method = (config.method ?? "get").toUpperCase();
   const csrfToken = getCsrfToken();
@@ -148,7 +166,24 @@ apiClient.interceptors.request.use((config) => {
 
 apiClient.interceptors.response.use(
   (res) => res,
-  (err) => {
+  async (err) => {
+    const originalConfig = err.config as (AxiosRequestConfig & { _authRetry?: boolean }) | undefined;
+    const requestUrl = String(originalConfig?.url ?? "");
+    if (
+      err.response?.status === 401 &&
+      typeof window !== "undefined" &&
+      originalConfig &&
+      !originalConfig._authRetry &&
+      !requestUrl.includes("/auth/login") &&
+      !requestUrl.includes("/auth/refresh")
+    ) {
+      originalConfig._authRetry = true;
+      const refreshed = await refreshServerSession();
+      if (refreshed) {
+        return apiClient(originalConfig);
+      }
+    }
+
     if (err.response?.status === 401 && typeof window !== "undefined") {
       void clearServerSession();
       window.dispatchEvent(new Event("auth:logout"));

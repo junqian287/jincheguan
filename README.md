@@ -12,7 +12,7 @@ cp .env.example .env
 docker compose up -d
 ```
 
-默认只启动 PostgreSQL、Redis、MinIO。前端和后端在本机跑，改代码更快。
+默认只启动 PostgreSQL、Redis、本地 MinIO。前端和后端在本机跑，改代码更快。MinIO 只用于本地模拟对象存储；阿里云部署使用 OSS。
 
 ### 3. 启动后端
 ```bash
@@ -37,7 +37,7 @@ npm run dev
 - 后端 OpenAPI：http://localhost:8001/api/v1/openapi.json
 - PostgreSQL：localhost:5433
 - Redis：localhost:6380
-- MinIO 控制台：http://localhost:9003（账号/密码：minioadmin/minioadmin）
+- 本地 MinIO 控制台：http://localhost:9003（账号/密码：minioadmin/minioadmin）
 
 ## Docker 开发模式
 
@@ -52,7 +52,7 @@ docker compose --profile dev up -d --build
 
 - `backend-dev`：挂载 `backend/` 本地源码，使用 `uvicorn --reload`
 - `frontend-dev`：挂载 `frontend/` 本地源码，使用 `npm run dev`
-- `db`、`redis`、`minio`：仍然由 Docker 管理
+- `db`、`redis`、`minio`：仍然由 Docker 管理，`minio` 仅用于本地开发对象存储
 
 开发时访问仍然是：http://localhost:3100
 
@@ -71,7 +71,7 @@ docker compose restart frontend-dev
 docker compose --profile full up -d --build
 ```
 
-全 Docker 会同时启动前端、后端、PostgreSQL、Redis、MinIO。
+全 Docker 会同时启动前端、后端、PostgreSQL、Redis、本地 MinIO。这个模式用于本机自测或演示；阿里云部署使用 `deploy/aliyun/`，文件上传走 OSS。
 后端容器启动时会自动执行 Alembic 数据库迁移。
 全 Docker 的前端是构建后的生产包，不挂载本地源码；日常改前端不要用这个模式。
 
@@ -82,10 +82,12 @@ docker compose --profile full up -d --build
 - `SECRET_KEY`：使用强随机串，例如 `openssl rand -hex 48`
 - `PII_FERNET_KEYS`：使用 Fernet key，执行 `python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"` 生成
 - `INITIAL_ADMIN_USERNAME`、`INITIAL_ADMIN_PASSWORD`：生产首次管理员，必须和本地 `admin/admin123` 不同
-- `POSTGRES_PASSWORD`、`DATABASE_URL`、`MINIO_ROOT_USER`、`MINIO_ROOT_PASSWORD`、`S3_ACCESS_KEY`、`S3_SECRET_KEY`：不要使用示例默认值
+- `PLATFORM_ADMIN_USER_IDS`：平台管理员用户 ID 列表，默认初始管理员 ID 是 `4d7db27f-1fcb-4a7e-99a8-6a67e3e4c100`
+- `AUTH_PROVIDER=supabase`、`AUTH_LOCAL_FALLBACK_ENABLED=false`：生产使用 Supabase Auth，本地 `local` 只用于离线开发和 smoke
+- `POSTGRES_PASSWORD`、`DATABASE_URL`、`S3_ACCESS_KEY`、`S3_SECRET_KEY`：不要使用示例默认值。阿里云部署时这些 `S3_*` 变量填写 OSS 的访问配置；本地 MinIO 仍可使用 `MINIO_ROOT_USER` / `MINIO_ROOT_PASSWORD`
 - `CORS_ORIGINS`、`AUTH_COOKIE_SECURE`、`AUTH_COOKIE_SAMESITE`、`AUTH_COOKIE_DOMAIN`：按真实 HTTPS 域名配置
 - `TRUST_PROXY_HEADERS`：只有后端不对公网直连、且可信反向代理会覆盖 `X-Forwarded-For` 时才设为 `true`
-- `PUBLIC_REGISTRATION_ENABLED`：如果生产环境不允许外部自助开户注册，设为 `false`
+- `PUBLIC_REGISTRATION_ENABLED=false`：公开自助注册已下线，客户公司由平台开户后台开通
 - `EXPOSE_OPENAPI_IN_PRODUCTION`：生产默认保持 `false`
 
 数据库迁移要在同一套 `PII_FERNET_KEYS` 环境下执行：
@@ -120,7 +122,7 @@ alembic upgrade head
 
 推荐日常使用半 Docker：
 
-- Docker 跑：PostgreSQL、Redis、MinIO
+- Docker 跑：PostgreSQL、Redis、本地 MinIO
 - 本机跑：FastAPI 后端、Next.js 前端
 
 ### 后端
@@ -139,10 +141,12 @@ uvicorn app.main:app --reload --port 8001
 ./scripts/backup_postgres.sh
 ```
 
-### 手动备份 MinIO 图片和附件
+### 本地 MinIO 图片和附件备份
 ```bash
 ./scripts/backup_minio.sh
 ```
+
+阿里云部署的上传文件保存在 OSS，不使用这个 MinIO 备份脚本。生产环境应在 OSS 控制台配置私有 Bucket、版本控制、生命周期和必要的跨区域/离线备份策略。
 
 ### 生产巡检
 ```bash
@@ -184,7 +188,7 @@ cd frontend
 npm run smoke
 ```
 
-这个命令会注册一个本地测试账号，登录后访问经营总览、商品、颜色组、采购、入库、销售、财务、设置等核心页面，并检查是否出现 `Network Error`、加载失败或 500 级接口错误。
+这个命令会先用平台管理员开通一个本地测试客户账号，再登录后访问经营总览、商品、颜色组、采购、入库、销售、财务、设置等核心页面，并检查是否出现 `Network Error`、加载失败或 500 级接口错误。
 
 ---
 

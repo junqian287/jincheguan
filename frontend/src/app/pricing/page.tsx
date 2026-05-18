@@ -3,7 +3,7 @@
 import { useState } from "react";
 import Link from "next/link";
 import { ArrowRight, Check, Sparkles } from "lucide-react";
-import { REGISTER_PATH } from "@/shared/auth";
+import { LOGIN_PATH } from "@/shared/auth";
 
 type BillingMode = "monthly" | "yearly";
 
@@ -55,18 +55,6 @@ const plans = [
   },
 ];
 
-function buildRegisterHref(plan: string, billing: BillingMode, trial = false) {
-  const params = new URLSearchParams({
-    next: "/dashboard",
-    plan,
-    billing,
-  });
-  if (trial) {
-    params.set("mode", "trial");
-  }
-  return `${REGISTER_PATH}?${params.toString()}`;
-}
-
 export default function PricingPage() {
   const [billingMode, setBillingMode] = useState<BillingMode>("monthly");
 
@@ -91,17 +79,17 @@ export default function PricingPage() {
             >
               C
             </span>
-            <span className="font-display text-[17px] tracking-tight">ComeBike</span>
+            <span className="font-display text-[17px] tracking-tight">金车管</span>
           </Link>
           <div className="flex items-center gap-3">
             <Link href="/" className="btn-ghost text-[12px]">
               回首页
             </Link>
             <Link
-              href={buildRegisterHref("trial", billingMode, true)}
+              href={LOGIN_PATH}
               className="btn-outline text-[12px]"
             >
-              免费试用 7 天
+              已有账号登录
               <ArrowRight size={13} />
             </Link>
           </div>
@@ -118,8 +106,8 @@ export default function PricingPage() {
           className="mx-auto mt-5 max-w-xl text-balance text-[14px] leading-relaxed"
           style={{ color: "var(--color-ink-muted)" }}
         >
-          从单店入门到连锁集成，ComeBike 给你一条清晰的增长路径。
-          所有计划均支持 7 天免费试用，无需信用卡。
+          从单店入门到连锁集成，金车管 给你一条清晰的增长路径。
+          新客户由平台统一开通账号和试用权限，避免外部自助开户注册。
         </p>
 
         {/* Segmented billing toggle */}
@@ -208,10 +196,10 @@ export default function PricingPage() {
 
                   {/* CTA ---------------------------------------------- */}
                   <Link
-                    href={buildRegisterHref(plan.id, billingMode)}
+                    href={LOGIN_PATH}
                     className={plan.highlight ? "btn-ink mt-6 w-full" : "btn-outline mt-6 w-full"}
                   >
-                    选择并继续
+                    联系开通后登录
                     <ArrowRight size={13} />
                   </Link>
 

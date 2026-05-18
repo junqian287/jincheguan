@@ -1,3 +1,4 @@
+from app.modules.admin.domain.company_access import CompanyAccess
 from app.modules.admin.domain.company_settings import CompanySettings
 from app.modules.admin.domain.navigation import NavigationItemOrder
 from app.modules.audit.domain.audit_log import AuditLog
@@ -26,6 +27,7 @@ __all__ = [
     "Account",
     "AccountTransaction",
     "AuditLog",
+    "CompanyAccess",
     "CompanySettings",
     "Counterparty",
     "CounterpartyRoleAssignment",
