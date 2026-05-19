@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useState, type FormEvent } from "react";
+import { Suspense, useState, type FormEvent } from "react";
 import { useSearchParams } from "next/navigation";
 import { ArrowLeft } from "lucide-react";
 import { toast } from "sonner";
@@ -9,6 +9,14 @@ import { useAuth, DEFAULT_AUTHENTICATED_PATH } from "@/shared/auth";
 import { SignInPage } from "@/shared/ui/SignInPage";
 
 export default function LoginPage() {
+  return (
+    <Suspense fallback={null}>
+      <LoginPageContent />
+    </Suspense>
+  );
+}
+
+function LoginPageContent() {
   const { login } = useAuth();
   const searchParams = useSearchParams();
   const [error, setError] = useState<string | null>(null);
