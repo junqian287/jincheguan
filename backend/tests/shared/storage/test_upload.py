@@ -63,6 +63,34 @@ async def test_upload_attachment_returns_object_key_and_access_url(
     }
 
 
+@pytest.mark.asyncio
+async def test_upload_profile_avatar_uses_avatar_category(
+    client: AsyncClient,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    expected_key = (
+        "tenants/4d7db27f-1fcb-4a7e-99a8-6a67e3e4c100/profile-avatars/avatar.webp"
+    )
+
+    def fake_upload_bytes(**kwargs):
+        assert kwargs["category"] == "profile-avatars"
+        return {"object_key": expected_key, "access_url": "https://files.example.com/avatar.webp"}
+
+    monkeypatch.setattr(storage_service, "upload_bytes", fake_upload_bytes)
+
+    res = await client.post(
+        "/api/v1/upload/file",
+        data={"purpose": "profile_avatar"},
+        files={"file": ("avatar.webp", b"webp-bytes", "image/webp")},
+    )
+
+    assert res.status_code == 200
+    assert res.json() == {
+        "object_key": expected_key,
+        "access_url": "https://files.example.com/avatar.webp",
+    }
+
+
 def test_normalize_object_reference_rejects_cross_tenant_keys():
     owner = uuid.UUID("00000000-0000-0000-0000-000000000001")
     other_owner = uuid.UUID("00000000-0000-0000-0000-000000000002")

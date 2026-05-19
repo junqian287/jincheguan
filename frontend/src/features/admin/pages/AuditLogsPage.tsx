@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useMemo, useState, type ReactNode } from "react";
-import { ArrowLeft, ChevronLeft, ChevronRight, FileSearch, Loader2, Search, X } from "lucide-react";
+import { ArrowLeft, ChevronLeft, ChevronRight, FileSearch, Loader2, Search } from "lucide-react";
 import { hasPermission, type AuditLog, useAuditLogs } from "@/features/admin";
 import { useAuth } from "@/shared/auth";
 import { PortalDropdown } from "@/shared/ui";
@@ -148,14 +148,17 @@ export default function AuditLogsPage({
     );
   }
 
+  if (selectedLog) {
+    return <AuditLogDetailPage log={selectedLog} onBack={() => setSelectedLog(null)} />;
+  }
+
   return (
-    <>
-      <div className="flex h-full flex-col" style={{ backgroundColor: "var(--color-canvas)" }}>
+    <div className="flex h-full flex-col" style={{ backgroundColor: "var(--color-canvas)" }}>
         {/* Editorial header */}
         <header
           className={
             embedded
-              ? "flex flex-col gap-4 pb-5 sm:flex-row sm:items-end sm:justify-between"
+              ? "flex flex-col gap-4 px-6 pb-6 pt-8 sm:flex-row sm:items-end sm:justify-between sm:px-10 lg:px-14"
               : "flex flex-col gap-4 px-6 pt-8 pb-6 sm:flex-row sm:items-end sm:justify-between sm:px-10 lg:px-14"
           }
           style={{ borderBottom: "1px solid var(--color-hairline)" }}
@@ -173,7 +176,7 @@ export default function AuditLogsPage({
           ) : null}
         </header>
 
-        <div className={embedded ? "flex-1 overflow-auto py-5" : "flex-1 overflow-auto px-6 py-8 sm:px-10 lg:px-14"}>
+        <div className="flex-1 overflow-auto px-6 py-8 sm:px-10 lg:px-14">
           <div className="space-y-6">
             {/* Stat strip */}
             <section className="grid gap-3 sm:grid-cols-3">
@@ -385,12 +388,7 @@ export default function AuditLogsPage({
             </section>
           </div>
         </div>
-      </div>
-
-      {selectedLog ? (
-        <AuditLogDetailDialog log={selectedLog} onClose={() => setSelectedLog(null)} />
-      ) : null}
-    </>
+    </div>
   );
 }
 
@@ -474,76 +472,62 @@ function StatCard({
   );
 }
 
-function AuditLogDetailDialog({ log, onClose }: { log: AuditLog; onClose: () => void }) {
+function AuditLogDetailPage({ log, onBack }: { log: AuditLog; onBack: () => void }) {
   return (
-    <div
-      className="fixed inset-0 z-50 overflow-y-auto px-4 py-6 animate-fade-in"
-      style={{ backgroundColor: "hsl(222 22% 6% / 0.48)" }}
-    >
-      <div className="flex min-h-full items-center justify-center">
-        <div
-          className="flex max-h-[92vh] w-full max-w-4xl flex-col overflow-hidden card-editorial animate-fade-in-up"
-          style={{ borderRadius: "var(--radius-2xl)" }}
-        >
-          <div
-            className="flex items-start justify-between gap-4 px-7 py-5"
-            style={{ borderBottom: "1px solid var(--color-hairline)" }}
-          >
-            <div>
-              <h3 className="text-[19px] font-medium tracking-tight">
-                {log.summary || "无摘要"}
-              </h3>
-              <p
-                className="mt-1.5 text-[11px] font-mono"
-                style={{ color: "var(--color-ink-muted)" }}
-              >
-                ID {log.id}
-              </p>
-            </div>
-            <button
-              onClick={onClose}
-              aria-label="关闭审计详情"
-              className="btn-ghost h-8 w-8 p-0 rounded-full"
-            >
-              <X size={16} />
-            </button>
+    <div className="flex h-full flex-col bg-[var(--color-canvas)] animate-fade-in">
+      <header className="border-b border-[var(--color-hairline)] px-6 py-5 sm:px-10 lg:px-14">
+        <button type="button" onClick={onBack} className="btn-ghost mb-4 h-8 px-2 text-[12px]">
+          <ArrowLeft size={13} />
+          返回操作审计
+        </button>
+        <div className="flex items-start gap-3">
+          <div className="flex h-10 w-10 items-center justify-center rounded-md bg-[var(--color-accent-wash)] text-[var(--color-accent)]">
+            <FileSearch size={18} />
           </div>
-
-          <div className="overflow-auto px-7 py-6">
-            <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-4">
-              <DetailField label="时间" value={formatDateTime(log.created_at)} mono />
-              <DetailField label="操作人" value={log.actor_name} />
-              <DetailField label="动作" value={log.action} mono />
-              <DetailField label="资源类型" value={log.resource_type} mono />
-              <DetailField label="资源编号" value={log.resource_no || "—"} mono />
-              <DetailField label="资源名称" value={log.resource_name || "—"} />
-              <DetailField label="资源 ID" value={log.resource_id || "—"} mono />
-              <DetailField label="日志 ID" value={log.id} mono />
-            </div>
-
-            <div className="mt-6">
-              <div className="flex items-center justify-between mb-2">
-                <span
-                  className="text-[10px] font-mono uppercase tracking-[0.1em]"
-                  style={{ color: "var(--color-ink-faint)" }}
-                >
-                  read-only
-                </span>
-              </div>
-              <pre
-                className="max-h-[420px] overflow-auto p-5 text-[12px] leading-[1.7] font-mono"
-                style={{
-                  borderRadius: "var(--radius-lg)",
-                  backgroundColor: "hsl(222 20% 8%)",
-                  color: "hsl(220 14% 88%)",
-                  border: "1px solid hsl(222 18% 14%)",
-                }}
-              >
-                {JSON.stringify(log.detail ?? {}, null, 2)}
-              </pre>
-            </div>
+          <div>
+            <h1 className="text-[28px] font-medium tracking-tight">{log.summary || "无摘要"}</h1>
+            <p className="mt-1.5 font-mono text-[11px] text-[var(--color-ink-muted)]">
+              ID {log.id}
+            </p>
           </div>
         </div>
+      </header>
+
+      <div className="flex-1 overflow-auto px-6 py-6 sm:px-10 lg:px-14">
+        <section className="card-flat max-w-5xl overflow-hidden p-6">
+          <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-4">
+            <DetailField label="时间" value={formatDateTime(log.created_at)} mono />
+            <DetailField label="操作人" value={log.actor_name} />
+            <DetailField label="动作" value={log.action} mono />
+            <DetailField label="资源类型" value={log.resource_type} mono />
+            <DetailField label="资源编号" value={log.resource_no || "—"} mono />
+            <DetailField label="资源名称" value={log.resource_name || "—"} />
+            <DetailField label="资源 ID" value={log.resource_id || "—"} mono />
+            <DetailField label="日志 ID" value={log.id} mono />
+          </div>
+
+          <div className="mt-6">
+            <div className="mb-2 flex items-center justify-between">
+              <span
+                className="font-mono text-[10px] uppercase tracking-[0.1em]"
+                style={{ color: "var(--color-ink-faint)" }}
+              >
+                read-only
+              </span>
+            </div>
+            <pre
+              className="max-h-[520px] overflow-auto p-5 font-mono text-[12px] leading-[1.7]"
+              style={{
+                borderRadius: "var(--radius-lg)",
+                backgroundColor: "hsl(222 20% 8%)",
+                color: "hsl(220 14% 88%)",
+                border: "1px solid hsl(222 18% 14%)",
+              }}
+            >
+              {JSON.stringify(log.detail ?? {}, null, 2)}
+            </pre>
+          </div>
+        </section>
       </div>
     </div>
   );

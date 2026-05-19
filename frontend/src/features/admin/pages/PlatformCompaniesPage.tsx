@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState, type ReactNode } from "react";
-import { Building2, CalendarClock, Loader2, Plus, Search, ShieldCheck, X } from "lucide-react";
+import { ArrowLeft, Building2, CalendarClock, Loader2, Plus, Search, ShieldCheck } from "lucide-react";
 import {
   useCreatePlatformCompany,
   usePlatformCompanies,
@@ -44,7 +44,11 @@ function getAccessTone(status: CompanyAccessStatus) {
   return "pill";
 }
 
-export function PlatformCompaniesPage() {
+export function PlatformCompaniesPage({
+  embedded = false,
+}: {
+  embedded?: boolean;
+} = {}) {
   const { user } = useAuth();
   const [searchInput, setSearchInput] = usePersistentPageState("platform-companies.searchInput", "");
   const [search, setSearch] = usePersistentPageState("platform-companies.search", "");
@@ -107,12 +111,32 @@ export function PlatformCompaniesPage() {
     );
   }
 
+  if (dialog.open) {
+    return (
+      <CompanyFormPage
+        mode={dialog.mode}
+        company={dialog.company}
+        busy={createMutation.isPending || updateMutation.isPending}
+        onBack={() => setDialog({ open: false, mode: "create", company: null })}
+        onSubmit={handleSubmit}
+      />
+    );
+  }
+
   return (
     <div className="flex h-full flex-col bg-[var(--color-canvas)]">
-      <header className="flex flex-col gap-4 border-b border-[var(--color-hairline)] px-6 pb-6 pt-8 sm:flex-row sm:items-end sm:justify-between sm:px-10 lg:px-14">
+      <header
+        className={
+          embedded
+            ? "flex flex-col gap-4 border-b border-[var(--color-hairline)] px-6 pb-6 pt-8 sm:flex-row sm:items-end sm:justify-between sm:px-10 lg:px-14"
+            : "flex flex-col gap-4 border-b border-[var(--color-hairline)] px-6 pb-6 pt-8 sm:flex-row sm:items-end sm:justify-between sm:px-10 lg:px-14"
+        }
+      >
         <div>
-          <p className="label-caps mb-2">Platform</p>
-          <h1 className="text-4xl tracking-tight">平台开户</h1>
+          {!embedded ? <p className="label-caps mb-2">Platform</p> : null}
+          <h1 className={embedded ? "text-[28px] font-medium tracking-tight" : "text-4xl tracking-tight"}>
+            平台开户
+          </h1>
         </div>
         <button
           type="button"
@@ -244,15 +268,6 @@ export function PlatformCompaniesPage() {
           </section>
         </div>
       </div>
-
-      <CompanyDialog
-        open={dialog.open}
-        mode={dialog.mode}
-        company={dialog.company}
-        busy={createMutation.isPending || updateMutation.isPending}
-        onClose={() => setDialog({ open: false, mode: "create", company: null })}
-        onSubmit={handleSubmit}
-      />
     </div>
   );
 }
@@ -269,19 +284,17 @@ interface CompanyFormState {
   note: string;
 }
 
-function CompanyDialog({
-  open,
+function CompanyFormPage({
   mode,
   company,
   busy,
-  onClose,
+  onBack,
   onSubmit,
 }: {
-  open: boolean;
   mode: "create" | "edit";
   company: PlatformCompany | null;
   busy: boolean;
-  onClose: () => void;
+  onBack: () => void;
   onSubmit: (form: CompanyFormState) => Promise<void>;
 }) {
   const [companyName, setCompanyName] = useState(company?.company_name ?? "");
@@ -306,9 +319,7 @@ function CompanyDialog({
     setTrialDays("7");
     setTrialEndsAt(toDateTimeLocal(company?.access.trial_ends_at ?? null));
     setNote(company?.access.note ?? "");
-  }, [company, mode, open]);
-
-  if (!open) return null;
+  }, [company, mode]);
 
   function handleCompanyNameChange(value: string) {
     setCompanyName(value);
@@ -323,28 +334,29 @@ function CompanyDialog({
   }
 
   return (
-    <div className="fixed inset-0 z-50 overflow-y-auto px-4 py-6 animate-fade-in bg-[color:hsl(222_22%_6%_/_0.48)]">
-      <div className="flex min-h-full items-center justify-center">
-        <div className="card-editorial w-full max-w-3xl overflow-hidden animate-fade-in-up">
-          <div className="flex items-start justify-between border-b border-[var(--color-hairline)] px-7 py-5">
-            <div className="flex items-start gap-3">
-              <div className="flex h-10 w-10 items-center justify-center rounded-md bg-[var(--color-accent-wash)] text-[var(--color-accent-pressed)]">
-                <Building2 size={18} />
-              </div>
-              <div>
-                <h3 className="text-[19px] font-medium tracking-tight">
-                  {mode === "create" ? "开通客户公司" : "管理开通状态"}
-                </h3>
-                <p className="mt-1.5 text-[12px] text-[var(--color-ink-muted)]">
-                  新客户由平台创建公司主体和首个超级管理员账号。
-                </p>
-              </div>
-            </div>
-            <button type="button" onClick={onClose} aria-label="关闭平台开户弹窗" className="btn-ghost h-8 w-8 rounded-full p-0">
-              <X size={16} />
-            </button>
+    <div className="flex h-full flex-col bg-[var(--color-canvas)] animate-fade-in">
+      <header className="border-b border-[var(--color-hairline)] px-6 py-5 sm:px-10 lg:px-14">
+        <button type="button" onClick={onBack} className="btn-ghost mb-4 h-8 px-2 text-[12px]">
+          <ArrowLeft size={13} />
+          返回平台开户
+        </button>
+        <div className="flex items-start gap-3">
+          <div className="flex h-10 w-10 items-center justify-center rounded-md bg-[var(--color-accent-wash)] text-[var(--color-accent-pressed)]">
+            <Building2 size={18} />
           </div>
+          <div>
+            <h1 className="text-[28px] font-medium tracking-tight">
+              {mode === "create" ? "开通客户公司" : "管理开通状态"}
+            </h1>
+            <p className="mt-1.5 text-[12px] text-[var(--color-ink-muted)]">
+              新客户由平台创建公司主体和首个超级管理员账号。
+            </p>
+          </div>
+        </div>
+      </header>
 
+      <div className="flex-1 overflow-auto px-6 py-6 sm:px-10 lg:px-14">
+        <section className="card-flat max-w-4xl overflow-hidden">
           <div className="px-7 py-6">
             <div className="grid gap-4 md:grid-cols-2">
               <Field label="公司名称">
@@ -438,7 +450,7 @@ function CompanyDialog({
             </div>
 
             <div className="mt-6 flex justify-end gap-2 border-t border-[var(--color-hairline)] pt-4">
-              <button type="button" onClick={onClose} className="btn-outline">
+              <button type="button" onClick={onBack} className="btn-outline">
                 取消
               </button>
               <button
@@ -464,7 +476,7 @@ function CompanyDialog({
               </button>
             </div>
           </div>
-        </div>
+        </section>
       </div>
     </div>
   );

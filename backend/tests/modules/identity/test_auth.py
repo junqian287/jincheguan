@@ -310,6 +310,33 @@ async def test_update_profile_and_password(client: AsyncClient):
 
 
 @pytest.mark.asyncio
+async def test_update_profile_avatar(client: AsyncClient, monkeypatch: pytest.MonkeyPatch):
+    avatar_key = (
+        "tenants/4d7db27f-1fcb-4a7e-99a8-6a67e3e4c100/profile-avatars/avatar.webp"
+    )
+    monkeypatch.setattr(
+        "app.modules.identity.application.auth_service.storage_service.generate_presigned_download_url",
+        lambda key: f"https://files.example.com/{key}?signed=1",
+    )
+
+    profile_res = await client.put(
+        "/api/v1/auth/profile",
+        json={"avatar_url": avatar_key},
+    )
+
+    assert profile_res.status_code == 200
+    assert profile_res.json()["avatar_url"] == f"https://files.example.com/{avatar_key}?signed=1"
+
+    clear_res = await client.put(
+        "/api/v1/auth/profile",
+        json={"avatar_url": None},
+    )
+
+    assert clear_res.status_code == 200
+    assert clear_res.json()["avatar_url"] is None
+
+
+@pytest.mark.asyncio
 async def test_admin_reset_password_invalidates_target_user_token(client: AsyncClient):
     create_res = await client.post(
         "/api/v1/users",

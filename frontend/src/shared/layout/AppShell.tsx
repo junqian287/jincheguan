@@ -2,14 +2,74 @@
 
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import { Menu, Lock } from "lucide-react";
+import {
+  Bell,
+  Bike,
+  ChevronDown,
+  ChevronRight,
+  CircleHelp,
+  Lock,
+  LogOut,
+  PanelLeftClose,
+  Settings,
+  UserRound,
+} from "lucide-react";
 import { usePathname, useSearchParams } from "next/navigation";
-import { useAuth } from "@/shared/auth";
-import { Sidebar, WorkspaceTabs } from "@/shared/layout";
+import { UserAvatar, useAuth } from "@/shared/auth";
+import { Sidebar } from "@/shared/layout";
 import { PRICING_PATH } from "@/shared/auth";
 import { canAccessPath } from "@/shared/auth/permissions";
 
 const SCROLL_STATE_PREFIX = "comebike.pageScroll.v1";
+
+type BreadcrumbItem = {
+  label: string;
+  href?: string;
+};
+
+const ROUTE_BREADCRUMBS: Array<{ path: string; items: BreadcrumbItem[] }> = [
+  { path: "/dashboard", items: [{ label: "经营总览" }] },
+  { path: "/inventory/vehicles", items: [{ label: "商品信息" }, { label: "整车" }] },
+  { path: "/inventory/accessories", items: [{ label: "商品信息" }, { label: "配件" }] },
+  { path: "/inventory/batteries", items: [{ label: "商品信息" }, { label: "电瓶" }] },
+  { path: "/reference/color-groups", items: [{ label: "资料" }, { label: "颜色管理" }] },
+  { path: "/counterparties", items: [{ label: "资料" }, { label: "往来对象" }] },
+  { path: "/stock/warehouses", items: [{ label: "库存" }, { label: "存货仓库" }] },
+  { path: "/stock", items: [{ label: "库存" }, { label: "库存查看" }] },
+  { path: "/purchase-order", items: [{ label: "采购" }, { label: "采购下单" }] },
+  { path: "/stock-in", items: [{ label: "采购" }, { label: "采购入库" }] },
+  { path: "/purchase-return", items: [{ label: "采购" }, { label: "采购退货" }] },
+  { path: "/purchase-exchange", items: [{ label: "采购" }, { label: "采购换货" }] },
+  { path: "/purchase-documents", items: [{ label: "采购" }, { label: "采购单据" }] },
+  { path: "/stock-out", items: [{ label: "销售" }, { label: "销售出库" }] },
+  { path: "/sales-return", items: [{ label: "销售" }, { label: "销售退货" }] },
+  { path: "/sales-exchange", items: [{ label: "销售" }, { label: "销售换货" }] },
+  { path: "/sales-documents", items: [{ label: "销售" }, { label: "销售单据" }] },
+  { path: "/wholesale-out", items: [{ label: "批发" }, { label: "批发出库" }] },
+  { path: "/wholesale-return", items: [{ label: "批发" }, { label: "批发退货" }] },
+  { path: "/wholesale-exchange", items: [{ label: "批发" }, { label: "批发换货" }] },
+  { path: "/wholesale-documents", items: [{ label: "批发" }, { label: "批发单据" }] },
+  { path: "/vehicle-status", items: [{ label: "车辆状态" }] },
+  { path: "/inspection", items: [{ label: "验车" }] },
+  { path: "/finance", items: [{ label: "财务" }, { label: "经营收支" }] },
+  { path: "/accounts", items: [{ label: "财务" }, { label: "资金账户" }] },
+  { path: "/settings/profile", items: [{ label: "设置" }, { label: "用户信息" }] },
+  { path: "/settings/business", items: [{ label: "设置" }, { label: "经营参数" }] },
+  { path: "/settings/warehouses", items: [{ label: "设置" }, { label: "存货仓库" }] },
+  { path: "/settings", items: [{ label: "设置" }] },
+  { path: "/system-users", items: [{ label: "设置" }, { label: "系统账号" }] },
+  { path: "/audit-logs", items: [{ label: "设置" }, { label: "操作审计" }] },
+  { path: "/platform/companies", items: [{ label: "平台" }, { label: "平台开户" }] },
+  { path: "/profile", items: [{ label: "个人中心" }] },
+];
+
+function getBreadcrumbItems(pathname: string): BreadcrumbItem[] {
+  const matched = [...ROUTE_BREADCRUMBS]
+    .sort((a, b) => b.path.length - a.path.length)
+    .find(({ path }) => pathname === path || pathname.startsWith(`${path}/`));
+  if (matched) return matched.items;
+  return [{ label: "经营总览" }];
+}
 
 function getTrialDaysRemaining(trialEndsAt: string | null | undefined) {
   if (!trialEndsAt) return null;
@@ -33,8 +93,9 @@ function isCompanyAccessBlocked(user: ReturnType<typeof useAuth>["user"]) {
 export function AppShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const searchParams = useSearchParams();
-  const { user } = useAuth();
+  const { user, logout } = useAuth();
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
+  const [desktopSidebarCollapsed, setDesktopSidebarCollapsed] = useState(false);
   const mainRef = useRef<HTMLElement | null>(null);
   const canAccess = canAccessPath(user, pathname);
   const companyAccessBlocked = isCompanyAccessBlocked(user);
@@ -43,10 +104,19 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       ? getTrialDaysRemaining(user.company_access.trial_ends_at)
       : null;
   const currentHref = searchParams.toString() ? `${pathname}?${searchParams.toString()}` : pathname;
+  const isSettingsWorkspace = pathname === "/settings" || pathname.startsWith("/settings/");
 
   useEffect(() => {
     setMobileSidebarOpen(false);
   }, [pathname]);
+
+  function handleMenuClick() {
+    if (window.matchMedia("(min-width: 768px)").matches) {
+      setDesktopSidebarCollapsed((collapsed) => !collapsed);
+      return;
+    }
+    setMobileSidebarOpen(true);
+  }
 
   useEffect(() => {
     const mainElement = mainRef.current;
@@ -90,61 +160,300 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     };
   }, [currentHref]);
 
-  return (
-    <div className="relative flex h-screen overflow-hidden bg-[var(--color-canvas)]">
-      {/* Desktop sidebar */}
-      <div className="hidden md:flex md:flex-shrink-0">
-        <Sidebar />
+  if (isSettingsWorkspace) {
+    return (
+      <div className="relative h-screen overflow-hidden bg-[var(--color-canvas)]">
+        <main ref={mainRef} className="h-full min-w-0 overflow-hidden">
+          {companyAccessBlocked ? (
+            <CompanyAccessBlockedState />
+          ) : canAccess ? (
+            children
+          ) : (
+            <NoAccessState />
+          )}
+        </main>
       </div>
+    );
+  }
 
-      {/* Mobile drawer */}
-      <div className={`fixed inset-0 z-40 md:hidden ${mobileSidebarOpen ? "" : "pointer-events-none"}`}>
-        <button
-          type="button"
-          aria-label="关闭导航菜单蒙层"
-          onClick={() => setMobileSidebarOpen(false)}
-          className={`absolute inset-0 bg-[color:hsl(220_14%_10%_/_0.26)] backdrop-blur-[2px] transition-opacity duration-300 ${
-            mobileSidebarOpen ? "opacity-100" : "opacity-0"
-          }`}
-        />
-        <div
-          className={`absolute inset-y-0 left-0 transition-transform duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] ${
-            mobileSidebarOpen ? "translate-x-0" : "-translate-x-full"
-          }`}
-        >
+  return (
+    <div className="relative flex h-screen flex-col overflow-hidden bg-[var(--color-canvas)]">
+      <TopBar
+        breadcrumbItems={getBreadcrumbItems(pathname)}
+        user={user}
+        sidebarCollapsed={desktopSidebarCollapsed}
+        onMenuClick={handleMenuClick}
+        onLogout={logout}
+      />
+
+      <div className="relative flex min-h-0 flex-1 overflow-hidden">
+        {/* Desktop sidebar */}
+        <div className="hidden md:flex md:flex-shrink-0">
           <Sidebar
-            mobile
-            onNavigate={() => setMobileSidebarOpen(false)}
-            onClose={() => setMobileSidebarOpen(false)}
+            collapsed={desktopSidebarCollapsed}
           />
         </div>
-      </div>
 
-      <main ref={mainRef} className="relative min-w-0 flex-1 overflow-auto">
-        {!mobileSidebarOpen ? (
+        {/* Mobile drawer */}
+        <div className={`fixed inset-0 z-40 md:hidden ${mobileSidebarOpen ? "" : "pointer-events-none"}`}>
           <button
             type="button"
-            aria-label="打开导航菜单"
-            onClick={() => setMobileSidebarOpen(true)}
-            className="fixed bottom-6 left-4 z-30 inline-flex h-11 w-11 items-center justify-center rounded-full bg-[var(--color-ink)] text-white shadow-md transition-transform duration-[var(--duration-fast)] hover:scale-[1.03] active:scale-[0.97] md:hidden"
+            aria-label="关闭导航菜单蒙层"
+            onClick={() => setMobileSidebarOpen(false)}
+            className={`absolute inset-0 bg-[color:hsl(220_14%_10%_/_0.26)] backdrop-blur-[2px] transition-opacity duration-300 ${
+              mobileSidebarOpen ? "opacity-100" : "opacity-0"
+            }`}
+          />
+          <div
+            className={`absolute inset-y-0 left-0 transition-transform duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] ${
+              mobileSidebarOpen ? "translate-x-0" : "-translate-x-full"
+            }`}
           >
-            <Menu size={18} />
-          </button>
-        ) : null}
-
-        {companyAccessBlocked ? (
-          <CompanyAccessBlockedState />
-        ) : canAccess ? (
-          <div className="flex h-full flex-col">
-            {trialDaysRemaining !== null ? <TrialBanner daysRemaining={trialDaysRemaining} /> : null}
-            <WorkspaceTabs />
-            {children}
+            <Sidebar
+              mobile
+              onNavigate={() => setMobileSidebarOpen(false)}
+              onClose={() => setMobileSidebarOpen(false)}
+            />
           </div>
-        ) : (
-          <NoAccessState />
-        )}
-      </main>
+        </div>
+
+        <main ref={mainRef} className="relative min-w-0 flex-1 overflow-auto">
+          {companyAccessBlocked ? (
+            <CompanyAccessBlockedState />
+          ) : canAccess ? (
+            <div className="flex h-full flex-col">
+              {trialDaysRemaining !== null ? <TrialBanner daysRemaining={trialDaysRemaining} /> : null}
+              {children}
+            </div>
+          ) : (
+            <NoAccessState />
+          )}
+        </main>
+      </div>
     </div>
+  );
+}
+
+function TopBar({
+  breadcrumbItems,
+  user,
+  sidebarCollapsed,
+  onMenuClick,
+  onLogout,
+}: {
+  breadcrumbItems: BreadcrumbItem[];
+  user: ReturnType<typeof useAuth>["user"];
+  sidebarCollapsed: boolean;
+  onMenuClick: () => void;
+  onLogout: () => Promise<void>;
+}) {
+  const displayName = user?.real_name || user?.username || "未登录";
+  const [userMenuOpen, setUserMenuOpen] = useState(false);
+  const userMenuRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!userMenuOpen) return;
+
+    function handlePointerDown(event: MouseEvent) {
+      const target = event.target;
+      if (target instanceof Node && userMenuRef.current?.contains(target)) return;
+      setUserMenuOpen(false);
+    }
+
+    function handleKeyDown(event: KeyboardEvent) {
+      if (event.key === "Escape") {
+        setUserMenuOpen(false);
+      }
+    }
+
+    document.addEventListener("mousedown", handlePointerDown);
+    document.addEventListener("keydown", handleKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", handlePointerDown);
+      document.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [userMenuOpen]);
+
+  async function handleLogout() {
+    setUserMenuOpen(false);
+    await onLogout();
+  }
+
+  return (
+    <header className="z-30 flex h-16 shrink-0 items-center border-b border-[var(--color-hairline)] bg-[var(--color-surface)]">
+      <div
+        className={`flex h-full shrink-0 items-center gap-3 border-r border-[var(--color-hairline)] px-4 ${
+          sidebarCollapsed ? "md:w-16 md:justify-center md:px-0" : "md:w-[252px] md:justify-between"
+        }`}
+      >
+        {sidebarCollapsed ? (
+          <button
+            type="button"
+            onClick={onMenuClick}
+            aria-label="展开导航"
+            className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-md bg-[var(--color-accent)] text-white shadow-[inset_0_0_0_1px_rgb(255_255_255_/_0.28)] transition-transform duration-[var(--duration-fast)] hover:scale-[1.03] active:scale-[0.97]"
+          >
+            <Bike size={18} strokeWidth={2.1} />
+          </button>
+        ) : (
+          <>
+            <Link
+              href="/dashboard"
+              aria-label="金车管首页"
+              className="group flex min-w-0 items-center rounded-md px-1 py-1 transition-colors duration-[var(--duration-fast)] hover:bg-[var(--color-surface-muted)]"
+            >
+              <span className="truncate text-[18px] font-semibold text-[var(--color-ink)]">金车管</span>
+            </Link>
+            <button
+              type="button"
+              onClick={onMenuClick}
+              aria-label="收起导航"
+              title="收起导航"
+              className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-[var(--color-ink-muted)] transition-colors duration-[var(--duration-fast)] hover:bg-[var(--color-surface-muted)] hover:text-[var(--color-ink)]"
+            >
+              <PanelLeftClose size={18} />
+            </button>
+          </>
+        )}
+      </div>
+
+      <div className="flex min-w-0 flex-1 items-center justify-between gap-4 px-4 sm:px-6">
+        <nav aria-label="当前位置" className="min-w-0">
+          <ol className="flex min-w-0 items-center gap-2 text-[14px] font-medium">
+            {breadcrumbItems.map((item, index) => {
+              const isLast = index === breadcrumbItems.length - 1;
+              return (
+                <li key={`${item.label}-${index}`} className="flex min-w-0 items-center gap-2">
+                  {item.href && !isLast ? (
+                    <Link
+                      href={item.href}
+                      className="truncate text-[var(--color-ink-muted)] transition-colors hover:text-[var(--color-ink)]"
+                    >
+                      {item.label}
+                    </Link>
+                  ) : (
+                    <span
+                      className={isLast ? "truncate text-[var(--color-ink)]" : "truncate text-[var(--color-ink-muted)]"}
+                    >
+                      {item.label}
+                    </span>
+                  )}
+                  {!isLast ? (
+                    <ChevronRight size={15} className="shrink-0 text-[var(--color-ink-subtle)]" />
+                  ) : null}
+                </li>
+              );
+            })}
+          </ol>
+        </nav>
+
+        <div className="flex shrink-0 items-center gap-2 sm:gap-3">
+          <button
+            type="button"
+            aria-label="通知，暂未开放"
+            title="通知，暂未开放"
+            className="relative inline-flex h-9 w-9 items-center justify-center rounded-md text-[var(--color-ink-muted)] transition-colors duration-[var(--duration-fast)] hover:bg-[var(--color-surface-muted)] hover:text-[var(--color-ink)]"
+          >
+            <Bell size={19} />
+            <span className="absolute right-1 top-1 min-w-4 rounded-full bg-[var(--color-danger)] px-1 text-center text-[10px] font-semibold leading-4 text-white">
+              12
+            </span>
+          </button>
+          <button
+            type="button"
+            aria-label="帮助，暂未开放"
+            title="帮助，暂未开放"
+            className="inline-flex h-9 w-9 items-center justify-center rounded-md text-[var(--color-ink-muted)] transition-colors duration-[var(--duration-fast)] hover:bg-[var(--color-surface-muted)] hover:text-[var(--color-ink)]"
+          >
+            <CircleHelp size={20} />
+          </button>
+          <div ref={userMenuRef} className="relative">
+            <button
+              type="button"
+              aria-haspopup="menu"
+              aria-expanded={userMenuOpen}
+              onClick={() => setUserMenuOpen((open) => !open)}
+              className="group inline-flex min-w-0 items-center gap-2 rounded-md px-1.5 py-1 transition-colors duration-[var(--duration-fast)] hover:bg-[var(--color-surface-muted)]"
+            >
+              <UserAvatar user={user} size="sm" />
+              <span className="hidden max-w-[120px] truncate text-[14px] font-medium text-[var(--color-ink)] sm:inline">
+                {displayName}
+              </span>
+              <ChevronDown
+                size={16}
+                className={`hidden text-[var(--color-ink-subtle)] transition-transform sm:block ${
+                  userMenuOpen ? "rotate-180" : ""
+                }`}
+              />
+            </button>
+
+            {userMenuOpen ? (
+              <div
+                role="menu"
+                className="absolute right-0 top-full z-50 mt-2 w-[292px] overflow-hidden rounded-lg border border-[var(--color-hairline)] bg-[var(--color-surface)] shadow-[0_18px_60px_rgb(15_23_42_/_0.18)]"
+              >
+                <div className="flex items-center gap-3 px-4 py-4">
+                  <UserAvatar user={user} size="md" />
+                  <div className="min-w-0">
+                    <div className="truncate text-[14px] font-medium text-[var(--color-ink)]">
+                      {displayName}
+                    </div>
+                    <div className="mt-1 truncate font-mono text-[12px] text-[var(--color-ink-muted)]">
+                      {user?.username ?? "—"}
+                    </div>
+                    <div className="mt-1 truncate text-[12px] text-[var(--color-ink-subtle)]">
+                      {user?.company_name || user?.role || "—"}
+                    </div>
+                  </div>
+                </div>
+
+                <div className="border-t border-[var(--color-hairline)] py-1">
+                  <UserMenuLink href="/settings/profile" icon={<UserRound size={16} />}>
+                    用户信息
+                  </UserMenuLink>
+                  <UserMenuLink href="/settings" icon={<Settings size={16} />}>
+                    设置
+                  </UserMenuLink>
+                </div>
+
+                <div className="border-t border-[var(--color-hairline)] py-1">
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => void handleLogout()}
+                    className="flex w-full items-center gap-3 px-4 py-2.5 text-left text-[13px] font-medium text-[var(--color-ink-muted)] transition-colors hover:bg-[var(--color-surface-muted)] hover:text-[var(--color-ink)]"
+                  >
+                    <LogOut size={16} />
+                    退出登录
+                  </button>
+                </div>
+              </div>
+            ) : null}
+          </div>
+        </div>
+      </div>
+    </header>
+  );
+}
+
+function UserMenuLink({
+  href,
+  icon,
+  children,
+}: {
+  href: string;
+  icon: React.ReactNode;
+  children: React.ReactNode;
+}) {
+  return (
+    <Link
+      href={href}
+      role="menuitem"
+      className="flex items-center gap-3 px-4 py-2.5 text-[13px] font-medium text-[var(--color-ink-muted)] transition-colors hover:bg-[var(--color-surface-muted)] hover:text-[var(--color-ink)]"
+    >
+      {icon}
+      {children}
+    </Link>
   );
 }
 

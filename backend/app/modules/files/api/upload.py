@@ -13,6 +13,7 @@ router = APIRouter(prefix="/upload", tags=["upload"])
 
 UploadPurpose = Literal[
     "vehicle_image",
+    "profile_avatar",
     "financial_attachment",
     "counterparty_attachment",
 ]
@@ -39,6 +40,8 @@ IMAGE_ALLOWED_CONTENT_TYPES = {
 def _resolve_upload_policy(purpose: UploadPurpose) -> tuple[str, set[str], int]:
     if purpose == "vehicle_image":
         return ("vehicle-images", IMAGE_ALLOWED_CONTENT_TYPES, settings.UPLOAD_IMAGE_MAX_BYTES)
+    if purpose == "profile_avatar":
+        return ("profile-avatars", IMAGE_ALLOWED_CONTENT_TYPES, settings.UPLOAD_IMAGE_MAX_BYTES)
     if purpose == "financial_attachment":
         return (
             "financial-attachments",
@@ -54,9 +57,11 @@ def _resolve_upload_policy(purpose: UploadPurpose) -> tuple[str, set[str], int]:
     raise HTTPException(status_code=400, detail="不支持的上传类型")
 
 
-def _required_permission_for_purpose(purpose: UploadPurpose) -> PermissionCode:
+def _required_permission_for_purpose(purpose: UploadPurpose) -> PermissionCode | None:
     if purpose == "vehicle_image":
         return "inventory.manage"
+    if purpose == "profile_avatar":
+        return None
     if purpose == "financial_attachment":
         return "finance.manage"
     if purpose == "counterparty_attachment":
@@ -66,6 +71,8 @@ def _required_permission_for_purpose(purpose: UploadPurpose) -> PermissionCode:
 
 def _ensure_upload_permission(*, current_user: CurrentUserDep, purpose: UploadPurpose) -> None:
     required_permission = _required_permission_for_purpose(purpose)
+    if required_permission is None:
+        return
     if not has_permission(current_user.permissions, required_permission):
         raise BadRequestError("当前账号没有权限执行该操作")
 

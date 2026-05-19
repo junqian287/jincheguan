@@ -24,6 +24,7 @@ from app.shared.security.security import (
     get_password_hash,
     verify_password,
 )
+from app.shared.storage.service import storage_service
 from app.modules.identity.domain.user import User
 from app.modules.identity.contracts.auth import LoginInput, LoginOut
 from app.modules.identity.contracts.user import (
@@ -100,6 +101,11 @@ class AuthService:
             await self._update_company_name_for_scope(
                 company_id=user.company_id,
                 company_name=data.company_name.strip(),
+            )
+        if "avatar_url" in data.model_fields_set:
+            user.avatar_url = storage_service.normalize_object_reference(
+                data.avatar_url,
+                expected_owner_user_id=user.scope_owner_user_id,
             )
         await self._ensure_unique_identity(user.id, user.username, user.phone)
         phone_changed = data.phone is not None and user.phone != old_phone
@@ -333,8 +339,15 @@ class AuthService:
 
     async def _build_user_out(self, user: User) -> UserOut:
         access = await ensure_company_access_for_user(self.db, user)
+        avatar_url = storage_service.resolve_access_url(
+            user.avatar_url,
+            expected_owner_user_id=user.scope_owner_user_id,
+        )
         return UserOut.model_validate(user).model_copy(
-            update={"company_access": CompanyAccessSummary.model_validate(access)},
+            update={
+                "company_access": CompanyAccessSummary.model_validate(access),
+                "avatar_url": avatar_url,
+            },
         )
 
     async def _update_company_name_for_scope(self, *, company_id: uuid.UUID, company_name: str) -> None:

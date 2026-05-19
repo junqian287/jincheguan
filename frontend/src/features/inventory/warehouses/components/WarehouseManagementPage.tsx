@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import {
+  ArrowLeft,
   Loader2,
   MapPinHouse,
   Pencil,
@@ -9,7 +10,6 @@ import {
   Search,
   Trash2,
   Warehouse as WarehouseIcon,
-  X,
 } from "lucide-react";
 import { useAuth } from "@/shared/auth";
 import { PortalDropdown } from "@/shared/ui";
@@ -94,12 +94,23 @@ export default function WarehouseManagementPage({
     );
   }
 
+  if (dialog.open) {
+    return (
+      <WarehouseFormPage
+        warehouse={dialog.warehouse}
+        busy={createWarehouseMutation.isPending || updateWarehouseMutation.isPending}
+        onBack={() => setDialog({ open: false, warehouse: null })}
+        onSubmit={handleSubmit}
+      />
+    );
+  }
+
   return (
     <div className="flex h-full flex-col" style={{ backgroundColor: "var(--color-canvas)" }}>
       <header
         className={
           embedded
-            ? "flex flex-col gap-4 pb-5 sm:flex-row sm:items-end sm:justify-between"
+            ? "flex flex-col gap-4 px-6 pb-6 pt-8 sm:flex-row sm:items-end sm:justify-between sm:px-10 lg:px-14"
             : "flex flex-col gap-4 px-6 pt-8 pb-6 sm:flex-row sm:items-end sm:justify-between sm:px-10 lg:px-14"
         }
         style={{ borderBottom: "1px solid var(--color-hairline)" }}
@@ -115,7 +126,7 @@ export default function WarehouseManagementPage({
         </button>
       </header>
 
-      <div className={embedded ? "flex-1 overflow-auto py-5" : "flex-1 overflow-auto px-6 py-8 sm:px-10 lg:px-14"}>
+      <div className="flex-1 overflow-auto px-6 py-8 sm:px-10 lg:px-14">
         <div className="space-y-6">
           <section className="grid gap-4 md:grid-cols-3">
             <StatCard icon={<WarehouseIcon size={16} />} label="仓库总数" value={String(stats.total)} tone="ink" />
@@ -234,28 +245,19 @@ export default function WarehouseManagementPage({
         </div>
       </div>
 
-      <WarehouseDialog
-        open={dialog.open}
-        warehouse={dialog.warehouse}
-        busy={createWarehouseMutation.isPending || updateWarehouseMutation.isPending}
-        onClose={() => setDialog({ open: false, warehouse: null })}
-        onSubmit={handleSubmit}
-      />
     </div>
   );
 }
 
-function WarehouseDialog({
-  open,
+function WarehouseFormPage({
   warehouse,
   busy,
-  onClose,
+  onBack,
   onSubmit,
 }: {
-  open: boolean;
   warehouse: Warehouse | null;
   busy: boolean;
-  onClose: () => void;
+  onBack: () => void;
   onSubmit: (payload: WarehousePayload) => Promise<void>;
 }) {
   const [name, setName] = useState(warehouse?.name ?? "");
@@ -274,9 +276,7 @@ function WarehouseDialog({
     setStatus(warehouse?.status ?? "启用");
     setIsDefault(warehouse?.is_default ?? false);
     setRemark(warehouse?.remark ?? "");
-  }, [warehouse, open]);
-
-  if (!open) return null;
+  }, [warehouse]);
 
   async function handleSubmit() {
     await onSubmit({
@@ -291,37 +291,37 @@ function WarehouseDialog({
   }
 
   return (
-    <div className="fixed inset-0 z-50 overflow-y-auto px-4 py-6 animate-fade-in" style={{ backgroundColor: "rgba(12, 13, 16, 0.55)" }}>
-      <div className="flex min-h-full items-center justify-center">
-        <div
-          className="card-editorial flex max-h-[92vh] w-full max-w-2xl flex-col overflow-hidden animate-fade-in-up"
-          style={{ borderRadius: "var(--radius-2xl)" }}
-        >
-          <div className="flex items-start justify-between px-6 py-5" style={{ borderBottom: "1px solid var(--color-hairline)" }}>
-            <div className="flex items-center gap-3">
-              <div
-                className="flex h-10 w-10 items-center justify-center"
-                style={{ borderRadius: "var(--radius-md)", backgroundColor: "var(--color-accent-wash)", color: "var(--color-accent)" }}
-              >
-                <WarehouseIcon size={18} />
-              </div>
-              <div>
-                <div className="font-display text-[20px] tracking-tight" style={{ color: "var(--color-ink)" }}>
-                  {warehouse ? "编辑仓库" : "新建仓库"}
-                </div>
-              </div>
-            </div>
-            <button
-              onClick={onClose}
-              aria-label="关闭仓库弹窗"
-              className="btn-ghost p-2"
-              style={{ color: "var(--color-ink-muted)" }}
-            >
-              <X size={16} />
-            </button>
+    <div className="flex h-full flex-col bg-[var(--color-canvas)] animate-fade-in">
+      <header className="border-b border-[var(--color-hairline)] px-6 py-5 sm:px-10 lg:px-14">
+        <button type="button" onClick={onBack} className="btn-ghost mb-4 h-8 px-2 text-[12px]">
+          <ArrowLeft size={13} />
+          返回存货仓库
+        </button>
+        <div className="flex items-center gap-3">
+          <div
+            className="flex h-10 w-10 items-center justify-center"
+            style={{
+              borderRadius: "var(--radius-md)",
+              backgroundColor: "var(--color-accent-wash)",
+              color: "var(--color-accent)",
+            }}
+          >
+            <WarehouseIcon size={18} />
           </div>
+          <div>
+            <h1 className="text-[28px] font-medium tracking-tight">
+              {warehouse ? "编辑仓库" : "新建仓库"}
+            </h1>
+            <p className="mt-1 text-[12px] text-[var(--color-ink-muted)]">
+              维护仓库基础信息、状态和默认仓库。
+            </p>
+          </div>
+        </div>
+      </header>
 
-          <div className="overflow-auto px-6 py-5">
+      <div className="flex-1 overflow-auto px-6 py-6 sm:px-10 lg:px-14">
+        <section className="card-flat max-w-3xl overflow-hidden">
+          <div className="px-6 py-5">
             <div className="grid gap-4 md:grid-cols-2">
               <Field label="仓库名称">
                 <input
@@ -377,7 +377,7 @@ function WarehouseDialog({
             className="flex items-center justify-end gap-3 px-6 py-4"
             style={{ borderTop: "1px solid var(--color-hairline)", backgroundColor: "var(--color-surface-muted)" }}
           >
-            <button onClick={onClose} className="btn-outline">
+            <button onClick={onBack} className="btn-outline">
               取消
             </button>
             <button onClick={() => void handleSubmit()} disabled={busy} className="btn-ink disabled:opacity-60">
@@ -385,7 +385,7 @@ function WarehouseDialog({
               保存仓库
             </button>
           </div>
-        </div>
+        </section>
       </div>
     </div>
   );

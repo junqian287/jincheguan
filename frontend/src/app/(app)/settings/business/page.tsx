@@ -1,7 +1,7 @@
 "use client";
 
-import { BusinessSettingsPage } from "@/features/admin/pages";
+import { SettingsPage } from "@/features/admin/pages";
 
 export default function BusinessSettingsRoutePage() {
-  return <BusinessSettingsPage />;
+  return <SettingsPage initialSection="business" />;
 }

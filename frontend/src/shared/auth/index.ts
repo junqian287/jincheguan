@@ -1,5 +1,6 @@
 export { AuthGate } from "@/shared/auth/AuthGate";
 export { AuthProvider, useAuth } from "@/shared/auth/AuthProvider";
+export { UserAvatar } from "@/shared/auth/components/UserAvatar";
 export * from "@/shared/auth/api/auth";
 export * from "@/shared/auth/api/users";
 export * from "@/shared/auth/hooks/useUsers";

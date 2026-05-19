@@ -1,6 +1,7 @@
 import { buildApiUrl, buildAuthHeaders } from "@/shared/lib/api/client";
 
 export type AttachmentUploadPurpose =
+  | "profile_avatar"
   | "financial_attachment"
   | "counterparty_attachment";
 
@@ -31,4 +32,8 @@ export async function uploadAttachment(
   }
 
   return (await res.json()) as { object_key: string; access_url: string };
+}
+
+export function uploadAvatar(file: File): Promise<{ object_key: string; access_url: string }> {
+  return uploadAttachment(file, "profile_avatar");
 }

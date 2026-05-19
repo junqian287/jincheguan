@@ -77,6 +77,7 @@ export interface ProfileUpdatePayload {
   phone?: string;
   real_name?: string;
   company_name?: string;
+  avatar_url?: string | null;
 }
 
 export interface PasswordUpdatePayload {

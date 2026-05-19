@@ -1,0 +1,110 @@
+<svg width="960" height="560" viewBox="0 0 960 560" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <rect width="960" height="560" fill="#FCFAF8"/>
+
+  <defs>
+    <style>
+      .label { font: 600 13px ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; letter-spacing: .08em; }
+      .note { font: 400 13px ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
+      .word { font: 760 42px ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; letter-spacing: -1px; }
+      .small-word { font: 720 20px ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; letter-spacing: -.35px; }
+    </style>
+  </defs>
+
+  <text x="56" y="58" fill="#16191F" font-family="ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, Segoe UI, sans-serif" font-size="26" font-weight="720" letter-spacing="-0.5">ComeBike logo directions</text>
+  <text x="56" y="84" fill="#6A6F78" class="note">A restrained product mark for an electric-bike retail management system.</text>
+
+  <line x1="56" y1="116" x2="904" y2="116" stroke="#E2E4E8"/>
+  <line x1="56" y1="270" x2="904" y2="270" stroke="#E2E4E8"/>
+  <line x1="56" y1="424" x2="904" y2="424" stroke="#E2E4E8"/>
+
+  <!-- Option A -->
+  <g transform="translate(56 148)">
+    <text x="0" y="-20" fill="#9A4B33" class="label">OPTION A / LEDGER WHEEL</text>
+    <text x="0" y="106" fill="#6A6F78" class="note">Operations ledger + wheel. Best fit for ERP, inventory, finance, and store management.</text>
+
+    <g transform="translate(0 6)">
+      <rect x="1.5" y="3.5" width="52" height="52" rx="14" fill="#FFFFFF" stroke="#D9DDE3"/>
+      <path d="M16 17.5H32" stroke="#16191F" stroke-width="3.5" stroke-linecap="round"/>
+      <path d="M16 27.5H27" stroke="#16191F" stroke-width="3.5" stroke-linecap="round"/>
+      <path d="M16 37.5H24" stroke="#16191F" stroke-width="3.5" stroke-linecap="round"/>
+      <circle cx="43" cy="40" r="12" fill="#FCFAF8" stroke="#16191F" stroke-width="4"/>
+      <circle cx="43" cy="40" r="3.2" fill="#CC5B37"/>
+      <path d="M35.5 19.5L43.5 8.5H38.5L44 0" stroke="#CC5B37" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/>
+    </g>
+
+    <text x="78" y="49" class="word">
+      <tspan fill="#16191F">Come</tspan><tspan fill="#CC5B37">Bike</tspan>
+    </text>
+
+    <g transform="translate(650 8)">
+      <rect x="0" y="0" width="76" height="76" rx="18" fill="#16191F"/>
+      <path d="M22 26H42" stroke="#FCFAF8" stroke-width="4" stroke-linecap="round"/>
+      <path d="M22 38H35" stroke="#FCFAF8" stroke-width="4" stroke-linecap="round"/>
+      <circle cx="52" cy="52" r="12" fill="#16191F" stroke="#FCFAF8" stroke-width="4"/>
+      <circle cx="52" cy="52" r="3.2" fill="#CC5B37"/>
+      <path d="M41 24L49 13H44L50 5" stroke="#CC5B37" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+    </g>
+  </g>
+
+  <!-- Option B -->
+  <g transform="translate(56 302)">
+    <text x="0" y="-20" fill="#9A4B33" class="label">OPTION B / FLOW C</text>
+    <text x="0" y="106" fill="#6A6F78" class="note">A C-shaped operating loop with purchase, stock, and sales nodes. More abstract and app-icon friendly.</text>
+
+    <g transform="translate(0 5)">
+      <path d="M52 14.5C45.8 7.4 35.8 4 26.6 7.1C14.6 11.1 7.6 23.6 10.8 36C14 48.4 26.5 56 38.9 53.2C45.2 51.8 50.3 48.3 53.8 43.6" stroke="#16191F" stroke-width="7" stroke-linecap="round"/>
+      <circle cx="28" cy="10" r="5.5" fill="#CC5B37"/>
+      <circle cx="11" cy="33" r="5.5" fill="#CC5B37"/>
+      <circle cx="39" cy="53" r="5.5" fill="#CC5B37"/>
+      <path d="M40 28H58" stroke="#16191F" stroke-width="5" stroke-linecap="round"/>
+      <path d="M54 18L62 28L54 38" stroke="#CC5B37" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+    </g>
+
+    <text x="78" y="49" class="word">
+      <tspan fill="#16191F">Come</tspan><tspan fill="#CC5B37">Bike</tspan>
+    </text>
+
+    <g transform="translate(650 8)">
+      <rect x="0" y="0" width="76" height="76" rx="18" fill="#FFFFFF" stroke="#D9DDE3"/>
+      <path d="M58 21C51.5 12.7 39.8 9.6 29.9 14.1C18.6 19.3 13.3 32.4 17.9 44.1C22.5 55.8 35.3 61.8 47.3 57.8C52.3 56.1 56.4 53 59.3 48.9" stroke="#16191F" stroke-width="6" stroke-linecap="round"/>
+      <circle cx="31" cy="15" r="4.5" fill="#CC5B37"/>
+      <circle cx="17" cy="41" r="4.5" fill="#CC5B37"/>
+      <circle cx="48" cy="57" r="4.5" fill="#CC5B37"/>
+      <path d="M45 35H61" stroke="#16191F" stroke-width="4" stroke-linecap="round"/>
+      <path d="M58 27L65 35L58 43" stroke="#CC5B37" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"/>
+    </g>
+  </g>
+
+  <!-- Option C -->
+  <g transform="translate(56 456)">
+    <text x="0" y="-20" fill="#9A4B33" class="label">OPTION C / STORE + BIKE</text>
+    <text x="0" y="84" fill="#6A6F78" class="note">Most literal: storefront roof, vehicle wheels, and a small operating tick. Strongest local-store signal.</text>
+
+    <g transform="translate(0 0)">
+      <path d="M8 28H56" stroke="#16191F" stroke-width="4" stroke-linecap="round"/>
+      <path d="M13 28L20 12H44L51 28" stroke="#16191F" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+      <path d="M22 12V28" stroke="#CC5B37" stroke-width="3.5" stroke-linecap="round"/>
+      <path d="M34 12V28" stroke="#CC5B37" stroke-width="3.5" stroke-linecap="round"/>
+      <circle cx="20" cy="48" r="9.5" stroke="#16191F" stroke-width="4"/>
+      <circle cx="49" cy="48" r="9.5" stroke="#16191F" stroke-width="4"/>
+      <path d="M20 48H34L43 35" stroke="#16191F" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+      <path d="M40 35H54" stroke="#CC5B37" stroke-width="4" stroke-linecap="round"/>
+    </g>
+
+    <text x="78" y="49" class="word">
+      <tspan fill="#16191F">Come</tspan><tspan fill="#CC5B37">Bike</tspan>
+    </text>
+
+    <g transform="translate(650 -2)">
+      <rect x="0" y="0" width="76" height="76" rx="18" fill="#16191F"/>
+      <path d="M17 29H59" stroke="#FCFAF8" stroke-width="4" stroke-linecap="round"/>
+      <path d="M22 29L28 16H48L54 29" stroke="#FCFAF8" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+      <path d="M32 17V28" stroke="#CC5B37" stroke-width="3" stroke-linecap="round"/>
+      <path d="M43 17V28" stroke="#CC5B37" stroke-width="3" stroke-linecap="round"/>
+      <circle cx="25" cy="51" r="8" stroke="#FCFAF8" stroke-width="4"/>
+      <circle cx="52" cy="51" r="8" stroke="#FCFAF8" stroke-width="4"/>
+      <path d="M25 51H38L46 39" stroke="#FCFAF8" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+      <path d="M44 39H55" stroke="#CC5B37" stroke-width="4" stroke-linecap="round"/>
+    </g>
+  </g>
+</svg>

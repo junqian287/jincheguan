@@ -732,7 +732,7 @@
     --order-page-pad-x: 1rem;
   }
 
-  /* 操作页（page 模式）下，顶部 tab 已经显示了页面标题，所以隐藏 dialog
+  /* 操作页（page 模式）下，页面外层 header 已经显示标题，所以隐藏 dialog
      header 那一行；当前 page 模式不进入 readonly view，故状态 pill 与
      导出/打印按钮也不会有展示需求。dialog 弹窗模式不受影响。 */
   .order-dialog-shell[data-presentation="page"] .order-dialog-header {

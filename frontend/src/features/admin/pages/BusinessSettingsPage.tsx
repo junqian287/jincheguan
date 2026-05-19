@@ -98,7 +98,7 @@ export default function BusinessSettingsPage({
       <header
         className={
           embedded
-            ? "flex flex-col gap-4 pb-5 sm:flex-row sm:items-end sm:justify-between"
+            ? "flex flex-col gap-4 px-6 pb-6 pt-8 sm:flex-row sm:items-end sm:justify-between sm:px-10 lg:px-14"
             : "flex flex-col gap-4 px-6 pt-8 pb-6 sm:flex-row sm:items-end sm:justify-between sm:px-10 lg:px-14"
         }
         style={{ borderBottom: "1px solid var(--color-hairline)" }}
@@ -133,7 +133,7 @@ export default function BusinessSettingsPage({
         </button>
       </header>
 
-      <div className={embedded ? "flex-1 overflow-auto py-5" : "flex-1 overflow-auto px-6 py-8 sm:px-10 lg:px-14"}>
+      <div className="flex-1 overflow-auto px-6 py-8 sm:px-10 lg:px-14">
         <section className="max-w-6xl">
           {isLoading ? (
             <div className="card-flat py-20 text-center">

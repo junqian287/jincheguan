@@ -1,5 +1,7 @@
-import { redirect } from "next/navigation";
+"use client";
+
+import { SettingsPage } from "@/features/admin/pages";
 
 export default function SettingsWarehousesRedirectPage() {
-  redirect("/stock/warehouses");
+  return <SettingsPage initialSection="warehouses" />;
 }

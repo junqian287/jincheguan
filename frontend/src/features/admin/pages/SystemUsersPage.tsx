@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState, type ReactNode } from "react";
-import { KeyRound, Loader2, Plus, Search, Shield, X } from "lucide-react";
+import { ArrowLeft, KeyRound, Loader2, Plus, Search, Shield } from "lucide-react";
 import {
   hasPermission,
   PERMISSION_OPTIONS,
@@ -129,13 +129,25 @@ export default function SystemUsersPage({
     );
   }
 
+  if (dialog.open) {
+    return (
+      <UserFormPage
+        mode={dialog.mode}
+        user={dialog.user}
+        busy={createUserMutation.isPending || updateUserMutation.isPending || resetPasswordMutation.isPending}
+        onBack={() => setDialog({ open: false, mode: "create", user: null })}
+        onSubmit={handleSubmit}
+      />
+    );
+  }
+
   return (
     <div className="flex h-full flex-col" style={{ backgroundColor: "var(--color-canvas)" }}>
       {/* Editorial header */}
       <header
         className={
           embedded
-            ? "flex flex-col gap-4 pb-5 sm:flex-row sm:items-end sm:justify-between"
+            ? "flex flex-col gap-4 px-6 pb-6 pt-8 sm:flex-row sm:items-end sm:justify-between sm:px-10 lg:px-14"
             : "flex flex-col gap-4 px-6 pt-8 pb-6 sm:flex-row sm:items-end sm:justify-between sm:px-10 lg:px-14"
         }
         style={{ borderBottom: "1px solid var(--color-hairline)" }}
@@ -154,7 +166,7 @@ export default function SystemUsersPage({
         </button>
       </header>
 
-      <div className={embedded ? "flex-1 overflow-auto py-5" : "flex-1 overflow-auto px-6 py-8 sm:px-10 lg:px-14"}>
+      <div className="flex-1 overflow-auto px-6 py-8 sm:px-10 lg:px-14">
         <div className="space-y-6">
           {/* Stat strip */}
           <section className="grid gap-3 sm:grid-cols-3">
@@ -340,31 +352,21 @@ export default function SystemUsersPage({
         </div>
       </div>
 
-      <UserDialog
-        open={dialog.open}
-        mode={dialog.mode}
-        user={dialog.user}
-        busy={createUserMutation.isPending || updateUserMutation.isPending || resetPasswordMutation.isPending}
-        onClose={() => setDialog({ open: false, mode: "create", user: null })}
-        onSubmit={handleSubmit}
-      />
     </div>
   );
 }
 
-function UserDialog({
-  open,
+function UserFormPage({
   mode,
   user,
   busy,
-  onClose,
+  onBack,
   onSubmit,
 }: {
-  open: boolean;
   mode: "create" | "edit" | "reset";
   user: User | null;
   busy: boolean;
-  onClose: () => void;
+  onBack: () => void;
   onSubmit: (form: {
     username: string;
     real_name: string;
@@ -393,9 +395,7 @@ function UserDialog({
     setPermissions(user?.permissions ?? getPresetPermissions(DEFAULT_ROLE));
     setStatus(user?.status ?? "启用");
     setPassword(DEFAULT_PASSWORD);
-  }, [user, mode, open]);
-
-  if (!open) return null;
+  }, [user, mode]);
 
   const titleMap = {
     create: { title: "新建员工账号" },
@@ -423,48 +423,36 @@ function UserDialog({
   }
 
   return (
-    <div
-      className="fixed inset-0 z-50 overflow-y-auto px-4 py-6 animate-fade-in"
-      style={{ backgroundColor: "hsl(222 22% 6% / 0.48)" }}
-    >
-      <div className="flex min-h-full items-center justify-center">
-        <div
-          className="w-full max-w-3xl overflow-hidden card-editorial animate-fade-in-up"
-          style={{ borderRadius: "var(--radius-2xl)" }}
-        >
+    <div className="flex h-full flex-col bg-[var(--color-canvas)] animate-fade-in">
+      <header className="border-b border-[var(--color-hairline)] px-6 py-5 sm:px-10 lg:px-14">
+        <button type="button" onClick={onBack} className="btn-ghost mb-4 h-8 px-2 text-[12px]">
+          <ArrowLeft size={13} />
+          返回公司账号
+        </button>
+        <div className="flex items-start gap-3">
           <div
-            className="flex items-start justify-between px-7 py-5"
-            style={{ borderBottom: "1px solid var(--color-hairline)" }}
+            className="flex h-10 w-10 items-center justify-center"
+            style={{
+              borderRadius: "var(--radius-md)",
+              backgroundColor:
+                mode === "reset" ? "var(--color-warning-wash)" : "var(--color-accent-wash)",
+              color:
+                mode === "reset" ? "var(--color-warning)" : "var(--color-accent-pressed)",
+            }}
           >
-            <div className="flex items-start gap-3">
-              <div
-                className="flex h-10 w-10 items-center justify-center"
-                style={{
-                  borderRadius: "var(--radius-md)",
-                  backgroundColor:
-                    mode === "reset" ? "var(--color-warning-wash)" : "var(--color-accent-wash)",
-                  color:
-                    mode === "reset" ? "var(--color-warning)" : "var(--color-accent-pressed)",
-                }}
-              >
-                {mode === "reset" ? <KeyRound size={18} /> : <Shield size={18} />}
-              </div>
-              <div>
-                <h3 className="text-[19px] font-medium tracking-tight">{title}</h3>
-                <p className="mt-1.5 text-[12px]" style={{ color: "var(--color-ink-muted)" }}>
-                  员工登录账号，不影响资金账户。
-                </p>
-              </div>
-            </div>
-            <button
-              onClick={onClose}
-              aria-label="关闭员工账号弹窗"
-              className="btn-ghost h-8 w-8 p-0 rounded-full"
-            >
-              <X size={16} />
-            </button>
+            {mode === "reset" ? <KeyRound size={18} /> : <Shield size={18} />}
           </div>
+          <div>
+            <h1 className="text-[28px] font-medium tracking-tight">{title}</h1>
+            <p className="mt-1.5 text-[12px]" style={{ color: "var(--color-ink-muted)" }}>
+              员工登录账号，不影响资金账户。
+            </p>
+          </div>
+        </div>
+      </header>
 
+      <div className="flex-1 overflow-auto px-6 py-6 sm:px-10 lg:px-14">
+        <section className="card-flat max-w-4xl overflow-hidden">
           <div className="px-7 py-6">
             <div
               className="px-4 py-3 text-[12px]"
@@ -589,7 +577,7 @@ function UserDialog({
               className="mt-6 flex justify-end gap-2 pt-4"
               style={{ borderTop: "1px solid var(--color-hairline)" }}
             >
-              <button onClick={onClose} className="btn-outline">
+              <button onClick={onBack} className="btn-outline">
                 取消
               </button>
               <button
@@ -612,7 +600,7 @@ function UserDialog({
               </button>
             </div>
           </div>
-        </div>
+        </section>
       </div>
     </div>
   );
