@@ -60,6 +60,11 @@ export function AuthProvider({
   }, []);
 
   const login = useCallback(async (payload: LoginPayload, redirectTo?: string) => {
+    try {
+      await logoutRequest();
+    } catch {
+      // Switching accounts should not keep an old session if the next login fails.
+    }
     const result = await loginRequest(payload);
     setUser(result.user);
     router.replace(resolveRedirectPath(redirectTo));
