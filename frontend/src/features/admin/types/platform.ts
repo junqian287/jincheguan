@@ -36,3 +36,7 @@ export interface PlatformCompanyUpdatePayload {
   trial_ends_at?: string;
   note?: string;
 }
+
+export interface PlatformCompanyAdminPasswordResetPayload {
+  password: string;
+}

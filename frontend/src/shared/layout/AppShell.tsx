@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import {
   Bell,
-  Bike,
+  Building2,
   ChevronDown,
   ChevronRight,
   CircleHelp,
@@ -16,9 +16,12 @@ import {
 } from "lucide-react";
 import { usePathname, useSearchParams } from "next/navigation";
 import { UserAvatar, useAuth } from "@/shared/auth";
-import { Sidebar } from "@/shared/layout";
+import { PlatformShell } from "@/shared/layout/PlatformShell";
+import { Sidebar } from "@/shared/layout/Sidebar";
 import { PRICING_PATH } from "@/shared/auth";
 import { canAccessPath } from "@/shared/auth/permissions";
+import { isPlatformRoute } from "@/shared/platform/routing";
+import { ProductLogo } from "@/shared/ui/ProductLogo";
 
 const SCROLL_STATE_PREFIX = "comebike.pageScroll.v1";
 
@@ -59,7 +62,10 @@ const ROUTE_BREADCRUMBS: Array<{ path: string; items: BreadcrumbItem[] }> = [
   { path: "/settings", items: [{ label: "设置" }] },
   { path: "/system-users", items: [{ label: "设置" }, { label: "系统账号" }] },
   { path: "/audit-logs", items: [{ label: "设置" }, { label: "操作审计" }] },
-  { path: "/platform/companies", items: [{ label: "平台" }, { label: "平台开户" }] },
+  { path: "/platform/companies", items: [{ label: "平台后台" }, { label: "客户公司管理" }] },
+  { path: "/platform/audit", items: [{ label: "平台后台" }, { label: "操作审计" }] },
+  { path: "/platform/settings", items: [{ label: "平台后台" }, { label: "平台设置" }] },
+  { path: "/platform", items: [{ label: "平台后台" }] },
   { path: "/profile", items: [{ label: "个人中心" }] },
 ];
 
@@ -105,6 +111,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       : null;
   const currentHref = searchParams.toString() ? `${pathname}?${searchParams.toString()}` : pathname;
   const isSettingsWorkspace = pathname === "/settings" || pathname.startsWith("/settings/");
+  const isPlatformWorkspace = isPlatformRoute(pathname);
 
   useEffect(() => {
     setMobileSidebarOpen(false);
@@ -159,6 +166,27 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       scrollRoot.removeEventListener("scroll", storeScrollPosition);
     };
   }, [currentHref]);
+
+  if (isPlatformWorkspace) {
+    if (!canAccess) {
+      return (
+        <div className="relative h-screen overflow-hidden bg-[var(--color-canvas)]">
+          <main ref={mainRef} className="h-full min-w-0 overflow-hidden">
+            <NoAccessState
+              title="无权访问平台后台"
+              description="当前账号不是平台管理员，不能访问平台后台功能。"
+            />
+          </main>
+        </div>
+      );
+    }
+
+    return (
+      <PlatformShell>
+        {children}
+      </PlatformShell>
+    );
+  }
 
   if (isSettingsWorkspace) {
     return (
@@ -291,9 +319,9 @@ function TopBar({
             type="button"
             onClick={onMenuClick}
             aria-label="展开导航"
-            className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-md bg-[var(--color-accent)] text-white shadow-[inset_0_0_0_1px_rgb(255_255_255_/_0.28)] transition-transform duration-[var(--duration-fast)] hover:scale-[1.03] active:scale-[0.97]"
+            className="inline-flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-md bg-white shadow-[inset_0_0_0_1px_var(--color-hairline-strong)] transition-transform duration-[var(--duration-fast)] hover:scale-[1.03] active:scale-[0.97]"
           >
-            <Bike size={18} strokeWidth={2.1} />
+            <ProductLogo mark alt="" className="h-full w-full" />
           </button>
         ) : (
           <>
@@ -302,7 +330,8 @@ function TopBar({
               aria-label="金车管首页"
               className="group flex min-w-0 items-center rounded-md px-1 py-1 transition-colors duration-[var(--duration-fast)] hover:bg-[var(--color-surface-muted)]"
             >
-              <span className="truncate text-[18px] font-semibold text-[var(--color-ink)]">金车管</span>
+              <ProductLogo alt="" priority className="h-8 w-auto" />
+              <span className="sr-only">金车管</span>
             </Link>
             <button
               type="button"
@@ -414,6 +443,11 @@ function TopBar({
                   <UserMenuLink href="/settings" icon={<Settings size={16} />}>
                     设置
                   </UserMenuLink>
+                  {user?.is_platform_admin ? (
+                    <UserMenuLink href="/platform/companies" icon={<Building2 size={16} />}>
+                      平台后台
+                    </UserMenuLink>
+                  ) : null}
                 </div>
 
                 <div className="border-t border-[var(--color-hairline)] py-1">
@@ -515,16 +549,22 @@ function TrialBanner({ daysRemaining }: { daysRemaining: number }) {
   );
 }
 
-function NoAccessState() {
+function NoAccessState({
+  title = "当前角色无权访问该模块",
+  description = "请联系超级管理员调整账号角色，或切换到拥有对应权限的账号继续操作。",
+}: {
+  title?: string;
+  description?: string;
+}) {
   return (
     <div className="flex h-full items-center justify-center px-8">
       <div className="card-editorial max-w-md px-10 py-14 text-center">
         <div className="mx-auto mb-6 flex h-12 w-12 items-center justify-center rounded-full bg-[var(--color-accent-wash)] text-[var(--color-accent)]">
           <Lock size={20} strokeWidth={1.6} />
         </div>
-        <h1 className="text-[28px]">当前角色无权访问该模块</h1>
+        <h1 className="text-[28px]">{title}</h1>
         <p className="mx-auto mt-3 max-w-xs text-[13.5px] leading-6 text-[var(--color-ink-muted)] text-balance">
-          请联系超级管理员调整账号角色，或切换到拥有对应权限的账号继续操作。
+          {description}
         </p>
       </div>
     </div>

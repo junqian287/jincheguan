@@ -1,6 +1,7 @@
 import { apiClient } from "@/shared/lib/api/client";
 import type {
   PlatformCompany,
+  PlatformCompanyAdminPasswordResetPayload,
   PlatformCompanyCreatePayload,
   PlatformCompanyListResponse,
   PlatformCompanyUpdatePayload,
@@ -28,4 +29,11 @@ export async function updatePlatformCompany(
 ): Promise<PlatformCompany> {
   const res = await apiClient.put<PlatformCompany>(`${BASE}/${id}`, payload);
   return res.data;
+}
+
+export async function resetPlatformCompanyAdminPassword(
+  id: string,
+  payload: PlatformCompanyAdminPasswordResetPayload
+): Promise<void> {
+  await apiClient.put(`${BASE}/${id}/admin-password`, payload);
 }

@@ -19,6 +19,7 @@ import {
   Warehouse,
 } from "lucide-react";
 import { LOGIN_PATH, PRICING_PATH } from "@/shared/auth";
+import { ProductLogo } from "@/shared/ui/ProductLogo";
 
 const metrics = [
   { label: "库存总量", value: "1,268", detail: "低库存 18 · 缺货 6" },
@@ -242,8 +243,8 @@ function HeroNav() {
     <header className="fixed inset-x-0 top-0 z-50 border-b border-hairline bg-canvas/82 backdrop-blur-xl">
       <nav className="mx-auto flex h-16 max-w-[1440px] items-center justify-between px-5 sm:px-8 lg:px-12">
         <Link href="/" className="flex items-center gap-3" aria-label="回到 金车管 首页">
-          <Image src="/brand/comebike-logo.svg" alt="" width={28} height={28} />
-          <span className="font-display text-[19px] text-ink">金车管</span>
+          <ProductLogo alt="" priority className="h-8 w-auto" />
+          <span className="sr-only">金车管</span>
         </Link>
         <div className="hidden items-center gap-7 md:flex">
           <a href="#features" className="text-[13px] font-medium text-ink-muted transition hover:text-ink">

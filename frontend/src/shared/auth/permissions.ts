@@ -1,6 +1,7 @@
 "use client";
 
 import type { PermissionCode, User, UserRole } from "@/shared/auth/types/user";
+import { isPlatformRoute } from "@/shared/platform/routing";
 
 export const ALL_PERMISSION_CODES: PermissionCode[] = [
   "users.manage",
@@ -134,7 +135,7 @@ export function canAccessPath(
   user: Pick<User, "permissions" | "is_platform_admin"> | null | undefined,
   pathname: string
 ): boolean {
-  if (pathname === "/platform/companies" || pathname.startsWith("/platform/")) {
+  if (isPlatformRoute(pathname)) {
     return Boolean(user?.is_platform_admin);
   }
   const requiredPermission = getRequiredPermissionForPath(pathname);

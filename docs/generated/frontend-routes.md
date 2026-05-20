@@ -16,7 +16,10 @@
 | /inventory/batteries | 页面 | frontend/src/app/(app)/inventory/batteries/page.tsx |
 | /inventory/vehicles | 页面 | frontend/src/app/(app)/inventory/vehicles/page.tsx |
 | /login | 页面 | frontend/src/app/(public)/login/page.tsx |
+| /platform | 页面 | frontend/src/app/(app)/platform/page.tsx |
+| /platform/audit | 页面 | frontend/src/app/(app)/platform/audit/page.tsx |
 | /platform/companies | 页面 | frontend/src/app/(app)/platform/companies/page.tsx |
+| /platform/settings | 页面 | frontend/src/app/(app)/platform/settings/page.tsx |
 | /pricing | 页面 | frontend/src/app/pricing/page.tsx |
 | /profile | 页面 | frontend/src/app/(app)/profile/page.tsx |
 | /purchase-documents | 页面 | frontend/src/app/(app)/purchase-documents/page.tsx |
@@ -29,6 +32,7 @@
 | /sales-return | 页面 | frontend/src/app/(app)/sales-return/page.tsx |
 | /settings | 页面 | frontend/src/app/(app)/settings/page.tsx |
 | /settings/business | 页面 | frontend/src/app/(app)/settings/business/page.tsx |
+| /settings/profile | 页面 | frontend/src/app/(app)/settings/profile/page.tsx |
 | /settings/warehouses | 页面 | frontend/src/app/(app)/settings/warehouses/page.tsx |
 | /stock | 页面 | frontend/src/app/(app)/stock/page.tsx |
 | /stock-in | 页面 | frontend/src/app/(app)/stock-in/page.tsx |

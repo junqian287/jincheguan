@@ -6,6 +6,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.modules.admin.application.platform_service import PlatformService
 from app.modules.admin.contracts.platform import (
+    PlatformAdminPasswordReset,
     PlatformCompanyCreate,
     PlatformCompanyListResponse,
     PlatformCompanyOut,
@@ -54,3 +55,13 @@ async def update_company(
     service: ServiceDep,
 ) -> PlatformCompanyOut:
     return await service.update_company(company_id, data)
+
+
+@router.put("/{company_id}/admin-password", status_code=status.HTTP_204_NO_CONTENT)
+async def reset_company_admin_password(
+    company_id: uuid.UUID,
+    data: PlatformAdminPasswordReset,
+    _: PlatformAdminDep,
+    service: ServiceDep,
+) -> None:
+    await service.reset_admin_password(company_id, data)

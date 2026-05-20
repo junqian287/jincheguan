@@ -38,6 +38,10 @@ class PlatformCompanyUpdate(BaseModel):
     note: str | None = Field(None, max_length=500)
 
 
+class PlatformAdminPasswordReset(BaseModel):
+    password: str = Field(..., min_length=6, max_length=64)
+
+
 class PlatformCompanyOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 

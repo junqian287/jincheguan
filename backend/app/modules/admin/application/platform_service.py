@@ -8,6 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.modules.admin.application.company_access_service import ensure_company_access
 from app.modules.admin.application.company_settings_service import ensure_company_settings
 from app.modules.admin.contracts.platform import (
+    PlatformAdminPasswordReset,
     PlatformCompanyCreate,
     PlatformCompanyListResponse,
     PlatformCompanyOut,
@@ -236,6 +237,40 @@ class PlatformService:
         )
         return out
 
+    async def reset_admin_password(
+        self,
+        company_id: uuid.UUID,
+        data: PlatformAdminPasswordReset,
+    ) -> None:
+        await set_rls_context(self.db, bypass=True)
+        user = await self._get_company_admin_or_404(company_id)
+        assert_password_strength(
+            data.password,
+            username=user.username,
+            phone=user.phone,
+        )
+        if settings.AUTH_PROVIDER == "supabase":
+            await self._reset_supabase_password(user, data.password)
+        user.password_hash = (
+            None if settings.AUTH_PROVIDER == "supabase" else get_password_hash(data.password)
+        )
+        user.auth_version += 1
+        await self.db.flush()
+        await log_audit_event(
+            self.db,
+            current_user=self.current_user,
+            action="reset_admin_password",
+            resource_type="platform_company",
+            resource_id=user.id,
+            resource_name=user.company_name,
+            summary=f"重置客户公司管理员密码 {user.company_name}",
+            detail={
+                "company_id": str(user.company_id),
+                "admin_user_id": str(user.id),
+                "username": user.username,
+            },
+        )
+
     async def _get_company_admin_or_404(self, company_id: uuid.UUID) -> User:
         result = await self.db.execute(
             select(User).where(
@@ -334,3 +369,12 @@ class PlatformService:
             await provider.delete_user(auth_user_id)
         except AuthProviderError:
             return
+
+    @staticmethod
+    async def _reset_supabase_password(user: User, password: str) -> None:
+        if user.auth_user_id is None:
+            raise BadRequestError("当前账号尚未完成 Supabase Auth 迁移")
+        try:
+            await SupabaseAuthProvider().update_user_password(user.auth_user_id, password)
+        except AuthProviderError as exc:
+            raise BadRequestError("密码更新失败，请稍后重试") from exc

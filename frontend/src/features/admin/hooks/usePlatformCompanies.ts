@@ -5,9 +5,11 @@ import { toast } from "sonner";
 import {
   createPlatformCompany,
   fetchPlatformCompanies,
+  resetPlatformCompanyAdminPassword,
   updatePlatformCompany,
 } from "@/features/admin/api/platform";
 import type {
+  PlatformCompanyAdminPasswordResetPayload,
   PlatformCompanyCreatePayload,
   PlatformCompanyUpdatePayload,
 } from "@/features/admin/types/platform";
@@ -50,6 +52,20 @@ export function useUpdatePlatformCompany() {
       invalidate();
       toast.success("开通状态已更新");
     },
+    onError: (err: Error) => toast.error(err.message),
+  });
+}
+
+export function useResetPlatformCompanyAdminPassword() {
+  return useMutation({
+    mutationFn: ({
+      id,
+      payload,
+    }: {
+      id: string;
+      payload: PlatformCompanyAdminPasswordResetPayload;
+    }) => resetPlatformCompanyAdminPassword(id, payload),
+    onSuccess: () => toast.success("管理员密码已重置"),
     onError: (err: Error) => toast.error(err.message),
   });
 }

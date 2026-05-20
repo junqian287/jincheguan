@@ -60,6 +60,7 @@
 | GET | /api/v1/platform/companies | platform | list_companies | backend/app/modules/admin/api/platform.py |
 | POST | /api/v1/platform/companies | platform | create_company | backend/app/modules/admin/api/platform.py |
 | PUT | /api/v1/platform/companies/{company_id} | platform | update_company | backend/app/modules/admin/api/platform.py |
+| PUT | /api/v1/platform/companies/{company_id}/admin-password | platform | reset_company_admin_password | backend/app/modules/admin/api/platform.py |
 | GET | /api/v1/purchase-documents | purchase-documents | list_purchase_documents | backend/app/modules/procurement/api/documents.py |
 | GET | /api/v1/purchase-exchange-orders | purchase-exchange-orders | list_purchase_exchange_orders | backend/app/modules/procurement/api/purchase_exchange_orders.py |
 | POST | /api/v1/purchase-exchange-orders | purchase-exchange-orders | create_purchase_exchange_draft | backend/app/modules/procurement/api/purchase_exchange_orders.py |

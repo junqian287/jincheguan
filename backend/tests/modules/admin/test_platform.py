@@ -7,6 +7,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.modules.admin.domain.company_access import CompanyAccess
+from app.modules.audit.domain.audit_log import AuditLog
 from app.modules.identity.domain.user import User
 from app.shared.security.security import create_access_token
 
@@ -100,6 +101,13 @@ async def test_non_platform_admin_cannot_open_company(client: AsyncClient):
     assert res.status_code == 400
     assert "平台管理员" in res.json()["detail"]
 
+    list_res = await client.get(
+        "/api/v1/platform/companies",
+        headers={"Authorization": f"Bearer {create_access_token(normal_admin['id'])}"},
+    )
+    assert list_res.status_code == 400
+    assert "平台管理员" in list_res.json()["detail"]
+
 
 @pytest.mark.asyncio
 async def test_expired_trial_blocks_business_api_but_allows_me(
@@ -169,3 +177,70 @@ async def test_platform_can_convert_trial_to_active(client: AsyncClient, db_sess
     result = await db_session.execute(select(User).where(User.id == company_id))
     user = result.scalar_one()
     assert user.trial_ends_at is not None
+
+    audit_result = await db_session.execute(
+        select(AuditLog).where(
+            AuditLog.resource_type == "platform_company",
+            AuditLog.action == "update",
+            AuditLog.resource_id == company_id,
+        )
+    )
+    audit_log = audit_result.scalar_one()
+    assert audit_log.summary == "更新客户公司 转正式公司"
+    assert audit_log.detail["changes"]["access_status"] == "正式"
+
+
+@pytest.mark.asyncio
+async def test_platform_can_reset_company_admin_password(
+    client: AsyncClient,
+    db_session: AsyncSession,
+):
+    create_res = await client.post(
+        "/api/v1/platform/companies",
+        json={
+            "company_name": "重置密码公司",
+            "username": "reset-owner@example.com",
+            "password": "Reset-owner-2026",
+            "real_name": "重置管理员",
+            "access_status": "正式",
+        },
+    )
+    assert create_res.status_code == 201
+    company_id = uuid.UUID(create_res.json()["id"])
+
+    login_res = await client.post(
+        "/api/v1/auth/login",
+        json={"username": "reset-owner@example.com", "password": "Reset-owner-2026"},
+    )
+    assert login_res.status_code == 200
+    old_token = login_res.json()["access_token"]
+    client.cookies.clear()
+
+    reset_res = await client.put(
+        f"/api/v1/platform/companies/{company_id}/admin-password",
+        json={"password": "Reset-owner-9876"},
+    )
+    assert reset_res.status_code == 204
+
+    old_me_res = await client.get(
+        "/api/v1/auth/me",
+        headers={"Authorization": f"Bearer {old_token}"},
+    )
+    assert old_me_res.status_code == 401
+
+    new_login_res = await client.post(
+        "/api/v1/auth/login",
+        json={"username": "reset-owner@example.com", "password": "Reset-owner-9876"},
+    )
+    assert new_login_res.status_code == 200
+
+    audit_result = await db_session.execute(
+        select(AuditLog).where(
+            AuditLog.resource_type == "platform_company",
+            AuditLog.action == "reset_admin_password",
+            AuditLog.resource_id == company_id,
+        )
+    )
+    audit_log = audit_result.scalar_one()
+    assert audit_log.summary == "重置客户公司管理员密码 重置密码公司"
+    assert audit_log.detail["username"] == "reset-owner@example.com"

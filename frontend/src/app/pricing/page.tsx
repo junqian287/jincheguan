@@ -4,6 +4,7 @@ import { useState } from "react";
 import Link from "next/link";
 import { ArrowRight, Check, Sparkles } from "lucide-react";
 import { LOGIN_PATH } from "@/shared/auth";
+import { ProductLogo } from "@/shared/ui/ProductLogo";
 
 type BillingMode = "monthly" | "yearly";
 
@@ -73,13 +74,7 @@ export default function PricingPage() {
       >
         <div className="mx-auto flex h-14 max-w-6xl items-center justify-between px-6">
           <Link href="/" className="flex items-center gap-2">
-            <span
-              className="flex h-6 w-6 items-center justify-center rounded-sm text-[11px] font-semibold"
-              style={{ backgroundColor: "var(--color-ink)", color: "hsl(0 0% 100%)" }}
-            >
-              C
-            </span>
-            <span className="font-display text-[17px] tracking-tight">金车管</span>
+            <ProductLogo alt="金车管" priority className="h-7 w-auto" />
           </Link>
           <div className="flex items-center gap-3">
             <Link href="/" className="btn-ghost text-[12px]">

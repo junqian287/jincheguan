@@ -8,6 +8,7 @@ import {
 } from "react";
 import { Eye, EyeOff, Loader2, ArrowUpRight } from "lucide-react";
 import { cn } from "@/shared/lib/utils";
+import { ProductLogo } from "@/shared/ui/ProductLogo";
 
 export interface Testimonial {
   avatarSrc: string;
@@ -92,13 +93,10 @@ export function SignInPage({
         />
 
         {/* top — brand lockup */}
-        <div className="relative z-10 flex items-center gap-3 px-12 pt-12">
-          <div className="flex h-8 w-8 items-center justify-center rounded-[6px] bg-[var(--color-accent)] text-[var(--color-accent-ink)] font-mono text-[13px] font-medium shadow-[inset_0_1px_0_rgb(255_255_255_/_0.18)]">
-            C
+        <div className="relative z-10 flex items-center px-12 pt-24">
+          <div className="inline-flex h-11 items-center rounded-md bg-white px-3 shadow-[inset_0_0_0_1px_rgb(255_255_255_/_0.36),0_10px_28px_rgb(0_0_0_/_0.18)]">
+            <ProductLogo alt="金车管" priority className="h-8 w-auto" />
           </div>
-          <span className="font-display text-[22px] leading-none tracking-[-0.01em]">
-            金车管
-          </span>
         </div>
 
         {/* middle — editorial tagline */}
@@ -129,14 +127,9 @@ export function SignInPage({
       {/* -------------------------------- RIGHT — the form */}
       <section className="relative flex flex-1 flex-col">
         {/* top bar (mobile brand + desktop locale/help) */}
-        <div className="flex items-center justify-between px-6 pt-6 md:px-10 md:pt-8 lg:px-14 lg:pt-10">
+        <div className="flex items-center justify-between px-6 pt-20 md:px-10 lg:px-14 lg:pt-10">
           <div className="flex items-center gap-2.5 lg:hidden">
-            <div className="flex h-7 w-7 items-center justify-center rounded-[6px] bg-[var(--color-accent)] text-[var(--color-accent-ink)] font-mono text-[12px] font-medium">
-              C
-            </div>
-            <span className="font-display text-[17px] leading-none tracking-[-0.01em] text-[var(--color-ink)]">
-              金车管
-            </span>
+            <ProductLogo alt="金车管" priority className="h-8 w-auto" />
           </div>
         </div>
 

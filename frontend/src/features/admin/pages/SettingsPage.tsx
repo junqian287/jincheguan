@@ -1,12 +1,10 @@
 "use client";
 
-import Image from "next/image";
 import Link from "next/link";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import {
   ArrowDown,
   ArrowUp,
-  Building2,
   FileSearch,
   GripVertical,
   LayoutGrid,
@@ -20,7 +18,6 @@ import {
 } from "lucide-react";
 import AuditLogsPage from "@/features/admin/pages/AuditLogsPage";
 import BusinessSettingsPage from "@/features/admin/pages/BusinessSettingsPage";
-import { PlatformCompaniesPage } from "@/features/admin/pages/PlatformCompaniesPage";
 import SystemUsersPage from "@/features/admin/pages/SystemUsersPage";
 import {
   hasPermission,
@@ -32,6 +29,7 @@ import { WarehouseManagementPage } from "@/features/inventory/warehouses";
 import { UserInfoSettingsPage } from "@/features/identity/pages";
 import { useAuth } from "@/shared/auth";
 import { cn } from "@/shared/lib/utils";
+import { ProductLogo } from "@/shared/ui/ProductLogo";
 
 type SettingsSectionKey =
   | "profile"
@@ -39,8 +37,7 @@ type SettingsSectionKey =
   | "business"
   | "warehouses"
   | "users"
-  | "audit"
-  | "platform";
+  | "audit";
 
 interface SettingsSection {
   key: SettingsSectionKey;
@@ -119,15 +116,6 @@ export default function SettingsPage({
             content: <SystemUsersPage embedded />,
           }
         : null,
-      user?.is_platform_admin
-        ? {
-            key: "platform",
-            title: "平台开户",
-            description: "客户公司开通、试用和停用。",
-            icon: Building2,
-            content: <PlatformCompaniesPage embedded />,
-          }
-        : null,
       canViewAuditLogs
         ? {
             key: "audit",
@@ -146,7 +134,6 @@ export default function SettingsPage({
     canViewAuditLogs,
     navigationItems,
     updateNavigationMutation,
-    user?.is_platform_admin,
     user?.role,
   ]);
 
@@ -226,14 +213,7 @@ function ProductLogoLink() {
       aria-label="返回应用"
       className="inline-flex w-fit items-center rounded-md transition-opacity hover:opacity-80"
     >
-      <Image
-        src="/brand/comebike-logo.svg"
-        alt="ComeBike"
-        width={152}
-        height={32}
-        priority
-        className="h-8 w-auto"
-      />
+      <ProductLogo alt="金车管" priority className="h-8 w-auto" />
     </Link>
   );
 }

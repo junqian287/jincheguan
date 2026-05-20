@@ -27,3 +27,9 @@ export {
   type Testimonial,
 } from "@/shared/ui/SignInPage";
 export { default as SignInPageDemo } from "@/shared/ui/SignInPageDemo";
+export {
+  ProductLogo,
+  PRODUCT_LOGO_MARK_SRC,
+  PRODUCT_LOGO_SRC,
+  PRODUCT_NAME,
+} from "@/shared/ui/ProductLogo";

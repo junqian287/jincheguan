@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useRef, useEffect, useState } from "react";
 import { ArrowUpRight, Layers, BarChart3, Wallet, ShieldCheck, Check, TrendingUp, Boxes } from "lucide-react";
 import { LOGIN_PATH, PRICING_PATH } from "@/shared/auth";
+import { ProductLogo } from "@/shared/ui/ProductLogo";
 
 const EASE_PREMIUM = "cubic-bezier(0.16, 1, 0.3, 1)";
 
@@ -159,10 +160,8 @@ function HeroNav() {
     <header className="fixed inset-x-0 top-0 z-50 border-b border-neutral-200/60 bg-white/80 backdrop-blur-xl">
       <nav className="mx-auto flex h-16 max-w-[1440px] items-center justify-between px-6 sm:px-10 lg:px-16">
         <Link href="/" className="flex items-center gap-3" aria-label="回到 金车管 首页">
-          <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-[#111111]">
-            <span className="text-xs font-bold text-white">CB</span>
-          </div>
-          <span className="text-[17px] font-semibold tracking-tight text-[#111111]">金车管</span>
+          <ProductLogo alt="" priority className="h-8 w-auto" />
+          <span className="sr-only">金车管</span>
         </Link>
         <div className="hidden items-center gap-8 md:flex">
           <a href="#features" className="text-[13px] font-medium text-neutral-500 transition-colors duration-300 hover:text-[#111111]">
@@ -977,10 +976,8 @@ function MegaFooter() {
         <div className="mt-14 border-t border-neutral-200 pt-8">
           <div className="flex flex-col items-center justify-between gap-4 sm:flex-row">
             <div className="flex items-center gap-2">
-              <div className="flex h-6 w-6 items-center justify-center rounded-md bg-[#111111]">
-                <span className="text-[10px] font-bold text-white">CB</span>
-              </div>
-              <span className="text-[13px] font-medium text-neutral-500">金车管</span>
+              <ProductLogo alt="" className="h-6 w-auto" />
+              <span className="sr-only">金车管</span>
             </div>
             <p className="text-[12px] text-slate-400">
               © {new Date().getFullYear()} 金车管. 电动车门店经营系统。

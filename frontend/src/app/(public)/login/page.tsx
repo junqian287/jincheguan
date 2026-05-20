@@ -5,7 +5,7 @@ import { Suspense, useState, type FormEvent } from "react";
 import { useSearchParams } from "next/navigation";
 import { ArrowLeft } from "lucide-react";
 import { toast } from "sonner";
-import { useAuth, DEFAULT_AUTHENTICATED_PATH } from "@/shared/auth";
+import { useAuth } from "@/shared/auth";
 import { SignInPage } from "@/shared/ui/SignInPage";
 
 export default function LoginPage() {
@@ -22,7 +22,7 @@ function LoginPageContent() {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
-  const redirectTo = searchParams.get("next") || DEFAULT_AUTHENTICATED_PATH;
+  const redirectTo = searchParams.get("next") ?? undefined;
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
