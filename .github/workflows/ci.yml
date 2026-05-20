@@ -16,6 +16,21 @@ jobs:
     name: install lint test build
     runs-on: ubuntu-latest
 
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: erp
+          POSTGRES_PASSWORD: erp_secret
+          POSTGRES_DB: erp_db
+        ports:
+          - 5433:5432
+        options: >-
+          --health-cmd "pg_isready -U erp -d erp_db"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
     steps:
       - name: Checkout
         uses: actions/checkout@v4
