@@ -40,3 +40,36 @@ curl -f http://127.0.0.1:3100
 curl -I http://39.106.213.161
 curl -f http://39.106.213.161/health
 ```
+
+## GitHub Actions 自动部署
+
+仓库包含 `.github/workflows/deploy-aliyun.yml`。它不会保存任何服务器密码或私钥；部署凭证必须放在 GitHub 仓库的 Secrets 里。
+
+触发规则：
+
+- `main` 分支 push 后，等待 `CI` workflow 成功，再自动部署到 ECS。
+- 也可以在 GitHub Actions 页面手动运行 `Deploy Aliyun Production`。
+
+必须配置的 Secrets：
+
+- `ALIYUN_ECS_HOST`：ECS 公网 IP 或域名，例如 `39.106.213.161`。
+- `ALIYUN_ECS_USER`：SSH 登录用户，例如 `ecs-user`。
+- `ALIYUN_ECS_SSH_PRIVATE_KEY`：ECS 登录私钥内容，例如本地 `.pem` 文件的完整内容。
+
+可选 Secrets：
+
+- `ALIYUN_ECS_PORT`：SSH 端口，默认 `22`。
+- `ALIYUN_DEPLOY_PATH`：服务器部署目录，默认 `/opt/jincheguan`。
+- `ALIYUN_PUBLIC_BASE_URL`：公网健康检查地址，默认 `http://ALIYUN_ECS_HOST`。
+
+本机已登录 `gh` 时，可以用下面的命令写入 Secrets：
+
+```bash
+gh secret set ALIYUN_ECS_HOST --body "39.106.213.161"
+gh secret set ALIYUN_ECS_USER --body "ecs-user"
+gh secret set ALIYUN_ECS_SSH_PRIVATE_KEY < /Users/qianqian/Downloads/jincheguan-app-01-key.pem
+gh secret set ALIYUN_DEPLOY_PATH --body "/opt/jincheguan"
+gh secret set ALIYUN_PUBLIC_BASE_URL --body "http://39.106.213.161"
+```
+
+服务器上的 `/opt/jincheguan/.env` 仍然只保存在 ECS，不会被 GitHub Actions 覆盖或删除。
