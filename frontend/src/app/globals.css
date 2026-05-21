@@ -1,7 +1,7 @@
 @import "tailwindcss";
 
 /* =============================================================================
-   金车管 ERP — Design Tokens
+   ComeBike ERP — Design Tokens
    See: docs/DESIGN.md for the full specification.
    ========================================================================== */
 
@@ -447,28 +447,36 @@
   .form-input {
     height: 48px;
     width: 100%;
-    padding: 0 14px;
-    border: 1px solid #e2e8f0;
-    border-radius: 10px;
-    background: #f8fafc;
-    color: #111111;
-    font-size: 14px;
+    padding: 0 18px;
+    padding-left: 44px;
+    border: 1px solid rgba(0, 0, 0, 0.08);
+    border-radius: 16px;
+    background: rgba(255, 255, 255, 0.72);
+    color: rgba(0, 0, 0, 0.88);
+    font-size: 15px;
+    font-weight: 400;
     outline: none;
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
     transition:
-      background-color 250ms cubic-bezier(0.16, 1, 0.3, 1),
-      border-color 250ms cubic-bezier(0.16, 1, 0.3, 1),
-      box-shadow 250ms cubic-bezier(0.16, 1, 0.3, 1);
+      background-color 220ms ease,
+      border-color 220ms ease,
+      box-shadow 220ms ease,
+      transform 220ms ease;
   }
   .form-input::placeholder {
-    color: #94a3b8;
+    color: rgba(0, 0, 0, 0.28);
+    font-weight: 500;
   }
   .form-input:hover {
-    border-color: #cbd5e1;
+    border-color: rgba(0, 0, 0, 0.16);
+    background: rgba(255, 255, 255, 0.92);
   }
   .form-input:focus {
-    background: #ffffff;
-    border-color: transparent;
-    box-shadow: 0 0 0 2px #111111;
+    background: rgba(255, 255, 255, 0.95);
+    border-color: rgba(0, 0, 0, 0.12);
+    box-shadow: 0 10px 30px rgba(0, 0, 0, 0.04);
+    transform: translateY(-1px);
   }
 
   .input-ink {
@@ -732,7 +740,7 @@
     --order-page-pad-x: 1rem;
   }
 
-  /* 操作页（page 模式）下，页面外层 header 已经显示标题，所以隐藏 dialog
+  /* 操作页（page 模式）下，顶部 tab 已经显示了页面标题，所以隐藏 dialog
      header 那一行；当前 page 模式不进入 readonly view，故状态 pill 与
      导出/打印按钮也不会有展示需求。dialog 弹窗模式不受影响。 */
   .order-dialog-shell[data-presentation="page"] .order-dialog-header {
@@ -1337,4 +1345,57 @@
 @keyframes float-slow {
   0%, 100% { transform: translateY(0px) rotate(0deg); }
   50% { transform: translateY(-8px) rotate(0.5deg); }
+}
+
+/* Hero 电动车实物悬浮 */
+@keyframes float-bike-left {
+  0%, 100% { transform: translateY(0px) rotate(-1deg); }
+  50% { transform: translateY(-14px) rotate(0.5deg); }
+}
+
+@keyframes float-bike-right {
+  0%, 100% { transform: translateY(0px) rotate(1deg); }
+  50% { transform: translateY(-10px) rotate(-0.5deg); }
+}
+
+/* 首屏底部滚动引导 — 极慢呼吸 */
+@keyframes pulse-slow {
+  0%, 100% { opacity: 0.25; }
+  50% { opacity: 0.7; }
+}
+
+/* 鼠标滚动小圆点动画 */
+@keyframes scroll-dot {
+  0% { transform: translateY(0); opacity: 1; }
+  80% { transform: translateY(16px); opacity: 0; }
+  100% { transform: translateY(0); opacity: 0; }
+}
+
+/* 底部向下引导箭头浮动 */
+@keyframes float-down {
+  0%, 100% { transform: translateX(-50%) translateY(0); }
+  50% { transform: translateX(-50%) translateY(6px); }
+}
+
+@keyframes float-data-tag {
+  0%, 100% { transform: translateY(0px); }
+  50% { transform: translateY(-6px); }
+}
+
+/* Hero Badge — 绿色状态点呼吸 */
+@keyframes pulse-dot-breathe {
+  0%, 100% { transform: scale(1); opacity: 0.85; }
+  50% { transform: scale(1.12); opacity: 1; }
+}
+
+/* Hero Badge — 整体微浮动 */
+@keyframes floating {
+  0%, 100% { transform: translateY(0px); }
+  50% { transform: translateY(-2px); }
+}
+
+/* Login Page — 背景光晕缓慢呼吸漂移 */
+@keyframes glow-drift {
+  0%, 100% { transform: translate(-25%, -25%) scale(1); }
+  50% { transform: translate(-15%, -15%) scale(1.1); }
 }
