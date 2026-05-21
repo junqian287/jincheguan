@@ -2,27 +2,38 @@
 
 import Image from "next/image";
 import Link from "next/link";
-import { useRef, useEffect, useState } from "react";
-import { ArrowUpRight, Layers, BarChart3, Wallet, ShieldCheck, Check, TrendingUp, Boxes } from "lucide-react";
-import { LOGIN_PATH, PRICING_PATH } from "@/shared/auth";
-import { ProductLogo } from "@/shared/ui/ProductLogo";
+import { useState } from "react";
+import { ArrowUpRight, Layers, BarChart3, Wallet, ShieldCheck, Check, TrendingUp, Boxes, AlertTriangle, Route } from "lucide-react";
+import { LOGIN_PATH, PRICING_PATH, REGISTER_PATH } from "@/shared/auth";
 
 const EASE_PREMIUM = "cubic-bezier(0.16, 1, 0.3, 1)";
+
+function buildRegisterHref(plan: string, trial = false) {
+  const params = new URLSearchParams({ next: "/dashboard", plan, billing: "monthly" });
+  if (trial) params.set("mode", "trial");
+  return `${REGISTER_PATH}?${params.toString()}`;
+}
 
 /* ========================================================================
    1. 社会认同标签
    ======================================================================== */
 function SocialProofBadge() {
   return (
-    <div className="mb-8 inline-flex items-center gap-3 rounded-full border border-neutral-200/80 bg-white/70 px-4 py-1.5 text-[12px] font-medium text-neutral-500 shadow-sm backdrop-blur-sm">
-      <div className="flex -space-x-2">
-        <div className="h-5 w-5 rounded-full border-2 border-white bg-gradient-to-br from-neutral-300 to-neutral-400" />
-        <div className="h-5 w-5 rounded-full border-2 border-white bg-gradient-to-br from-neutral-400 to-neutral-500" />
-        <div className="h-5 w-5 rounded-full border-2 border-white bg-gradient-to-br from-neutral-500 to-neutral-600" />
-      </div>
-      <span>
-        <span className="font-semibold text-[#111111]">1,200+</span> 实体门店正在使用
-      </span>
+    <div
+      className="-translate-y-4 mb-8 inline-flex items-center gap-2.5 rounded-full border border-white/50 bg-white/[0.72] px-4 py-2 text-[14px] font-semibold tracking-[-0.02em] text-black/[0.68] backdrop-blur-[18px] shadow-[0_8px_24px_rgba(0,0,0,0.06)] transition-all duration-300 hover:-translate-y-0.5 hover:border-black/[0.08] hover:shadow-[0_12px_30px_rgba(0,0,0,0.06)]"
+      style={{
+        animation: "floating 6s ease-in-out infinite",
+      }}
+    >
+      <span
+        className="h-2 w-2 rounded-full"
+        style={{
+          background: "linear-gradient(135deg, #00C896, #34D399)",
+          boxShadow: "0 0 12px rgba(0, 200, 150, 0.22)",
+          animation: "pulse-dot-breathe 2.8s ease-in-out infinite",
+        }}
+      />
+      <span>实时库存 · 销售 · 财务同步</span>
     </div>
   );
 }
@@ -50,7 +61,7 @@ function NestedCtaButton({
         transitionTimingFunction: EASE_PREMIUM,
         boxShadow: isDark
           ? "0 20px 50px -12px rgba(0,0,0,0.35)"
-          : "0 20px 50px -12px rgba(255,255,255,0.25)",
+          : "0 0 40px rgba(255,255,255,0.1)",
       }}
     >
       <span>{label}</span>
@@ -159,9 +170,11 @@ function HeroNav() {
   return (
     <header className="fixed inset-x-0 top-0 z-50 border-b border-neutral-200/60 bg-white/80 backdrop-blur-xl">
       <nav className="mx-auto flex h-16 max-w-[1440px] items-center justify-between px-6 sm:px-10 lg:px-16">
-        <Link href="/" className="flex items-center gap-3" aria-label="回到 金车管 首页">
-          <ProductLogo alt="" priority className="h-8 w-auto" />
-          <span className="sr-only">金车管</span>
+        <Link href="/" className="flex items-center gap-3" aria-label="回到 ComeBike 首页">
+          <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-[#111111]">
+            <span className="text-xs font-bold text-white">CB</span>
+          </div>
+          <span className="text-[17px] font-semibold tracking-tight text-[#111111]">ComeBike</span>
         </Link>
         <div className="hidden items-center gap-8 md:flex">
           <a href="#features" className="text-[13px] font-medium text-neutral-500 transition-colors duration-300 hover:text-[#111111]">
@@ -198,7 +211,7 @@ function HeroNav() {
    ======================================================================== */
 function HeroSection() {
   return (
-    <section className="relative flex min-h-screen items-center justify-center overflow-hidden bg-white px-6 pt-16">
+    <section className="relative flex h-screen flex-col items-center justify-center overflow-hidden bg-white px-6">
       {/* 极淡灰色网格纹理 */}
       <div
         className="pointer-events-none absolute inset-0 opacity-[0.35]"
@@ -209,51 +222,191 @@ function HeroSection() {
         }}
       />
 
-      {/* 呼吸光晕 */}
+      {/* 中心品牌色光晕 — 把所有元素聚在一起 */}
       <div
-        className="pointer-events-none absolute left-1/2 top-1/2 h-[600px] w-[600px] -translate-x-1/2 -translate-y-1/2 rounded-full"
+        className="pointer-events-none absolute left-1/2 top-1/2 h-[900px] w-[900px] -translate-x-1/2 -translate-y-1/2 rounded-full"
         style={{
-          animation: "breathe 8s ease-in-out infinite",
-          background: "radial-gradient(circle, rgba(245,245,245,0.9) 0%, rgba(250,250,250,0.4) 40%, transparent 70%)",
+          background: "radial-gradient(circle, rgba(0,200,150,0.05) 0%, rgba(245,245,245,0.2) 45%, transparent 70%)",
+          filter: "blur(80px)",
         }}
       />
 
-      {/* 悬浮微型卡片 */}
-      <FloatingMicroCards />
+      {/* ═══════════════════════════════════════════════════════════════
+         巨物拼贴层：超大车辆 + 边缘裁切 + 卡片压在车身上
+         ═══════════════════════════════════════════════════════════════ */}
+      <div className="pointer-events-none absolute inset-0 hidden lg:block">
+        {/* ── 左侧载货车：巨物感，边缘裁切，mix-blend 去白底 ── */}
+        <div
+          className="pointer-events-auto absolute -left-8 top-[22%] z-0 group"
+          style={{
+            animation: "float-bike-left 6s ease-in-out infinite",
+            mixBlendMode: "multiply",
+          }}
+        >
+          <Image
+            src="/hero/ebike-cargo.png"
+            alt="载货车"
+            width={600}
+            height={600}
+            className="w-[400px] object-contain opacity-40 transition-opacity duration-700 group-hover:opacity-100 xl:w-[480px]"
+            priority
+          />
+        </div>
 
-      <div className="relative z-10 mx-auto max-w-5xl text-center">
+        {/* ── 右侧休闲三轮车：巨物感，边缘裁切，mix-blend 去白底 ── */}
+        <div
+          className="pointer-events-auto absolute -right-12 top-[38%] z-0 group"
+          style={{
+            animation: "float-bike-right 8s ease-in-out infinite 0.8s",
+            mixBlendMode: "multiply",
+          }}
+        >
+          <Image
+            src="/hero/ebike-trike-leisure.png"
+            alt="休闲三轮车"
+            width={500}
+            height={400}
+            className="w-[360px] object-contain opacity-40 transition-opacity duration-700 group-hover:opacity-100 xl:w-[420px]"
+            priority
+          />
+        </div>
+
+        {/* ── UI 微卡片 1：本月净额（三轮车左上方空白处）── */}
+        <div
+          className="absolute left-[2%] top-[16%] z-10 rotate-[-3deg]"
+          style={{ animation: "float 5s ease-in-out infinite" }}
+        >
+          {/* 虚线锚点 → 三轮车 */}
+          <div
+            className="absolute -left-5 top-[85%] w-6 border-t border-dashed border-neutral-200/30"
+            style={{ transform: "rotate(-60deg)", transformOrigin: "right center" }}
+          />
+          <span className="absolute -left-1.5 top-[85%] h-1.5 w-1.5 -translate-y-1/2 rounded-full border border-neutral-200 bg-white shadow-sm" />
+          <div className="rounded-xl border border-slate-100 bg-white p-3 shadow-[0_20px_40px_rgba(0,0,0,0.06)]">
+            <div className="flex items-center gap-2">
+              <TrendingUp size={14} strokeWidth={2} className="text-emerald-500" />
+              <span className="text-[11px] font-mono text-neutral-700">本月净额 ¥128,450</span>
+            </div>
+            <div className="mt-1.5 flex items-center gap-1">
+              <div className="h-1 w-4 rounded-full bg-emerald-400" />
+              <div className="h-1 w-5 rounded-full bg-emerald-300" />
+              <div className="h-1 w-3 rounded-full bg-emerald-500" />
+              <span className="ml-1 text-[9px] font-medium text-emerald-600">+12%</span>
+            </div>
+          </div>
+        </div>
+
+        {/* ── UI 微卡片 2：库存总量（休闲三轮车右上方空白处）── */}
+        <div
+          className="absolute right-[2%] top-[26%] z-10 rotate-[5deg]"
+          style={{ animation: "float-delayed 6s ease-in-out infinite 0.3s" }}
+        >
+          {/* 虚线锚点 → 休闲三轮车 */}
+          <div
+            className="absolute -right-5 top-[25%] w-6 border-t border-dashed border-neutral-200/30"
+            style={{ transform: "rotate(55deg)", transformOrigin: "left center" }}
+          />
+          <span className="absolute -right-1.5 top-[25%] h-1.5 w-1.5 -translate-y-1/2 rounded-full border border-neutral-200 bg-white shadow-sm" />
+          <div className="rounded-xl border border-slate-100 bg-white p-3 shadow-[0_20px_40px_rgba(0,0,0,0.06)]">
+            <div className="flex items-center gap-2">
+              <Boxes size={14} strokeWidth={2} className="text-neutral-500" />
+              <span className="text-[11px] font-mono text-neutral-700">库存: 1,268台</span>
+            </div>
+            <div className="mt-1.5 flex items-center gap-1.5">
+              <span className="flex h-3 w-3 items-center justify-center rounded-full bg-emerald-100 text-emerald-600">
+                <Check size={8} strokeWidth={3} />
+              </span>
+              <span className="text-[10px] text-neutral-500">低库存 18 · 缺货 6</span>
+            </div>
+          </div>
+        </div>
+
+        {/* ── UI 微卡片 3：待回款（休闲三轮车右下方空白处）── */}
+        <div
+          className="absolute right-[2%] top-[70%] z-10 rotate-[-4deg]"
+          style={{ animation: "float-slow 5.5s ease-in-out infinite 0.6s" }}
+        >
+          {/* 虚线锚点 → 休闲三轮车 */}
+          <div
+            className="absolute -right-5 top-[15%] w-6 border-t border-dashed border-neutral-200/30"
+            style={{ transform: "rotate(-40deg)", transformOrigin: "left center" }}
+          />
+          <span className="absolute -right-1.5 top-[15%] h-1.5 w-1.5 -translate-y-1/2 rounded-full border border-neutral-200 bg-white shadow-sm" />
+          <div className="rounded-xl border border-slate-100 bg-white p-3 shadow-[0_20px_40px_rgba(0,0,0,0.06)]">
+            <div className="flex items-center gap-2">
+              <Wallet size={14} strokeWidth={2} className="text-neutral-500" />
+              <span className="text-[11px] font-mono text-neutral-700">待回款 ¥46.2k</span>
+            </div>
+            <div className="mt-1">
+              <span className="rounded bg-amber-50 px-1.5 py-0.5 text-[9px] text-amber-600">3笔未结清</span>
+            </div>
+          </div>
+        </div>
+
+        {/* ── UI 微卡片 4：库存预警（三轮车左下方空白处）── */}
+        <div
+          className="absolute left-[2%] top-[50%] z-10 rotate-[2deg]"
+          style={{ animation: "float 4.5s ease-in-out infinite 0.9s" }}
+        >
+          {/* 虚线锚点 → 三轮车 */}
+          <div
+            className="absolute -left-5 top-[25%] w-6 border-t border-dashed border-neutral-200/30"
+            style={{ transform: "rotate(-50deg)", transformOrigin: "right center" }}
+          />
+          <span className="absolute -left-1.5 top-[25%] h-1.5 w-1.5 -translate-y-1/2 rounded-full border border-neutral-200 bg-white shadow-sm" />
+          <div className="rounded-xl border border-slate-100 bg-white p-3 shadow-[0_20px_40px_rgba(0,0,0,0.06)]">
+            <div className="flex items-center gap-2">
+              <AlertTriangle size={14} strokeWidth={2} className="text-amber-500" />
+              <span className="text-[11px] font-mono text-neutral-700">库存预警 6款</span>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* ═══════════════════════════════════════════════════════════════
+         主内容（z-10，在最上层）
+         ═══════════════════════════════════════════════════════════════ */}
+      <div className="relative z-10 mx-auto flex w-full max-w-[860px] flex-col items-center text-center">
         {/* 社会认同 */}
         <SocialProofBadge />
 
-        <h1 className="mx-auto max-w-4xl text-[44px] font-black leading-[1.05] tracking-tighter text-[#111111] sm:text-[64px] lg:text-[84px]">
-          管理电动车门店。
-          <br />
-          <span className="text-neutral-400">理应如此简单。</span>
-        </h1>
+        <div className="flex flex-col items-center -translate-y-6">
+          <h1 className="mx-auto max-w-[860px] pb-9 text-[44px] font-black leading-[0.95] tracking-tighter text-[#111111] sm:text-[64px] lg:text-[80px]">
+            管理电动车门店，
+            <br />
+            <span className="font-semibold opacity-[0.42]" style={{ fontSize: '0.9em' }}>理应如此简单。</span>
+          </h1>
 
-        <p className="mx-auto mt-8 max-w-2xl text-[16px] leading-[1.7] text-neutral-500 sm:text-[18px]">
-          专为电动车门店打造的业务中枢，告别纸质单据与手工对账，将进销存与财务数据无缝串联。
-          <br className="hidden sm:block" />
-          每一台车在哪，每一笔钱怎么赚的，一目了然。
-        </p>
-
-        <div className="mt-12 flex flex-col items-center justify-center gap-4 sm:flex-row">
-          <NestedCtaButton href={LOGIN_PATH} label="登录系统" variant="dark" />
+          <Link
+            href={buildRegisterHref("trial", true)}
+            className="group mt-14 inline-flex items-center gap-2.5 rounded-full bg-[#111111] px-8 py-3.5 text-[14px] font-medium text-white transition-all duration-500 hover:-translate-y-0.5"
+            style={{ transitionTimingFunction: EASE_PREMIUM }}
+          >
+            <span>开始免费试用</span>
+            <span className="transition-transform duration-300 group-hover:translate-x-0.5">→</span>
+          </Link>
         </div>
+      </div>
 
-        {/* 底部数据指标 */}
-        <div className="mx-auto mt-20 grid max-w-3xl grid-cols-1 gap-px overflow-hidden rounded-2xl border border-neutral-200 bg-neutral-200 sm:grid-cols-3">
-          {[
-            { label: "库存总量", value: "1,268", detail: "低库存 18 · 缺货 6" },
-            { label: "库存货值", value: "¥ 8.42M", detail: "按当前商品成本汇总" },
-            { label: "待处理单据", value: "42", detail: "采购、入库、退换货" },
-          ].map((m) => (
-            <div key={m.label} className="bg-white px-6 py-7 text-center">
-              <p className="text-[11px] font-medium uppercase tracking-widest text-neutral-400">{m.label}</p>
-              <p className="mt-2 text-[28px] font-semibold tracking-tight text-[#111111]">{m.value}</p>
-              <p className="mt-1 text-[12px] text-neutral-400">{m.detail}</p>
-            </div>
-          ))}
+      {/* 底部向下引导器 */}
+      <div
+        className="absolute bottom-8 left-1/2 z-10 -translate-x-1/2"
+        style={{ animation: "float-down 2s ease-in-out infinite" }}
+      >
+        <div className="flex flex-col items-center">
+          <svg
+            width="16"
+            height="16"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.5"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            className="text-slate-400"
+          >
+            <path d="M12 5v14M5 12l7 7 7-7" />
+          </svg>
         </div>
       </div>
     </section>
@@ -286,9 +439,6 @@ function MarqueePill({ item }: { item: (typeof painPoints)[0] }) {
 }
 
 function PainPointMarquee() {
-  const trackRef = useRef<HTMLDivElement>(null);
-  const [isPaused, setIsPaused] = useState(false);
-
   const doubled = [...painPoints, ...painPoints];
 
   return (
@@ -308,13 +458,10 @@ function PainPointMarquee() {
         <div className="pointer-events-none absolute inset-y-0 right-0 z-10 w-24 bg-gradient-to-l from-[#FAFAFA] to-transparent" />
 
         <div
-          ref={trackRef}
           className="flex w-max gap-4"
           style={{
-            animation: isPaused ? "none" : "marquee 40s linear infinite",
+            animation: "marquee 40s linear infinite",
           }}
-          onMouseEnter={() => setIsPaused(true)}
-          onMouseLeave={() => setIsPaused(false)}
         >
           {doubled.map((item, i) => (
             <MarqueePill key={`${item.text}-${i}`} item={item} />
@@ -330,54 +477,57 @@ function PainPointMarquee() {
    ======================================================================== */
 const features = [
   {
-    id: "catalog",
+    id: "inventory",
     icon: Layers,
     label: "01 商品库存一目了然",
     title: "库存精准到每一辆车。",
-    description:
-      "整车、配件、电瓶分门别类，每款车按颜色拆成 SKU。哪些颜色缺货、哪些低于预警线，一眼就能看到。每辆车从入库到卖出，车架号全程跟着走，不会张冠李戴。",
     points: [
-      "低库存自动预警（每款车型独立设置 stock_warning 预警值）",
-      "单车台账追踪每辆车的车架号（VehicleUnit 从入库到出库全生命周期）",
+      { text: "低库存自动预警，按车型独立设置阈值", implemented: true },
+      { text: "单车台账追踪车架号全生命周期", implemented: true },
     ],
     image: "/hero/comebike-stock-screen.png",
   },
   {
-    id: "documents",
+    id: "procurement",
     icon: BarChart3,
     label: "02 采购入库自动关联",
     title: "采购一单到底。",
-    description:
-      "向供应商下了多少台、什么颜色、每台进价多少钱，一张采购单写清楚。确认入库后库存自动增加，车架号一批批扫进去。采购退货、换货也能原单关联，不用重新填表。",
     points: [
-      "入库自动增加库存并记录变动轨迹（StockMovement 记录变动前后数量）",
-      "车架号批量录入，单车台账自动生成（frame_numbers JSON 数组批量管理）",
+      { text: "入库确认后库存自动增加并留痕", implemented: true },
+      { text: "车架号批量录入，单车台账自动生成", implemented: true },
     ],
     image: "/hero/comebike-dashboard-shot.png",
   },
   {
-    id: "finance",
+    id: "sales",
     icon: Wallet,
     label: "03 销售出库不丢单",
     title: "卖车收钱一笔不漏。",
-    description:
-      "零售和批发分开管，出库单里写清楚客户、车型、颜色、数量和单价。确认出库后库存实时扣减，收了多少钱、还欠多少，当场就记下来。销售退货、换货也能关联原出库单，责任清楚。",
     points: [
-      "出库自动扣减库存并生成变动记录（quantity_before → quantity_after）",
-      "收款金额实时记录（received_amount 字段，应收实收一目了然）",
+      { text: "出库后库存实时扣减并记录变动轨迹", implemented: true },
+      { text: "实收金额当场记录，应收实收一目了然", implemented: true },
     ],
     image: "/hero/comebike-stock-screen.png",
   },
   {
-    id: "security",
-    icon: ShieldCheck,
-    label: "04 收支流水回到单据",
-    title: "每笔账都查得到根。",
-    description:
-      "每笔收入和支出都挂上对应的单据编号，是哪张出库单、哪张入库单一查就知道。多资金账户分开管，账户余额自动算，月底对账不用翻笔记本。",
+    id: "vehicle-status",
+    icon: Route,
+    label: "04 车辆状态全程追踪",
+    title: "每辆车走到哪一步，一眼看清。",
     points: [
-      "财务记录关联业务单据（related_order_type + related_order_no 双向追溯）",
-      "多账户余额自动汇总（Account 独立管理，收支自动更新 balance）",
+      { text: "按车架号追踪付款、送验、选号到交付的全流程", implemented: true },
+      { text: "验车任务一键创建，检测场与预约时间自动安排", implemented: true },
+    ],
+    image: "/hero/comebike-stock-screen.png",
+  },
+  {
+    id: "finance",
+    icon: ShieldCheck,
+    label: "05 收支流水回到单据",
+    title: "每笔账都查得到根。",
+    points: [
+      { text: "每笔收支关联原始业务单据双向追溯", implemented: true },
+      { text: "多资金账户余额自动计算更新", implemented: true },
     ],
     image: "/hero/comebike-dashboard-shot.png",
   },
@@ -394,7 +544,7 @@ function MacWindow({ children, title = "门店工作台" }: { children: React.Re
           <span className="h-3 w-3 rounded-full bg-[#28c840] ring-1 ring-black/5" />
         </div>
         <div className="mx-auto flex h-6 w-48 items-center justify-center rounded-md bg-neutral-100/80 text-[11px] text-neutral-400">
-          金车管 — {title}
+          ComeBike — {title}
         </div>
       </div>
       <div className="relative overflow-hidden bg-neutral-50/50">{children}</div>
@@ -616,245 +766,96 @@ function DemoFinance() {
   );
 }
 
+/* ========================================================================
+   FEATURE SHOWCASE — Interactive Vertical Tabs (Fixed Height)
+   ======================================================================== */
 function FeatureShowcase() {
   const [activeIndex, setActiveIndex] = useState(0);
-  const sectionRef = useRef<HTMLDivElement>(null);
-  const itemRefs = useRef<(HTMLDivElement | null)[]>([]);
-
-  useEffect(() => {
-    const observers: IntersectionObserver[] = [];
-    itemRefs.current.forEach((el, i) => {
-      if (!el) return;
-      const observer = new IntersectionObserver(
-        ([entry]) => {
-          if (entry.isIntersecting) {
-            setActiveIndex(i);
-          }
-        },
-        { threshold: 0.5, rootMargin: "-20% 0px -40% 0px" }
-      );
-      observer.observe(el);
-      observers.push(observer);
-    });
-    return () => observers.forEach((o) => o.disconnect());
-  }, []);
 
   return (
-    <section id="features" ref={sectionRef} className="relative bg-white">
-      <div className="mx-auto max-w-[1440px] px-6 py-32 sm:px-10 lg:px-16">
-        <div className="mb-24 text-center">
-          <SectionEyebrow icon={<Layers size={12} />} label="核心功能" />
-          <h2 className="mx-auto mt-2 max-w-3xl text-[32px] font-semibold leading-[1.15] tracking-tight text-[#111111] sm:text-[44px] lg:text-[52px]">
-            四大功能，覆盖门店全链路。
-          </h2>
-        </div>
-
-        <div className="relative lg:grid lg:grid-cols-2 lg:gap-20">
-          {/* 左侧：滚动文案 */}
-          <div className="space-y-[20vh]">
-            {features.map((feature, i) => {
-              const Icon = feature.icon;
-              return (
-                <div
-                  key={feature.id}
-                  ref={(el) => { itemRefs.current[i] = el; }}
-                  className="transition-opacity duration-500"
-                  style={{
-                    opacity: activeIndex === i ? 1 : 0.25,
-                    transitionTimingFunction: EASE_PREMIUM,
-                  }}
-                >
-                  <div className="flex items-center gap-3.5">
-                    <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-gradient-to-br from-neutral-100 to-neutral-50 text-[#111111] shadow-sm ring-1 ring-neutral-200/60">
-                      <Icon size={22} strokeWidth={1.5} />
-                    </div>
-                    <span className="text-[15px] font-semibold tracking-tight text-neutral-500">{feature.label}</span>
-                  </div>
-                  <h3 className="mt-6 text-[24px] font-semibold leading-[1.25] tracking-tight text-[#111111] sm:text-[30px]">
-                    {feature.title}
-                  </h3>
-                  <p className="mt-4 text-[15px] leading-[1.7] text-neutral-500">{feature.description}</p>
-                  <div className="mt-6 flex flex-wrap gap-2">
-                    {feature.points.map((p) => (
-                      <span
-                        key={p}
-                        className="rounded-full border border-neutral-200 bg-neutral-50 px-3 py-1 text-[12px] text-neutral-600"
-                      >
-                        {p}
-                      </span>
-                    ))}
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-
-          {/* 右侧：Sticky 动态演示区域 */}
-          <div className="hidden lg:block">
-            <div className="sticky top-32">
-              <FeatureDemo activeIndex={activeIndex} />
-
-              {/* 小指示点 */}
-              <div className="mt-6 flex justify-center gap-2">
-                {features.map((_, i) => (
-                  <button
-                    key={i}
-                    onClick={() => {
-                      itemRefs.current[i]?.scrollIntoView({ behavior: "smooth", block: "center" });
-                    }}
-                    className="h-1.5 rounded-full transition-all duration-500"
-                    style={{
-                      width: activeIndex === i ? 24 : 8,
-                      backgroundColor: activeIndex === i ? "#111111" : "#e5e5e5",
-                      transitionTimingFunction: EASE_PREMIUM,
-                    }}
-                    aria-label={`跳转到第 ${i + 1} 个功能`}
-                  />
-                ))}
-              </div>
-            </div>
-          </div>
-
-          {/* 移动端：非 sticky 演示 */}
-          <div className="mt-12 space-y-8 lg:hidden">
-            {features.map((feature, i) => (
-              <MacWindow key={feature.id} title={feature.label}>
-                <div className="relative aspect-[16/10] w-full overflow-hidden bg-[#f8f8f8]">
-                  {i === 0 && <DemoInventory />}
-                  {i === 1 && <DemoPurchase />}
-                  {i === 2 && <DemoSales />}
-                  {i === 3 && <DemoFinance />}
-                </div>
-              </MacWindow>
-            ))}
-          </div>
-        </div>
-      </div>
-    </section>
-  );
-}
-
-/* ========================================================================
-   WORKFLOW SECTION — Hover Tabs + 右侧动态视觉
-   ======================================================================== */
-const workflowSteps = [
-  { num: "01", title: "采购下单", desc: "向供应商下单，车型、颜色、数量、金额写清楚。", image: "/hero/comebike-stock-screen.png" },
-  { num: "02", title: "确认入库", desc: "库存自动增加，车架号一批批扫进去。", image: "/hero/comebike-stock-screen.png" },
-  { num: "03", title: "销售/批发出库", desc: "选好客户和车型，确认后库存实时扣减。", image: "/hero/comebike-dashboard-shot.png" },
-  { num: "04", title: "退换货处理", desc: "关联原车与换出新车，库存与财务双向留痕。", image: "/hero/comebike-dashboard-shot.png" },
-  { num: "05", title: "经营报表", desc: "盈亏、库存、风险全部集中在一页，不用翻账本。", image: "/hero/comebike-dashboard-shot.png" },
-];
-
-function WorkflowSection() {
-  const [activeStep, setActiveStep] = useState(0);
-
-  return (
-    <section id="workflow" className="border-t border-neutral-100 bg-[#FAFAFA] px-6 py-32 sm:px-10 lg:px-16">
-      <div className="mx-auto max-w-[1440px]">
+    <section id="features" className="bg-white">
+      <div className="mx-auto max-w-7xl px-6 py-32 sm:px-10 lg:px-16">
+        {/* Header */}
         <div className="mb-16 text-center">
-          <SectionEyebrow icon={<BarChart3 size={12} />} label="业务流转" />
-          <h2 className="mx-auto mt-2 max-w-3xl text-[32px] font-semibold leading-[1.15] tracking-tight text-[#111111] sm:text-[44px] lg:text-[52px]">
-            五步跑通门店全链路。
+          <SectionEyebrow icon={<Layers size={12} />} label="核心功能" />
+          <h2 className="mx-auto mt-2 text-[32px] font-semibold leading-[1.15] tracking-tight text-[#111111] sm:text-[44px] lg:text-[52px]">
+            五大功能，覆盖门店全链路。
           </h2>
         </div>
 
-        <div className="grid gap-10 lg:grid-cols-[2fr_3fr] lg:items-center">
-          {/* 左侧：交互 Tabs */}
-          <div className="relative">
-            {/* 垂直进度线 */}
-            <div
-              className="absolute left-[27px] top-5 bottom-5 w-px bg-neutral-200"
-              style={{ transitionTimingFunction: EASE_PREMIUM }}
-            >
-              {/* 动态进度填充 */}
-              <div
-                className="w-full bg-[#111111] transition-all duration-700"
-                style={{
-                  height: `${((activeStep) / (workflowSteps.length - 1)) * 100}%`,
-                  transitionTimingFunction: EASE_PREMIUM,
-                }}
-              />
-            </div>
+        {/* Grid: left tabs + right viewport */}
+        <div className="grid grid-cols-1 items-center gap-12 lg:grid-cols-12">
+          {/* Left: compact vertical tab list */}
+          <div className="col-span-1 lg:col-span-5">
+            <div className="flex flex-col gap-4">
+              {features.map((feature, i) => {
+                const Icon = feature.icon;
+                const isActive = activeIndex === i;
 
-            <div className="relative space-y-1">
-              {workflowSteps.map((step, i) => {
-                const isActive = activeStep === i;
                 return (
-                  <button
-                    key={step.num}
-                    onClick={() => setActiveStep(i)}
-                    onMouseEnter={() => setActiveStep(i)}
-                    className="relative flex w-full items-start gap-5 rounded-xl px-4 py-5 text-left transition-all duration-500"
-                    style={{
-                      backgroundColor: isActive ? "#111111" : "transparent",
-                      transitionTimingFunction: EASE_PREMIUM,
-                    }}
+                  <div
+                    key={feature.id}
+                    className={`cursor-pointer rounded-2xl border p-5 transition-all duration-500 ${
+                      isActive
+                        ? "border-slate-200 bg-white opacity-100 shadow-xl shadow-slate-200/50"
+                        : "border-transparent bg-transparent opacity-50 hover:opacity-80"
+                    }`}
+                    style={{ transitionTimingFunction: EASE_PREMIUM }}
+                    onClick={() => setActiveIndex(i)}
+                    onMouseEnter={() => setActiveIndex(i)}
                   >
-                    {/* 步骤编号圆点 */}
-                    <span
-                      className="relative z-10 flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-[13px] font-mono transition-all duration-500"
-                      style={{
-                        backgroundColor: isActive ? "#ffffff" : "#f5f5f5",
-                        color: isActive ? "#111111" : "#a3a3a3",
-                        transitionTimingFunction: EASE_PREMIUM,
-                      }}
-                    >
-                      {step.num}
-                    </span>
-                    <div className="min-w-0">
-                      <h3
-                        className="text-[17px] font-semibold transition-colors duration-500"
-                        style={{
-                          color: isActive ? "#ffffff" : "#111111",
-                          transitionTimingFunction: EASE_PREMIUM,
-                        }}
+                    <div className="flex items-center gap-3.5">
+                      <div
+                        className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl transition-all duration-500 ${
+                          isActive
+                            ? "bg-[#111111] text-white"
+                            : "bg-neutral-100 text-neutral-400"
+                        }`}
+                        style={{ transitionTimingFunction: EASE_PREMIUM }}
                       >
-                        {step.title}
-                      </h3>
-                      <p
-                        className="mt-1 text-[14px] leading-relaxed transition-colors duration-500"
-                        style={{
-                          color: isActive ? "#a3a3a3" : "#737373",
-                          transitionTimingFunction: EASE_PREMIUM,
-                        }}
-                      >
-                        {step.desc}
-                      </p>
+                        <Icon size={18} strokeWidth={1.5} />
+                      </div>
+                      <div className="min-w-0">
+                        <h4
+                          className={`text-[15px] font-semibold tracking-tight transition-colors duration-500 ${
+                            isActive ? "text-slate-900" : "text-slate-500"
+                          }`}
+                        >
+                          {feature.label}
+                        </h4>
+                        <p
+                          className={`mt-0.5 text-[13px] transition-colors duration-500 ${
+                            isActive ? "text-slate-500" : "text-slate-400"
+                          }`}
+                        >
+                          {feature.points[0].text}
+                        </p>
+                      </div>
                     </div>
-                  </button>
+                  </div>
                 );
               })}
             </div>
           </div>
 
-          {/* 右侧：玻璃态动态视觉 */}
-          <div className="relative">
-            <div className="relative overflow-hidden rounded-[20px] border border-white/20 bg-white/60 shadow-[0_32px_80px_-24px_rgba(0,0,0,0.12)] backdrop-blur-xl">
-              {/* Mac 标题栏 */}
-              <div className="flex h-9 items-center gap-2 border-b border-neutral-200/60 bg-white/60 px-4">
-                <div className="flex items-center gap-1.5">
-                  <span className="h-3 w-3 rounded-full bg-[#ff5f57] ring-1 ring-black/5" />
-                  <span className="h-3 w-3 rounded-full bg-[#febc2e] ring-1 ring-black/5" />
-                  <span className="h-3 w-3 rounded-full bg-[#28c840] ring-1 ring-black/5" />
-                </div>
-                <div className="mx-auto flex h-6 w-48 items-center justify-center rounded-md bg-neutral-100/80 text-[11px] text-neutral-400">
-                  金车管 — {workflowSteps[activeStep].title}
-                </div>
-              </div>
+          {/* Right: fixed image window with smooth cross-fade */}
+          <div className="col-span-1 lg:col-span-7">
+            <MacWindow
+              title={features[activeIndex].label.replace(/^\d+\s/, "")}
+            >
               <div className="relative aspect-[16/10] w-full overflow-hidden bg-neutral-100">
-                {workflowSteps.map((step, i) => (
+                {features.map((feature, i) => (
                   <div
-                    key={step.num}
-                    className="absolute inset-0 transition-all duration-700"
+                    key={feature.id}
+                    className="absolute inset-0 transition-opacity duration-500"
                     style={{
-                      opacity: activeStep === i ? 1 : 0,
-                      transform: activeStep === i ? "scale(1)" : "scale(1.03)",
+                      opacity: activeIndex === i ? 1 : 0,
                       transitionTimingFunction: EASE_PREMIUM,
                     }}
                   >
                     <Image
-                      src={step.image}
-                      alt={step.title}
+                      src={feature.image}
+                      alt={feature.label}
                       fill
                       className="object-cover object-left-top"
                       sizes="(max-width: 1024px) 100vw, 640px"
@@ -862,23 +863,192 @@ function WorkflowSection() {
                   </div>
                 ))}
               </div>
+            </MacWindow>
+          </div>
+        </div>
+      </div>
+    </section>
+  );
+}
+
+/* ========================================================================
+   BEFORE & AFTER — 降维打击对比区
+   ======================================================================== */
+function WorkflowSection() {
+  return (
+    <section id="workflow" className="bg-white">
+      <div className="mx-auto max-w-7xl px-6 py-24 lg:px-8">
+        {/* Header */}
+        <div className="mb-16 text-center">
+          <h2 className="text-4xl font-bold text-slate-900 md:text-5xl">
+            从糊涂账，到一目了然。
+          </h2>
+          <p className="mt-4 text-lg text-slate-500">
+            不再被杂乱的表格和单据裹挟，让门店经营回归轻松。
+          </p>
+        </div>
+
+        {/* Bento Grid */}
+        <div className="grid grid-cols-1 gap-8 lg:grid-cols-2 lg:gap-10">
+          {/* BEFORE — 过去的手工账 */}
+          <div className="relative flex min-h-[480px] flex-col overflow-hidden rounded-[2.5rem] border border-slate-200 bg-slate-100 p-10 lg:p-14">
+            {/* Text — top, safe zone */}
+            <div className="relative z-10 shrink-0">
+              <span className="mb-4 inline-block rounded-full bg-slate-200 px-3 py-1 text-sm text-slate-500">
+                [ 过去 ]
+              </span>
+              <h3 className="mb-4 text-3xl font-bold leading-tight text-slate-800 lg:text-4xl">
+                告别糊涂账与手工对账
+              </h3>
+              <p className="max-w-[90%] text-lg text-slate-500">
+                纸质单据堆积如山，Excel 表格错乱频发，库存和账款永远对不齐。
+              </p>
             </div>
 
-            {/* 步骤指示器 */}
-            <div className="mt-6 flex justify-center gap-2">
-              {workflowSteps.map((_, i) => (
-                <button
-                  key={i}
-                  onClick={() => setActiveStep(i)}
-                  className="h-1.5 rounded-full transition-all duration-500"
-                  style={{
-                    width: activeStep === i ? 24 : 8,
-                    backgroundColor: activeStep === i ? "#111111" : "#e5e5e5",
-                    transitionTimingFunction: EASE_PREMIUM,
-                  }}
-                  aria-label={`查看第 ${i + 1} 步`}
-                />
-              ))}
+            {/* Image spacer — flex-1, two overlapping images in fan style */}
+            <div className="relative mt-6 min-h-[180px] flex-1">
+              {/* Bottom layer — 记账图2, tilted left */}
+              <div
+                className="absolute bottom-2 right-24 w-[190px] sm:w-[220px]"
+                style={{ transform: "translate(-8px, 8px) rotate(-8deg)" }}
+              >
+                <div className="overflow-hidden rounded-xl border border-slate-300/50 bg-white shadow-md">
+                  <Image
+                    src="/marketing/记账图2.png"
+                    alt="手工记账的混乱场景"
+                    width={240}
+                    height={192}
+                    className="h-auto w-full"
+                    style={{ objectFit: "cover" }}
+                  />
+                </div>
+              </div>
+
+              {/* Top layer — 记账图, tilted right */}
+              <div
+                className="absolute bottom-0 right-0 w-[210px] sm:w-[250px]"
+                style={{ transform: "translate(16px, 12px) rotate(6deg)" }}
+              >
+                <div className="overflow-hidden rounded-xl border border-slate-300/50 bg-white shadow-lg">
+                  <Image
+                    src="/marketing/记账图.png"
+                    alt="手工记账的混乱场景"
+                    width={260}
+                    height={208}
+                    className="h-auto w-full"
+                    style={{ objectFit: "cover" }}
+                  />
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {/* AFTER — 数字化的 ComeBike */}
+          <div className="relative flex min-h-[480px] flex-col overflow-hidden rounded-[2.5rem] border border-slate-100 bg-white p-10 shadow-[0_20px_80px_-15px_rgba(0,0,0,0.1)] lg:p-14">
+            {/* Soft emerald glow */}
+            <div className="absolute -bottom-32 -left-32 z-0 h-96 w-96 rounded-full bg-emerald-100/50 blur-[80px]" />
+
+            {/* Text — top, safe zone */}
+            <div className="relative z-10 shrink-0 pb-6">
+              <span className="mb-4 inline-block rounded-full border border-emerald-100 bg-emerald-50 px-3 py-1 text-sm font-medium text-emerald-600">
+                [ 使用 ComeBike ]
+              </span>
+              <h3 className="mb-4 text-3xl font-bold leading-tight text-slate-900 lg:text-4xl">
+                拥抱数字化的一目了然
+              </h3>
+              <p className="max-w-[90%] text-lg text-slate-600">
+                实时数据自动同步，库存账款一秒对齐，经营状态随时掌控。
+              </p>
+            </div>
+
+            {/* Dashboard spacer — flex-1, UI sits at bottom-right */}
+            <div className="relative z-0 mt-2 min-h-[220px] flex-1">
+              <div
+                className="absolute bottom-0 right-0 w-[230px] sm:w-[270px]"
+                style={{ transform: "translate(8px, 8px)" }}
+              >
+                <div className="relative rounded-xl border border-white/90 bg-white/95 p-4 shadow-xl backdrop-blur-sm">
+                  {/* Honor badge — inline at top, no overflow */}
+                  <div className="mb-3 inline-flex items-center gap-1.5 rounded-full border border-emerald-200/80 bg-emerald-50 px-2.5 py-1 shadow-sm">
+                    <div className="flex h-4 w-4 items-center justify-center rounded-full bg-emerald-500 shadow-sm shadow-emerald-200">
+                      <Check size={9} className="text-white" strokeWidth={3} />
+                    </div>
+                    <span className="text-[9px] font-bold text-emerald-700">
+                      账目平齐
+                    </span>
+                  </div>
+
+                  {/* Top: Big number + trend */}
+                  <div className="relative">
+                    <p className="text-[10px] font-medium tracking-wide text-slate-400">
+                      本月净额
+                    </p>
+                    <div className="mt-1 flex items-baseline gap-2">
+                      <p className="text-[20px] font-bold tracking-tight text-slate-900">
+                        ¥128,450
+                      </p>
+                      <span className="rounded-full bg-emerald-50 px-1.5 py-0.5 text-[9px] font-semibold text-emerald-600">
+                        +12.4%
+                      </span>
+                    </div>
+                    {/* Mini chart */}
+                    <div className="mt-2 flex h-10 items-end gap-[3px]">
+                      {[30, 45, 38, 55, 48, 72, 65, 80, 75, 92].map((h, i) => (
+                        <div
+                          key={i}
+                          className="flex-1 rounded-t-[1px] bg-emerald-400/70"
+                          style={{ height: `${h * 0.14}px` }}
+                        />
+                      ))}
+                    </div>
+                  </div>
+
+                  {/* Divider */}
+                  <div className="my-3 h-px bg-slate-100" />
+
+                  {/* Data cards grid */}
+                  <div className="relative grid grid-cols-2 gap-2">
+                    <div className="rounded-lg border border-slate-100 bg-slate-50/60 p-2">
+                      <p className="text-[8px] font-medium text-slate-400">
+                        库存总量
+                      </p>
+                      <p className="mt-1 text-[12px] font-bold text-slate-800">
+                        247
+                      </p>
+                    </div>
+                    <div className="rounded-lg border border-slate-100 bg-slate-50/60 p-2">
+                      <p className="text-[8px] font-medium text-slate-400">
+                        未对账单
+                      </p>
+                      <div className="mt-1 flex items-center gap-1">
+                        <p className="text-[12px] font-bold text-slate-800">0</p>
+                        <div className="flex h-3 w-3 items-center justify-center rounded-full bg-emerald-100">
+                          <Check
+                            size={7}
+                            className="text-emerald-600"
+                            strokeWidth={3}
+                          />
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Progress bar row */}
+                  <div className="relative mt-2 rounded-lg border border-slate-100 bg-slate-50/60 p-2">
+                    <div className="flex items-center justify-between">
+                      <span className="text-[8px] font-medium text-slate-400">
+                        库存周转率
+                      </span>
+                      <span className="text-[8px] font-bold text-slate-700">
+                        92%
+                      </span>
+                    </div>
+                    <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-slate-100">
+                      <div className="h-full w-[92%] rounded-full bg-emerald-400" />
+                    </div>
+                  </div>
+                </div>
+              </div>
             </div>
           </div>
         </div>
@@ -888,40 +1058,69 @@ function WorkflowSection() {
 }
 
 /* ========================================================================
-   CTA SECTION — 底部高潮反转
+   CTA SECTION — Light floating Morandi card
    ======================================================================== */
 function CTASection() {
   return (
-    <section className="relative overflow-hidden bg-[#111111] px-6 py-32 sm:px-10 lg:px-16">
-      {/* 极淡网格纹理 */}
-      <div
-        className="pointer-events-none absolute inset-0 opacity-[0.08]"
-        style={{
-          backgroundImage:
-            "linear-gradient(to right, #333 1px, transparent 1px), linear-gradient(to bottom, #333 1px, transparent 1px)",
-          backgroundSize: "64px 64px",
-        }}
-      />
+    <section className="relative px-6 sm:px-10">
+      <div className="relative mx-auto max-w-6xl">
+        {/* Massive floating card */}
+        <div className="relative mb-24 overflow-hidden rounded-[2.5rem] border border-white/80 bg-white/90 p-12 shadow-[0_30px_100px_-15px_rgba(0,0,0,0.12)] backdrop-blur-3xl sm:rounded-[3rem] sm:p-16 md:p-24">
+          {/* Morandi glow — top-left */}
+          <div
+            className="pointer-events-none absolute -left-20 -top-20 h-[500px] w-[500px] rounded-full bg-blue-400/20 blur-[120px]"
+            aria-hidden
+          />
+          {/* Morandi glow — bottom-right */}
+          <div
+            className="pointer-events-none absolute -bottom-20 -right-20 h-[500px] w-[500px] rounded-full bg-teal-400/20 blur-[120px]"
+            aria-hidden
+          />
 
-      <div className="relative mx-auto max-w-[1440px] text-center">
-        <SectionEyebrow icon={<Check size={12} />} label="Ready for Store Ops" />
-        <h2 className="mx-auto mt-4 max-w-4xl text-[36px] font-semibold leading-[1.1] tracking-tight text-white sm:text-[52px] lg:text-[64px]">
-          把门店经营
-          <br />
-          从表格和口头对账里解放出来。
-        </h2>
-        <p className="mx-auto mt-6 max-w-xl text-[15px] leading-[1.7] text-neutral-400">
-          先从库存、采购、销售与财务的核心链路跑顺，再逐步接入文件、权限、审计和报表。
-        </p>
-        <div className="mt-12 flex flex-col items-center justify-center gap-4 sm:flex-row">
-          <NestedCtaButton href={LOGIN_PATH} label="登录系统" variant="light" />
-          <Link
-            href={PRICING_PATH}
-            className="inline-flex h-12 items-center gap-2.5 rounded-full border border-neutral-700 bg-transparent px-8 text-[14px] font-medium text-neutral-300 transition-all duration-500 hover:-translate-y-1 hover:border-neutral-500 hover:bg-neutral-900"
-            style={{ transitionTimingFunction: EASE_PREMIUM }}
-          >
-            查看订阅方案
-          </Link>
+          <div className="relative text-center">
+            {/* Light badge */}
+            <div className="mx-auto inline-flex items-center gap-2 rounded-full border border-slate-200 bg-white px-4 py-1.5 text-sm text-slate-600 shadow-sm">
+              <Check size={12} className="text-slate-400" />
+              Ready for Store Ops
+            </div>
+
+            <h2 className="mx-auto mt-6 max-w-3xl text-[32px] font-bold leading-[1.1] tracking-tight text-slate-900 sm:text-[48px] lg:text-[56px]">
+              把门店经营
+              <br />
+              从表格和口头对账里解放出来。
+            </h2>
+
+            <p className="mx-auto mt-6 max-w-xl text-[15px] leading-relaxed text-slate-500">
+              先从库存、采购、销售与经营收支的核心链路跑顺，再逐步接入商品信息、车辆状态、资金账户和系统管理。
+            </p>
+
+            <div className="mt-10 flex flex-col items-center justify-center gap-4 sm:flex-row">
+              {/* Primary — solid dark */}
+              <Link
+                href={buildRegisterHref("trial", true)}
+                className="group inline-flex h-12 items-center gap-3 rounded-full bg-slate-900 pl-7 pr-1.5 text-[14px] font-medium text-white shadow-lg shadow-slate-900/20 transition-all duration-500 hover:-translate-y-1 hover:bg-slate-800"
+                style={{ transitionTimingFunction: EASE_PREMIUM }}
+              >
+                <span>开始免费试用</span>
+                <span className="flex h-9 w-9 items-center justify-center rounded-full bg-white text-slate-900 transition-transform duration-500">
+                  <ArrowUpRight
+                    size={16}
+                    className="transition-transform duration-300 group-hover:scale-110"
+                    strokeWidth={2.5}
+                  />
+                </span>
+              </Link>
+
+              {/* Secondary — white outline */}
+              <Link
+                href={PRICING_PATH}
+                className="inline-flex h-12 items-center gap-2.5 rounded-full border border-slate-200 bg-white px-8 text-[14px] font-medium text-slate-700 transition-all duration-500 hover:-translate-y-1 hover:bg-slate-50"
+                style={{ transitionTimingFunction: EASE_PREMIUM }}
+              >
+                查看订阅方案
+              </Link>
+            </div>
+          </div>
         </div>
       </div>
     </section>
@@ -929,13 +1128,13 @@ function CTASection() {
 }
 
 /* ========================================================================
-   5. MEGA FOOTER — 巨型页脚
+   5. LIGHT FOOTER — Clean ending
    ======================================================================== */
 function MegaFooter() {
   const footerColumns = [
     {
       title: "产品",
-      links: ["经营总览", "商品管理", "库存查看", "采购单据", "销售出库", "财务记录"],
+      links: ["经营总览", "商品信息", "库存查看", "采购单据", "销售出库", "经营收支"],
     },
     {
       title: "解决方案",
@@ -952,17 +1151,19 @@ function MegaFooter() {
   ];
 
   return (
-    <footer className="border-t border-neutral-200 bg-[#FAFAFA] px-6 py-16 sm:px-10 lg:px-16">
+    <footer className="border-t border-slate-200 px-6 pb-20 pt-16 sm:px-10 lg:px-16">
       <div className="mx-auto max-w-[1440px]">
-        {/* 4 列网格 */}
+        {/* 4-column grid */}
         <div className="grid grid-cols-2 gap-10 md:grid-cols-4">
           {footerColumns.map((col) => (
             <div key={col.title}>
-              <h4 className="text-[13px] font-semibold text-[#111111]">{col.title}</h4>
-              <ul className="mt-5 space-y-3">
+              <h4 className="mb-5 text-sm font-semibold text-slate-900">
+                {col.title}
+              </h4>
+              <ul className="space-y-3">
                 {col.links.map((link) => (
                   <li key={link}>
-                    <span className="cursor-pointer text-[13px] text-slate-500 transition-colors duration-200 hover:text-[#111111]">
+                    <span className="cursor-pointer text-[13px] text-slate-500 transition-colors duration-200 hover:text-slate-900">
                       {link}
                     </span>
                   </li>
@@ -972,15 +1173,17 @@ function MegaFooter() {
           ))}
         </div>
 
-        {/* 底部分割线 */}
-        <div className="mt-14 border-t border-neutral-200 pt-8">
+        {/* Bottom bar */}
+        <div className="mt-14 border-t border-slate-200/60 pt-8">
           <div className="flex flex-col items-center justify-between gap-4 sm:flex-row">
             <div className="flex items-center gap-2">
-              <ProductLogo alt="" className="h-6 w-auto" />
-              <span className="sr-only">金车管</span>
+              <div className="flex h-6 w-6 items-center justify-center rounded-md bg-slate-900">
+                <span className="text-[10px] font-bold text-white">CB</span>
+              </div>
+              <span className="text-[13px] font-medium text-slate-500">ComeBike</span>
             </div>
             <p className="text-[12px] text-slate-400">
-              © {new Date().getFullYear()} 金车管. 电动车门店经营系统。
+              © {new Date().getFullYear()} ComeBike. 电动车门店经营系统。
             </p>
           </div>
         </div>
@@ -1000,8 +1203,10 @@ export function AppleStyleLanding() {
       <PainPointMarquee />
       <FeatureShowcase />
       <WorkflowSection />
-      <CTASection />
-      <MegaFooter />
+      <div className="w-full bg-white pt-32 pb-16">
+        <CTASection />
+        <MegaFooter />
+      </div>
     </main>
   );
 }

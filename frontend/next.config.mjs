@@ -24,6 +24,12 @@ const nextConfig = {
   eslint: {
     ignoreDuringBuilds: true,
   },
+  devIndicators: false,
+  experimental: {
+    webpackBuildWorker: false,
+    parallelServerCompiles: false,
+    parallelServerBuildTraces: false,
+  },
   async rewrites() {
     if (process.env.NODE_ENV !== "development") return [];
     const target = process.env.DEV_API_PROXY_TARGET || "http://localhost:8001";

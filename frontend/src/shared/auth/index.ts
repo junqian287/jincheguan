@@ -8,6 +8,7 @@ export {
   AUTH_TOKEN_COOKIE_KEY,
   DEFAULT_AUTHENTICATED_PATH,
   LOGIN_PATH,
+  REGISTER_PATH,
   PRICING_PATH,
 } from "@/shared/auth/constants";
 export type * from "@/shared/auth/types/auth";
