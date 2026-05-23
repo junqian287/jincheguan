@@ -5,9 +5,7 @@ import { MoreVertical, Edit, Trash2 } from "lucide-react";
 import { useState, useRef, useEffect } from "react";
 import type { Vehicle } from "@/features/catalog/inventory/types/vehicle";
 import {
-  getTotalStock,
   getSalePrice,
-  getStockBadgeStyle,
   getDisplayImage,
 } from "@/features/catalog/inventory/types/vehicle";
 import { formatPrice } from "@/shared/lib/utils";
@@ -23,7 +21,6 @@ export function VehicleCard({ vehicle, onEdit, onDelete }: VehicleCardProps) {
   const [imageFailed, setImageFailed] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
 
-  const totalStock = getTotalStock(vehicle);
   const salePrice = getSalePrice(vehicle);
   const displayImage = getDisplayImage(vehicle);
   const isVehicle = vehicle.product_type === "整车";
@@ -178,10 +175,6 @@ export function VehicleCard({ vehicle, onEdit, onDelete }: VehicleCardProps) {
             <span className="truncate ml-2" style={{ color: "var(--color-ink-muted)" }}>
               {isVehicle ? vehicle.battery_spec ?? "—" : isBattery ? vehicle.battery_spec ?? "—" : vehicle.compatible_model ?? "—"}
             </span>
-          </div>
-          <div className="flex justify-between">
-            <span style={{ color: "var(--color-ink-faint)" }}>库存</span>
-            <span className={`font-mono tabular-nums ${getStockBadgeStyle(totalStock)}`}>{totalStock}</span>
           </div>
         </div>
 

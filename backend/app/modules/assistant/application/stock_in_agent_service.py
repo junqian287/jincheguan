@@ -1,0 +1,1802 @@
+import asyncio
+import base64
+import json
+import logging
+import re
+import unicodedata
+from dataclasses import dataclass
+from decimal import Decimal
+from io import BytesIO
+from typing import Any
+
+import httpx
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
+
+from app.modules.assistant.application.memory_service import AssistantMemoryService
+from app.modules.assistant.contracts.stock_in_agent import (
+    AssistantAutoStockInIssue,
+    AssistantAutoStockInOut,
+    AssistantAutoStockInRecord,
+    AssistantStockInCandidate,
+    AssistantStockInPrepareOut,
+    AssistantStockInPreparedRow,
+    AssistantVehicleCreatePrefill,
+)
+from app.modules.catalog.application.color_group_service import ColorGroupService
+from app.modules.catalog.application.vehicle_service import VehicleService
+from app.modules.catalog.contracts.color_group import ColorGroupUpsert
+from app.modules.catalog.contracts.vehicle import SKUCreate, VehicleCreate
+from app.modules.catalog.domain.vehicle import Vehicle, VehicleSKU
+from app.modules.identity.domain.user import User
+from app.modules.procurement.application.stock_in_service import StockInService
+from app.modules.procurement.contracts.stock_in import StockInOrderItemInput, StockInOrderUpsert
+from app.modules.procurement.domain.stock_in import StockInOrder, StockInOrderItem, VehicleUnit
+from app.modules.procurement.application.vin_ocr_service import normalize_frame_number_candidate
+from app.shared.config.settings import settings
+from app.shared.web.exceptions import BadRequestError
+
+logger = logging.getLogger(__name__)
+
+
+@dataclass(frozen=True)
+class UploadedAssistantImage:
+    file_name: str
+    content_type: str
+    image_bytes: bytes
+
+
+@dataclass(frozen=True)
+class VehicleLabelExtraction:
+    raw_frame_number: str | None
+    model_name: str | None
+    color: str | None
+    label_date: str | None
+    confidence: float | None
+    warnings: list[str]
+
+
+@dataclass(frozen=True)
+class MissingVehicleGroup:
+    key: str
+    model_name: str | None
+    color: str | None
+
+
+@dataclass(frozen=True)
+class MissingSkuColorGroup:
+    key: str
+    vehicle_id: Any
+    model_name: str | None
+    color: str
+
+
+@dataclass(frozen=True)
+class VehicleInfoInput:
+    brand: str | None
+    model_name: str | None
+    color: str | None
+    vehicle_category: str | None
+    vehicle_type: str | None
+
+
+@dataclass(frozen=True)
+class UnitCostRequirement:
+    key: str
+    sku_id: Any
+    model_name: str
+    color: str | None
+
+
+class DashScopeVehicleLabelClient:
+    async def extract(self, image: UploadedAssistantImage) -> VehicleLabelExtraction:
+        ocr_extraction = await asyncio.to_thread(_extract_label_with_aliyun_ocr, image)
+        if _has_required_label_fields(ocr_extraction):
+            return ocr_extraction
+        if not settings.VIN_OCR_ASSIST_ENABLED or not settings.DASHSCOPE_API_KEY:
+            return ocr_extraction
+
+        image_url = _image_bytes_to_data_url(image.image_bytes, image.content_type)
+        payload = {
+            "model": settings.VIN_OCR_ASSIST_MODEL,
+            "messages": [
+                {
+                    "role": "user",
+                    "content": [
+                        {"type": "image_url", "image_url": {"url": image_url}},
+                        {"type": "text", "text": _build_label_prompt()},
+                    ],
+                }
+            ],
+            "temperature": 0,
+            "max_tokens": 700,
+        }
+        endpoint = settings.DASHSCOPE_BASE_URL.rstrip("/") + "/chat/completions"
+        timeout = httpx.Timeout(settings.VIN_OCR_ASSIST_TIMEOUT_SECONDS)
+
+        try:
+            async with httpx.AsyncClient(timeout=timeout) as client:
+                response = await client.post(
+                    endpoint,
+                    headers={
+                        "Authorization": f"Bearer {settings.DASHSCOPE_API_KEY}",
+                        "Content-Type": "application/json",
+                    },
+                    json=payload,
+                )
+                response.raise_for_status()
+        except httpx.HTTPError as exc:
+            logger.warning("assistant_stock_in_label_extract_failed", exc_info=True)
+            return VehicleLabelExtraction(
+                raw_frame_number=ocr_extraction.raw_frame_number,
+                model_name=ocr_extraction.model_name,
+                color=ocr_extraction.color,
+                label_date=ocr_extraction.label_date,
+                confidence=ocr_extraction.confidence,
+                warnings=[
+                    *ocr_extraction.warnings,
+                    "AI 辅助复核不可用，已使用阿里云 OCR 结果",
+                ],
+            )
+
+        try:
+            body = response.json()
+        except ValueError:
+            logger.warning("assistant_stock_in_label_extract_invalid_json", exc_info=True)
+            body = {}
+        content = _extract_assistant_message_content(body)
+        parsed = _parse_json_object_from_text(content)
+        parsed_confidence = _coerce_confidence(parsed.get("confidence"))
+        return VehicleLabelExtraction(
+            raw_frame_number=(
+                _coerce_optional_string(parsed.get("frame_number"))
+                or ocr_extraction.raw_frame_number
+            ),
+            model_name=_coerce_optional_string(parsed.get("model_name")) or ocr_extraction.model_name,
+            color=_coerce_optional_string(parsed.get("color")) or ocr_extraction.color,
+            label_date=_coerce_optional_string(parsed.get("label_date")) or ocr_extraction.label_date,
+            confidence=parsed_confidence if parsed_confidence is not None else ocr_extraction.confidence,
+            warnings=[*ocr_extraction.warnings, *_coerce_warning_list(parsed.get("warnings"))],
+        )
+
+
+class AssistantStockInAgentService:
+    def __init__(
+        self,
+        db: AsyncSession,
+        current_user: User,
+        label_client: DashScopeVehicleLabelClient | None = None,
+    ) -> None:
+        self.db = db
+        self.current_user = current_user
+        self.owner_user_id = current_user.scope_owner_user_id
+        self.label_client = label_client or DashScopeVehicleLabelClient()
+        self.memory = AssistantMemoryService(db, current_user)
+
+    async def has_active_stock_in_context(self, conversation_id: str | None) -> bool:
+        context = await self.memory.load_task_context(conversation_id)
+        return bool(
+            context is not None
+            and context.task_type == "stock_in"
+            and context.status
+            in {"waiting_for_vehicle_info", "waiting_for_supplier", "waiting_for_unit_cost"}
+        )
+
+    async def prepare_stock_in(
+        self,
+        *,
+        images: list[UploadedAssistantImage],
+        supplier_name: str | None,
+        warehouse_name: str | None,
+    ) -> AssistantStockInPrepareOut:
+        if not images:
+            raise BadRequestError("请至少上传一张车辆标签图片")
+
+        rows: list[AssistantStockInPreparedRow] = []
+        seen_frame_numbers: set[str] = set()
+        vehicles = await self._load_vehicle_catalog()
+
+        for image in images:
+            try:
+                extraction = await self.label_client.extract(image)
+            except BadRequestError as exc:
+                rows.append(
+                    AssistantStockInPreparedRow(
+                        file_name=image.file_name,
+                        status="extraction_failed",
+                        warnings=[str(exc)],
+                    )
+                )
+                continue
+            except Exception:
+                logger.warning("assistant_stock_in_unexpected_extract_failed", exc_info=True)
+                rows.append(
+                    AssistantStockInPreparedRow(
+                        file_name=image.file_name,
+                        status="extraction_failed",
+                        warnings=["图片识别失败，请人工确认或重拍"],
+                    )
+                )
+                continue
+
+            row = await self._build_prepared_row(
+                image=image,
+                extraction=extraction,
+                vehicles=vehicles,
+                seen_frame_numbers=seen_frame_numbers,
+            )
+            if row.frame_number:
+                seen_frame_numbers.add(row.frame_number)
+            rows.append(row)
+
+        return await self._build_prepare_out(
+            rows=rows,
+            supplier_name=supplier_name,
+            warehouse_name=warehouse_name,
+        )
+
+    async def auto_stock_in(
+        self,
+        *,
+        images: list[UploadedAssistantImage],
+        message: str | None,
+        supplier_name: str | None,
+        warehouse_name: str | None,
+        conversation_id: str | None = None,
+    ) -> tuple[AssistantAutoStockInOut, AssistantStockInPrepareOut]:
+        normalized_message = (message or "").strip()
+        context = await self.memory.load_task_context(conversation_id)
+        context_prepared = _load_prepared_from_context(context.payload if context is not None else None)
+        if images:
+            prepared = await self.prepare_stock_in(
+                images=images,
+                supplier_name=supplier_name,
+                warehouse_name=warehouse_name,
+            )
+        elif context_prepared is not None and context is not None and context.task_type == "stock_in":
+            prepared = await self._prepare_from_existing_rows(
+                rows=context_prepared.rows,
+                supplier_name=supplier_name or context_prepared.draft_payload.supplier_name,
+                warehouse_name=warehouse_name or context_prepared.draft_payload.warehouse_name,
+            )
+        else:
+            empty_prepared = await self._build_prepare_out(
+                rows=[],
+                supplier_name=supplier_name,
+                warehouse_name=warehouse_name,
+            )
+            return (
+                AssistantAutoStockInOut(
+                    status="waiting_for_vehicle_info",
+                    message="请先上传车辆标签图片，我才能继续处理入库。",
+                ),
+                empty_prepared,
+            )
+
+        missing_vehicle_groups = _collect_missing_vehicle_groups(prepared.rows)
+        if missing_vehicle_groups:
+            vehicle_inputs = _parse_vehicle_info_inputs(normalized_message, missing_vehicle_groups)
+            incomplete_groups = [
+                group
+                for group in missing_vehicle_groups
+                if _missing_vehicle_input_fields(group, vehicle_inputs.get(group.key))
+            ]
+            if incomplete_groups:
+                await self.memory.save_stock_in_context(
+                    conversation_id=conversation_id,
+                    status="waiting_for_vehicle_info",
+                    prepared=prepared,
+                )
+                return (
+                    AssistantAutoStockInOut(
+                        status="waiting_for_vehicle_info",
+                        message=_format_vehicle_info_question(incomplete_groups, vehicle_inputs),
+                        issues=_build_auto_issues(prepared.rows),
+                    ),
+                    prepared,
+                )
+
+            await self._create_missing_vehicles(missing_vehicle_groups, vehicle_inputs)
+            prepared = await self._prepare_from_existing_rows(
+                rows=prepared.rows,
+                supplier_name=supplier_name or prepared.draft_payload.supplier_name,
+                warehouse_name=warehouse_name or prepared.draft_payload.warehouse_name,
+            )
+
+        missing_sku_color_groups = _collect_missing_sku_color_groups(prepared.rows)
+        if missing_sku_color_groups:
+            added_color_count = await self._create_missing_sku_colors(missing_sku_color_groups)
+            if added_color_count:
+                prepared = await self._prepare_from_existing_rows(
+                    rows=prepared.rows,
+                    supplier_name=supplier_name or prepared.draft_payload.supplier_name,
+                    warehouse_name=warehouse_name or prepared.draft_payload.warehouse_name,
+                )
+
+        confirmable_rows = _collect_auto_confirmable_rows(prepared.rows)
+        if not confirmable_rows:
+            issues = _build_auto_issues(prepared.rows)
+            return (
+                AssistantAutoStockInOut(
+                    status="failed",
+                    message=_format_failed_message(issues),
+                    issues=issues,
+                ),
+                prepared,
+            )
+
+        supplier = _normalize_optional_text(prepared.draft_payload.supplier_name)
+        if not supplier:
+            await self.memory.save_stock_in_context(
+                conversation_id=conversation_id,
+                status="waiting_for_supplier",
+                prepared=prepared,
+            )
+            return (
+                AssistantAutoStockInOut(
+                    status="waiting_for_supplier",
+                    message="没有找到这批车的默认供应商。请回复供应商名称，例如：供应商是金彭厂家。",
+                    issues=_build_auto_issues(prepared.rows),
+                ),
+                prepared,
+            )
+
+        unit_cost_requirements = _collect_unit_cost_requirements(confirmable_rows)
+        unit_costs = _parse_unit_costs(normalized_message, unit_cost_requirements)
+        unit_cost_hints = await self._load_unit_cost_hints(unit_cost_requirements)
+        missing_costs = [
+            requirement
+            for requirement in unit_cost_requirements
+            if requirement.key not in unit_costs
+        ]
+        if missing_costs:
+            await self.memory.save_stock_in_context(
+                conversation_id=conversation_id,
+                status="waiting_for_unit_cost",
+                prepared=prepared,
+            )
+            return (
+                AssistantAutoStockInOut(
+                    status="waiting_for_unit_cost",
+                    message=_format_unit_cost_question(missing_costs, unit_cost_hints),
+                    issues=_build_auto_issues(prepared.rows),
+                ),
+                prepared,
+            )
+
+        payload = _build_auto_stock_in_payload(
+            rows=confirmable_rows,
+            supplier_name=supplier,
+            warehouse_name=_normalize_optional_text(prepared.draft_payload.warehouse_name) or "主仓库",
+            unit_costs=unit_costs,
+        )
+        try:
+            order = await StockInService(self.db, self.current_user).confirm_new(payload)
+        except BadRequestError as exc:
+            issues = _build_auto_issues(prepared.rows)
+            issues.append(
+                AssistantAutoStockInIssue(
+                    file_name="入库单",
+                    reason=str(exc),
+                )
+            )
+            return (
+                AssistantAutoStockInOut(
+                    status="failed",
+                    message=_format_failed_message(issues),
+                    issues=issues,
+                ),
+                prepared,
+            )
+
+        records = _build_auto_records(order)
+        issues = _build_auto_issues(prepared.rows)
+        await self._remember_successful_stock_in(
+            order=order,
+            supplier_name=supplier,
+            unit_costs=unit_costs,
+        )
+        await self.memory.finish_stock_in_context(
+            conversation_id=conversation_id,
+            status="completed",
+            summary={
+                "order_id": str(order.id),
+                "order_no": order.order_no,
+                "record_count": len(records),
+                "issue_count": len(issues),
+            },
+        )
+        return (
+            AssistantAutoStockInOut(
+                status="completed",
+                message=_format_completed_message(
+                    order_no=order.order_no,
+                    records=records,
+                    issues=issues,
+                ),
+                order_id=order.id,
+                order_no=order.order_no,
+                records=records,
+                issues=issues,
+            ),
+            prepared,
+        )
+
+    async def _build_prepare_out(
+        self,
+        *,
+        rows: list[AssistantStockInPreparedRow],
+        supplier_name: str | None,
+        warehouse_name: str | None,
+    ) -> AssistantStockInPrepareOut:
+        normalized_supplier_name = _normalize_optional_text(supplier_name)
+        if not normalized_supplier_name:
+            normalized_supplier_name = await self._infer_default_supplier_name(rows)
+        normalized_warehouse_name = (
+            _normalize_optional_text(warehouse_name)
+            or await self._infer_default_warehouse_name()
+            or "主仓库"
+        )
+
+        draft_payload = _build_stock_in_payload(
+            rows=rows,
+            supplier_name=normalized_supplier_name,
+            warehouse_name=normalized_warehouse_name,
+        )
+        matched_count = len([row for row in rows if _row_can_build_payload(row)])
+        issue_count = len(rows) - matched_count
+        can_create_draft = bool(draft_payload.items)
+        can_confirm = can_create_draft and issue_count == 0 and bool(normalized_supplier_name)
+        message = (
+            f"已识别 {len(rows)} 张图片，{matched_count} 条可生成入库明细。"
+            if rows
+            else "没有可识别的图片。"
+        )
+        if issue_count:
+            message += f" 还有 {issue_count} 条需要处理。"
+
+        return AssistantStockInPrepareOut(
+            message=message,
+            rows=rows,
+            draft_payload=draft_payload,
+            matched_count=matched_count,
+            issue_count=issue_count,
+            can_create_draft=can_create_draft,
+            can_confirm=can_confirm,
+        )
+
+    async def _prepare_from_existing_rows(
+        self,
+        *,
+        rows: list[AssistantStockInPreparedRow],
+        supplier_name: str | None,
+        warehouse_name: str | None,
+    ) -> AssistantStockInPrepareOut:
+        rebuilt_rows: list[AssistantStockInPreparedRow] = []
+        seen_frame_numbers: set[str] = set()
+        vehicles = await self._load_vehicle_catalog()
+        for row in rows:
+            if row.status == "extraction_failed":
+                rebuilt_rows.append(row)
+                continue
+            extraction = VehicleLabelExtraction(
+                raw_frame_number=row.raw_frame_number or row.frame_number,
+                model_name=row.model_name or row.system_model_name,
+                color=row.color or row.system_color,
+                label_date=row.label_date,
+                confidence=row.confidence,
+                warnings=[],
+            )
+            rebuilt = await self._build_prepared_row(
+                image=UploadedAssistantImage(
+                    file_name=row.file_name,
+                    content_type="image/jpeg",
+                    image_bytes=b"",
+                ),
+                extraction=extraction,
+                vehicles=vehicles,
+                seen_frame_numbers=seen_frame_numbers,
+            )
+            if rebuilt.frame_number:
+                seen_frame_numbers.add(rebuilt.frame_number)
+            rebuilt_rows.append(rebuilt)
+
+        return await self._build_prepare_out(
+            rows=rebuilt_rows,
+            supplier_name=supplier_name,
+            warehouse_name=warehouse_name,
+        )
+
+    async def _build_prepared_row(
+        self,
+        *,
+        image: UploadedAssistantImage,
+        extraction: VehicleLabelExtraction,
+        vehicles: list[Vehicle],
+        seen_frame_numbers: set[str],
+    ) -> AssistantStockInPreparedRow:
+        frame_number = normalize_frame_number_candidate(extraction.raw_frame_number)
+        warnings = list(extraction.warnings)
+        frame_warnings = _build_frame_warnings(frame_number)
+
+        vehicle_match = _match_vehicle(vehicles, extraction.model_name)
+        if vehicle_match.status != "matched" or vehicle_match.vehicle is None:
+            return AssistantStockInPreparedRow(
+                file_name=image.file_name,
+                status=vehicle_match.status,
+                raw_frame_number=extraction.raw_frame_number,
+                frame_number=frame_number,
+                model_name=extraction.model_name,
+                color=extraction.color,
+                label_date=extraction.label_date,
+                confidence=extraction.confidence,
+                warnings=[*warnings, *frame_warnings, vehicle_match.warning],
+                candidates=[_build_candidate(vehicle) for vehicle in vehicle_match.candidates],
+                create_vehicle_prefill=_build_create_vehicle_prefill(extraction),
+            )
+
+        sku_match = _match_sku(vehicle_match.vehicle, extraction.color)
+        if sku_match.sku is None:
+            status = "invalid_frame" if frame_warnings else "color_not_found"
+            return AssistantStockInPreparedRow(
+                file_name=image.file_name,
+                status=status,
+                raw_frame_number=extraction.raw_frame_number,
+                frame_number=frame_number,
+                model_name=extraction.model_name,
+                color=extraction.color,
+                label_date=extraction.label_date,
+                confidence=extraction.confidence,
+                vehicle_id=vehicle_match.vehicle.id,
+                brand=vehicle_match.vehicle.brand,
+                vehicle_category=vehicle_match.vehicle.vehicle_category,
+                system_model_name=vehicle_match.vehicle.model_name,
+                warnings=[*warnings, *frame_warnings, sku_match.warning],
+                candidates=[_build_candidate(vehicle_match.vehicle)],
+                create_vehicle_prefill=_build_create_vehicle_prefill(extraction),
+            )
+
+        if not frame_number:
+            return AssistantStockInPreparedRow(
+                file_name=image.file_name,
+                status="invalid_frame",
+                raw_frame_number=extraction.raw_frame_number,
+                model_name=extraction.model_name,
+                color=extraction.color,
+                label_date=extraction.label_date,
+                confidence=extraction.confidence,
+                vehicle_id=vehicle_match.vehicle.id,
+                sku_id=sku_match.sku.id,
+                brand=vehicle_match.vehicle.brand,
+                vehicle_category=vehicle_match.vehicle.vehicle_category,
+                system_model_name=vehicle_match.vehicle.model_name,
+                system_color=sku_match.sku.color,
+                unit_cost=vehicle_match.vehicle.cost_price,
+                warnings=[*warnings, *frame_warnings],
+                create_vehicle_prefill=_build_create_vehicle_prefill(extraction),
+            )
+        if len(frame_number) not in {15, 17}:
+            return AssistantStockInPreparedRow(
+                file_name=image.file_name,
+                status="invalid_frame",
+                raw_frame_number=extraction.raw_frame_number,
+                frame_number=frame_number,
+                model_name=extraction.model_name,
+                color=extraction.color,
+                label_date=extraction.label_date,
+                confidence=extraction.confidence,
+                vehicle_id=vehicle_match.vehicle.id,
+                sku_id=sku_match.sku.id,
+                brand=vehicle_match.vehicle.brand,
+                vehicle_category=vehicle_match.vehicle.vehicle_category,
+                system_model_name=vehicle_match.vehicle.model_name,
+                system_color=sku_match.sku.color,
+                unit_cost=vehicle_match.vehicle.cost_price,
+                warnings=[*warnings, *frame_warnings],
+                create_vehicle_prefill=_build_create_vehicle_prefill(extraction),
+            )
+
+        category_frame_warning = _build_category_frame_warning(
+            frame_number=frame_number,
+            vehicle_category=vehicle_match.vehicle.vehicle_category,
+        )
+        if category_frame_warning:
+            return AssistantStockInPreparedRow(
+                file_name=image.file_name,
+                status="invalid_frame",
+                raw_frame_number=extraction.raw_frame_number,
+                frame_number=frame_number,
+                model_name=extraction.model_name,
+                color=extraction.color,
+                label_date=extraction.label_date,
+                confidence=extraction.confidence,
+                vehicle_id=vehicle_match.vehicle.id,
+                sku_id=sku_match.sku.id,
+                brand=vehicle_match.vehicle.brand,
+                vehicle_category=vehicle_match.vehicle.vehicle_category,
+                system_model_name=vehicle_match.vehicle.model_name,
+                system_color=sku_match.sku.color,
+                unit_cost=vehicle_match.vehicle.cost_price,
+                warnings=[*warnings, category_frame_warning],
+                create_vehicle_prefill=_build_create_vehicle_prefill(extraction),
+            )
+        if frame_number in seen_frame_numbers:
+            return AssistantStockInPreparedRow(
+                file_name=image.file_name,
+                status="duplicate_frame",
+                raw_frame_number=extraction.raw_frame_number,
+                frame_number=frame_number,
+                model_name=extraction.model_name,
+                color=extraction.color,
+                label_date=extraction.label_date,
+                confidence=extraction.confidence,
+                vehicle_id=vehicle_match.vehicle.id,
+                sku_id=sku_match.sku.id,
+                brand=vehicle_match.vehicle.brand,
+                vehicle_category=vehicle_match.vehicle.vehicle_category,
+                system_model_name=vehicle_match.vehicle.model_name,
+                system_color=sku_match.sku.color,
+                unit_cost=vehicle_match.vehicle.cost_price,
+                warnings=[*warnings, "本次上传中车架号重复"],
+                create_vehicle_prefill=_build_create_vehicle_prefill(extraction),
+            )
+
+        duplicate_order_no = await self._find_duplicate_order_no(frame_number)
+        if duplicate_order_no is not None:
+            return AssistantStockInPreparedRow(
+                file_name=image.file_name,
+                status="duplicate_frame",
+                raw_frame_number=extraction.raw_frame_number,
+                frame_number=frame_number,
+                model_name=extraction.model_name,
+                color=extraction.color,
+                label_date=extraction.label_date,
+                confidence=extraction.confidence,
+                vehicle_id=vehicle_match.vehicle.id,
+                sku_id=sku_match.sku.id,
+                brand=vehicle_match.vehicle.brand,
+                vehicle_category=vehicle_match.vehicle.vehicle_category,
+                system_model_name=vehicle_match.vehicle.model_name,
+                system_color=sku_match.sku.color,
+                unit_cost=vehicle_match.vehicle.cost_price,
+                duplicate_order_no=duplicate_order_no,
+                warnings=[*warnings, "车架号已存在，不能重复入库"],
+                create_vehicle_prefill=_build_create_vehicle_prefill(extraction),
+            )
+
+        status = "matched"
+        if extraction.confidence is not None and extraction.confidence < 80:
+            status = "needs_review"
+            warnings.append("图片识别置信度较低，请人工确认")
+
+        return AssistantStockInPreparedRow(
+            file_name=image.file_name,
+            status=status,
+            raw_frame_number=extraction.raw_frame_number,
+            frame_number=frame_number,
+            model_name=extraction.model_name,
+            color=extraction.color,
+            label_date=extraction.label_date,
+            confidence=extraction.confidence,
+            vehicle_id=vehicle_match.vehicle.id,
+            sku_id=sku_match.sku.id,
+            brand=vehicle_match.vehicle.brand,
+            vehicle_category=vehicle_match.vehicle.vehicle_category,
+            system_model_name=vehicle_match.vehicle.model_name,
+            system_color=sku_match.sku.color,
+            unit_cost=vehicle_match.vehicle.cost_price,
+            warnings=warnings,
+        )
+
+    async def _load_vehicle_catalog(self) -> list[Vehicle]:
+        result = await self.db.execute(
+            select(Vehicle)
+            .where(
+                Vehicle.owner_user_id == self.owner_user_id,
+                Vehicle.product_type == "整车",
+                Vehicle.status == "在售",
+            )
+            .options(selectinload(Vehicle.skus))
+            .order_by(Vehicle.model_name.asc())
+        )
+        return list(result.scalars().all())
+
+    async def _find_duplicate_order_no(self, frame_number: str) -> str | None:
+        stmt = (
+            select(VehicleUnit, StockInOrder.owner_user_id)
+            .join(StockInOrder, StockInOrder.id == VehicleUnit.order_id)
+            .where(VehicleUnit.frame_number == frame_number)
+        )
+        result = await self.db.execute(stmt)
+        row = result.first()
+        if row is None:
+            return None
+        unit, owner_user_id = row
+        if owner_user_id == self.owner_user_id:
+            return unit.order_no
+        return ""
+
+    async def _infer_default_supplier_name(self, rows: list[AssistantStockInPreparedRow]) -> str | None:
+        sku_ids = [row.sku_id for row in rows if row.sku_id]
+        vehicle_ids = [row.vehicle_id for row in rows if row.vehicle_id]
+
+        if sku_ids:
+            memory_by_sku = await self.memory.get_memories(
+                "supplier_by_sku",
+                [str(sku_id) for sku_id in sku_ids],
+            )
+            memory_suppliers = {
+                _normalize_optional_text(value.get("supplier_name"))
+                for value in memory_by_sku.values()
+            }
+            memory_suppliers.discard(None)
+            if len(memory_suppliers) == 1:
+                return next(iter(memory_suppliers))
+            if len(memory_suppliers) > 1:
+                return None
+
+        if not vehicle_ids:
+            return None
+
+        result = await self.db.execute(
+            select(StockInOrderItem.vehicle_id, StockInOrder.supplier_name)
+            .join(StockInOrder, StockInOrder.id == StockInOrderItem.order_id)
+            .where(
+                StockInOrder.owner_user_id == self.owner_user_id,
+                StockInOrder.status == "已入库",
+                StockInOrder.supplier_name.is_not(None),
+                StockInOrder.supplier_name != "",
+                StockInOrderItem.vehicle_id.in_(vehicle_ids),
+            )
+            .order_by(StockInOrder.inbound_at.desc(), StockInOrder.created_at.desc())
+        )
+        latest_supplier_by_vehicle: dict[Any, str] = {}
+        for vehicle_id, supplier_name in result.all():
+            if vehicle_id in latest_supplier_by_vehicle or not supplier_name:
+                continue
+            latest_supplier_by_vehicle[vehicle_id] = supplier_name.strip()
+
+        suppliers = {supplier for supplier in latest_supplier_by_vehicle.values() if supplier}
+        if len(suppliers) == 1:
+            return next(iter(suppliers))
+        return None
+
+    async def _infer_default_warehouse_name(self) -> str | None:
+        memory = await self.memory.get_memory("default_warehouse", "stock_in")
+        if not memory:
+            return None
+        warehouse_name = memory.get("warehouse_name")
+        return warehouse_name.strip() if isinstance(warehouse_name, str) and warehouse_name.strip() else None
+
+    async def _load_unit_cost_hints(
+        self,
+        requirements: list[UnitCostRequirement],
+    ) -> dict[str, Decimal]:
+        memories = await self.memory.get_memories(
+            "last_unit_cost_by_sku",
+            [str(requirement.sku_id) for requirement in requirements],
+        )
+        hints: dict[str, Decimal] = {}
+        for requirement in requirements:
+            memory = memories.get(str(requirement.sku_id))
+            if not memory:
+                continue
+            value = memory.get("unit_cost")
+            try:
+                hints[requirement.key] = Decimal(str(value))
+            except Exception:
+                continue
+        return hints
+
+    async def _remember_successful_stock_in(
+        self,
+        *,
+        order: Any,
+        supplier_name: str,
+        unit_costs: dict[str, Decimal],
+    ) -> None:
+        if order.warehouse_name:
+            await self.memory.upsert_memory(
+                memory_type="default_warehouse",
+                memory_key="stock_in",
+                value={
+                    "warehouse_name": order.warehouse_name,
+                    "source_order_no": order.order_no,
+                },
+                source="stock_in_auto",
+                confidence="high",
+            )
+        for item in order.items:
+            sku_key = str(item.sku_id)
+            await self.memory.upsert_memory(
+                memory_type="supplier_by_sku",
+                memory_key=sku_key,
+                value={
+                    "supplier_name": supplier_name,
+                    "model_name": item.vehicle_name,
+                    "color": item.sku_color,
+                    "source_order_no": order.order_no,
+                },
+                source="stock_in_auto",
+                confidence="high",
+            )
+            await self.memory.upsert_memory(
+                memory_type="last_unit_cost_by_sku",
+                memory_key=sku_key,
+                value={
+                    "unit_cost": str(unit_costs.get(sku_key, item.unit_cost)),
+                    "model_name": item.vehicle_name,
+                    "color": item.sku_color,
+                    "source_order_no": order.order_no,
+                },
+                source="stock_in_auto",
+                confidence="high",
+            )
+
+    async def _create_missing_vehicles(
+        self,
+        groups: list[MissingVehicleGroup],
+        vehicle_inputs: dict[str, VehicleInfoInput],
+    ) -> None:
+        vehicle_service = VehicleService(self.db, self.current_user)
+        color_service = ColorGroupService(self.db, self.current_user)
+        for group in groups:
+            vehicle_input = vehicle_inputs[group.key]
+            brand = vehicle_input.brand or ""
+            model_name = vehicle_input.model_name or group.model_name or ""
+            color = vehicle_input.color or group.color or ""
+            vehicle_category = vehicle_input.vehicle_category or ""
+            vehicle_type = vehicle_input.vehicle_type if vehicle_category == "三轮车" else None
+            color_group_id = await _ensure_ai_color_group(
+                color_service=color_service,
+                brand=brand,
+                color=color,
+            )
+            await vehicle_service.create_vehicle(
+                VehicleCreate(
+                    color_group_id=color_group_id,
+                    product_type="整车",
+                    brand=brand,
+                    model_name=model_name,
+                    compatible_model=None,
+                    vehicle_category=vehicle_category,
+                    vehicle_type=vehicle_type,
+                    motor_power=None,
+                    battery_spec=None,
+                    cost_price=None,
+                    sale_price=None,
+                    wholesale_price=None,
+                    image_url=None,
+                    status="在售",
+                    skus=[SKUCreate(color=color)],
+                )
+            )
+
+    async def _create_missing_sku_colors(self, groups: list[MissingSkuColorGroup]) -> int:
+        vehicle_service = VehicleService(self.db, self.current_user)
+        created_count = 0
+        for group in groups:
+            try:
+                await vehicle_service.add_vehicle_sku_color(group.vehicle_id, group.color)
+            except BadRequestError:
+                logger.info(
+                    "assistant_stock_in_add_sku_color_skipped",
+                    extra={
+                        "vehicle_id": str(group.vehicle_id),
+                        "model_name": group.model_name,
+                        "color": group.color,
+                    },
+                    exc_info=True,
+                )
+                continue
+            created_count += 1
+        return created_count
+
+
+@dataclass(frozen=True)
+class VehicleMatch:
+    status: str
+    vehicle: Vehicle | None
+    candidates: list[Vehicle]
+    warning: str
+
+
+@dataclass(frozen=True)
+class SkuMatch:
+    sku: VehicleSKU | None
+    warning: str
+
+
+def _extract_label_with_aliyun_ocr(image: UploadedAssistantImage) -> VehicleLabelExtraction:
+    if not settings.ALIYUN_OCR_ACCESS_KEY_ID or not settings.ALIYUN_OCR_ACCESS_KEY_SECRET:
+        raise BadRequestError("OCR 服务尚未配置 AccessKey")
+
+    from Tea.exceptions import TeaException
+    from alibabacloud_ocr_api20210707.client import Client as OcrClient
+    from alibabacloud_ocr_api20210707.models import RecognizeAllTextRequest
+    from alibabacloud_tea_openapi.models import Config
+    from alibabacloud_tea_util.models import RuntimeOptions
+
+    client = OcrClient(
+        Config(
+            access_key_id=settings.ALIYUN_OCR_ACCESS_KEY_ID,
+            access_key_secret=settings.ALIYUN_OCR_ACCESS_KEY_SECRET,
+            endpoint=settings.ALIYUN_OCR_ENDPOINT,
+        )
+    )
+    request = RecognizeAllTextRequest(type="Advanced", body=BytesIO(image.image_bytes))
+    runtime = RuntimeOptions(
+        connect_timeout=settings.ALIYUN_OCR_CONNECT_TIMEOUT_MS,
+        read_timeout=settings.ALIYUN_OCR_READ_TIMEOUT_MS,
+        autoretry=True,
+        max_attempts=2,
+    )
+
+    try:
+        response = client.recognize_all_text_with_options(request, runtime)
+    except TeaException as exc:
+        logger.warning(
+            "assistant_stock_in_aliyun_label_ocr_failed code=%s message=%s",
+            getattr(exc, "code", None),
+            getattr(exc, "message", None),
+        )
+        raise BadRequestError("OCR 服务识别标签失败，请人工确认或重拍") from exc
+    except Exception as exc:
+        logger.warning("assistant_stock_in_aliyun_label_ocr_unexpected_error", exc_info=True)
+        raise BadRequestError("OCR 服务识别标签失败，请人工确认或重拍") from exc
+
+    body = response.body
+    code = body.code if body else None
+    if code and code.upper() not in {"OK", "SUCCESS"}:
+        logger.warning(
+            "assistant_stock_in_aliyun_label_ocr_rejected code=%s request_id=%s message=%s",
+            code,
+            body.request_id if body else None,
+            body.message if body else None,
+        )
+        raise BadRequestError("OCR 服务未能完成标签识别，请人工确认或重拍")
+
+    raw_data = _parse_ocr_response_data(body.data if body else None)
+    return _build_label_extraction_from_ocr_data(raw_data)
+
+
+def _has_required_label_fields(extraction: VehicleLabelExtraction) -> bool:
+    return bool(
+        normalize_frame_number_candidate(extraction.raw_frame_number)
+        and extraction.model_name
+        and extraction.color
+    )
+
+
+def _build_stock_in_payload(
+    *,
+    rows: list[AssistantStockInPreparedRow],
+    supplier_name: str | None,
+    warehouse_name: str | None,
+) -> StockInOrderUpsert:
+    grouped: dict[str, dict[str, Any]] = {}
+    for row in rows:
+        if not _row_can_build_payload(row):
+            continue
+        key = str(row.sku_id)
+        current = grouped.setdefault(
+            key,
+            {
+                "sku_id": row.sku_id,
+                "unit_cost": row.unit_cost,
+                "frame_numbers": [],
+            },
+        )
+        current["frame_numbers"].append(row.frame_number)
+
+    return StockInOrderUpsert(
+        supplier_name=supplier_name,
+        warehouse_name=warehouse_name,
+        items=[
+            StockInOrderItemInput(
+                sku_id=item["sku_id"],
+                quantity=len(item["frame_numbers"]),
+                unit_cost=item["unit_cost"],
+                frame_numbers=item["frame_numbers"],
+            )
+            for item in grouped.values()
+        ],
+    )
+
+
+def _load_prepared_from_context(payload: dict[str, Any] | None) -> AssistantStockInPrepareOut | None:
+    if not isinstance(payload, dict):
+        return None
+    prepared = payload.get("prepared")
+    if not isinstance(prepared, dict):
+        return None
+    try:
+        return AssistantStockInPrepareOut.model_validate(prepared)
+    except Exception:
+        return None
+
+
+def _build_auto_stock_in_payload(
+    *,
+    rows: list[AssistantStockInPreparedRow],
+    supplier_name: str,
+    warehouse_name: str,
+    unit_costs: dict[str, Decimal],
+) -> StockInOrderUpsert:
+    grouped: dict[tuple[str, str], dict[str, Any]] = {}
+    for row in rows:
+        if not _row_auto_confirmable(row):
+            continue
+        requirement_key = _unit_cost_key(row)
+        unit_cost = unit_costs[requirement_key]
+        group_key = (str(row.sku_id), str(unit_cost))
+        current = grouped.setdefault(
+            group_key,
+            {
+                "sku_id": row.sku_id,
+                "unit_cost": unit_cost,
+                "frame_numbers": [],
+            },
+        )
+        current["frame_numbers"].append(row.frame_number)
+
+    return StockInOrderUpsert(
+        supplier_name=supplier_name,
+        warehouse_name=warehouse_name,
+        items=[
+            StockInOrderItemInput(
+                sku_id=item["sku_id"],
+                quantity=len(item["frame_numbers"]),
+                unit_cost=item["unit_cost"],
+                frame_numbers=item["frame_numbers"],
+            )
+            for item in grouped.values()
+        ],
+    )
+
+
+def _row_can_build_payload(row: AssistantStockInPreparedRow) -> bool:
+    return bool(row.status in {"matched", "needs_review"} and row.sku_id and row.frame_number)
+
+
+def _row_auto_confirmable(row: AssistantStockInPreparedRow) -> bool:
+    return _row_can_build_payload(row)
+
+
+def _collect_auto_confirmable_rows(
+    rows: list[AssistantStockInPreparedRow],
+) -> list[AssistantStockInPreparedRow]:
+    return [row for row in rows if _row_auto_confirmable(row)]
+
+
+def _collect_missing_vehicle_groups(rows: list[AssistantStockInPreparedRow]) -> list[MissingVehicleGroup]:
+    groups: dict[str, MissingVehicleGroup] = {}
+    for index, row in enumerate(rows):
+        if row.status != "vehicle_not_found":
+            continue
+        key = _missing_vehicle_key(row.model_name, row.color, fallback=str(index))
+        groups.setdefault(
+            key,
+            MissingVehicleGroup(
+                key=key,
+                model_name=row.model_name,
+                color=row.color,
+            ),
+        )
+    return list(groups.values())
+
+
+def _collect_missing_sku_color_groups(rows: list[AssistantStockInPreparedRow]) -> list[MissingSkuColorGroup]:
+    groups: dict[str, MissingSkuColorGroup] = {}
+    for index, row in enumerate(rows):
+        if row.status != "color_not_found" or row.vehicle_id is None or not row.color:
+            continue
+        key = f"{row.vehicle_id}::{_normalize_color(row.color) or index}"
+        groups.setdefault(
+            key,
+            MissingSkuColorGroup(
+                key=key,
+                vehicle_id=row.vehicle_id,
+                model_name=row.system_model_name or row.model_name,
+                color=row.color,
+            ),
+        )
+    return list(groups.values())
+
+
+def _missing_vehicle_key(model_name: str | None, color: str | None, *, fallback: str) -> str:
+    model_key = _normalize_match_text(model_name)
+    color_key = _normalize_match_text(color)
+    return f"{model_key or 'UNKNOWN'}::{color_key or 'UNKNOWN'}::{fallback if not model_key else ''}"
+
+
+def _parse_vehicle_info_inputs(
+    message: str,
+    groups: list[MissingVehicleGroup],
+) -> dict[str, VehicleInfoInput]:
+    global_input = _parse_vehicle_info_from_text(message)
+    result: dict[str, VehicleInfoInput] = {}
+    for group in groups:
+        scoped_text = _find_scoped_text_for_group(message, group) if len(groups) > 1 else message
+        scoped_input = _parse_vehicle_info_from_text(scoped_text or "")
+        result[group.key] = VehicleInfoInput(
+            brand=scoped_input.brand or global_input.brand,
+            model_name=group.model_name or scoped_input.model_name or global_input.model_name,
+            color=group.color or scoped_input.color or global_input.color,
+            vehicle_category=scoped_input.vehicle_category or global_input.vehicle_category,
+            vehicle_type=scoped_input.vehicle_type or global_input.vehicle_type,
+        )
+    return result
+
+
+def _find_scoped_text_for_group(message: str, group: MissingVehicleGroup) -> str | None:
+    lines = [line.strip() for line in re.split(r"[\n；;。]+", message) if line.strip()]
+    model_name = group.model_name or ""
+    color = group.color or ""
+    for line in lines:
+        if model_name and model_name in line:
+            return line
+    for line in lines:
+        if color and color in line:
+            return line
+    return None
+
+
+def _parse_vehicle_info_from_text(text: str) -> VehicleInfoInput:
+    return VehicleInfoInput(
+        brand=_extract_labeled_text(text, labels=("品牌",)),
+        model_name=_extract_labeled_text(text, labels=("车型", "车型名称")),
+        color=_extract_labeled_text(text, labels=("颜色",)),
+        vehicle_category=_extract_vehicle_category(text),
+        vehicle_type=_extract_vehicle_type(text),
+    )
+
+
+def _extract_labeled_text(text: str, *, labels: tuple[str, ...]) -> str | None:
+    if not text:
+        return None
+    labels_pattern = "|".join(re.escape(label) for label in labels)
+    match = re.search(
+        rf"(?:{labels_pattern})\s*(?:是|为|:|：)?\s*([^\s，,。；;、]+)",
+        text,
+    )
+    if not match:
+        return None
+    value = match.group(1).strip()
+    return value or None
+
+
+def _extract_vehicle_category(text: str) -> str | None:
+    if re.search(r"三轮车|三轮", text):
+        return "三轮车"
+    if re.search(r"两轮车|两轮|电摩|电自", text):
+        return "两轮车"
+    return None
+
+
+def _extract_vehicle_type(text: str) -> str | None:
+    for vehicle_type in ("三开", "休闲", "半棚", "全棚"):
+        if vehicle_type in text:
+            return vehicle_type
+    return None
+
+
+def _missing_vehicle_input_fields(
+    group: MissingVehicleGroup,
+    vehicle_input: VehicleInfoInput | None,
+) -> list[str]:
+    fields: list[str] = []
+    if not (vehicle_input and vehicle_input.model_name):
+        fields.append("车型名称")
+    if not (vehicle_input and vehicle_input.color):
+        fields.append("颜色")
+    if not (vehicle_input and vehicle_input.brand):
+        fields.append("品牌")
+    category = vehicle_input.vehicle_category if vehicle_input else None
+    if category not in {"两轮车", "三轮车"}:
+        fields.append("车辆类别")
+    if category == "三轮车" and not vehicle_input.vehicle_type:
+        fields.append("三轮车类型")
+    return fields
+
+
+def _format_vehicle_info_question(
+    groups: list[MissingVehicleGroup],
+    vehicle_inputs: dict[str, VehicleInfoInput],
+) -> str:
+    lines = ["系统里还没有这些车型，请补充缺少的信息："]
+    for group in groups:
+        missing_fields = _missing_vehicle_input_fields(group, vehicle_inputs.get(group.key))
+        label = _format_model_color(group.model_name, group.color)
+        lines.append(f"- {label}：{ '、'.join(missing_fields) }")
+    first = groups[0]
+    example_model = first.model_name or "车型名称"
+    lines.append("")
+    lines.append(f"可以直接回复：{example_model}，品牌金彭，三轮车，三开")
+    return "\n".join(lines)
+
+
+async def _ensure_ai_color_group(
+    *,
+    color_service: ColorGroupService,
+    brand: str,
+    color: str,
+) -> Any:
+    groups = await color_service.list_color_groups(brand=brand)
+    for group in groups:
+        if color in group.colors:
+            return group.id
+
+    existing_ai_group = next((group for group in groups if group.name == "AI识别"), None)
+    if existing_ai_group is not None:
+        colors = [*existing_ai_group.colors]
+        if color not in colors:
+            colors.append(color)
+        updated = await color_service.update_color_group(
+            existing_ai_group.id,
+            ColorGroupUpsert(brand=brand, name=existing_ai_group.name, colors=colors),
+        )
+        return updated.id
+
+    created = await color_service.create_color_group(
+        ColorGroupUpsert(brand=brand, name="AI识别", colors=[color])
+    )
+    return created.id
+
+
+def _collect_unit_cost_requirements(
+    rows: list[AssistantStockInPreparedRow],
+) -> list[UnitCostRequirement]:
+    requirements: dict[str, UnitCostRequirement] = {}
+    for row in rows:
+        if not _row_auto_confirmable(row):
+            continue
+        key = _unit_cost_key(row)
+        requirements.setdefault(
+            key,
+            UnitCostRequirement(
+                key=key,
+                sku_id=row.sku_id,
+                model_name=row.system_model_name or row.model_name or "未识别车型",
+                color=row.system_color or row.color,
+            ),
+        )
+    return list(requirements.values())
+
+
+def _unit_cost_key(row: AssistantStockInPreparedRow) -> str:
+    return str(row.sku_id)
+
+
+def _parse_unit_costs(
+    message: str,
+    requirements: list[UnitCostRequirement],
+) -> dict[str, Decimal]:
+    values = _extract_decimal_values(message)
+    if len(requirements) == 1 and values:
+        return {requirements[0].key: values[-1]}
+
+    result: dict[str, Decimal] = {}
+    segments = [segment.strip() for segment in re.split(r"[\n，,；;。]+", message) if segment.strip()]
+    for requirement in requirements:
+        for segment in segments:
+            if requirement.model_name in segment or (requirement.color and requirement.color in segment):
+                segment_values = _extract_decimal_values(segment)
+                if segment_values:
+                    result[requirement.key] = segment_values[-1]
+                    break
+    return result
+
+
+def _extract_decimal_values(text: str) -> list[Decimal]:
+    values: list[Decimal] = []
+    for match in re.finditer(r"(?<![A-Za-z0-9])\d+(?:\.\d{1,2})?(?![A-Za-z0-9])", text):
+        try:
+            values.append(Decimal(match.group(0)))
+        except Exception:
+            continue
+    return values
+
+
+def _format_unit_cost_question(
+    requirements: list[UnitCostRequirement],
+    unit_cost_hints: dict[str, Decimal] | None = None,
+) -> str:
+    unit_cost_hints = unit_cost_hints or {}
+    lines = ["请补充本次入库进价："]
+    for requirement in requirements:
+        hint = unit_cost_hints.get(requirement.key)
+        hint_text = f"（上次 {hint}）" if hint is not None else ""
+        lines.append(f"- {_format_model_color(requirement.model_name, requirement.color)}：？{hint_text}")
+    if len(requirements) == 1:
+        lines.append("")
+        lines.append("可以直接回复：2600")
+    else:
+        lines.append("")
+        lines.append("可以按行回复：银白 2600，红色 2650")
+    return "\n".join(lines)
+
+
+def _build_auto_issues(rows: list[AssistantStockInPreparedRow]) -> list[AssistantAutoStockInIssue]:
+    issues: list[AssistantAutoStockInIssue] = []
+    for row in rows:
+        if _row_auto_confirmable(row):
+            continue
+        reason = _row_issue_reason(row)
+        issues.append(
+            AssistantAutoStockInIssue(
+                file_name=row.file_name,
+                reason=reason,
+                model_name=row.system_model_name or row.model_name,
+                color=row.system_color or row.color,
+                frame_number=row.frame_number,
+            )
+        )
+    return issues
+
+
+def _row_issue_reason(row: AssistantStockInPreparedRow) -> str:
+    if row.warnings:
+        return "；".join(row.warnings)
+    return {
+        "extraction_failed": "图片识别失败",
+        "vehicle_not_found": "系统中没有匹配车型",
+        "vehicle_ambiguous": "车型匹配不唯一",
+        "color_not_found": "该车型下未找到匹配颜色",
+        "duplicate_frame": "车架号已存在或本次重复",
+        "invalid_frame": "车架号格式异常",
+        "needs_review": "识别结果需要复核",
+        "matched": "",
+    }.get(row.status, "未入库")
+
+
+def _build_auto_records(order: Any) -> list[AssistantAutoStockInRecord]:
+    records: list[AssistantAutoStockInRecord] = []
+    for item in order.items:
+        for frame_number in item.frame_numbers:
+            records.append(
+                AssistantAutoStockInRecord(
+                    model_name=item.vehicle_name,
+                    color=item.sku_color,
+                    frame_number=frame_number,
+                    unit_cost=item.unit_cost,
+                )
+            )
+    return records
+
+
+def _format_completed_message(
+    *,
+    order_no: str,
+    records: list[AssistantAutoStockInRecord],
+    issues: list[AssistantAutoStockInIssue],
+) -> str:
+    lines = [f"入库成功，已入库 {len(records)} 辆。", f"入库单号：{order_no}"]
+    if records:
+        lines.append("")
+        lines.append("入库记录：")
+        for index, record in enumerate(records, start=1):
+            lines.append(
+                f"{index}. {_format_model_color(record.model_name, record.color)} / "
+                f"{record.frame_number} / {record.unit_cost}"
+            )
+    if issues:
+        lines.append("")
+        lines.append(f"未入库 {len(issues)} 项：")
+        for issue in issues:
+            lines.append(f"- {issue.file_name}：{issue.reason}")
+    return "\n".join(lines)
+
+
+def _format_failed_message(issues: list[AssistantAutoStockInIssue]) -> str:
+    if not issues:
+        return "这批图片没有生成可入库的车辆。"
+    lines = ["这批图片没有成功入库。", "", "未入库："]
+    for issue in issues:
+        lines.append(f"- {issue.file_name}：{issue.reason}")
+    return "\n".join(lines)
+
+
+def _format_model_color(model_name: str | None, color: str | None) -> str:
+    return f"{model_name or '未识别车型'} / {color or '未识别颜色'}"
+
+
+def _build_frame_warnings(frame_number: str | None) -> list[str]:
+    if not frame_number:
+        return ["未识别到有效车架号"]
+    if len(frame_number) not in {15, 17}:
+        return ["车架号长度不是常见的 15 或 17 位"]
+    return []
+
+
+def _build_category_frame_warning(*, frame_number: str, vehicle_category: str | None) -> str | None:
+    allowed_lengths = (
+        {17}
+        if vehicle_category == "三轮车"
+        else {15, 17}
+        if vehicle_category == "两轮车"
+        else None
+    )
+    if allowed_lengths is None or len(frame_number) in allowed_lengths:
+        return None
+    expected_lengths_text = " 或 ".join(str(length) for length in sorted(allowed_lengths))
+    return f"车架号长度不正确：{vehicle_category}必须为 {expected_lengths_text} 位"
+
+
+def _match_vehicle(vehicles: list[Vehicle], model_name: str | None) -> VehicleMatch:
+    normalized_model = _normalize_match_text(model_name)
+    if not normalized_model:
+        return VehicleMatch(
+            status="vehicle_not_found",
+            vehicle=None,
+            candidates=[],
+            warning="未识别到车型名称",
+        )
+
+    scored: list[tuple[int, Vehicle]] = []
+    for vehicle in vehicles:
+        score = _vehicle_match_score(vehicle, normalized_model)
+        if score > 0:
+            scored.append((score, vehicle))
+
+    if not scored:
+        return VehicleMatch(
+            status="vehicle_not_found",
+            vehicle=None,
+            candidates=[],
+            warning="系统中未找到匹配车型",
+        )
+
+    scored.sort(key=lambda item: (-item[0], item[1].model_name))
+    top_score = scored[0][0]
+    top_matches = [vehicle for score, vehicle in scored if score == top_score]
+    if top_score < 80:
+        return VehicleMatch(
+            status="vehicle_not_found",
+            vehicle=None,
+            candidates=[vehicle for _, vehicle in scored[:5]],
+            warning="未找到足够确定的车型匹配",
+        )
+    if len(top_matches) > 1:
+        return VehicleMatch(
+            status="vehicle_ambiguous",
+            vehicle=None,
+            candidates=top_matches[:5],
+            warning="匹配到多个相似车型，请人工选择",
+        )
+    return VehicleMatch(status="matched", vehicle=top_matches[0], candidates=[], warning="")
+
+
+def _vehicle_match_score(vehicle: Vehicle, normalized_model: str) -> int:
+    fields = [
+        vehicle.model_name,
+        vehicle.compatible_model,
+        f"{vehicle.brand}{vehicle.model_name}",
+    ]
+    best = 0
+    for value in fields:
+        normalized_value = _normalize_match_text(value)
+        if not normalized_value:
+            continue
+        if normalized_value == normalized_model:
+            best = max(best, 100)
+        elif normalized_model in normalized_value or normalized_value in normalized_model:
+            best = max(best, 86)
+    return best
+
+
+def _match_sku(vehicle: Vehicle, color: str | None) -> SkuMatch:
+    skus = list(vehicle.skus)
+    if not skus:
+        return SkuMatch(sku=None, warning="该车型没有配置颜色 SKU")
+    if len(skus) == 1:
+        sku = skus[0]
+        if not color or _colors_match(sku.color, color):
+            return SkuMatch(sku=sku, warning="")
+
+    normalized_color = _normalize_color(color)
+    if not normalized_color:
+        return SkuMatch(sku=None, warning="未识别到颜色，请人工选择 SKU")
+
+    for sku in skus:
+        if _normalize_color(sku.color) == normalized_color:
+            return SkuMatch(sku=sku, warning="")
+
+    return SkuMatch(sku=None, warning="该车型下未找到匹配颜色")
+
+
+def _parse_ocr_response_data(value: str | dict[str, Any] | None) -> dict[str, Any]:
+    if value is None:
+        return {}
+    if isinstance(value, dict):
+        return value
+    to_map = getattr(value, "to_map", None)
+    if callable(to_map):
+        mapped = to_map()
+        return mapped if isinstance(mapped, dict) else {}
+    try:
+        parsed = json.loads(value)
+    except (TypeError, json.JSONDecodeError):
+        return {}
+    return parsed if isinstance(parsed, dict) else {}
+
+
+def _build_label_extraction_from_ocr_data(data: dict[str, Any]) -> VehicleLabelExtraction:
+    blocks = _extract_ocr_text_blocks(data)
+    content = _normalize_spaces(
+        str(data.get("Content") or " ".join(block["text"] for block in blocks))
+    )
+    frame_number = _extract_label_frame_number(content, blocks)
+    model_name = _extract_label_model_name(content, blocks, frame_number)
+    color = _extract_label_color(content, blocks)
+    label_date = _extract_label_date(content)
+    confidence = _extract_label_confidence(blocks, frame_number)
+    warnings: list[str] = []
+    if not content:
+        warnings.append("OCR 未返回可解析文本")
+    return VehicleLabelExtraction(
+        raw_frame_number=frame_number,
+        model_name=model_name,
+        color=color,
+        label_date=label_date,
+        confidence=confidence,
+        warnings=warnings,
+    )
+
+
+def _extract_ocr_text_blocks(data: dict[str, Any]) -> list[dict[str, Any]]:
+    blocks: list[dict[str, Any]] = []
+    sub_images = data.get("SubImages")
+    if not isinstance(sub_images, list):
+        return blocks
+    for sub_image in sub_images:
+        if not isinstance(sub_image, dict):
+            continue
+        block_info = sub_image.get("BlockInfo")
+        if not isinstance(block_info, dict):
+            continue
+        block_details = block_info.get("BlockDetails")
+        if not isinstance(block_details, list):
+            continue
+        for block in block_details:
+            if not isinstance(block, dict):
+                continue
+            text = _coerce_optional_string(block.get("BlockContent"))
+            if not text:
+                continue
+            confidence = None
+            try:
+                confidence = float(block.get("BlockConfidence"))
+            except (TypeError, ValueError):
+                pass
+            blocks.append({"text": text, "confidence": confidence})
+    return blocks
+
+
+def _extract_label_frame_number(content: str, blocks: list[dict[str, Any]]) -> str | None:
+    for block in blocks:
+        candidate = _normalize_frame_candidate_within_text(block["text"])
+        if candidate:
+            return candidate
+    return _normalize_frame_candidate_within_text(content)
+
+
+def _normalize_frame_candidate_within_text(value: str) -> str | None:
+    normalized = unicodedata.normalize("NFKC", value).upper()
+    for match in re.finditer(r"[A-Z0-9][A-Z0-9\s\-]{13,28}[A-Z0-9]", normalized):
+        candidate = normalize_frame_number_candidate(match.group(0))
+        if candidate and len(candidate) in {15, 17} and re.search(r"[A-Z]", candidate):
+            return candidate
+    return None
+
+
+def _extract_label_model_name(
+    content: str,
+    blocks: list[dict[str, Any]],
+    frame_number: str | None,
+) -> str | None:
+    for block in blocks:
+        text = _normalize_spaces(block["text"])
+        normalized = normalize_frame_number_candidate(text)
+        if frame_number and normalized == frame_number:
+            continue
+        if _looks_like_label_model_name(text):
+            return text
+
+    color_index = content.find("颜色")
+    text_before_color = content[:color_index] if color_index >= 0 else content
+    if frame_number:
+        text_before_color = re.sub(re.escape(frame_number), " ", text_before_color, flags=re.IGNORECASE)
+    for match in re.finditer(r"[\u4e00-\u9fffA-Za-z]{1,10}\s*\d[A-Za-z0-9\-—_]{2,24}", text_before_color):
+        candidate = _normalize_spaces(match.group(0).replace("—", "-").replace("_", "-"))
+        if _looks_like_label_model_name(candidate):
+            return candidate
+    return None
+
+
+def _looks_like_label_model_name(value: str) -> bool:
+    if not value:
+        return False
+    if any(keyword in value for keyword in ("颜色", "产线", "日期", "车架", "VIN")):
+        return False
+    if re.fullmatch(r"[A-Z0-9\-\s]+", value):
+        return False
+    return bool(re.search(r"[\u4e00-\u9fff]", value) and re.search(r"\d", value))
+
+
+def _extract_label_color(content: str, blocks: list[dict[str, Any]]) -> str | None:
+    color_pattern = re.compile(r"颜色\s*[:：]?\s*([A-Za-z0-9\u4e00-\u9fff]{1,12})")
+    match = color_pattern.search(content)
+    if match:
+        return _clean_label_color(match.group(1))
+    for block in blocks:
+        text = _normalize_spaces(block["text"])
+        if "颜色" not in text:
+            continue
+        color = _clean_label_color(text.split("颜色", 1)[1])
+        if color:
+            return color
+    return None
+
+
+def _clean_label_color(value: str) -> str | None:
+    cleaned = re.split(r"\s|日期|产线|车架|VIN", value.strip(), maxsplit=1)[0]
+    cleaned = cleaned.strip(" :：，,。;；")
+    return cleaned or None
+
+
+def _extract_label_date(content: str) -> str | None:
+    match = re.search(r"20\d{2}[-/.]\d{1,2}[-/.]\d{1,2}", content)
+    if not match:
+        return None
+    return match.group(0).replace("/", "-").replace(".", "-")
+
+
+def _extract_label_confidence(blocks: list[dict[str, Any]], frame_number: str | None) -> float | None:
+    if frame_number:
+        for block in blocks:
+            if normalize_frame_number_candidate(block["text"]) == frame_number:
+                confidence = block.get("confidence")
+                return max(0.0, min(100.0, confidence)) if isinstance(confidence, float) else None
+    confidences = [block["confidence"] for block in blocks if isinstance(block.get("confidence"), float)]
+    if not confidences:
+        return None
+    return max(0.0, min(100.0, max(confidences)))
+
+
+def _normalize_spaces(value: str) -> str:
+    return re.sub(r"\s+", " ", value).strip()
+
+
+def _build_candidate(vehicle: Vehicle) -> AssistantStockInCandidate:
+    return AssistantStockInCandidate(
+        vehicle_id=vehicle.id,
+        brand=vehicle.brand,
+        model_name=vehicle.model_name,
+        colors=[sku.color or "无颜色" for sku in vehicle.skus],
+    )
+
+
+def _build_create_vehicle_prefill(extraction: VehicleLabelExtraction) -> AssistantVehicleCreatePrefill:
+    return AssistantVehicleCreatePrefill(
+        model_name=extraction.model_name,
+        color=extraction.color,
+        vehicle_category="三轮车" if _looks_like_tricycle_model(extraction.model_name) else None,
+    )
+
+
+def _looks_like_tricycle_model(model_name: str | None) -> bool:
+    normalized = model_name or ""
+    return any(token in normalized for token in ("D5", "三开", "半棚", "全棚", "150"))
+
+
+def _colors_match(system_color: str | None, extracted_color: str | None) -> bool:
+    left = _normalize_color(system_color)
+    right = _normalize_color(extracted_color)
+    return bool(left and right and left == right)
+
+
+def _normalize_color(value: str | None) -> str:
+    return _normalize_match_text(value).replace("色", "")
+
+
+def _normalize_match_text(value: str | None) -> str:
+    if not value:
+        return ""
+    normalized = unicodedata.normalize("NFKC", value).upper()
+    return re.sub(r"[^0-9A-Z\u4E00-\u9FFF]", "", normalized)
+
+
+def _normalize_optional_text(value: str | None) -> str | None:
+    if value is None:
+        return None
+    stripped = value.strip()
+    return stripped or None
+
+
+def _build_label_prompt() -> str:
+    return (
+        "你是电动车车辆标签识别助手。请只读取图片标签中真实可见的信息，不要猜测，不要补全。"
+        "请输出 JSON，不要输出 Markdown。字段："
+        "frame_number=车架号/VIN，model_name=车型名称，color=颜色，"
+        "label_date=标签上的日期，confidence=0-100 的整体确认度，warnings=中文风险提示数组。"
+        "如果字段看不清，返回 null。"
+    )
+
+
+def _image_bytes_to_data_url(image_bytes: bytes, content_type: str) -> str:
+    encoded = base64.b64encode(image_bytes).decode("ascii")
+    return f"data:{content_type};base64,{encoded}"
+
+
+def _extract_assistant_message_content(body: dict[str, Any]) -> str | None:
+    choices = body.get("choices")
+    if not isinstance(choices, list) or not choices:
+        return None
+    first = choices[0]
+    if not isinstance(first, dict):
+        return None
+    message = first.get("message")
+    if not isinstance(message, dict):
+        return None
+    content = message.get("content")
+    if isinstance(content, str):
+        return content.strip()
+    if isinstance(content, list):
+        parts: list[str] = []
+        for item in content:
+            if isinstance(item, dict) and isinstance(item.get("text"), str):
+                parts.append(item["text"])
+        return "\n".join(parts).strip() or None
+    return None
+
+
+def _parse_json_object_from_text(value: str | None) -> dict[str, Any]:
+    if not value:
+        return {}
+    stripped = value.strip()
+    if stripped.startswith("```"):
+        stripped = re.sub(r"^```(?:json)?\s*", "", stripped, flags=re.IGNORECASE)
+        stripped = re.sub(r"\s*```$", "", stripped)
+    try:
+        parsed = json.loads(stripped)
+    except json.JSONDecodeError:
+        match = re.search(r"\{.*\}", stripped, flags=re.DOTALL)
+        if not match:
+            return {}
+        try:
+            parsed = json.loads(match.group(0))
+        except json.JSONDecodeError:
+            return {}
+    return parsed if isinstance(parsed, dict) else {}
+
+
+def _coerce_optional_string(value: Any) -> str | None:
+    if not isinstance(value, str):
+        return None
+    stripped = value.strip()
+    if not stripped or stripped.lower() == "null":
+        return None
+    return stripped
+
+
+def _coerce_confidence(value: Any) -> float | None:
+    try:
+        confidence = float(value)
+    except (TypeError, ValueError):
+        return None
+    return max(0.0, min(100.0, confidence))
+
+
+def _coerce_warning_list(value: Any) -> list[str]:
+    if isinstance(value, str):
+        stripped = value.strip()
+        return [stripped] if stripped else []
+    if not isinstance(value, list):
+        return []
+    warnings: list[str] = []
+    for item in value:
+        if isinstance(item, str) and item.strip():
+            warnings.append(item.strip())
+    return warnings

@@ -20,10 +20,12 @@ import {
   Wrench,
   Database,
   Palette,
+  Sparkles,
 } from "lucide-react";
 
 export const NAV_ITEM_MAP = {
   dashboard: { href: "/dashboard", label: "经营总览", icon: LayoutDashboard },
+  assistant: { href: "/assistant", label: "AI 助理", icon: Sparkles },
   inventory: { href: "/inventory", label: "商品信息", icon: Package },
   counterparties: { href: "/counterparties", label: "往来对象", icon: Users },
   inspection: { href: "/inspection", label: "验车", icon: ClipboardCheck },
@@ -135,6 +137,7 @@ export const NAV_GROUP_BY_KEY = {
 
 export const DEFAULT_NAV_KEYS = [
   "dashboard",
+  "assistant",
   "inventory",
   "reference",
   "stock",

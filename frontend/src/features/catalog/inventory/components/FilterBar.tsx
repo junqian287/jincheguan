@@ -6,15 +6,14 @@ import { cn } from "@/shared/lib/utils";
 import type { VehicleFilters, VehicleType } from "@/features/catalog/inventory/types/vehicle";
 import {
   PRODUCT_TYPES,
-  STOCK_STATUSES,
   VEHICLE_CATEGORIES,
   VEHICLE_STATUSES,
   VEHICLE_TYPES,
 } from "@/features/catalog/inventory/types/vehicle";
 
 interface FilterBarProps {
-  filters: VehicleFilters;
-  onChange: (f: Partial<VehicleFilters>) => void;
+  filters: Omit<VehicleFilters, "stock_status">;
+  onChange: (f: Partial<Omit<VehicleFilters, "stock_status">>) => void;
   onReset: () => void;
   vehicleTypes?: VehicleType[];
   hideProductTypeFilter?: boolean;
@@ -43,12 +42,6 @@ export function FilterBar({
             })}
           />
         )}
-        <CustomSelect
-          label="库存状态"
-          value={filters.stock_status}
-          options={["全部", ...STOCK_STATUSES.filter((s) => s !== "全部")]}
-          onChange={(v) => onChange({ stock_status: v })}
-        />
         <CustomSelect
           label="商品状态"
           value={filters.status}

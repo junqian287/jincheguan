@@ -1,6 +1,7 @@
 from app.modules.admin.domain.company_access import CompanyAccess
 from app.modules.admin.domain.company_settings import CompanySettings
 from app.modules.admin.domain.navigation import NavigationItemOrder
+from app.modules.assistant.domain.memory import AssistantConversationMessage, AssistantMemory, AssistantTaskContext
 from app.modules.audit.domain.audit_log import AuditLog
 from app.modules.catalog.domain.color_group import ColorGroup, ColorGroupColor
 from app.modules.catalog.domain.vehicle import Vehicle, VehicleSKU, VehicleTypeOrder
@@ -26,6 +27,9 @@ from app.shared.idempotency.request_model import IdempotencyRequest
 __all__ = [
     "Account",
     "AccountTransaction",
+    "AssistantConversationMessage",
+    "AssistantMemory",
+    "AssistantTaskContext",
     "AuditLog",
     "CompanyAccess",
     "CompanySettings",

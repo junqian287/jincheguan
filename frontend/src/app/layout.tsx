@@ -1,4 +1,4 @@
-import type { Metadata } from "next";
+import type { Metadata, Viewport } from "next";
 import { Geist, Geist_Mono, Instrument_Serif } from "next/font/google";
 import "./globals.css";
 import { Providers } from "@/shared/layout";
@@ -27,6 +27,20 @@ const instrumentSerif = Instrument_Serif({
 export const metadata: Metadata = {
   title: "金车管",
   description: "金车管 电动车门店经营系统",
+  applicationName: "ComeBike",
+  manifest: "/manifest.webmanifest",
+  appleWebApp: {
+    capable: true,
+    title: "ComeBike",
+    statusBarStyle: "default",
+  },
+  formatDetection: {
+    telephone: false,
+  },
+};
+
+export const viewport: Viewport = {
+  themeColor: "#16181d",
 };
 
 export default function RootLayout({

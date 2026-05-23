@@ -1,4 +1,4 @@
-import { apiClient, withIdempotency } from "@/shared/lib/api/client";
+import { apiClient, buildApiUrl, buildAuthHeaders, withIdempotency } from "@/shared/lib/api/client";
 import type {
   StockInFilters,
   StockInMeta,
@@ -8,6 +8,7 @@ import type {
   StockInProductOption,
   StockInStats,
   StockInVehicleOption,
+  StockInVinOcrResult,
 } from "@/features/procurement/stock-in/types/stock-in";
 
 const BASE = "/api/v1/stock-in-orders";
@@ -65,6 +66,31 @@ export async function fetchStockInProductOptions(
     params: { vehicle_id: vehicleId },
   });
   return res.data;
+}
+
+export async function recognizeStockInVinFromImage(file: File): Promise<StockInVinOcrResult> {
+  const formData = new FormData();
+  formData.append("file", file);
+
+  const res = await fetch(buildApiUrl(`${BASE}/vin-ocr/recognize`), {
+    method: "POST",
+    body: formData,
+    credentials: "include",
+    headers: buildAuthHeaders(),
+  });
+
+  if (!res.ok) {
+    let detail = "车架号识别失败";
+    try {
+      const body = await res.json();
+      detail = body.detail ?? detail;
+    } catch {
+      // ignore parse failure and use default detail
+    }
+    throw new Error(detail);
+  }
+
+  return (await res.json()) as StockInVinOcrResult;
 }
 
 export async function getStockInOrder(id: string): Promise<StockInOrderDetail> {
