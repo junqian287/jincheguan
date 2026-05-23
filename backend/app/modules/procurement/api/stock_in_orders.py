@@ -2,7 +2,7 @@ import uuid
 from datetime import date
 from typing import Annotated
 
-from fastapi import APIRouter, Body, Depends, Query
+from fastapi import APIRouter, Body, Depends, File, Query, UploadFile
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.shared.web.date_range import to_business_day_end, to_business_day_start
@@ -17,8 +17,13 @@ from app.modules.procurement.contracts.stock_in import (
     StockInStatsOut,
     StockInVehicleOption,
 )
+from app.modules.procurement.contracts.vin_ocr import StockInVinOcrResult
 from app.modules.identity.application.auth_service import ManagePurchasesDep
 from app.modules.procurement.application.stock_in_service import StockInService
+from app.modules.procurement.application.vin_ocr_service import (
+    StockInVinOcrService,
+    read_vin_ocr_image_bytes,
+)
 
 router = APIRouter(prefix="/stock-in-orders", tags=["stock-in-orders"])
 
@@ -29,7 +34,12 @@ def get_service(db: DbDep, current_user: ManagePurchasesDep) -> StockInService:
     return StockInService(db, current_user)
 
 
+def get_vin_ocr_service(db: DbDep, current_user: ManagePurchasesDep) -> StockInVinOcrService:
+    return StockInVinOcrService(db, current_user)
+
+
 ServiceDep = Annotated[StockInService, Depends(get_service)]
+VinOcrServiceDep = Annotated[StockInVinOcrService, Depends(get_vin_ocr_service)]
 
 @router.get("", response_model=StockInOrderListResponse)
 async def list_stock_in_orders(
@@ -78,6 +88,20 @@ async def list_stock_in_product_options(
     vehicle_id: uuid.UUID = Query(...),
 ) -> list[StockInProductOption]:
     return await service.list_product_options(vehicle_id)
+
+
+@router.post("/vin-ocr/recognize", response_model=StockInVinOcrResult)
+async def recognize_stock_in_vin(
+    service: VinOcrServiceDep,
+    file: UploadFile = File(..., description="车架号照片"),
+) -> StockInVinOcrResult:
+    content_type = (file.content_type or "").strip().lower()
+    image_bytes = await read_vin_ocr_image_bytes(
+        filename=file.filename,
+        content_type=content_type,
+        read_chunk=file.read,
+    )
+    return await service.recognize(image_bytes, content_type=content_type)
 
 
 @router.post("", response_model=StockInOrderDetailOut, status_code=201)

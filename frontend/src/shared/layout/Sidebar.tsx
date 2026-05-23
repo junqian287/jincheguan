@@ -64,7 +64,9 @@ export function Sidebar({
   const [openGroupKeys, setOpenGroupKeys] = useState<string[]>([]);
   const [flyout, setFlyout] = useState<SidebarFlyoutState | null>(null);
 
-  const orderedKeys: string[] = navigationItems?.map((item) => item.key) ?? [...DEFAULT_NAV_KEYS];
+  const orderedKeys: string[] = ensureRequiredNavKeys(
+    navigationItems?.map((item) => item.key) ?? [...DEFAULT_NAV_KEYS]
+  );
   const normalizedOrderedKeys = orderedKeys
     .filter((key) => key !== "wholesale")
     .filter((key) => key !== "counterparties")
@@ -366,6 +368,19 @@ export function Sidebar({
       </div>
     </aside>
   );
+}
+
+function ensureRequiredNavKeys(keys: string[]): string[] {
+  if (keys.includes("assistant")) return keys;
+  const dashboardIndex = keys.indexOf("dashboard");
+  if (dashboardIndex < 0) {
+    return ["assistant", ...keys];
+  }
+  return [
+    ...keys.slice(0, dashboardIndex + 1),
+    "assistant",
+    ...keys.slice(dashboardIndex + 1),
+  ];
 }
 
 function SidebarFlyoutMenu({

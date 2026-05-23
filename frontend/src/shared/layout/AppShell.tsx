@@ -16,6 +16,7 @@ import {
 } from "lucide-react";
 import { usePathname, useSearchParams } from "next/navigation";
 import { UserAvatar, useAuth } from "@/shared/auth";
+import { AssistantFloatingEntry } from "@/shared/layout/AssistantFloatingEntry";
 import { PlatformShell } from "@/shared/layout/PlatformShell";
 import { Sidebar } from "@/shared/layout/Sidebar";
 import { PRICING_PATH } from "@/shared/auth";
@@ -32,6 +33,7 @@ type BreadcrumbItem = {
 
 const ROUTE_BREADCRUMBS: Array<{ path: string; items: BreadcrumbItem[] }> = [
   { path: "/dashboard", items: [{ label: "经营总览" }] },
+  { path: "/assistant", items: [{ label: "AI 总助理" }] },
   { path: "/inventory/vehicles", items: [{ label: "商品信息" }, { label: "整车" }] },
   { path: "/inventory/accessories", items: [{ label: "商品信息" }, { label: "配件" }] },
   { path: "/inventory/batteries", items: [{ label: "商品信息" }, { label: "电瓶" }] },
@@ -112,6 +114,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const currentHref = searchParams.toString() ? `${pathname}?${searchParams.toString()}` : pathname;
   const isSettingsWorkspace = pathname === "/settings" || pathname.startsWith("/settings/");
   const isPlatformWorkspace = isPlatformRoute(pathname);
+  const isAssistantWorkspace = pathname === "/assistant" || pathname.startsWith("/assistant/");
+  const showAssistant = Boolean(user) && !companyAccessBlocked && !isAssistantWorkspace;
 
   useEffect(() => {
     setMobileSidebarOpen(false);
@@ -200,6 +204,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             <NoAccessState />
           )}
         </main>
+        {showAssistant ? <AssistantFloatingEntry /> : null}
       </div>
     );
   }
@@ -258,6 +263,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           )}
         </main>
       </div>
+      {showAssistant ? <AssistantFloatingEntry /> : null}
     </div>
   );
 }

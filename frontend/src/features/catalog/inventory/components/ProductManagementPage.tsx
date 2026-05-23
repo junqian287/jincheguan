@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { ArrowUpDown, Plus, AlertTriangle, Loader2 } from "lucide-react";
 import { BrandTabs } from "@/features/catalog/inventory/components/BrandTabs";
 import { FilterBar, SearchBar } from "@/features/catalog/inventory/components/FilterBar";
@@ -26,14 +26,23 @@ interface ProductManagementPageProps {
   showVehicleTypeOrder?: boolean;
 }
 
-function buildDefaultFilters(productType: ProductType): VehicleFilters {
+type ProductManagementFilters = Omit<VehicleFilters, "stock_status"> & {
+  stock_status?: string;
+};
+
+function stripStockStatus(filters: ProductManagementFilters): Omit<VehicleFilters, "stock_status"> {
+  const next = { ...filters };
+  delete next.stock_status;
+  return next;
+}
+
+function buildDefaultFilters(productType: ProductType): Omit<VehicleFilters, "stock_status"> {
   return {
     product_type: productType,
     brand: "全部",
     status: "全部",
     vehicle_category: "全部",
     vehicle_type: "全部",
-    stock_status: "全部",
     search: "",
   };
 }
@@ -47,7 +56,7 @@ export function ProductManagementPage({
   const defaultFilters = useMemo(() => buildDefaultFilters(productType), [productType]);
   const stateKey = `product-management.${productType}`;
   const [activeBrand, setActiveBrand] = usePersistentPageState(`${stateKey}.activeBrand`, "全部");
-  const [filters, setFilters] = usePersistentPageState<VehicleFilters>(
+  const [filters, setFilters] = usePersistentPageState<ProductManagementFilters>(
     `${stateKey}.filters`,
     defaultFilters
   );
@@ -62,8 +71,15 @@ export function ProductManagementPage({
   const { data: vehicleTypeOrders = [] } = useVehicleTypeOrders();
   const updateVehicleTypeOrdersMutation = useUpdateVehicleTypeOrders();
 
+  const productFilters = useMemo(() => stripStockStatus(filters), [filters]);
+
+  useEffect(() => {
+    if (!("stock_status" in filters)) return;
+    setFilters(stripStockStatus(filters));
+  }, [filters, setFilters]);
+
   const queryFilters = {
-    ...filters,
+    ...productFilters,
     product_type: productType,
     brand: activeBrand === "全部" ? undefined : activeBrand,
   };
@@ -160,7 +176,7 @@ export function ProductManagementPage({
 
             <div className="pt-5" style={{ borderTop: "1px solid var(--color-hairline)" }}>
               <FilterBar
-                filters={filters}
+                filters={productFilters}
                 onChange={(partial) => setFilters((prev) => ({ ...prev, ...partial }))}
                 onReset={handleReset}
                 vehicleTypes={orderedVehicleTypes}

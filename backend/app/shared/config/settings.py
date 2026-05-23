@@ -60,6 +60,20 @@ class Settings(BaseSettings):
     SUPABASE_AUTH_EMAIL_DOMAIN: str = "auth.jincheguan.example.com"
     SUPABASE_REQUEST_TIMEOUT_SECONDS: float = 10.0
     SUPABASE_REFRESH_TOKEN_EXPIRE_DAYS: int = 30
+    ALIYUN_OCR_ACCESS_KEY_ID: str | None = None
+    ALIYUN_OCR_ACCESS_KEY_SECRET: str | None = None
+    ALIYUN_OCR_ENDPOINT: str = "ocr-api.cn-hangzhou.aliyuncs.com"
+    ALIYUN_OCR_CONNECT_TIMEOUT_MS: int = 5_000
+    ALIYUN_OCR_READ_TIMEOUT_MS: int = 15_000
+    ALIYUN_OCR_IMAGE_MAX_BYTES: int = 10 * 1024 * 1024
+    DASHSCOPE_API_KEY: str | None = None
+    DASHSCOPE_BASE_URL: str = "https://dashscope.aliyuncs.com/compatible-mode/v1"
+    ASSISTANT_MAIN_AGENT_ENABLED: bool = True
+    ASSISTANT_MAIN_AGENT_MODEL: str | None = "qwen-plus-latest"
+    ASSISTANT_MAIN_AGENT_TIMEOUT_SECONDS: float = 10.0
+    VIN_OCR_ASSIST_ENABLED: bool = True
+    VIN_OCR_ASSIST_MODEL: str = "qwen3-vl-plus"
+    VIN_OCR_ASSIST_TIMEOUT_SECONDS: float = 20.0
     # PII 对称加密（Fernet）。逗号分隔多钥：首钥加密，全部可解密。生成：
     # python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
     PII_FERNET_KEYS: str = ""
@@ -100,6 +114,13 @@ class Settings(BaseSettings):
         "SUPABASE_AUTH_URL",
         "SUPABASE_ANON_KEY",
         "SUPABASE_SERVICE_ROLE_KEY",
+        "ALIYUN_OCR_ACCESS_KEY_ID",
+        "ALIYUN_OCR_ACCESS_KEY_SECRET",
+        "ALIYUN_OCR_ENDPOINT",
+        "DASHSCOPE_API_KEY",
+        "DASHSCOPE_BASE_URL",
+        "ASSISTANT_MAIN_AGENT_MODEL",
+        "VIN_OCR_ASSIST_MODEL",
     )
     @classmethod
     def normalize_optional_string(cls, value: str | None) -> str | None:

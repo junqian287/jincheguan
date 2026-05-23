@@ -12,7 +12,8 @@ async def test_list_and_update_navigation_items(client: AsyncClient):
     assert list_res.status_code == 200
     items = list_res.json()
     assert len(items) >= 3
-    assert items[0]["key"] == "inventory"
+    assert items[0]["key"] == "assistant"
+    assert "assistant" in {item["key"] for item in items}
     assert "vehicle-status" in {item["key"] for item in items}
 
     reordered = list(reversed(items))
@@ -85,5 +86,5 @@ async def test_navigation_items_are_isolated_per_user(client: AsyncClient):
     assert isolated_res.status_code == 200
     isolated_items = isolated_res.json()
 
-    assert isolated_items[0]["key"] == "inventory"
+    assert isolated_items[0]["key"] == "assistant"
     assert isolated_items[0]["key"] != reordered[0]["key"]

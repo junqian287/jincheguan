@@ -12,6 +12,7 @@ from app.modules.procurement.domain.stock_in import StockInOrderItem, VehicleUni
 from app.modules.identity.domain.user import User
 from app.modules.catalog.domain.vehicle import Vehicle, VehicleSKU, VehicleTypeOrder
 from app.modules.catalog.application.color_group_service import ColorGroupService
+from app.modules.catalog.contracts.color_group import ColorGroupUpsert
 from app.modules.catalog.contracts.vehicle import (
     VEHICLE_TYPE_OPTIONS,
     StockStatsOut,
@@ -428,6 +429,49 @@ class VehicleService:
             resource_name=vehicle.model_name,
             summary=f"创建商品 {vehicle.model_name}",
             detail={"request": data.model_dump(mode="json"), "result": out.model_dump(mode="json")},
+        )
+        return out
+
+    async def add_vehicle_sku_color(self, vehicle_id: uuid.UUID, color: str) -> VehicleOut:
+        vehicle = await self._get_or_404(vehicle_id)
+        if vehicle.product_type != "整车":
+            raise BadRequestError("仅整车支持添加颜色款式")
+
+        normalized_color = self._normalize_required_text(color, "颜色")
+        if not ColorGroupService.is_valid_color_name(normalized_color):
+            raise BadRequestError(f"“{normalized_color}”不是有效的颜色名称")
+
+        for sku in vehicle.skus:
+            if (sku.color or "").strip().casefold() == normalized_color.casefold():
+                return self._serialize_vehicle(vehicle)
+
+        before = self._serialize_vehicle(vehicle).model_dump(mode="json")
+        vehicle.color_group_id = await self._ensure_vehicle_color_group_contains_color(
+            vehicle=vehicle,
+            color=normalized_color,
+        )
+        self.db.add(VehicleSKU(vehicle_id=vehicle.id, color=normalized_color, stock=0))
+        vehicle.updated_at = datetime.now(timezone.utc)
+        try:
+            await self.db.flush()
+        except IntegrityError as exc:
+            self._raise_integrity_error(exc)
+
+        self.db.expire(vehicle, ["skus"])
+        out = self._serialize_vehicle(await self._get_or_404(vehicle.id))
+        await log_audit_event(
+            self.db,
+            current_user=self.current_user,
+            action="update",
+            resource_type="vehicle",
+            resource_id=vehicle.id,
+            resource_name=vehicle.model_name,
+            summary=f"为车型 {vehicle.model_name} 添加颜色 {normalized_color}",
+            detail={
+                "changes": {"added_sku_color": normalized_color},
+                "before": before,
+                "after": out.model_dump(mode="json"),
+            },
         )
         return out
 
@@ -921,3 +965,46 @@ class VehicleService:
 
     def _color_group_service(self) -> ColorGroupService:
         return ColorGroupService(self.db, self.current_user)
+
+    async def _ensure_vehicle_color_group_contains_color(
+        self,
+        *,
+        vehicle: Vehicle,
+        color: str,
+    ) -> uuid.UUID:
+        color_service = self._color_group_service()
+        groups = await color_service.list_color_groups(brand=vehicle.brand)
+        if vehicle.color_group_id is not None:
+            group = next((item for item in groups if item.id == vehicle.color_group_id), None)
+            if group is None:
+                raise BadRequestError("车型颜色组不存在或不属于当前品牌")
+            if color not in group.colors:
+                await color_service.update_color_group(
+                    group.id,
+                    ColorGroupUpsert(
+                        brand=vehicle.brand,
+                        name=group.name,
+                        colors=[*group.colors, color],
+                    ),
+                )
+            return group.id
+
+        existing_group = next((item for item in groups if color in item.colors), None)
+        if existing_group is not None:
+            return existing_group.id
+
+        ai_group = next((item for item in groups if item.name == "AI识别"), None)
+        if ai_group is not None:
+            colors = [*ai_group.colors]
+            if color not in colors:
+                colors.append(color)
+            updated = await color_service.update_color_group(
+                ai_group.id,
+                ColorGroupUpsert(brand=vehicle.brand, name=ai_group.name, colors=colors),
+            )
+            return updated.id
+
+        created = await color_service.create_color_group(
+            ColorGroupUpsert(brand=vehicle.brand, name="AI识别", colors=[color])
+        )
+        return created.id

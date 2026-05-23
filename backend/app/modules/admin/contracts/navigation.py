@@ -2,6 +2,7 @@ from pydantic import BaseModel, Field
 
 
 NAVIGATION_ITEM_OPTIONS = (
+    ("assistant", "AI 助理"),
     ("inventory", "商品信息"),
     ("reference", "资料"),
     ("stock", "库存"),

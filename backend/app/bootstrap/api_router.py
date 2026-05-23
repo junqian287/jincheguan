@@ -6,6 +6,7 @@ from app.modules.admin.api import (
     platform_router,
     users_router,
 )
+from app.modules.assistant.api import assistant_router
 from app.modules.audit.api import audit_logs_router
 from app.modules.catalog.api import color_groups_router, vehicles_router
 from app.modules.files.api import upload_router
@@ -41,6 +42,7 @@ protected_router.include_router(dashboard_router)
 protected_router.include_router(vehicle_status_router)
 protected_router.include_router(accounts_router)
 protected_router.include_router(company_settings_router)
+protected_router.include_router(assistant_router)
 protected_router.include_router(financial_records_router)
 protected_router.include_router(counterparties_router)
 protected_router.include_router(purchase_documents_router)

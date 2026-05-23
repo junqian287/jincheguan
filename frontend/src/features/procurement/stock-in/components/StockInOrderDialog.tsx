@@ -1,8 +1,8 @@
 "use client";
 
 import { useQueries } from "@tanstack/react-query";
-import { Fragment, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
-import { AlertCircle, FileDown, Loader2, Plus, Printer, Save, Trash2, X } from "lucide-react";
+import { Fragment, type ChangeEvent, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
+import { AlertCircle, Camera, FileDown, Loader2, Plus, Printer, Save, Trash2, X } from "lucide-react";
 import { useAuth } from "@/shared/auth";
 import { hasPermission } from "@/shared/auth/permissions";
 import {
@@ -19,7 +19,10 @@ import {
   type PortalDropdownOption as DropdownOption,
 } from "@/shared/ui";
 import { SupplierQuickCreateDialog } from "@/features/partners";
-import { fetchStockInProductOptions } from "@/features/procurement/stock-in/api/stock-in";
+import {
+  fetchStockInProductOptions,
+  recognizeStockInVinFromImage,
+} from "@/features/procurement/stock-in/api/stock-in";
 import {
   STOCK_IN_PRODUCT_OPTIONS_KEY,
   useStockInVehicleOptions,
@@ -39,6 +42,7 @@ import type {
   StockInOrderStatus,
   StockInProductOption,
   StockInVehicleOption,
+  StockInVinOcrResult,
 } from "@/features/procurement/stock-in/types/stock-in";
 
 type DialogMode = "create" | "edit" | "view";
@@ -60,6 +64,10 @@ interface FormState {
   handler_name: string;
   warehouse_name: string;
   items: DraftRow[];
+}
+
+interface VinOcrDisplayResult extends StockInVinOcrResult {
+  file_name: string;
 }
 
 interface StockInOrderDialogProps {
@@ -297,6 +305,7 @@ export function StockInOrderDialog({
   const isPageMode = presentation === "page";
   const handleReset = onReset ?? onClose;
   const currentHandlerNameRef = useRef(currentHandlerName);
+  const frameOcrInputRef = useRef<HTMLInputElement | null>(null);
   const [form, setForm] = useState<FormState>(() =>
     applyCurrentHandlerName(mapOrderToForm(order, meta), currentHandlerName, readOnly)
   );
@@ -308,6 +317,8 @@ export function StockInOrderDialog({
   const [supplierCreateInitialName, setSupplierCreateInitialName] = useState("");
   const [closePromptOpen, setClosePromptOpen] = useState(false);
   const [frameEditorRowId, setFrameEditorRowId] = useState<string | null>(null);
+  const [vinOcrPending, setVinOcrPending] = useState(false);
+  const [vinOcrResults, setVinOcrResults] = useState<VinOcrDisplayResult[]>([]);
   const [vehicleQuery, setVehicleQuery] = useState("");
   const [vehiclePickerBrand, setVehiclePickerBrand] = useState("");
   const [vehicleOptionCache, setVehicleOptionCache] = useState<
@@ -333,6 +344,8 @@ export function StockInOrderDialog({
     setInitialFingerprint(getFingerprint(next));
     setValidationError(null);
     setClosePromptOpen(false);
+    setVinOcrPending(false);
+    setVinOcrResults([]);
     setVehicleQuery("");
     setVehiclePickerBrand("");
     setVehicleOptionCache({});
@@ -589,7 +602,91 @@ export function StockInOrderDialog({
       ...row,
       frame_numbers_text: formatFrameNumbersForEditor(row.frame_numbers_text),
     }));
+    setVinOcrResults([]);
     setFrameEditorRowId(tempId);
+  }
+
+  async function handleVinOcrFiles(event: ChangeEvent<HTMLInputElement>) {
+    const files = Array.from(event.target.files ?? []);
+    const targetRowId = frameEditorRowId;
+    const currentRow = targetRowId
+      ? form.items.find((item) => item.tempId === targetRowId)
+      : null;
+    if (!targetRowId || !currentRow || files.length === 0) return;
+
+    setVinOcrPending(true);
+    setValidationError(null);
+    try {
+      const existingFrameNumbers = parseFrameNumbers(currentRow.frame_numbers_text);
+      const seenFrameNumbers = new Set(existingFrameNumbers);
+      const additions: string[] = [];
+      const results: VinOcrDisplayResult[] = [];
+
+      for (const file of files) {
+        try {
+          const result = await recognizeStockInVinFromImage(file);
+          const normalizedVin = result.normalized_vin;
+          if (result.can_apply && normalizedVin) {
+            if (seenFrameNumbers.has(normalizedVin)) {
+              results.push({
+                ...result,
+                can_apply: false,
+                needs_review: true,
+                warnings: [...result.warnings, "当前输入框已包含该车架号"],
+                file_name: file.name,
+              });
+              continue;
+            }
+            seenFrameNumbers.add(normalizedVin);
+            additions.push(normalizedVin);
+          }
+          results.push({ ...result, file_name: file.name });
+        } catch (error) {
+          results.push({
+            provider: "aliyun_ocr",
+            request_id: null,
+            raw_vin: null,
+            normalized_vin: null,
+            confidence: null,
+            is_duplicate: false,
+            duplicate_order_no: null,
+          can_apply: false,
+          needs_review: true,
+          warnings: [error instanceof Error ? error.message : "车架号识别失败"],
+          assistant_result: null,
+          file_name: file.name,
+        });
+      }
+      }
+
+      if (additions.length > 0) {
+        const nextFrameNumbers = [...existingFrameNumbers, ...additions].join("\n");
+        updateRow(targetRowId, (row) => ({
+          ...row,
+          frame_numbers_text: nextFrameNumbers,
+          quantity: String(parseFrameNumbers(nextFrameNumbers).length),
+        }));
+      }
+      setVinOcrResults(results);
+    } finally {
+      setVinOcrPending(false);
+      event.target.value = "";
+    }
+  }
+
+  function applyAssistantVinSuggestion(frameNumber: string) {
+    const targetRowId = frameEditorRowId;
+    if (!targetRowId) return;
+    updateRow(targetRowId, (row) => {
+      const existingFrameNumbers = parseFrameNumbers(row.frame_numbers_text);
+      if (existingFrameNumbers.includes(frameNumber)) return row;
+      const nextFrameNumbers = [...existingFrameNumbers, frameNumber].join("\n");
+      return {
+        ...row,
+        frame_numbers_text: nextFrameNumbers,
+        quantity: String(parseFrameNumbers(nextFrameNumbers).length),
+      };
+    });
   }
 
   function buildPayload(requireComplete: boolean): DialogPayload {
@@ -1311,15 +1408,34 @@ export function StockInOrderDialog({
                   一行一个，逗号也可分隔。
                 </p>
               </div>
-              <button
-                type="button"
-                onClick={() => setFrameEditorRowId(null)}
-                className="btn-ghost p-2"
-                style={{ color: "var(--color-ink-muted)" }}
-                aria-label="关闭"
-              >
-                <X size={16} />
-              </button>
+              <div className="flex items-center gap-2">
+                <input
+                  ref={frameOcrInputRef}
+                  type="file"
+                  accept="image/jpeg,image/png,image/webp,image/bmp,image/gif,image/tiff"
+                  multiple
+                  className="hidden"
+                  onChange={(event) => void handleVinOcrFiles(event)}
+                />
+                <button
+                  type="button"
+                  onClick={() => frameOcrInputRef.current?.click()}
+                  disabled={vinOcrPending}
+                  className="btn-outline disabled:opacity-60"
+                >
+                  {vinOcrPending ? <Loader2 size={14} className="animate-spin" /> : <Camera size={14} />}
+                  识别照片
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setFrameEditorRowId(null)}
+                  className="btn-ghost p-2"
+                  style={{ color: "var(--color-ink-muted)" }}
+                  aria-label="关闭"
+                >
+                  <X size={16} />
+                </button>
+              </div>
             </div>
 
             <div className="mt-5 grid gap-5 lg:grid-cols-[minmax(0,1fr)_240px]">
@@ -1406,6 +1522,84 @@ export function StockInOrderDialog({
                     }}
                   >
                     重复车架号：{Array.from(frameEditorStats?.duplicates ?? []).join("，")}
+                  </div>
+                )}
+
+                {vinOcrResults.length > 0 && (
+                  <div
+                    className="p-3"
+                    style={{
+                      borderRadius: "var(--radius-md)",
+                      border: "1px solid var(--color-hairline)",
+                      backgroundColor: "var(--color-surface)",
+                    }}
+                  >
+                    <div className="label-caps">识别结果</div>
+                    <div className="mt-2 max-h-48 space-y-2 overflow-y-auto pr-1">
+                      {vinOcrResults.map((result, resultIndex) => {
+                        const assistant = result.assistant_result;
+                        const assistantVin = assistant?.normalized_vin ?? null;
+                        const assistantAlreadyAdded = assistantVin
+                          ? parseFrameNumbers(frameEditorRow.frame_numbers_text).includes(assistantVin)
+                          : false;
+                        const resultMessage = result.can_apply
+                          ? "已加入"
+                          : result.duplicate_order_no
+                            ? `已存在于 ${result.duplicate_order_no}`
+                            : result.warnings.join("；") || "需确认";
+                        return (
+                          <div
+                            key={`${result.file_name}-${resultIndex}`}
+                            className="space-y-1 px-2.5 py-2 text-[12px]"
+                            style={{
+                              borderRadius: "var(--radius-sm)",
+                              backgroundColor: result.can_apply
+                                ? "var(--color-success-wash)"
+                                : "var(--color-danger-wash)",
+                              color: result.can_apply ? "var(--color-ink)" : "var(--color-danger)",
+                            }}
+                          >
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="truncate" title={result.file_name}>
+                                {result.file_name}
+                              </span>
+                              <span className="shrink-0 font-medium">{result.can_apply ? "可用" : "复核"}</span>
+                            </div>
+                            <div className="font-mono tabular-nums" style={{ color: "var(--color-ink)" }}>
+                              {result.normalized_vin ?? "未识别"}
+                            </div>
+                            <div>{resultMessage}</div>
+                            {assistant ? (
+                              <div
+                                className="mt-2 space-y-1 border-t pt-2"
+                                style={{ borderColor: "var(--color-hairline)" }}
+                              >
+                                <div className="flex items-center justify-between gap-2">
+                                  <span className="font-medium" style={{ color: "var(--color-ink)" }}>
+                                    AI复核
+                                  </span>
+                                  <span>{assistant.can_apply ? "可采用" : "需人工确认"}</span>
+                                </div>
+                                <div className="font-mono tabular-nums" style={{ color: "var(--color-ink)" }}>
+                                  {assistantVin ?? "未给出建议"}
+                                </div>
+                                {assistant.warnings.length > 0 ? <div>{assistant.warnings.join("；")}</div> : null}
+                                {assistant.can_apply && assistantVin ? (
+                                  <button
+                                    type="button"
+                                    onClick={() => applyAssistantVinSuggestion(assistantVin)}
+                                    disabled={assistantAlreadyAdded}
+                                    className="btn-outline mt-1 h-7 px-2 text-[11px] disabled:opacity-60"
+                                  >
+                                    {assistantAlreadyAdded ? "已采用" : "采用AI建议"}
+                                  </button>
+                                ) : null}
+                              </div>
+                            ) : null}
+                          </div>
+                        );
+                      })}
+                    </div>
                   </div>
                 )}
               </div>

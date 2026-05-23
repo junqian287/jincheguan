@@ -94,6 +94,35 @@ export interface StockInStats {
   month_confirmed_amount: string;
 }
 
+export interface StockInVinOcrResult {
+  provider: string;
+  request_id: string | null;
+  raw_vin: string | null;
+  normalized_vin: string | null;
+  confidence: number | null;
+  is_duplicate: boolean;
+  duplicate_order_no: string | null;
+  can_apply: boolean;
+  needs_review: boolean;
+  warnings: string[];
+  assistant_result: StockInVinOcrAssistResult | null;
+}
+
+export interface StockInVinOcrAssistResult {
+  provider: string;
+  model: string | null;
+  request_id: string | null;
+  raw_text: string | null;
+  suggested_vin: string | null;
+  normalized_vin: string | null;
+  confidence: number | null;
+  is_duplicate: boolean;
+  duplicate_order_no: string | null;
+  can_apply: boolean;
+  needs_review: boolean;
+  warnings: string[];
+}
+
 export interface StockInFilters {
   status: string;
   supplier_name: string;

@@ -61,7 +61,6 @@ export function AccessoryVehiclePickerDialog({
           ? vehicleTypeFilter
           : undefined,
       status: "全部",
-      stock_status: "全部",
       search: deferredSearchInput.trim(),
       limit: 200,
     }),
