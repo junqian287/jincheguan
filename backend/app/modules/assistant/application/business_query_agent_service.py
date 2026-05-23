@@ -58,15 +58,20 @@ class BusinessQueryAgentService:
         if not response.items:
             return "没找到相关车辆状态记录。车辆状态只统计已经出库、进入后续交付流程的车辆。"
 
-        lines = [f"找到 {response.total} 条车辆状态记录："]
+        lines = [f"找到 {response.total} 条车辆状态记录。"]
         for index, item in enumerate(response.items[:8], start=1):
             current_step = next((step_item for step_item in item.steps if step_item.key == item.current_step_key), None)
             step_text = current_step.summary if current_step else "流程已完成或暂无待处理步骤"
-            color = f" / {item.sku_color}" if item.sku_color else ""
-            customer = f"，客户 {item.customer_name}" if item.customer_name else ""
-            lines.append(
-                f"{index}. {item.vehicle_name or '未知车型'}{color}，车架号 {item.frame_number}{customer}：{step_text}。"
+            lines.extend(
+                [
+                    f"{index}. 车型：{item.vehicle_name or '未知车型'}",
+                    f"   颜色：{item.sku_color or '未记录'}",
+                    f"   车架号：{item.frame_number}",
+                    f"   当前：{step_text}",
+                ]
             )
+            if item.customer_name:
+                lines.append(f"   客户：{item.customer_name}")
         return "\n".join(lines)
 
     async def answer_counterparty(self, *, query: str | None = None, role: str | None = None) -> str:
@@ -79,12 +84,20 @@ class BusinessQueryAgentService:
         if not response.items:
             return f"没找到相关{label}。"
 
-        lines = [f"找到 {response.total} 个相关{label}："]
+        lines = [f"找到 {response.total} 个相关{label}。"]
         for index, item in enumerate(response.items[:8], start=1):
             roles = "、".join(item.roles) if item.roles else "未设置角色"
             contact = item.contact_name or "未设置联系人"
             phone = item.phone or "未设置电话"
-            lines.append(f"{index}. {item.name}（{roles}）：联系人 {contact}，电话 {phone}，状态 {item.status}。")
+            lines.extend(
+                [
+                    f"{index}. 名称：{item.name}",
+                    f"   角色：{roles}",
+                    f"   联系人：{contact}",
+                    f"   电话：{phone}",
+                    f"   状态：{item.status}",
+                ]
+            )
         return "\n".join(lines)
 
     async def answer_product_info(
@@ -104,7 +117,7 @@ class BusinessQueryAgentService:
             target = f"“{query}”相关的" if query else ""
             return f"没找到{target}{label}资料。"
 
-        lines = [f"找到 {response.total} 条相关{label}资料："]
+        lines = [f"找到 {response.total} 条相关{label}资料。"]
         for index, item in enumerate(response.items[:8], start=1):
             name = item.model_name if item.product_type == "整车" else item.compatible_model or item.model_name
             colors = "、".join(
@@ -129,11 +142,15 @@ class BusinessQueryAgentService:
                 price_parts.append(f"批发价 {_format_money(Decimal(str(item.wholesale_price)))}")
             if include_cost and item.cost_price is not None:
                 price_parts.append(f"成本 {_format_money(Decimal(str(item.cost_price)))}")
-            price_text = "，".join(price_parts) or "未设置价格"
-            spec_text = f"，{specs}" if specs else ""
-            lines.append(
-                f"{index}. {item.brand} {name}（{item.product_type}，{item.status}{spec_text}）："
-                f"{price_text}；颜色/规格：{colors}。"
+            lines.extend(
+                [
+                    f"{index}. 商品：{item.brand} {name}",
+                    f"   类型：{item.product_type}",
+                    f"   状态：{item.status}",
+                    f"   规格：{specs or '未设置'}",
+                    f"   价格：{'，'.join(price_parts) or '未设置'}",
+                    f"   颜色/规格：{colors}",
+                ]
             )
         return "\n".join(lines)
 
@@ -149,14 +166,20 @@ class BusinessQueryAgentService:
             target = f"“{query}”相关的" if query else ""
             return f"没找到{target}仓库。"
 
-        lines = [f"共有 {response.total} 个仓库："]
+        lines = [f"共有 {response.total} 个仓库。"]
         for index, item in enumerate(response.items[:20], start=1):
-            default_text = "默认仓库，" if item.is_default else ""
             contact = item.contact_name or "未设置联系人"
             phone = item.contact_phone or "未设置电话"
             address = item.address or "未设置地址"
-            lines.append(
-                f"{index}. {item.name}：{default_text}{item.status}，联系人 {contact}，电话 {phone}，地址 {address}。"
+            lines.extend(
+                [
+                    f"{index}. 仓库：{item.name}",
+                    f"   状态：{item.status}",
+                    f"   默认：{'是' if item.is_default else '否'}",
+                    f"   联系人：{contact}",
+                    f"   电话：{phone}",
+                    f"   地址：{address}",
+                ]
             )
         return "\n".join(lines)
 
@@ -171,7 +194,7 @@ class BusinessQueryAgentService:
         start_date, end_date, period_label = _period_bounds(period)
         normalized_query = _clean_business_query(query)
         normalized_status = status if status and status != "全部" else None
-        lines: list[str] = [f"{period_label}采购相关明细："]
+        lines: list[str] = [f"{period_label}采购相关明细。"]
         has_rows = False
 
         if document_type in {"全部", "采购下单"}:
@@ -186,15 +209,24 @@ class BusinessQueryAgentService:
                 has_rows = True
                 total_quantity = sum(item.total_quantity for item in response.items)
                 total_amount = sum((Decimal(str(item.total_amount)) for item in response.items), Decimal("0"))
-                lines.append(
-                    f"采购下单共 {response.total} 张，当前列出 {len(response.items)} 张，"
-                    f"数量 {total_quantity} 辆，金额 {_format_money(total_amount)}。"
-                )
                 lines.extend(
-                    f"- {item.order_no}：{item.status}，供应商 {item.supplier_name or '未填写'}，"
-                    f"{item.total_quantity} 辆，{_format_money(Decimal(str(item.total_amount)))}。"
-                    for item in response.items
+                    [
+                        "",
+                        f"采购下单共 {response.total} 张，当前列出 {len(response.items)} 张。",
+                        f"数量：{total_quantity} 辆",
+                        f"金额：{_format_money(total_amount)}",
+                    ]
                 )
+                for item in response.items:
+                    lines.extend(
+                        [
+                            f"- 单号：{item.order_no}",
+                            f"  状态：{item.status}",
+                            f"  供应商：{item.supplier_name or '未填写'}",
+                            f"  数量：{item.total_quantity} 辆",
+                            f"  金额：{_format_money(Decimal(str(item.total_amount)))}",
+                        ]
+                    )
 
         if document_type in {"全部", "入库单"}:
             response = await StockInService(self.db, self.current_user).list_orders(
@@ -208,15 +240,25 @@ class BusinessQueryAgentService:
                 has_rows = True
                 total_quantity = sum(item.total_quantity for item in response.items)
                 total_amount = sum((Decimal(str(item.total_amount)) for item in response.items), Decimal("0"))
-                lines.append(
-                    f"入库单共 {response.total} 张，当前列出 {len(response.items)} 张，"
-                    f"数量 {total_quantity} 辆，金额 {_format_money(total_amount)}。"
-                )
                 lines.extend(
-                    f"- {item.order_no}：{item.status}，供应商 {item.supplier_name or '未填写'}，"
-                    f"仓库 {item.warehouse_name}，{item.total_quantity} 辆，{_format_money(Decimal(str(item.total_amount)))}。"
-                    for item in response.items
+                    [
+                        "",
+                        f"入库单共 {response.total} 张，当前列出 {len(response.items)} 张。",
+                        f"数量：{total_quantity} 辆",
+                        f"金额：{_format_money(total_amount)}",
+                    ]
                 )
+                for item in response.items:
+                    lines.extend(
+                        [
+                            f"- 单号：{item.order_no}",
+                            f"  状态：{item.status}",
+                            f"  供应商：{item.supplier_name or '未填写'}",
+                            f"  仓库：{item.warehouse_name}",
+                            f"  数量：{item.total_quantity} 辆",
+                            f"  金额：{_format_money(Decimal(str(item.total_amount)))}",
+                        ]
+                    )
 
         if not has_rows:
             target = f"“{normalized_query}”相关的" if normalized_query else ""
@@ -248,15 +290,23 @@ class BusinessQueryAgentService:
         total_quantity = sum(item.total_quantity for item in response.items)
         total_amount = sum((Decimal(str(item.total_amount)) for item in response.items), Decimal("0"))
         lines = [
-            f"{period_label}销售出库共 {response.total} 张，当前列出 {len(response.items)} 张，"
-            f"数量 {total_quantity} 辆，金额 {_format_money(total_amount)}。"
+            f"{period_label}销售出库共 {response.total} 张，当前列出 {len(response.items)} 张。",
+            f"数量：{total_quantity} 辆",
+            f"金额：{_format_money(total_amount)}",
         ]
         for item in response.items:
-            received = f"，已收 {_format_money(Decimal(str(item.received_amount or 0)))}" if item.received_amount is not None else ""
-            lines.append(
-                f"- {item.order_no}：{item.status}，{item.outbound_type}，客户 {item.customer_name or '未填写'}，"
-                f"{item.total_quantity} 辆，{_format_money(Decimal(str(item.total_amount)))}{received}。"
+            lines.extend(
+                [
+                    f"- 单号：{item.order_no}",
+                    f"  状态：{item.status}",
+                    f"  类型：{item.outbound_type}",
+                    f"  客户：{item.customer_name or '未填写'}",
+                    f"  数量：{item.total_quantity} 辆",
+                    f"  金额：{_format_money(Decimal(str(item.total_amount)))}",
+                ]
             )
+            if item.received_amount is not None:
+                lines.append(f"  已收：{_format_money(Decimal(str(item.received_amount or 0)))}")
         return "\n".join(lines)
 
     async def answer_finance_detail(
@@ -290,24 +340,35 @@ class BusinessQueryAgentService:
             Decimal("0"),
         )
         lines = [
-            f"{period_label}经营收支共 {response.total} 笔，当前列出 {len(response.items)} 笔，"
-            f"当前列出收入 {_format_money(income)}、支出 {_format_money(expense)}、净额 {_format_money(income - expense)}。"
+            f"{period_label}经营收支共 {response.total} 笔，当前列出 {len(response.items)} 笔。",
+            f"收入：{_format_money(income)}",
+            f"支出：{_format_money(expense)}",
+            f"净额：{_format_money(income - expense)}",
         ]
         for item in response.items:
-            party = f"，往来对象 {item.counterparty_name}" if item.counterparty_name else ""
-            related = f"，关联 {item.related_order_type} {item.related_order_no}" if item.related_order_no else ""
-            lines.append(
-                f"- {item.record_no}：{item.entry_type} {item.category}，{_format_money(Decimal(str(item.amount)))}，"
-                f"{item.status}{party}{related}。"
+            lines.extend(
+                [
+                    f"- 单号：{item.record_no}",
+                    f"  类型：{item.entry_type} / {item.category}",
+                    f"  金额：{_format_money(Decimal(str(item.amount)))}",
+                    f"  状态：{item.status}",
+                ]
             )
+            if item.counterparty_name:
+                lines.append(f"  往来对象：{item.counterparty_name}")
+            if item.related_order_no:
+                lines.append(f"  关联单据：{item.related_order_type} {item.related_order_no}")
         return "\n".join(lines)
 
     async def answer_inventory_risk(self, *, scope: str = "all", query: str | None = None) -> str:
         stats = await VehicleService(self.db, self.current_user).get_stock_stats()
         normalized_query = _clean_business_query(query)
         lines = [
-            f"当前整车车型 {stats.total_models} 个，总库存 {stats.total_stock} 辆，"
-            f"低库存 {stats.low_stock_models} 个，缺货 {stats.out_of_stock_models} 个。"
+            "当前库存风险概况：",
+            f"整车车型：{stats.total_models} 个",
+            f"总库存：{stats.total_stock} 辆",
+            f"低库存：{stats.low_stock_models} 个",
+            f"缺货：{stats.out_of_stock_models} 个",
         ]
 
         scopes = {"low_stock", "out_of_stock", "missing_profile"} if scope == "all" else {scope}
@@ -377,14 +438,20 @@ class BusinessQueryAgentService:
             return f"当前没有{target}{direction}未结清记录。"
 
         lines = [
-            f"{direction}未结清合计 {_format_money(aging.summary.total_amount)}，"
-            f"涉及 {aging.summary.total_counterparties} 个往来对象、{aging.summary.total_records} 笔记录。"
+            f"{direction}未结清合计 {_format_money(aging.summary.total_amount)}。",
+            f"往来对象：{aging.summary.total_counterparties} 个",
+            f"记录数：{aging.summary.total_records} 笔",
         ]
         for index, item in enumerate(aging.items[:8], start=1):
             type_label = "应收" if item.entry_type == "收入" else "应付"
-            lines.append(
-                f"{index}. {item.counterparty_name}：{type_label} {_format_money(item.total_amount)}，"
-                f"{item.record_count} 笔，最长账龄 {item.oldest_days} 天。"
+            lines.extend(
+                [
+                    f"{index}. 往来对象：{item.counterparty_name}",
+                    f"   类型：{type_label}",
+                    f"   金额：{_format_money(item.total_amount)}",
+                    f"   记录数：{item.record_count} 笔",
+                    f"   最长账龄：{item.oldest_days} 天",
+                ]
             )
         return "\n".join(lines)
 
@@ -392,7 +459,7 @@ class BusinessQueryAgentService:
         overview = await DashboardService(self.db, self.current_user).get_overview()
         if not overview.todo_items:
             return "当前没有待处理事项。"
-        lines = [f"当前共有 {overview.kpis.pending_documents} 个待处理单据，待办明细："]
+        lines = [f"当前共有 {overview.kpis.pending_documents} 个待处理单据。", "待办明细："]
         for index, item in enumerate(overview.todo_items, start=1):
             lines.append(f"{index}. {item.label}：{item.count} 个。")
         if overview.kpis.unsettled_record_count:
@@ -416,13 +483,19 @@ class BusinessQueryAgentService:
         if not hits:
             return f"没找到“{normalized_query}”相关的单据。"
 
-        lines = [f"找到 {len(hits)} 张相关单据："]
+        lines = [f"找到 {len(hits)} 张相关单据。"]
         for index, item in enumerate(hits[:10], start=1):
-            party = f"，往来对象 {item.counterparty_name}" if item.counterparty_name else ""
-            quantity = f"，数量 {item.quantity}" if item.quantity else ""
-            lines.append(
-                f"{index}. {item.document_type} {item.order_no}：状态 {item.status}{party}{quantity}，金额 {_format_money(item.amount)}。"
+            lines.extend(
+                [
+                    f"{index}. 单据：{item.document_type} {item.order_no}",
+                    f"   状态：{item.status}",
+                    f"   金额：{_format_money(item.amount)}",
+                ]
             )
+            if item.counterparty_name:
+                lines.append(f"   往来对象：{item.counterparty_name}")
+            if item.quantity:
+                lines.append(f"   数量：{item.quantity}")
         return "\n".join(lines)
 
     async def _query_purchase_documents(self, query: str) -> list[_DocumentHit]:
@@ -606,8 +679,14 @@ def _period_bounds(period: str) -> tuple[datetime, datetime, str]:
 def _clean_business_query(value: str | None) -> str | None:
     if not value:
         return None
+    value = (
+        value.replace("留水", "流水")
+        .replace("流谁", "流水")
+        .replace("流氺", "流水")
+        .replace("溜水", "流水")
+    )
     cleaned = re.sub(
-        r"(帮我|帮忙|请|查询|查一下|看一下|看看|这个月|本月|今天|上个月|上月|"
+        r"(帮我|帮忙|请|查询|查一下|查|看一下|看看|看|这个月|本月|今天|上个月|上月|"
         r"采购|入库|销售|出库|财务|收支|流水|明细|记录|哪些|多少|情况|风险|库存|预警|低库存|缺货|车型|有|吗|？|\?)",
         "",
         value,

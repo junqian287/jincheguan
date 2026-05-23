@@ -22,26 +22,41 @@ class FinanceQueryAgentService:
         period_label = _period_label(period)
 
         if metric == "income":
-            return (
-                f"按系统现有收支口径，{period_label}收入 {_format_money(stats.month_income)}。"
-                f"同期支出 {_format_money(stats.month_expense)}，净收入 {_format_money(stats.month_net)}。"
+            return "\n".join(
+                [
+                    f"{period_label}收入：{_format_money(stats.month_income)}",
+                    f"同期支出：{_format_money(stats.month_expense)}",
+                    f"净收入：{_format_money(stats.month_net)}",
+                    "口径：系统现有收支记录。",
+                ]
             )
         if metric == "expense":
-            return (
-                f"按系统现有收支口径，{period_label}支出 {_format_money(stats.month_expense)}。"
-                f"同期收入 {_format_money(stats.month_income)}，净收入 {_format_money(stats.month_net)}。"
+            return "\n".join(
+                [
+                    f"{period_label}支出：{_format_money(stats.month_expense)}",
+                    f"同期收入：{_format_money(stats.month_income)}",
+                    f"净收入：{_format_money(stats.month_net)}",
+                    "口径：系统现有收支记录。",
+                ]
             )
         if metric == "unsettled":
-            return (
-                f"当前未结清金额 {_format_money(stats.unsettled_amount)}。"
-                f"{period_label}收入 {_format_money(stats.month_income)}，支出 {_format_money(stats.month_expense)}。"
+            return "\n".join(
+                [
+                    f"当前未结清金额：{_format_money(stats.unsettled_amount)}",
+                    f"{period_label}收入：{_format_money(stats.month_income)}",
+                    f"{period_label}支出：{_format_money(stats.month_expense)}",
+                ]
             )
 
         net_label = "净收入" if stats.month_net >= 0 else "净支出"
         net_value = stats.month_net if stats.month_net >= 0 else -stats.month_net
-        return (
-            f"按系统现有收支口径，{period_label}{net_label} {_format_money(net_value)}。"
-            f"{period_label}收入 {_format_money(stats.month_income)}，支出 {_format_money(stats.month_expense)}。"
+        return "\n".join(
+            [
+                f"{period_label}{net_label}：{_format_money(net_value)}",
+                f"{period_label}收入：{_format_money(stats.month_income)}",
+                f"{period_label}支出：{_format_money(stats.month_expense)}",
+                "口径：系统现有收支记录。",
+            ]
         )
 
 

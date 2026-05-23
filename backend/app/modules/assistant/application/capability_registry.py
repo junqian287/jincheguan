@@ -24,6 +24,7 @@ ASSISTANT_CAPABILITIES: tuple[AssistantCapability, ...] = (
             "现在库存里面有多少辆车，都是什么车？",
             "金戈还有多少辆？",
             "银白色还有哪些车？",
+            "上传车辆标签照片后问：库存里有没有这辆车？",
         ),
         tool="vehicle_inventory_lookup",
         write=False,

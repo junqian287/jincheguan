@@ -243,6 +243,145 @@ async def test_main_agent_answers_inventory_query_without_handing_to_stock_in(cl
 
 
 @pytest.mark.asyncio
+async def test_main_agent_answers_image_inventory_lookup_by_frame_number(client):
+    vehicle = await _create_vehicle(client)
+    sku_id = vehicle["skus"][0]["id"]
+    stock_in_res = await client.post(
+        "/api/v1/stock-in-orders/confirm",
+        json={
+            "supplier_name": "历史供应商",
+            "warehouse_name": "主仓库",
+            "items": [
+                {
+                    "sku_id": sku_id,
+                    "quantity": 1,
+                    "unit_cost": 2600,
+                    "frame_numbers": ["LBUDWDTE2T1778340"],
+                }
+            ],
+        },
+    )
+    assert stock_in_res.status_code == 201
+
+    async def classify(self, *, message, has_images):
+        raise RuntimeError("model unavailable")
+
+    async def extract(self, image):
+        return VehicleLabelExtraction(
+            raw_frame_number="LBUDWDTE2T1778340",
+            model_name="金戈150-409D5",
+            color="银白",
+            label_date="2026-05-16",
+            confidence=96,
+            warnings=[],
+        )
+
+    monkeypatch = pytest.MonkeyPatch()
+    monkeypatch.setattr(DashScopeMainAgentClient, "classify", classify)
+    monkeypatch.setattr(stock_in_agent_service.DashScopeVehicleLabelClient, "extract", extract)
+    try:
+        res = await client.post(
+            "/api/v1/assistant/messages",
+            files={"files": ("label.jpg", b"image-bytes", "image/jpeg")},
+            data={"message": "你帮我看一下库存里面有没有这辆车？"},
+        )
+    finally:
+        monkeypatch.undo()
+
+    assert res.status_code == 200
+    body = res.json()
+    assert body["intent"] == "inventory_query"
+    assert body["stock_in"] is None
+    assert body["stock_in_auto"] is None
+    assert body["message"].startswith("找到了，在库存里。\n车型：")
+    assert "车架号：LBUDWDTE2T1778340" in body["message"]
+    assert "仓库：主仓库" in body["message"]
+    assert "label.jpg" not in body["message"]
+    assert "你没这" not in body["message"]
+
+
+@pytest.mark.asyncio
+async def test_main_agent_image_inventory_lookup_falls_back_to_same_model(client):
+    vehicle = await _create_vehicle(client)
+    sku_id = vehicle["skus"][0]["id"]
+    stock_in_res = await client.post(
+        "/api/v1/stock-in-orders/confirm",
+        json={
+            "supplier_name": "历史供应商",
+            "warehouse_name": "主仓库",
+            "items": [
+                {
+                    "sku_id": sku_id,
+                    "quantity": 1,
+                    "unit_cost": 2600,
+                    "frame_numbers": ["LBUDWDTE2T1778341"],
+                }
+            ],
+        },
+    )
+    assert stock_in_res.status_code == 201
+
+    async def classify(self, *, message, has_images):
+        raise RuntimeError("model unavailable")
+
+    async def extract(self, image):
+        return VehicleLabelExtraction(
+            raw_frame_number="LBUDWDTE2T1778399",
+            model_name="金戈150-409D5",
+            color="银白",
+            label_date="2026-05-16",
+            confidence=96,
+            warnings=[],
+        )
+
+    monkeypatch = pytest.MonkeyPatch()
+    monkeypatch.setattr(DashScopeMainAgentClient, "classify", classify)
+    monkeypatch.setattr(stock_in_agent_service.DashScopeVehicleLabelClient, "extract", extract)
+    try:
+        res = await client.post(
+            "/api/v1/assistant/messages",
+            files={"files": ("label.jpg", b"image-bytes", "image/jpeg")},
+            data={"message": "帮我看看库存里有没有这台车"},
+        )
+    finally:
+        monkeypatch.undo()
+
+    assert res.status_code == 200
+    body = res.json()
+    assert body["intent"] == "inventory_query"
+    assert "没找到这台车的库存记录" in body["message"]
+    assert "车架号：LBUDWDTE2T1778399" in body["message"]
+    assert "同款库存：有，合计 1 辆" in body["message"]
+    assert "金戈150-409D5：1 辆" in body["message"]
+    assert "label.jpg" not in body["message"]
+    assert "你没这" not in body["message"]
+
+
+@pytest.mark.asyncio
+async def test_main_agent_text_inventory_reference_asks_for_identifier(client):
+    await _create_vehicle(client)
+
+    async def classify(self, *, message, has_images):
+        raise RuntimeError("model unavailable")
+
+    monkeypatch = pytest.MonkeyPatch()
+    monkeypatch.setattr(DashScopeMainAgentClient, "classify", classify)
+    try:
+        res = await client.post(
+            "/api/v1/assistant/messages",
+            data={"message": "你帮我看一下库存里面有没有这辆车？"},
+        )
+    finally:
+        monkeypatch.undo()
+
+    assert res.status_code == 200
+    body = res.json()
+    assert body["intent"] == "inventory_query"
+    assert "还没识别到要查的车型、颜色或车架号" in body["message"]
+    assert "你没这" not in body["message"]
+
+
+@pytest.mark.asyncio
 async def test_main_agent_answers_all_inventory_summary_question(client):
     first = await _create_vehicle(client)
     second = await _create_second_vehicle(client)
@@ -531,6 +670,86 @@ async def test_main_agent_returns_capability_help(client):
 
 
 @pytest.mark.asyncio
+async def test_main_agent_greeting_returns_natural_reply_when_model_unavailable(client):
+    async def classify(self, *, message, has_images):
+        raise RuntimeError("model unavailable")
+
+    async def reply_general(self, *, message, conversation_history=None):
+        raise RuntimeError("model unavailable")
+
+    monkeypatch = pytest.MonkeyPatch()
+    monkeypatch.setattr(DashScopeMainAgentClient, "classify", classify)
+    monkeypatch.setattr(DashScopeMainAgentClient, "reply_general", reply_general)
+    try:
+        res = await client.post(
+            "/api/v1/assistant/messages",
+            data={"message": "你好"},
+        )
+    finally:
+        monkeypatch.undo()
+
+    assert res.status_code == 200
+    body = res.json()
+    assert body["intent"] == "general_chat"
+    assert "你好" in body["message"]
+    assert "我现在可以帮你做这些事" not in body["message"]
+
+
+@pytest.mark.asyncio
+async def test_main_agent_corrects_wrong_capability_decision_for_greeting(client):
+    async def classify(self, *, message, has_images):
+        return MainAgentDecision(
+            intent="capability_help",
+            summary="模型误判为能力说明",
+            model="test-model",
+        )
+
+    async def reply_general(self, *, message, conversation_history=None):
+        return "你好，我在。"
+
+    monkeypatch = pytest.MonkeyPatch()
+    monkeypatch.setattr(DashScopeMainAgentClient, "classify", classify)
+    monkeypatch.setattr(DashScopeMainAgentClient, "reply_general", reply_general)
+    try:
+        res = await client.post(
+            "/api/v1/assistant/messages",
+            data={"message": "你好"},
+        )
+    finally:
+        monkeypatch.undo()
+
+    assert res.status_code == 200
+    body = res.json()
+    assert body["intent"] == "general_chat"
+    assert body["message"] == "你好，我在。"
+
+
+@pytest.mark.asyncio
+async def test_main_agent_rejects_off_topic_when_model_unavailable(client):
+    async def classify(self, *, message, has_images):
+        raise RuntimeError("model unavailable")
+
+    async def reply_general(self, *, message, conversation_history=None):
+        raise RuntimeError("model unavailable")
+
+    monkeypatch = pytest.MonkeyPatch()
+    monkeypatch.setattr(DashScopeMainAgentClient, "classify", classify)
+    monkeypatch.setattr(DashScopeMainAgentClient, "reply_general", reply_general)
+    try:
+        res = await client.post(
+            "/api/v1/assistant/messages",
+            data={"message": "蛋炒饭怎么做？"},
+        )
+    finally:
+        monkeypatch.undo()
+
+    assert res.status_code == 200
+    body = res.json()
+    assert body["intent"] == "unknown"
+    assert "金车管助理" in body["message"]
+
+
+@pytest.mark.asyncio
 async def test_main_agent_answers_system_knowledge_question(client):
     async def classify(self, *, message, has_images):
         raise RuntimeError("model unavailable")
@@ -687,7 +906,7 @@ async def test_main_agent_answers_business_overview(client):
     body = res.json()
     assert body["intent"] == "business_overview"
     assert "当前经营概况" in body["message"]
-    assert "当前整车库存 1 辆" in body["message"]
+    assert "整车库存：1 辆" in body["message"]
 
 
 @pytest.mark.asyncio
@@ -736,8 +955,9 @@ async def test_main_agent_answers_month_profit_question_with_finance_tool(client
     assert res.status_code == 200
     body = res.json()
     assert body["intent"] == "finance_query"
-    assert "本月净收入 4000.00 元" in body["message"]
-    assert "本月收入 5200.00 元，支出 1200.00 元" in body["message"]
+    assert "本月净收入：4000.00 元" in body["message"]
+    assert "本月收入：5200.00 元" in body["message"]
+    assert "本月支出：1200.00 元" in body["message"]
 
 
 @pytest.mark.asyncio
@@ -789,6 +1009,43 @@ async def test_main_agent_answers_finance_detail_question(client):
     assert "本月经营收支共" in body["message"]
     assert "批发收款" in body["message"]
     assert "运费" in body["message"]
+
+
+@pytest.mark.asyncio
+async def test_main_agent_answers_finance_detail_typo_question(client):
+    occurred_at = datetime.now(timezone.utc).replace(day=1, hour=9, minute=0, second=0, microsecond=0)
+    income_res = await client.post(
+        "/api/v1/financial-records",
+        json={
+            "entry_type": "收入",
+            "category": "零售收款",
+            "amount": 900,
+            "occurred_at": occurred_at.isoformat().replace("+00:00", "Z"),
+            "counterparty_name": "错字客户",
+            "status": "已结清",
+            "related_order_type": "无",
+        },
+    )
+    assert income_res.status_code == 201
+
+    async def classify(self, *, message, has_images):
+        raise RuntimeError("model unavailable")
+
+    monkeypatch = pytest.MonkeyPatch()
+    monkeypatch.setattr(DashScopeMainAgentClient, "classify", classify)
+    try:
+        res = await client.post(
+            "/api/v1/assistant/messages",
+            data={"message": "查一下本月留水"},
+        )
+    finally:
+        monkeypatch.undo()
+
+    assert res.status_code == 200
+    body = res.json()
+    assert body["intent"] == "finance_detail_query"
+    assert "零售收款" in body["message"]
+    assert "错字客户" in body["message"]
 
 
 @pytest.mark.asyncio

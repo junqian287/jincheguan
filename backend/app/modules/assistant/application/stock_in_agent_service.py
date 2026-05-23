@@ -1205,15 +1205,18 @@ def _format_vehicle_info_question(
     groups: list[MissingVehicleGroup],
     vehicle_inputs: dict[str, VehicleInfoInput],
 ) -> str:
-    lines = ["系统里还没有这些车型，请补充缺少的信息："]
+    lines = ["系统里还没有这些车型。", "请补充缺少的信息："]
     for group in groups:
         missing_fields = _missing_vehicle_input_fields(group, vehicle_inputs.get(group.key))
         label = _format_model_color(group.model_name, group.color)
-        lines.append(f"- {label}：{ '、'.join(missing_fields) }")
-    first = groups[0]
-    example_model = first.model_name or "车型名称"
-    lines.append("")
-    lines.append(f"可以直接回复：{example_model}，品牌金彭，三轮车，三开")
+        lines.extend(
+            [
+                f"- 车型：{label}",
+                f"  缺少：{'、'.join(missing_fields)}",
+            ]
+        )
+    example_model = groups[0].model_name or "车型名称"
+    lines.extend(["", f"可以这样回复：{example_model}，品牌金彭，三轮车，三开"])
     return "\n".join(lines)
 
 
@@ -1307,8 +1310,10 @@ def _format_unit_cost_question(
     lines = ["请补充本次入库进价："]
     for requirement in requirements:
         hint = unit_cost_hints.get(requirement.key)
-        hint_text = f"（上次 {hint}）" if hint is not None else ""
-        lines.append(f"- {_format_model_color(requirement.model_name, requirement.color)}：？{hint_text}")
+        lines.append(f"- 车型：{_format_model_color(requirement.model_name, requirement.color)}")
+        lines.append(f"  进价：待填写")
+        if hint is not None:
+            lines.append(f"  上次进价：{hint}")
     if len(requirements) == 1:
         lines.append("")
         lines.append("可以直接回复：2600")
@@ -1377,15 +1382,19 @@ def _format_completed_message(
         lines.append("")
         lines.append("入库记录：")
         for index, record in enumerate(records, start=1):
-            lines.append(
-                f"{index}. {_format_model_color(record.model_name, record.color)} / "
-                f"{record.frame_number} / {record.unit_cost}"
+            lines.extend(
+                [
+                    f"{index}. 车型：{record.model_name or '未识别车型'}",
+                    f"   颜色：{record.color or '未识别颜色'}",
+                    f"   车架号：{record.frame_number}",
+                    f"   进价：{record.unit_cost}",
+                ]
             )
     if issues:
         lines.append("")
         lines.append(f"未入库 {len(issues)} 项：")
-        for issue in issues:
-            lines.append(f"- {issue.file_name}：{issue.reason}")
+        for index, issue in enumerate(issues, start=1):
+            lines.extend(_format_auto_issue_lines(index, issue))
     return "\n".join(lines)
 
 
@@ -1393,9 +1402,22 @@ def _format_failed_message(issues: list[AssistantAutoStockInIssue]) -> str:
     if not issues:
         return "这批图片没有生成可入库的车辆。"
     lines = ["这批图片没有成功入库。", "", "未入库："]
-    for issue in issues:
-        lines.append(f"- {issue.file_name}：{issue.reason}")
+    for index, issue in enumerate(issues, start=1):
+        lines.extend(_format_auto_issue_lines(index, issue))
     return "\n".join(lines)
+
+
+def _format_auto_issue_lines(index: int, issue: AssistantAutoStockInIssue) -> list[str]:
+    lines = [f"{index}. 原因：{issue.reason}"]
+    if issue.model_name:
+        lines.append(f"   车型：{issue.model_name}")
+    if issue.color:
+        lines.append(f"   颜色：{issue.color}")
+    if issue.frame_number:
+        lines.append(f"   车架号：{issue.frame_number}")
+    elif issue.file_name:
+        lines.append(f"   图片：{issue.file_name}")
+    return lines
 
 
 def _format_model_color(model_name: str | None, color: str | None) -> str:

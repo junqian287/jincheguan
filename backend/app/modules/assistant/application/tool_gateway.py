@@ -523,6 +523,16 @@ class AssistantToolGateway:
         request: AssistantToolExecutionRequest,
     ) -> AssistantToolResult:
         query = str(arguments.get("query") or request.message)
+        if request.images:
+            message = await self.inventory_query_agent.answer_from_images(
+                images=request.images,
+                message=query,
+            )
+            return AssistantToolResult(
+                status="completed",
+                message=message,
+                data={"query": query, "image_count": len(request.images)},
+            )
         return AssistantToolResult(
             status="completed",
             message=await self.inventory_query_agent.answer(query),

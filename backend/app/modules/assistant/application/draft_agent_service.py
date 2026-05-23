@@ -85,7 +85,13 @@ class AssistantDraftAgentService:
 
         if issues:
             missing_text = "、".join(dict.fromkeys(issue.message for issue in issues))
-            return f"还不能创建商品资料，缺少：{missing_text}。请补充后我再创建。"
+            return "\n".join(
+                [
+                    "还不能创建商品资料。",
+                    f"缺少：{missing_text}",
+                    "请补充后我再创建。",
+                ]
+            )
 
         color_group_id = None
         if product_type == "整车":
@@ -112,9 +118,13 @@ class AssistantDraftAgentService:
         except BadRequestError as exc:
             return f"创建商品资料失败：{exc.detail}"
 
-        color_text = f"，颜色 {'、'.join(sku.color for sku in item.skus if sku.color)}" if item.product_type == "整车" else ""
-        sale_text = f"，零售价 {item.sale_price} 元" if item.sale_price is not None else ""
-        return f"已创建{item.product_type}商品 {item.brand} {item.model_name}{color_text}{sale_text}。"
+        lines = [f"已创建{item.product_type}商品 {item.brand} {item.model_name}。"]
+        colors_text = "、".join(sku.color for sku in item.skus if sku.color)
+        if item.product_type == "整车" and colors_text:
+            lines.append(f"颜色：{colors_text}")
+        if item.sale_price is not None:
+            lines.append(f"零售价：{item.sale_price} 元")
+        return "\n".join(lines)
 
     async def create_counterparty(self, arguments: dict[str, Any]) -> str:
         name = _normalize_optional_text(arguments.get("name"))
@@ -132,7 +142,13 @@ class AssistantDraftAgentService:
             issues.append(_ResolveIssue("role", "角色"))
         if issues:
             missing_text = "、".join(dict.fromkeys(issue.message for issue in issues))
-            return f"还不能创建往来对象，缺少：{missing_text}。请补充后我再创建。"
+            return "\n".join(
+                [
+                    "还不能创建往来对象。",
+                    f"缺少：{missing_text}",
+                    "请补充后我再创建。",
+                ]
+            )
 
         payload = CounterpartyCreate(
             subject_type=subject_type,
@@ -149,9 +165,12 @@ class AssistantDraftAgentService:
         except BadRequestError as exc:
             return f"创建往来对象失败：{exc.detail}"
 
-        contact_text = f"，电话 {item.phone}" if item.phone else ""
-        address_text = f"，地址 {item.address}" if item.address else ""
-        return f"已创建{role} {item.name}{contact_text}{address_text}。"
+        lines = [f"已创建{role} {item.name}。"]
+        if item.phone:
+            lines.append(f"电话：{item.phone}")
+        if item.address:
+            lines.append(f"地址：{item.address}")
+        return "\n".join(lines)
 
     async def create_purchase_order_draft(self, arguments: dict[str, Any]) -> str:
         supplier_name = _normalize_optional_text(arguments.get("supplier_name"))
@@ -177,7 +196,13 @@ class AssistantDraftAgentService:
 
         if issues:
             missing_text = "、".join(dict.fromkeys(issue.message for issue in issues))
-            return f"还不能创建采购草稿，缺少或无法确认：{missing_text}。请补充后我再生成草稿。"
+            return "\n".join(
+                [
+                    "还不能创建采购草稿。",
+                    f"缺少或无法确认：{missing_text}",
+                    "请补充后我再生成草稿。",
+                ]
+            )
 
         payload = PurchaseOrderUpsert(
             supplier_name=supplier_name,
@@ -193,10 +218,14 @@ class AssistantDraftAgentService:
             ],
         )
         order = await PurchaseOrderService(self.db, self.current_user).create_draft(payload)
-        return (
-            f"已创建采购下单草稿 {order.order_no}，供应商 {order.supplier_name or '未填写'}，"
-            f"共 {order.total_quantity} 辆，金额 {order.total_amount} 元。"
-            "这只是草稿，确认下单还需要你到采购下单页面操作。"
+        return "\n".join(
+            [
+                f"已创建采购下单草稿 {order.order_no}。",
+                f"供应商：{order.supplier_name or '未填写'}",
+                f"数量：{order.total_quantity} 辆",
+                f"金额：{order.total_amount} 元",
+                "这只是草稿，确认下单还需要你到采购下单页面操作。",
+            ]
         )
 
     async def create_stock_out_draft(self, arguments: dict[str, Any]) -> str:
@@ -225,7 +254,13 @@ class AssistantDraftAgentService:
 
         if issues:
             missing_text = "、".join(dict.fromkeys(issue.message for issue in issues))
-            return f"还不能创建销售出库草稿，缺少或无法确认：{missing_text}。请补充后我再生成草稿。"
+            return "\n".join(
+                [
+                    "还不能创建销售出库草稿。",
+                    f"缺少或无法确认：{missing_text}",
+                    "请补充后我再生成草稿。",
+                ]
+            )
 
         payload = StockOutOrderUpsert(
             outbound_type=outbound_type,
@@ -243,10 +278,15 @@ class AssistantDraftAgentService:
             ],
         )
         order = await StockOutService(self.db, self.current_user).create_draft(payload)
-        return (
-            f"已创建销售出库草稿 {order.order_no}，客户 {order.customer_name or '未填写'}，"
-            f"类型 {order.outbound_type}，共 {order.total_quantity} 辆，金额 {order.total_amount} 元。"
-            "这只是草稿，确认出库还需要你到出库页面操作。"
+        return "\n".join(
+            [
+                f"已创建销售出库草稿 {order.order_no}。",
+                f"客户：{order.customer_name or '未填写'}",
+                f"类型：{order.outbound_type}",
+                f"数量：{order.total_quantity} 辆",
+                f"金额：{order.total_amount} 元",
+                "这只是草稿，确认出库还需要你到出库页面操作。",
+            ]
         )
 
     async def _resolve_purchase_item(self, raw_item: dict[str, Any]) -> _ResolvedPurchaseDraftItem | _ResolveIssue:

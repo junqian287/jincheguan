@@ -1,6 +1,7 @@
 import json
 import logging
 import re
+import unicodedata
 import uuid
 from dataclasses import dataclass, field, replace
 from typing import Any
@@ -110,8 +111,13 @@ class DashScopeMainAgentClient:
                     "role": "system",
                     "content": (
                         "你是电动车门店经营系统的主 Agent。"
-                        "你负责理解用户自然语言，并规划为一个已接入工具调用。"
+                        "你负责先理解用户是在普通交流、业务咨询、越界闲聊，还是要系统执行一个任务。"
+                        "只有当用户明确要查询业务数据、创建资料、生成草稿、入库或执行已接入业务动作时，才规划工具调用。"
                         "你不直接修改业务数据，写操作必须交给对应工具。"
+                        "你要按语义理解用户，不要依赖固定关键词；错别字、同音字、省略表达要尽量纠正。"
+                        "问候、感谢、确认、闲聊式开场应判为 general_chat，不要判为 capability_help。"
+                        "只有用户明确询问你会做什么、有什么功能、怎么使用 AI 助理时，才判为 capability_help。"
+                        "和门店经营、库存、采购、销售、财务、系统使用无关的问题判为 unknown，不要调用工具。"
                         "请根据已接入能力判断用户意图、工具名和参数。只能输出 JSON。\n"
                         f"Prompt 版本：{ASSISTANT_MAIN_AGENT_PROMPT_VERSION}\n"
                         f"{build_capability_prompt()}"
@@ -124,9 +130,15 @@ class DashScopeMainAgentClient:
                         f"是否上传图片：{'是' if has_images else '否'}\n\n"
                         f"ERP 上下文：{json.dumps(runtime_context.to_model_context() if runtime_context else {}, ensure_ascii=False)}\n\n"
                         f"最近对话：\n{_format_conversation_history(conversation_history or [])}\n\n"
+                        "决策原则：\n"
+                        "- 先像人一样理解这句话；不要因为系统有工具，就把每句话都塞进工具。\n"
+                        "- 如果只是“你好”“在吗”“谢谢”“你是谁”，输出 general_chat，tool_name 为 null。\n"
+                        "- 如果是“蛋炒饭怎么做”“奔驰 C 多少钱”等离开本系统业务范围的问题，输出 unknown，tool_name 为 null。\n"
+                        "- 如果用户表达了业务任务意图，即使有错别字也要按语义执行；例如“查留水”“查流谁”应理解为查询流水。\n"
+                        "- 如果用户要查数据但缺少期间，优先按本月；如果缺少对象但工具可按全部查询，就按全部查询。\n"
                         "意图取值：\n"
                         "- stock_in：采购入库、拍照入库、到货入库、上传车辆标签图片入库。\n"
-                        "- inventory_query：查询车型/颜色/库存数量，例如“金戈还有多少辆车”。\n"
+                        "- inventory_query：查询车型/颜色/库存数量，或上传车辆标签图片后问库存里有没有这台车。\n"
                         "- finance_query：查询收入、支出、净收入、赚了多少钱、亏赚情况。\n"
                         "- finance_detail_query：查询经营收支流水、收入明细、支出明细、未结清明细。\n"
                         "- business_overview：经营总览、今日/本月经营情况、待处理事项、库存风险。\n"
@@ -162,8 +174,12 @@ class DashScopeMainAgentClient:
                         '- 用户问“这个月收入多少”时，metric 为 "income"；问“支出多少”时，metric 为 "expense"。\n'
                         '- 用户问收入明细、支出明细、收支流水、财务流水、未结清明细时，输出 tool_name "finance_detail_lookup"，'
                         'arguments {"period":"today/this_month/last_month","entry_type":"全部/收入/支出","status":"全部/已结清/未结清","query":"关键词或null"}。\n'
+                        '- 用户把“流水”打成“留水”“流谁”“流氺”等明显同音错字时，仍按 finance_detail_query 处理，query 通常为 null。\n'
                         '- 用户问“库存里有多少车”时，输出 tool_name "vehicle_inventory_lookup"，'
                         'arguments {"scope":"all"}；问具体车型时，把原文放入 query。\n'
+                        '- 用户上传图片并问“库存里有没有这辆车/帮我看一下这台车在不在库存”时，'
+                        '输出 inventory_query 和 tool_name "vehicle_inventory_lookup"，不要判为 stock_in；'
+                        'arguments {"query":"用户原文","scope":"filtered"}。\n'
                         '- 用户问低库存、缺货、库存风险、资料缺失时，输出 tool_name "inventory_risk_lookup"，'
                         'arguments {"scope":"all/low_stock/out_of_stock/missing_profile","query":"车型关键词或null"}。\n'
                         '- 用户问商品资料、车型参数、颜色、售价、批发价时，输出 tool_name "product_info_lookup"，'
@@ -242,12 +258,14 @@ class DashScopeMainAgentClient:
                 {
                     "role": "system",
                     "content": (
-                        "你是 ComeBike 电动车门店经营系统里的 AI 总助理。"
+                        "你是金车管电动车门店经营系统里的 AI 总助理。"
                         f"Prompt 版本：{ASSISTANT_GENERAL_REPLY_PROMPT_VERSION}\n"
                         f"{build_capability_prompt()}\n"
                         f"最近对话：\n{_format_conversation_history(conversation_history or [])}\n"
-                        "不要编造业务数据；涉及具体库存、单据、客户、财务数据时，"
-                        "应提示用户说清楚查询对象，系统会调用工具查询。"
+                        "你可以自然聊天，但范围要收在电动车门店经营、系统使用、库存、采购、销售、财务、客户和日常经营决策。"
+                        "问候和寒暄要像正常助理一样简短回应，不要主动展开功能清单。"
+                        "不要编造业务数据；涉及具体库存、单据、客户、财务数据时，提示用户可以直接让你查询，系统会调用工具。"
+                        "如果用户问菜谱、通用汽车行情、娱乐新闻、无关知识等偏离系统业务的问题，礼貌说明这个问题不在金车管助理范围内，并引导回经营系统。"
                         "回答要简洁、自然、中文。"
                     ),
                 },
@@ -270,7 +288,7 @@ class DashScopeMainAgentClient:
             )
             response.raise_for_status()
 
-        return _extract_assistant_message_content(response.json()) or _fallback_general_reply()
+        return _extract_assistant_message_content(response.json()) or _fallback_general_reply(message)
 
 
 class MainAgentService:
@@ -410,7 +428,7 @@ class MainAgentService:
             )
             response = AssistantMainMessageOut(
                 intent="unknown",
-                message=_fallback_general_reply(),
+                message=_fallback_general_reply(normalized_message),
                 agent_trace=trace,
                 conversation_id=effective_conversation_id,
             )
@@ -673,7 +691,7 @@ class MainAgentService:
                     model=settings.ASSISTANT_MAIN_AGENT_MODEL,
                 )
             )
-            return _fallback_general_reply()
+            return _fallback_general_reply(message)
 
 
 def _normalize_or_create_conversation_id(value: str | None) -> str:
@@ -893,6 +911,11 @@ def _tool_result_waits_for_fields(message: str) -> bool:
 
 
 def _fallback_decide_intent(*, message: str, has_images: bool) -> MainAgentDecision:
+    if _looks_like_greeting_or_smalltalk(message):
+        return MainAgentDecision(intent="general_chat", summary="本地规则判断为普通对话", model=None)
+    if _looks_like_off_topic_request(message):
+        return MainAgentDecision(intent="unknown", summary="本地规则判断为非业务范围问题", model=None)
+
     for intent, summary in (
         ("risk_boundary", "本地规则判断为高风险动作边界"),
         ("purchase_order_draft", "本地规则判断为采购草稿生成"),
@@ -968,6 +991,7 @@ def _fallback_decide_intent(*, message: str, has_images: bool) -> MainAgentDecis
 
 
 def _looks_like_inventory_query(message: str) -> bool:
+    message = _normalize_intent_aliases(message)
     if not message:
         return False
     if re.search(r"(入库|采购入库|进货|到货|收货|录入|登记)", message):
@@ -1010,6 +1034,7 @@ def _looks_like_inventory_query(message: str) -> bool:
 
 
 def _looks_like_business_overview(message: str) -> bool:
+    message = _normalize_intent_aliases(message)
     if not message:
         return False
     if _looks_like_intent("todo_query", message):
@@ -1029,6 +1054,7 @@ def _looks_like_business_overview(message: str) -> bool:
 
 
 def _looks_like_finance_query(message: str) -> bool:
+    message = _normalize_intent_aliases(message)
     if not message:
         return False
     if re.search(r"(入库|采购入库|进货|到货|收货|录入|登记)", message):
@@ -1047,6 +1073,7 @@ def _looks_like_finance_query(message: str) -> bool:
 
 
 def _looks_like_capability_help(message: str) -> bool:
+    message = _normalize_intent_aliases(message)
     if not message:
         return False
     if _looks_like_intent("knowledge_query", message):
@@ -1054,7 +1081,55 @@ def _looks_like_capability_help(message: str) -> bool:
     return bool(re.search(r"(你会什么|能做什么|有什么功能|支持什么|怎么用|帮助|说明)", message))
 
 
+def _looks_like_greeting_or_smalltalk(message: str) -> bool:
+    normalized = re.sub(r"[\s，,。！？!?~～]+", "", message or "")
+    if not normalized:
+        return False
+    return bool(
+        re.fullmatch(
+            r"(你好|您好|在吗|在不在|哈喽|hello|hi|嗨|早|早上好|晚上好|谢谢|谢了|辛苦了|你是谁|你在吗)(啊|呀|呢|哈)?",
+            normalized,
+            flags=re.IGNORECASE,
+        )
+    )
+
+
+def _looks_like_off_topic_request(message: str) -> bool:
+    normalized = _normalize_intent_aliases(message)
+    if not normalized:
+        return False
+    if re.search(r"(库存|入库|出库|采购|销售|财务|流水|收支|客户|供应商|商品|车型|仓库|单据|门店|金车管)", normalized):
+        return False
+    return bool(
+        re.search(
+            r"(蛋炒饭|菜谱|怎么做饭|做菜|奔驰|宝马|奥迪|特斯拉|房价|股票|基金|彩票|电影|电视剧|明星|天气|旅游|机票|酒店)",
+            normalized,
+            flags=re.IGNORECASE,
+        )
+    )
+
+
+def _normalize_intent_aliases(message: str) -> str:
+    text = unicodedata.normalize("NFKC", message or "")
+    replacements = {
+        "留水": "流水",
+        "流谁": "流水",
+        "流氺": "流水",
+        "溜水": "流水",
+        "帐": "账",
+        "账目": "账",
+        "明係": "明细",
+        "明細": "明细",
+        "营收": "收入",
+        "营业额": "收入",
+    }
+    for source, target in replacements.items():
+        text = text.replace(source, target)
+    return text
+
+
 def _looks_like_high_risk_direct_action(message: str) -> bool:
+    message = _normalize_intent_aliases(message)
     return bool(
         re.search(
             r"(审批付款|确认付款|直接付款|通过审批|提交审批|审批通过|调整库存|改库存|修改库存|"
@@ -1066,6 +1141,7 @@ def _looks_like_high_risk_direct_action(message: str) -> bool:
 
 
 def _looks_like_intent(intent: AssistantIntent, message: str) -> bool:
+    message = _normalize_intent_aliases(message)
     if not message:
         return False
     if intent == "knowledge_query":
@@ -1086,7 +1162,10 @@ def _looks_like_intent(intent: AssistantIntent, message: str) -> bool:
             return False
         return bool(
             re.search(r"(流水|明细|记录|列表|哪几笔|哪些|每笔|逐笔)", message)
-            and re.search(r"(收入|支出|收支|财务|账|款|费用|开销|未结清|已结清)", message)
+            and (
+                "流水" in message
+                or re.search(r"(收入|支出|收支|财务|账|款|费用|开销|未结清|已结清)", message)
+            )
         )
     if intent == "purchase_detail_query":
         if _looks_like_intent("document_status_query", message):
@@ -1274,6 +1353,11 @@ def _stabilize_decision(
     message: str,
     has_images: bool,
 ) -> MainAgentDecision:
+    if _looks_like_greeting_or_smalltalk(message):
+        return replace(decision, intent="general_chat", tool_name=None, arguments={})
+    if _looks_like_off_topic_request(message):
+        return replace(decision, intent="unknown", tool_name=None, arguments={})
+
     for intent in (
         "risk_boundary",
         "purchase_order_draft",
@@ -1388,6 +1472,7 @@ def _tool_name_for_intent(intent: AssistantIntent) -> str | None:
 
 
 def _build_tool_arguments(intent: AssistantIntent, message: str) -> dict[str, Any]:
+    message = _normalize_intent_aliases(message)
     if intent == "purchase_order_draft":
         return _extract_purchase_order_draft_arguments(message)
     if intent == "stock_out_draft":
@@ -1957,6 +2042,7 @@ def _infer_inventory_risk_scope(message: str) -> str:
 
 
 def _extract_detail_query(message: str, *, extra_stop_words: tuple[str, ...]) -> str | None:
+    message = _normalize_intent_aliases(message)
     order_match = re.search(
         r"(?<![A-Z0-9])(?:CGXD|CGTH|CGHH|RK|CK|XSTH|XSHH|JY|CW)\d{8}\d+(?![A-Z0-9])",
         message,
@@ -1966,7 +2052,7 @@ def _extract_detail_query(message: str, *, extra_stop_words: tuple[str, ...]) ->
         return order_match.group(0).upper()
 
     cleaned = re.sub(
-        r"(帮我|帮忙|请|查一下|查询|看一下|看看|现在|一下|"
+        r"(帮我|帮忙|请|查一下|查询|查|看一下|看看|看|现在|一下|"
         r"这个月|本月|当月|今天|今日|当天|上个月|上月|"
         r"明细|流水|记录|列表|哪些|哪个|几张|几笔|多少|统计|情况|吗|？|\?)",
         "",
@@ -2128,10 +2214,13 @@ def _extract_labeled_sentence_value(message: str, *, labels: tuple[str, ...]) ->
     return value or None
 
 
-def _fallback_general_reply() -> str:
-    return (
-        format_capability_help()
-    )
+def _fallback_general_reply(message: str | None = None) -> str:
+    normalized = (message or "").strip()
+    if _looks_like_greeting_or_smalltalk(normalized):
+        return "你好，我在。你可以直接跟我说要查库存、看流水、看待办，或者先随便问一句业务上的事。"
+    if _looks_like_off_topic_request(normalized):
+        return "这个问题不太在金车管助理的范围内。我主要帮你处理门店经营、库存、采购、销售、财务和系统使用这些事。"
+    return "我在。你可以像正常说话一样告诉我要做什么；如果涉及具体业务数据，我会按权限去查系统里的数据。"
 
 
 def _extract_stock_in_context_override(message: str) -> StockInContextOverride:

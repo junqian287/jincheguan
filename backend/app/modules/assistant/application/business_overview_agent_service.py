@@ -17,13 +17,21 @@ class BusinessOverviewAgentService:
         overview = await DashboardService(self.db, self.current_user).get_overview()
         lines = [
             "当前经营概况：",
-            f"- 本月收入 {_format_money(overview.hero.month_income)}，支出 {_format_money(overview.hero.month_expense)}，净收入 {_format_money(overview.hero.month_net)}。",
-            f"- 当前整车库存 {overview.kpis.total_stock} 辆，库存成本约 {_format_money(overview.kpis.inventory_value)}。",
-            f"- 待处理单据 {overview.kpis.pending_documents} 个，未结清金额 {_format_money(overview.kpis.unsettled_amount)}。",
+            f"本月收入：{_format_money(overview.hero.month_income)}",
+            f"本月支出：{_format_money(overview.hero.month_expense)}",
+            f"本月净收入：{_format_money(overview.hero.month_net)}",
+            f"整车库存：{overview.kpis.total_stock} 辆",
+            f"库存成本：约 {_format_money(overview.kpis.inventory_value)}",
+            f"待处理单据：{overview.kpis.pending_documents} 个",
+            f"未结清金额：{_format_money(overview.kpis.unsettled_amount)}",
         ]
         if overview.kpis.low_stock_models or overview.kpis.out_of_stock_models:
-            lines.append(
-                f"- 库存风险：低库存车型 {overview.kpis.low_stock_models} 个，缺货车型 {overview.kpis.out_of_stock_models} 个。"
+            lines.extend(
+                [
+                    "库存风险：",
+                    f"- 低库存车型：{overview.kpis.low_stock_models} 个",
+                    f"- 缺货车型：{overview.kpis.out_of_stock_models} 个",
+                ]
             )
         if overview.todo_items:
             lines.append("")

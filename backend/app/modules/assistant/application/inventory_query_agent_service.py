@@ -8,8 +8,15 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
+from app.modules.assistant.application.stock_in_agent_service import (
+    DashScopeVehicleLabelClient,
+    UploadedAssistantImage,
+    VehicleLabelExtraction,
+)
 from app.modules.catalog.domain.vehicle import Vehicle
 from app.modules.identity.domain.user import User
+from app.modules.procurement.application.vin_ocr_service import normalize_frame_number_candidate
+from app.modules.procurement.domain.stock_in import StockInOrder, VehicleUnit
 
 
 @dataclass(frozen=True)
@@ -28,10 +35,16 @@ class InventoryVehicleSummary:
 
 
 class InventoryQueryAgentService:
-    def __init__(self, db: AsyncSession, current_user: User) -> None:
+    def __init__(
+        self,
+        db: AsyncSession,
+        current_user: User,
+        label_client: DashScopeVehicleLabelClient | None = None,
+    ) -> None:
         self.db = db
         self.current_user = current_user
         self.owner_user_id = current_user.scope_owner_user_id
+        self.label_client = label_client or DashScopeVehicleLabelClient()
 
     async def answer(self, message: str) -> str:
         vehicles = await self._load_vehicle_catalog()
@@ -41,6 +54,11 @@ class InventoryQueryAgentService:
         query = _extract_inventory_query_text(message)
         color_filter = _extract_known_color_filter(message, vehicles)
         all_inventory_query = _looks_like_all_inventory_query(message, query=query, color_filter=color_filter)
+        if not all_inventory_query and not query and not color_filter:
+            return (
+                "我还没识别到要查的车型、颜色或车架号。"
+                "可以直接告诉我车型/颜色，或者上传车辆标签照片，我会按车架号帮你查这台车。"
+            )
         matches = _match_inventory_vehicles(
             vehicles=vehicles,
             query=query,
@@ -84,6 +102,165 @@ class InventoryQueryAgentService:
             lines.append(f"还有 {len(summaries) - len(visible_summaries)} 个匹配车型未展开，可以把车型名说得更完整一点。")
         return "\n".join(lines)
 
+    async def answer_from_images(self, *, images: list[UploadedAssistantImage], message: str) -> str:
+        if not images:
+            return await self.answer(message)
+
+        answers: list[str] = []
+        image_count = len(images)
+        for index, image in enumerate(images, start=1):
+            try:
+                extraction = await self.label_client.extract(image)
+            except Exception:
+                answers.append(
+                    _format_image_prefix(index, image_count=image_count)
+                    + "图片识别失败，请重拍一张更清晰的车辆标签照片，或者直接输入车架号。"
+                )
+                continue
+            answers.append(
+                await self._answer_single_image(
+                    index=index,
+                    image_count=image_count,
+                    extraction=extraction,
+                )
+            )
+        return "\n\n".join(answers)
+
+    async def _answer_single_image(
+        self,
+        *,
+        index: int,
+        image_count: int,
+        extraction: VehicleLabelExtraction,
+    ) -> str:
+        frame_number = normalize_frame_number_candidate(extraction.raw_frame_number)
+        if not frame_number and not extraction.model_name and not extraction.color:
+            return (
+                _format_image_prefix(index, image_count=image_count)
+                + "我没有从图片里识别出可用于查询的车架号、车型或颜色。"
+                "请重拍车辆标签，或者直接输入车架号。"
+            )
+
+        if frame_number:
+            unit = await self._find_unit_by_frame_number(frame_number)
+            if unit is not None:
+                return _format_unit_inventory_answer(
+                    prefix=_format_image_prefix(index, image_count=image_count),
+                    unit=unit,
+                )
+
+        fallback = await self._format_same_model_fallback(
+            extraction=extraction,
+            frame_number=frame_number,
+        )
+        return _format_image_prefix(index, image_count=image_count) + fallback
+
+    async def _find_unit_by_frame_number(self, frame_number: str) -> VehicleUnit | None:
+        result = await self.db.execute(
+            select(VehicleUnit)
+            .join(StockInOrder, StockInOrder.id == VehicleUnit.order_id)
+            .where(
+                VehicleUnit.frame_number == frame_number,
+                StockInOrder.owner_user_id == self.owner_user_id,
+            )
+        )
+        return result.scalar_one_or_none()
+
+    async def _format_same_model_fallback(
+        self,
+        *,
+        extraction: VehicleLabelExtraction,
+        frame_number: str | None,
+    ) -> str:
+        vehicles = await self._load_vehicle_catalog()
+        if not vehicles:
+            if frame_number:
+                return "\n".join(
+                    [
+                        "没找到这台车的库存记录。",
+                        f"车架号：{frame_number}",
+                    ]
+                )
+            return "系统里还没有整车商品资料，暂时无法按车型继续匹配库存。"
+
+        query = _normalize_optional_inventory_text(extraction.model_name)
+        color_filter = _normalize_optional_inventory_text(extraction.color)
+        if not query and not color_filter:
+            if frame_number:
+                return "\n".join(
+                    [
+                        "没找到这台车的库存记录。",
+                        f"车架号：{frame_number}",
+                        "提示：车型和颜色识别不清，暂时不能继续查同款库存。",
+                    ]
+                )
+            return "图片里的车型和颜色不够明确，无法继续按同款库存查询。"
+
+        matches = _match_inventory_vehicles(
+            vehicles=vehicles,
+            query=query or "",
+            color_filter=color_filter,
+            all_inventory_query=False,
+        )
+        if not matches:
+            if frame_number:
+                return "\n".join(
+                    [
+                        "没找到这台车的库存记录。",
+                        f"车架号：{frame_number}",
+                        *_format_extraction_detail_lines(extraction),
+                        "同款库存：未找到",
+                    ]
+                )
+            return "\n".join(
+                [
+                    "没有匹配到同款库存。",
+                    *_format_extraction_detail_lines(extraction),
+                ]
+            )
+
+        summaries = [_build_vehicle_summary(vehicle, color_filter=color_filter) for vehicle in matches]
+        total_stock = sum(item.total_stock for item in summaries)
+        detail = _format_matched_inventory_summaries(summaries)
+        if frame_number:
+            lines = [
+                "没找到这台车的库存记录。",
+                f"车架号：{frame_number}",
+                *_format_extraction_detail_lines(extraction),
+            ]
+            if total_stock > 0:
+                return "\n".join(
+                    [
+                        *lines,
+                        f"同款库存：有，合计 {total_stock} 辆",
+                        f"明细：{detail}",
+                    ]
+                )
+            return "\n".join(
+                [
+                    *lines,
+                    "同款库存：车型存在，但库存为 0",
+                    f"明细：{detail}",
+                ]
+            )
+        lines = _format_extraction_detail_lines(extraction)
+        if total_stock > 0:
+            return "\n".join(
+                [
+                    "按图片查到同款库存。",
+                    *lines,
+                    f"库存：合计 {total_stock} 辆",
+                    f"明细：{detail}",
+                ]
+            )
+        return "\n".join(
+            [
+                "同款车型存在，但当前库存为 0。",
+                *lines,
+                f"明细：{detail}",
+            ]
+        )
+
     async def _load_vehicle_catalog(self) -> list[Vehicle]:
         result = await self.db.execute(
             select(Vehicle)
@@ -102,7 +279,12 @@ def _extract_inventory_query_text(message: str) -> str:
     text = re.sub(r"(库存里面|库存里|库存中|仓库里面|仓库里|店里|当前库存|现有库存)", "", text)
     text = re.sub(r"(都是什么车|都有什么车|有哪些车|什么车|所有车|全部车|整车)", "", text)
     text = re.sub(
-        r"(帮我|麻烦|请|看一下|查一下|查下|查询|看看|现在|当前|还有|剩余|剩下|库存|"
+        r"(有没有|有没|是否有|是否还有|这辆车|这个车|这台车|这车|该车|这一个|这台|这个|这)",
+        "",
+        text,
+    )
+    text = re.sub(
+        r"(你|您|帮我|麻烦|请|看一下|查一下|查下|查询|看看|现在|当前|还有|剩余|剩下|库存|"
         r"有多少|多少|几|辆|台|车|吗|呢|一下|里面|里|中|都|是|什么|有|的)",
         "",
         text,
@@ -164,13 +346,15 @@ def _match_inventory_vehicles(
 
 
 def _looks_like_all_inventory_query(message: str, *, query: str, color_filter: str | None) -> bool:
+    if _looks_like_specific_vehicle_reference(message):
+        return False
     if query:
         return False
     if color_filter:
         return bool(re.search(r"(库存|还有|剩余|多少|几辆|几台|哪些|什么车|有货)", message))
     return bool(
         re.search(r"(库存|仓库|店里|现有|当前)", message)
-        and re.search(r"(多少|几辆|几台|哪些|什么车|都有什么|都是什么|所有|全部)", message)
+        and re.search(r"(多少|几辆|几台|哪些|什么车|都有什么|都是什么|所有|全部|有没有车|有车|有货|没货)", message)
     )
 
 
@@ -221,6 +405,17 @@ def _format_sku_breakdown(skus: list[InventorySkuSummary]) -> str:
     return "，".join(f"{sku.color or '无颜色'} 0 辆" for sku in skus)
 
 
+def _format_matched_inventory_summaries(summaries: list[InventoryVehicleSummary]) -> str:
+    parts: list[str] = []
+    for item in summaries[:5]:
+        sku_text = _format_sku_breakdown(item.skus)
+        detail = f"（{sku_text}）" if sku_text else ""
+        parts.append(f"{item.model_name}：{item.total_stock} 辆{detail}")
+    if len(summaries) > 5:
+        parts.append(f"另有 {len(summaries) - 5} 个相近车型未展开")
+    return "；".join(parts)
+
+
 def _format_all_inventory_answer(
     *,
     summaries: list[InventoryVehicleSummary],
@@ -259,3 +454,67 @@ def _normalize_match_text(value: str | None) -> str:
         return ""
     normalized = unicodedata.normalize("NFKC", value).upper()
     return re.sub(r"[^0-9A-Z\u4E00-\u9FFF]", "", normalized)
+
+
+def _looks_like_specific_vehicle_reference(message: str) -> bool:
+    return bool(re.search(r"(这辆车|这个车|这台车|这车|该车|图片里.*车|照片里.*车|标签上.*车)", message))
+
+
+def _normalize_optional_inventory_text(value: str | None) -> str | None:
+    text = (value or "").strip()
+    return text or None
+
+
+def _format_image_prefix(index: int, *, image_count: int) -> str:
+    if image_count <= 1:
+        return ""
+    return f"第 {index} 张：\n"
+
+
+def _format_extraction_detail_lines(extraction: VehicleLabelExtraction) -> list[str]:
+    lines: list[str] = []
+    if extraction.model_name:
+        lines.append(f"车型：{extraction.model_name}")
+    if extraction.color:
+        lines.append(f"颜色：{extraction.color}")
+    if extraction.confidence is not None and extraction.confidence < 80:
+        lines.append("提示：图片识别置信度偏低，建议人工复核")
+    if extraction.warnings:
+        lines.append("提示：" + "；".join(extraction.warnings[:3]))
+    return lines
+
+
+def _format_unit_inventory_answer(
+    *,
+    prefix: str,
+    unit: VehicleUnit,
+) -> str:
+    if unit.status == "in_stock":
+        lines = [
+            "找到了，在库存里。",
+            f"车型：{unit.vehicle_name}",
+            f"颜色：{unit.sku_color or '未记录'}",
+            f"车架号：{unit.frame_number}",
+            f"仓库：{unit.warehouse_name}",
+            f"入库单：{unit.order_no}",
+        ]
+        return prefix + "\n".join(lines)
+    if unit.status == "out_stock":
+        lines = [
+            "查到了，但已经出库。",
+            f"车型：{unit.vehicle_name}",
+            f"颜色：{unit.sku_color or '未记录'}",
+            f"车架号：{unit.frame_number}",
+        ]
+        if unit.outbound_order_no:
+            lines.append(f"出库单：{unit.outbound_order_no}")
+        if unit.customer_name:
+            lines.append(f"客户：{unit.customer_name}")
+        return prefix + "\n".join(lines)
+    lines = [
+        "查到了，但记录已作废。",
+        f"车型：{unit.vehicle_name}",
+        f"颜色：{unit.sku_color or '未记录'}",
+        f"车架号：{unit.frame_number}",
+    ]
+    return prefix + "\n".join(lines)
