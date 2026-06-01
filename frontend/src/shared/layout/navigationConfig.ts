@@ -136,8 +136,8 @@ export const NAV_GROUP_BY_KEY = {
 } as const;
 
 export const DEFAULT_NAV_KEYS = [
-  "dashboard",
   "assistant",
+  "dashboard",
   "inventory",
   "reference",
   "stock",

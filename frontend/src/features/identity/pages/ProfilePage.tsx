@@ -4,6 +4,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import { Loader2, LogOut, ShieldCheck, User, Lock } from "lucide-react";
 import { useAuth } from "@/shared/auth";
 import { useUpdateOwnPassword, useUpdateProfile } from "@/features/identity";
+import { setAssistantPageContextOverride } from "@/features/assistant/lib/pageContext";
 
 export default function ProfilePage() {
   const { user, logout, refreshMe } = useAuth();
@@ -19,6 +20,22 @@ export default function ProfilePage() {
     setRealName(user?.real_name ?? "");
     setPhone(user?.phone ?? "");
     setCompanyName(user?.company_name ?? "");
+  }, [user]);
+
+  useEffect(() => {
+    return setAssistantPageContextOverride({
+      resource_type: "profile",
+      resource_id: user?.id ?? null,
+      filters: {
+        username: user?.username ?? null,
+        real_name: user?.real_name ?? null,
+        phone: user?.phone ?? null,
+        role: user?.role ?? null,
+        company_name: user?.company_name ?? null,
+        company_id: user?.company_id ?? null,
+        is_company_admin: user?.is_company_admin ?? false,
+      },
+    });
   }, [user]);
 
   async function handleProfileSubmit(e: React.FormEvent<HTMLFormElement>) {

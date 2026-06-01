@@ -25,6 +25,7 @@ import {
   useCreateAccount,
   useUpdateAccount,
 } from "@/features/finance";
+import { setAssistantPageContextOverride } from "@/features/assistant/lib/pageContext";
 import { PortalDropdown } from "@/shared/ui";
 import { formatPrice } from "@/shared/lib/utils";
 import { usePersistentPageState } from "@/shared/layout/hooks/usePersistentPageState";
@@ -60,6 +61,11 @@ export default function AccountsPage() {
   const accounts = useMemo(() => accountData?.items ?? [], [accountData]);
   const selectedAccount = accounts.find((item) => item.id === selectedAccountId) ?? accounts[0] ?? null;
   const transactions = transactionData?.items ?? [];
+  const assistantContextAccount = adjustDialog.open
+    ? adjustDialog.account
+    : walletDialog.open
+      ? walletDialog.account
+      : selectedAccount;
 
   useEffect(() => {
     if (!selectedAccountId && accounts[0]) {
@@ -70,6 +76,23 @@ export default function AccountsPage() {
       setSelectedAccountId(accounts[0]?.id);
     }
   }, [accounts, selectedAccountId, setSelectedAccountId]);
+
+  useEffect(() => {
+    if (!assistantContextAccount) return undefined;
+
+    return setAssistantPageContextOverride({
+      resource_type: "account",
+      resource_id: assistantContextAccount.id,
+      filters: {
+        account_id: assistantContextAccount.id,
+        account_name: assistantContextAccount.name,
+        account: assistantContextAccount.name,
+        name: assistantContextAccount.name,
+        account_type: assistantContextAccount.account_type,
+        status: assistantContextAccount.status,
+      },
+    });
+  }, [assistantContextAccount]);
 
   async function handleWalletSubmit(payload: AccountPayload) {
     if (walletDialog.account) {

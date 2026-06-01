@@ -1,4 +1,4 @@
-# ComeBike — 电动车门店经营系统
+# 金车管 — 电动车门店经营系统
 
 ## 快速启动
 
@@ -195,7 +195,7 @@ npm run smoke
 ## 项目结构
 
 ```
-ComeBike/
+jincheguan/
 ├── backend/
 │   ├── app/
 │   │   ├── bootstrap/       # FastAPI 应用装配与路由聚合

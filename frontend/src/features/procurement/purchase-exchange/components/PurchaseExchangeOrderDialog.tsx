@@ -19,6 +19,7 @@ import {
   type PortalDropdownOption as DropdownOption,
 } from "@/shared/ui";
 import { SupplierQuickCreateDialog } from "@/features/partners";
+import { setAssistantPageContextOverride } from "@/features/assistant/lib/pageContext";
 import { fetchPurchaseExchangeProductOptions } from "@/features/procurement/purchase-exchange/api/purchase-exchange";
 import {
   PURCHASE_EXCHANGE_PRODUCT_OPTIONS_KEY,
@@ -338,6 +339,47 @@ export function PurchaseExchangeOrderDialog({
       })),
     [vehicleOptions]
   );
+
+  useEffect(() => {
+    if (!open) return undefined;
+
+    return setAssistantPageContextOverride({
+      resource_type: order?.id ? "purchase_exchange_order" : "purchase_exchange_form",
+      resource_id: order?.id ?? null,
+      filters: {
+        order_id: order?.id ?? null,
+        order_no: order?.order_no ?? null,
+        supplier_name: form.supplier_name.trim() || null,
+        warehouse_name: form.warehouse_name.trim() || null,
+        handler_name: form.handler_name.trim() || null,
+        remark: form.remark.trim() || null,
+        purchase_exchange_form_items: form.items
+          .map((row) => {
+            const fromProduct = row.from_sku_id ? productMap[row.from_sku_id] ?? null : null;
+            const toProduct = row.to_sku_id ? productMap[row.to_sku_id] ?? null : null;
+            const fromVehicle = row.from_vehicle_id ? vehicleMap[row.from_vehicle_id] ?? null : null;
+            const toVehicle = row.to_vehicle_id ? vehicleMap[row.to_vehicle_id] ?? null : null;
+            return {
+              from_sku_id: row.from_sku_id || null,
+              from_product_query: fromProduct?.model_name ?? fromVehicle?.model_name ?? null,
+              from_color: fromProduct?.color ?? null,
+              to_sku_id: row.to_sku_id || null,
+              to_product_query: toProduct?.model_name ?? toVehicle?.model_name ?? null,
+              to_color: toProduct?.color ?? null,
+              quantity: parseQuantity(row.quantity),
+              difference_amount: parseMoney(row.difference_amount),
+            };
+          })
+          .filter(
+            (item) =>
+              item.from_sku_id ||
+              item.from_product_query ||
+              item.to_sku_id ||
+              item.to_product_query
+          ),
+      },
+    });
+  }, [form, open, order?.id, order?.order_no, productMap, vehicleMap]);
 
   if (!open) return null;
   const supplierOptions = (meta?.suppliers ?? []).map((supplier) => ({

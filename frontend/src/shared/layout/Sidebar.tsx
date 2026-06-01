@@ -73,7 +73,7 @@ export function Sidebar({
     .filter((key) => key !== "settings")
     .filter((key) => !(key === "accounts" && orderedKeys.includes("finance")))
     .filter((key) => !(key === "system-users" && orderedKeys.includes("settings")));
-  const visibleKeys = ["dashboard", ...normalizedOrderedKeys.filter((key) => key !== "dashboard")]
+  const visibleKeys = ensureDashboardNavKey(normalizedOrderedKeys)
     .filter((key) => canAccessNavKey(user, key))
     .filter(Boolean);
   const navItems = visibleKeys
@@ -377,9 +377,22 @@ function ensureRequiredNavKeys(keys: string[]): string[] {
     return ["assistant", ...keys];
   }
   return [
-    ...keys.slice(0, dashboardIndex + 1),
     "assistant",
+    ...keys.slice(0, dashboardIndex + 1),
     ...keys.slice(dashboardIndex + 1),
+  ];
+}
+
+function ensureDashboardNavKey(keys: string[]): string[] {
+  if (keys.includes("dashboard")) return keys;
+  const assistantIndex = keys.indexOf("assistant");
+  if (assistantIndex < 0) {
+    return ["dashboard", ...keys];
+  }
+  return [
+    ...keys.slice(0, assistantIndex + 1),
+    "dashboard",
+    ...keys.slice(assistantIndex + 1),
   ];
 }
 

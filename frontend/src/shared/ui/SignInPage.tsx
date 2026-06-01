@@ -43,7 +43,7 @@ export interface SignInPageProps {
 
 export function SignInPage({
   title = "欢迎回来",
-  description = "输入账号信息，继续进入 金车管 门店经营系统。",
+  description = "输入账号信息，继续进入金车管门店经营系统。",
   onSignIn,
   onResetPassword,
   onCreateAccount,
@@ -118,7 +118,7 @@ export function SignInPage({
           <div className="space-y-3">
             <div className="h-px w-12 bg-[var(--color-rail-ink-subtle)]/40" />
             <div className="font-mono text-[11px] leading-tight tracking-wide text-[var(--color-rail-ink-subtle)]">
-              © {new Date().getFullYear()} 金车管.
+              © {new Date().getFullYear()} 金车管。
             </div>
           </div>
         </div>

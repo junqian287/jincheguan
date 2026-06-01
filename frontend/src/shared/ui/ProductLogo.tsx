@@ -1,8 +1,8 @@
 import Image from "next/image";
 import { cn } from "@/shared/lib/utils";
 
-export const PRODUCT_LOGO_SRC = "/brand/comebike-logo.png";
-export const PRODUCT_LOGO_MARK_SRC = "/brand/comebike-logo-mark.png";
+export const PRODUCT_LOGO_SRC = "/brand/jincheguan-logo.png";
+export const PRODUCT_LOGO_MARK_SRC = "/brand/jincheguan-logo-mark.png";
 export const PRODUCT_NAME = "金车管";
 
 interface ProductLogoProps {

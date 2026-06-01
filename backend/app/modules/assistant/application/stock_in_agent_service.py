@@ -180,7 +180,12 @@ class AssistantStockInAgentService:
             context is not None
             and context.task_type == "stock_in"
             and context.status
-            in {"waiting_for_vehicle_info", "waiting_for_supplier", "waiting_for_unit_cost"}
+            in {
+                "waiting_for_vehicle_info",
+                "waiting_for_supplier",
+                "waiting_for_unit_cost",
+                "waiting_for_confirmation",
+            }
         )
 
     async def prepare_stock_in(
@@ -247,7 +252,49 @@ class AssistantStockInAgentService:
     ) -> tuple[AssistantAutoStockInOut, AssistantStockInPrepareOut]:
         normalized_message = (message or "").strip()
         context = await self.memory.load_task_context(conversation_id)
-        context_prepared = _load_prepared_from_context(context.payload if context is not None else None)
+        context_payload = context.payload if context is not None and isinstance(context.payload, dict) else {}
+        context_prepared = _load_prepared_from_context(context_payload)
+        saved_unit_costs = _load_unit_costs_from_context(context_payload)
+        is_waiting_for_confirmation = bool(
+            context is not None
+            and context.task_type == "stock_in"
+            and context.status == "waiting_for_confirmation"
+            and context_prepared is not None
+        )
+        is_confirming_saved_stock_in = bool(
+            is_waiting_for_confirmation
+            and not images
+            and _looks_like_stock_in_confirmation(normalized_message)
+        )
+        if is_waiting_for_confirmation and not images and not is_confirming_saved_stock_in:
+            prepared = await self._prepare_from_existing_rows(
+                rows=context_prepared.rows,
+                supplier_name=context_prepared.draft_payload.supplier_name,
+                warehouse_name=context_prepared.draft_payload.warehouse_name,
+            )
+            records = _build_pending_auto_records(
+                _collect_auto_confirmable_rows(prepared.rows),
+                saved_unit_costs,
+            )
+            issues = _build_auto_issues(prepared.rows)
+            confirmation_message = str(
+                context_payload.get("confirmation_message")
+                or _format_confirmation_message(
+                    supplier_name=_normalize_optional_text(prepared.draft_payload.supplier_name) or "未填写",
+                    warehouse_name=_normalize_optional_text(prepared.draft_payload.warehouse_name) or "主仓库",
+                    records=records,
+                    issues=issues,
+                )
+            )
+            return (
+                AssistantAutoStockInOut(
+                    status="waiting_for_confirmation",
+                    message=confirmation_message,
+                    records=records,
+                    issues=issues,
+                ),
+                prepared,
+            )
         if images:
             prepared = await self.prepare_stock_in(
                 images=images,
@@ -276,7 +323,11 @@ class AssistantStockInAgentService:
 
         missing_vehicle_groups = _collect_missing_vehicle_groups(prepared.rows)
         if missing_vehicle_groups:
-            vehicle_inputs = _parse_vehicle_info_inputs(normalized_message, missing_vehicle_groups)
+            vehicle_inputs = (
+                _load_vehicle_inputs_from_context(context_payload)
+                if is_confirming_saved_stock_in
+                else _parse_vehicle_info_inputs(normalized_message, missing_vehicle_groups)
+            )
             incomplete_groups = [
                 group
                 for group in missing_vehicle_groups
@@ -297,6 +348,34 @@ class AssistantStockInAgentService:
                     prepared,
                 )
 
+            if not is_confirming_saved_stock_in:
+                confirmation_message = _format_catalog_confirmation_message(
+                    vehicle_groups=missing_vehicle_groups,
+                    vehicle_inputs=vehicle_inputs,
+                    sku_color_groups=[],
+                    prepared=prepared,
+                )
+                await self.memory.save_stock_in_context(
+                    conversation_id=conversation_id,
+                    status="waiting_for_confirmation",
+                    prepared=prepared,
+                    extra_payload={
+                        "tool_name": "stock_in_auto",
+                        "arguments": {"mode": "auto_stock_in"},
+                        "vehicle_inputs": _dump_vehicle_inputs(vehicle_inputs),
+                        "message": normalized_message,
+                        "confirmation_message": confirmation_message,
+                    },
+                )
+                return (
+                    AssistantAutoStockInOut(
+                        status="waiting_for_confirmation",
+                        message=confirmation_message,
+                        issues=_build_auto_issues(prepared.rows),
+                    ),
+                    prepared,
+                )
+
             await self._create_missing_vehicles(missing_vehicle_groups, vehicle_inputs)
             prepared = await self._prepare_from_existing_rows(
                 rows=prepared.rows,
@@ -306,6 +385,33 @@ class AssistantStockInAgentService:
 
         missing_sku_color_groups = _collect_missing_sku_color_groups(prepared.rows)
         if missing_sku_color_groups:
+            if not is_confirming_saved_stock_in:
+                confirmation_message = _format_catalog_confirmation_message(
+                    vehicle_groups=[],
+                    vehicle_inputs={},
+                    sku_color_groups=missing_sku_color_groups,
+                    prepared=prepared,
+                )
+                await self.memory.save_stock_in_context(
+                    conversation_id=conversation_id,
+                    status="waiting_for_confirmation",
+                    prepared=prepared,
+                    extra_payload={
+                        "tool_name": "stock_in_auto",
+                        "arguments": {"mode": "auto_stock_in"},
+                        "message": normalized_message,
+                        "confirmation_message": confirmation_message,
+                    },
+                )
+                return (
+                    AssistantAutoStockInOut(
+                        status="waiting_for_confirmation",
+                        message=confirmation_message,
+                        issues=_build_auto_issues(prepared.rows),
+                    ),
+                    prepared,
+                )
+
             added_color_count = await self._create_missing_sku_colors(missing_sku_color_groups)
             if added_color_count:
                 prepared = await self._prepare_from_existing_rows(
@@ -343,7 +449,13 @@ class AssistantStockInAgentService:
             )
 
         unit_cost_requirements = _collect_unit_cost_requirements(confirmable_rows)
-        unit_costs = _parse_unit_costs(normalized_message, unit_cost_requirements)
+        cost_source_message = (
+            str(context_payload.get("message") or "")
+            if is_confirming_saved_stock_in and context_payload.get("message")
+            else normalized_message
+        )
+        parsed_unit_costs = _parse_unit_costs(cost_source_message, unit_cost_requirements)
+        unit_costs = {**saved_unit_costs, **parsed_unit_costs}
         unit_cost_hints = await self._load_unit_cost_hints(unit_cost_requirements)
         missing_costs = [
             requirement
@@ -361,6 +473,37 @@ class AssistantStockInAgentService:
                     status="waiting_for_unit_cost",
                     message=_format_unit_cost_question(missing_costs, unit_cost_hints),
                     issues=_build_auto_issues(prepared.rows),
+                ),
+                prepared,
+            )
+
+        if not is_confirming_saved_stock_in:
+            records = _build_pending_auto_records(confirmable_rows, unit_costs)
+            issues = _build_auto_issues(prepared.rows)
+            confirmation_message = _format_confirmation_message(
+                supplier_name=supplier,
+                warehouse_name=_normalize_optional_text(prepared.draft_payload.warehouse_name) or "主仓库",
+                records=records,
+                issues=issues,
+            )
+            await self.memory.save_stock_in_context(
+                conversation_id=conversation_id,
+                status="waiting_for_confirmation",
+                prepared=prepared,
+                extra_payload={
+                    "tool_name": "stock_in_auto",
+                    "arguments": {"mode": "auto_stock_in"},
+                    "unit_costs": {key: str(value) for key, value in unit_costs.items()},
+                    "message": normalized_message,
+                    "confirmation_message": confirmation_message,
+                },
+            )
+            return (
+                AssistantAutoStockInOut(
+                    status="waiting_for_confirmation",
+                    message=confirmation_message,
+                    records=records,
+                    issues=issues,
                 ),
                 prepared,
             )
@@ -1017,6 +1160,54 @@ def _load_prepared_from_context(payload: dict[str, Any] | None) -> AssistantStoc
         return None
 
 
+def _load_unit_costs_from_context(payload: dict[str, Any] | None) -> dict[str, Decimal]:
+    if not isinstance(payload, dict):
+        return {}
+    raw_unit_costs = payload.get("unit_costs")
+    if not isinstance(raw_unit_costs, dict):
+        return {}
+    unit_costs: dict[str, Decimal] = {}
+    for key, value in raw_unit_costs.items():
+        try:
+            unit_costs[str(key)] = Decimal(str(value))
+        except Exception:
+            continue
+    return unit_costs
+
+
+def _load_vehicle_inputs_from_context(payload: dict[str, Any] | None) -> dict[str, VehicleInfoInput]:
+    if not isinstance(payload, dict):
+        return {}
+    raw_inputs = payload.get("vehicle_inputs")
+    if not isinstance(raw_inputs, dict):
+        return {}
+    vehicle_inputs: dict[str, VehicleInfoInput] = {}
+    for key, value in raw_inputs.items():
+        if not isinstance(value, dict):
+            continue
+        vehicle_inputs[str(key)] = VehicleInfoInput(
+            brand=_normalize_optional_text(value.get("brand")),
+            model_name=_normalize_optional_text(value.get("model_name")),
+            color=_normalize_optional_text(value.get("color")),
+            vehicle_category=_normalize_optional_text(value.get("vehicle_category")),
+            vehicle_type=_normalize_optional_text(value.get("vehicle_type")),
+        )
+    return vehicle_inputs
+
+
+def _dump_vehicle_inputs(vehicle_inputs: dict[str, VehicleInfoInput]) -> dict[str, dict[str, str | None]]:
+    return {
+        key: {
+            "brand": value.brand,
+            "model_name": value.model_name,
+            "color": value.color,
+            "vehicle_category": value.vehicle_category,
+            "vehicle_type": value.vehicle_type,
+        }
+        for key, value in vehicle_inputs.items()
+    }
+
+
 def _build_auto_stock_in_payload(
     *,
     rows: list[AssistantStockInPreparedRow],
@@ -1302,6 +1493,26 @@ def _extract_decimal_values(text: str) -> list[Decimal]:
     return values
 
 
+def _looks_like_stock_in_confirmation(message: str) -> bool:
+    normalized = re.sub(r"[\s，,。.!！?？]", "", message or "")
+    return normalized in {
+        "确认",
+        "确定",
+        "可以",
+        "执行",
+        "提交",
+        "确认执行",
+        "确定执行",
+        "确认提交",
+        "确认入库",
+        "确认入库单",
+        "是的",
+        "对",
+        "没问题",
+        "继续",
+    }
+
+
 def _format_unit_cost_question(
     requirements: list[UnitCostRequirement],
     unit_cost_hints: dict[str, Decimal] | None = None,
@@ -1369,6 +1580,106 @@ def _build_auto_records(order: Any) -> list[AssistantAutoStockInRecord]:
                 )
             )
     return records
+
+
+def _build_pending_auto_records(
+    rows: list[AssistantStockInPreparedRow],
+    unit_costs: dict[str, Decimal],
+) -> list[AssistantAutoStockInRecord]:
+    records: list[AssistantAutoStockInRecord] = []
+    for row in rows:
+        if not _row_auto_confirmable(row):
+            continue
+        unit_cost = unit_costs.get(_unit_cost_key(row))
+        if unit_cost is None or not row.frame_number:
+            continue
+        records.append(
+            AssistantAutoStockInRecord(
+                model_name=row.system_model_name or row.model_name or "未识别车型",
+                color=row.system_color or row.color,
+                frame_number=row.frame_number,
+                unit_cost=unit_cost,
+            )
+        )
+    return records
+
+
+def _format_catalog_confirmation_message(
+    *,
+    vehicle_groups: list[MissingVehicleGroup],
+    vehicle_inputs: dict[str, VehicleInfoInput],
+    sku_color_groups: list[MissingSkuColorGroup],
+    prepared: AssistantStockInPrepareOut,
+) -> str:
+    lines = ["我准备先补齐商品资料，确认后再继续处理这批入库："]
+    if vehicle_groups:
+        lines.append("")
+        lines.append("将创建车型：")
+        for index, group in enumerate(vehicle_groups, start=1):
+            vehicle_input = vehicle_inputs.get(group.key)
+            lines.append(
+                f"{index}. "
+                f"品牌：{vehicle_input.brand if vehicle_input else '未填写'}，"
+                f"车型：{(vehicle_input.model_name if vehicle_input else None) or group.model_name or '未识别车型'}，"
+                f"颜色：{(vehicle_input.color if vehicle_input else None) or group.color or '未识别颜色'}"
+            )
+            if vehicle_input and vehicle_input.vehicle_category:
+                lines.append(f"   车辆大类：{vehicle_input.vehicle_category}")
+            if vehicle_input and vehicle_input.vehicle_type:
+                lines.append(f"   车型分类：{vehicle_input.vehicle_type}")
+    if sku_color_groups:
+        lines.append("")
+        lines.append("将新增车型颜色：")
+        for index, group in enumerate(sku_color_groups, start=1):
+            lines.append(f"{index}. 车型：{group.model_name or '未识别车型'}，颜色：{group.color}")
+
+    supplier_name = _normalize_optional_text(prepared.draft_payload.supplier_name)
+    warehouse_name = _normalize_optional_text(prepared.draft_payload.warehouse_name) or "主仓库"
+    lines.extend(
+        [
+            "",
+            f"供应商：{supplier_name or '待确认'}",
+            f"仓库：{warehouse_name}",
+            "确认后会写入商品资料；如果入库信息也已齐全，我会继续创建并确认入库单。",
+            "请回复“确认”执行，或回复“取消”。",
+        ]
+    )
+    return "\n".join(lines)
+
+
+def _format_confirmation_message(
+    *,
+    supplier_name: str,
+    warehouse_name: str,
+    records: list[AssistantAutoStockInRecord],
+    issues: list[AssistantAutoStockInIssue],
+) -> str:
+    lines = [
+        "我准备为这批车辆创建并确认入库单，确认后会写入库存：",
+        f"供应商：{supplier_name}",
+        f"仓库：{warehouse_name}",
+        f"入库数量：{len(records)} 辆",
+    ]
+    if records:
+        lines.append("")
+        lines.append("入库明细：")
+        for index, record in enumerate(records, start=1):
+            lines.extend(
+                [
+                    f"{index}. 车型：{record.model_name or '未识别车型'}",
+                    f"   颜色：{record.color or '未识别颜色'}",
+                    f"   车架号：{record.frame_number}",
+                    f"   进价：{record.unit_cost}",
+                ]
+            )
+    if issues:
+        lines.append("")
+        lines.append(f"不会入库 {len(issues)} 项：")
+        for index, issue in enumerate(issues, start=1):
+            lines.extend(_format_auto_issue_lines(index, issue))
+    lines.append("")
+    lines.append("请回复“确认”执行，或回复“取消”。")
+    return "\n".join(lines)
 
 
 def _format_completed_message(

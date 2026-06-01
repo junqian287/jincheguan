@@ -1,4 +1,4 @@
-# ComeBike ERP 设计系统
+# 金车管 ERP 设计系统
 
 > 面向开发者、设计者和 AI agent 的可执行 UI 规范。路径、CSS token、类名保持英文，解释全部使用中文。
 

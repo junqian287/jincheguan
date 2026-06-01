@@ -63,7 +63,7 @@ export default function ApplyPage() {
     {
       num: 3,
       title: "登录系统开始使用",
-      desc: "账号开通后，即可进入 ComeBike ERP。",
+      desc: "账号开通后，即可进入金车管 ERP。",
       action: "ghost" as const,
       actionLabel: "前往登录",
       status: "pending" as const,
@@ -126,7 +126,7 @@ export default function ApplyPage() {
             className="font-bold leading-[0.95] tracking-[-0.05em]"
             style={{ fontSize: 48, color: "rgba(0,0,0,0.92)" }}
           >
-            开始试用 ComeBike
+            开始试用金车管
           </h1>
           <p
             className="mt-4 max-w-[420px] font-normal"
@@ -384,7 +384,7 @@ export default function ApplyPage() {
                     </span>
                   </div>
                   <p className="mt-2 text-[13px]" style={{ color: "rgba(0,0,0,0.42)" }}>
-                    即可登录 ComeBike ERP
+                    即可登录金车管 ERP
                   </p>
                 </div>
               </div>

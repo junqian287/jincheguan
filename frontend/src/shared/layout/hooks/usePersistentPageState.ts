@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from "react";
 
-const PAGE_STATE_PREFIX = "comebike.pageState.v1";
+const PAGE_STATE_PREFIX = "jincheguan.pageState.v1";
 
 type InitialState<T> = T | (() => T);
 

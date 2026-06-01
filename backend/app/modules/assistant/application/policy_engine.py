@@ -21,6 +21,7 @@ class AssistantPolicyDecision:
 class AssistantToolPolicy:
     required_permissions: tuple[PermissionCode, ...] = ()
     any_permissions: tuple[PermissionCode, ...] = ()
+    requires_platform_admin: bool = False
     risk_level: AssistantRiskLevel = "L1"
     write: bool = False
     requires_confirmation: bool = False
@@ -28,6 +29,12 @@ class AssistantToolPolicy:
 
 class AssistantPolicyEngine:
     def evaluate(self, *, current_user: User, policy: AssistantToolPolicy) -> AssistantPolicyDecision:
+        if policy.requires_platform_admin and not current_user.is_platform_admin:
+            return AssistantPolicyDecision(
+                allowed=False,
+                reason="只有平台管理员可以使用这个 AI 工具。",
+            )
+
         missing_permissions = [
             permission
             for permission in policy.required_permissions

@@ -42,6 +42,7 @@ import {
   useFinancialStats,
   useUpdateFinancialRecord,
 } from "@/features/finance";
+import { setAssistantPageContextOverride } from "@/features/assistant/lib/pageContext";
 import { useAuth } from "@/shared/auth";
 import { PortalDropdown } from "@/shared/ui";
 import { formatPrice } from "@/shared/lib/utils";
@@ -407,6 +408,29 @@ export default function FinancePage() {
         }
       : null
   );
+  const assistantContextRecord = paymentDialog.open
+    ? paymentDialog.record
+    : dialog.open
+      ? dialog.record
+      : null;
+
+  useEffect(() => {
+    if (!assistantContextRecord) return undefined;
+
+    return setAssistantPageContextOverride({
+      resource_type: "financial_record",
+      resource_id: assistantContextRecord.id,
+      filters: {
+        record_id: assistantContextRecord.id,
+        record_no: assistantContextRecord.record_no,
+        financial_record_no: assistantContextRecord.record_no,
+        entry_type: assistantContextRecord.entry_type,
+        status: assistantContextRecord.status,
+        counterparty_name: assistantContextRecord.counterparty_name,
+        related_order_no: assistantContextRecord.related_order_no,
+      },
+    });
+  }, [assistantContextRecord]);
 
   const rows = listData?.items ?? [];
   const total = listData?.total ?? 0;

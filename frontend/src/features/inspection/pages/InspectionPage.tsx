@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { CalendarClock, ClipboardCheck, Loader2, Search } from "lucide-react";
 import { InspectionTaskDialog } from "@/features/inspection/components/InspectionTaskDialog";
@@ -16,6 +16,11 @@ import {
   useSubmitInspectionResults,
   useUpdatePlateSelectionSchedule,
 } from "@/features/inspection/hooks/useInspection";
+import type {
+  InspectionPendingVehicle,
+  VehicleInspectionTaskDetail,
+} from "@/features/inspection/types/inspection";
+import { setAssistantPageContextOverride } from "@/features/assistant/lib/pageContext";
 import { usePersistentPageState } from "@/shared/layout/hooks/usePersistentPageState";
 import { PortalDropdown } from "@/shared/ui";
 
@@ -52,6 +57,7 @@ export default function InspectionPage() {
   const [selectedFrames, setSelectedFrames] = useState<Set<string>>(new Set());
   const [taskDialogOpen, setTaskDialogOpen] = useState(false);
   const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null);
+  const [selectedPlateFrame, setSelectedPlateFrame] = useState<string | null>(null);
   const [plateInputs, setPlateInputs] = useState<Record<string, string>>({});
   const [plateScheduleInputs, setPlateScheduleInputs] = useState<Record<string, string>>({});
   const [plateScheduleSiteInputs, setPlateScheduleSiteInputs] = useState<Record<string, string>>({});
@@ -72,7 +78,9 @@ export default function InspectionPage() {
   const recordPlate = useRecordPlateNumber();
   const shipPlate = useMarkPlateShipped();
 
-  const pendingRows = pendingQuery.data?.items ?? [];
+  const pendingRows = useMemo(() => pendingQuery.data?.items ?? [], [pendingQuery.data?.items]);
+  const taskRows = useMemo(() => tasksQuery.data?.items ?? [], [tasksQuery.data?.items]);
+  const plateRows = useMemo(() => plateQuery.data?.items ?? [], [plateQuery.data?.items]);
   const plateSiteOptions = useMemo(
     () => (plateSitesQuery.data?.items ?? []).map((item) => ({ value: item.id, label: item.name })),
     [plateSitesQuery.data?.items]
@@ -92,6 +100,77 @@ export default function InspectionPage() {
   }
 
   const selectedList = useMemo(() => Array.from(selectedFrames), [selectedFrames]);
+  const selectedPendingRows = useMemo(
+    () => selectedList.map((frame) => pendingRows.find((row) => row.frame_number === frame)).filter(Boolean) as InspectionPendingVehicle[],
+    [pendingRows, selectedList]
+  );
+  const selectedTask = useMemo(
+    () => taskRows.find((item) => item.id === selectedTaskId) ?? null,
+    [selectedTaskId, taskRows]
+  );
+  const selectedPlateRow = useMemo(
+    () => plateRows.find((row) => row.frame_number === selectedPlateFrame) ?? null,
+    [plateRows, selectedPlateFrame]
+  );
+
+  useEffect(() => {
+    if (tab === "pending" && selectedPendingRows.length > 0) {
+      return setAssistantPageContextOverride({
+        resource_type: "vehicle_unit",
+        resource_id: selectedPendingRows.length === 1 ? selectedPendingRows[0].frame_number : null,
+        filters: {
+          frame_numbers: selectedPendingRows.map((row) => row.frame_number),
+          frame_number: selectedPendingRows.length === 1 ? selectedPendingRows[0].frame_number : undefined,
+          vehicle_name: selectedPendingRows.length === 1 ? selectedPendingRows[0].vehicle_name : undefined,
+          customer_name: selectedPendingRows.length === 1 ? selectedPendingRows[0].customer_name : undefined,
+          outbound_order_no: selectedPendingRows.length === 1 ? selectedPendingRows[0].outbound_order_no : undefined,
+          inspection_status: selectedPendingRows.length === 1 ? selectedPendingRows[0].inspection_status : undefined,
+          plate_status: selectedPendingRows.length === 1 ? selectedPendingRows[0].plate_status : undefined,
+          workflow: "inspection_pending",
+        },
+      });
+    }
+
+    if (tab === "tasks" && selectedTaskId) {
+      const task = taskDetailQuery.data as VehicleInspectionTaskDetail | undefined;
+      const frameNumbers = task?.items.map((item) => item.frame_number) ?? [];
+      return setAssistantPageContextOverride({
+        resource_type: "inspection_task",
+        resource_id: selectedTaskId,
+        filters: {
+          task_id: selectedTaskId,
+          task_no: selectedTask?.task_no,
+          status: task?.status ?? selectedTask?.status,
+          frame_numbers: frameNumbers,
+          frame_number: frameNumbers.length === 1 ? frameNumbers[0] : undefined,
+          inspection_site_id: selectedTask?.inspection_site_id,
+          inspector_id: selectedTask?.inspector_id,
+          workflow: "inspection_task",
+        },
+      });
+    }
+
+    if (tab === "plate" && selectedPlateRow) {
+      return setAssistantPageContextOverride({
+        resource_type: "vehicle_unit",
+        resource_id: selectedPlateRow.frame_number,
+        filters: {
+          frame_number: selectedPlateRow.frame_number,
+          vehicle_name: selectedPlateRow.vehicle_name,
+          customer_name: selectedPlateRow.customer_name,
+          outbound_order_no: selectedPlateRow.outbound_order_no,
+          inspection_status: selectedPlateRow.inspection_status,
+          plate_status: selectedPlateRow.plate_status,
+          plate_number: selectedPlateRow.plate_number ?? undefined,
+          plate_selection_scheduled_at: selectedPlateRow.plate_selection_scheduled_at ?? undefined,
+          plate_selection_site_id: selectedPlateRow.plate_selection_site_id ?? undefined,
+          workflow: "plate",
+        },
+      });
+    }
+
+    return undefined;
+  }, [selectedPendingRows, selectedPlateRow, selectedTask, selectedTaskId, tab, taskDetailQuery.data]);
 
   return (
     <div className="flex h-full flex-col" style={{ backgroundColor: "var(--color-canvas)" }}>
@@ -235,14 +314,14 @@ export default function InspectionPage() {
                         <Loader2 className="mx-auto animate-spin" />
                       </td>
                     </tr>
-                  ) : (tasksQuery.data?.items ?? []).length === 0 ? (
+                  ) : taskRows.length === 0 ? (
                     <tr>
                       <td colSpan={3} className="py-12 text-center" style={{ color: "var(--color-ink-muted)" }}>
                         暂无任务
                       </td>
                     </tr>
                   ) : (
-                    (tasksQuery.data?.items ?? []).map((t) => (
+                    taskRows.map((t) => (
                       <tr
                         key={t.id}
                         className="cursor-pointer"
@@ -327,15 +406,23 @@ export default function InspectionPage() {
                         <Loader2 className="mx-auto animate-spin" />
                       </td>
                     </tr>
-                  ) : (plateQuery.data?.items ?? []).length === 0 ? (
+                  ) : plateRows.length === 0 ? (
                     <tr>
                       <td colSpan={7} className="py-16 text-center" style={{ color: "var(--color-ink-muted)" }}>
                         暂无待办上牌车辆
                       </td>
                     </tr>
                   ) : (
-                    (plateQuery.data?.items ?? []).map((row) => (
-                      <tr key={row.frame_number} style={{ borderTop: "1px solid var(--color-hairline)" }}>
+                    plateRows.map((row) => (
+                      <tr
+                        key={row.frame_number}
+                        onClick={() => setSelectedPlateFrame(row.frame_number)}
+                        style={{
+                          borderTop: "1px solid var(--color-hairline)",
+                          backgroundColor:
+                            selectedPlateFrame === row.frame_number ? "var(--color-surface-muted)" : undefined,
+                        }}
+                      >
                         <td className="px-3 py-2 font-mono">{row.frame_number}</td>
                         <td className="px-3 py-2">
                           {row.vehicle_name}
@@ -365,6 +452,7 @@ export default function InspectionPage() {
                                       [row.frame_number]: e.target.value,
                                     }))
                                   }
+                                  onFocus={() => setSelectedPlateFrame(row.frame_number)}
                                 />
                               </div>
                               <PortalDropdown
@@ -388,6 +476,7 @@ export default function InspectionPage() {
                                 className="btn-outline px-2 py-1 text-[12px]"
                                 disabled={updatePlateSchedule.isPending}
                                 onClick={() => {
+                                  setSelectedPlateFrame(row.frame_number);
                                   const value =
                                     plateScheduleInputs[row.frame_number] ??
                                     toDateTimeLocalInput(row.plate_selection_scheduled_at);
@@ -410,6 +499,7 @@ export default function InspectionPage() {
                                   className="btn-outline px-2 py-1 text-[12px]"
                                   disabled={updatePlateSchedule.isPending}
                                   onClick={() => {
+                                    setSelectedPlateFrame(row.frame_number);
                                     setPlateScheduleInputs((prev) => ({
                                       ...prev,
                                       [row.frame_number]: "",
@@ -446,7 +536,10 @@ export default function InspectionPage() {
                                 type="button"
                                 className="btn-outline px-2 py-1 text-[12px]"
                                 disabled={pickNumber.isPending}
-                                onClick={() => pickNumber.mutate(row.frame_number)}
+                                onClick={() => {
+                                  setSelectedPlateFrame(row.frame_number);
+                                  pickNumber.mutate(row.frame_number);
+                                }}
                               >
                                 已选号
                               </button>
@@ -463,17 +556,19 @@ export default function InspectionPage() {
                                       [row.frame_number]: e.target.value,
                                     }))
                                   }
+                                  onFocus={() => setSelectedPlateFrame(row.frame_number)}
                                 />
                                 <button
                                   type="button"
                                   className="btn-outline px-2 py-1 text-[12px]"
                                   disabled={recordPlate.isPending}
-                                  onClick={() =>
+                                  onClick={() => {
+                                    setSelectedPlateFrame(row.frame_number);
                                     recordPlate.mutate({
                                       frame: row.frame_number,
                                       plate_number: plateInputs[row.frame_number] ?? "",
-                                    })
-                                  }
+                                    });
+                                  }}
                                 >
                                   确认上牌
                                 </button>
@@ -484,7 +579,10 @@ export default function InspectionPage() {
                                 type="button"
                                 className="btn-ink px-2 py-1 text-[12px]"
                                 disabled={shipPlate.isPending}
-                                onClick={() => shipPlate.mutate(row.frame_number)}
+                                onClick={() => {
+                                  setSelectedPlateFrame(row.frame_number);
+                                  shipPlate.mutate(row.frame_number);
+                                }}
                               >
                                 号牌已邮寄
                               </button>

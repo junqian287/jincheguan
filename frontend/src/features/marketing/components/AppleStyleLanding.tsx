@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useState } from "react";
 import { ArrowUpRight, Layers, BarChart3, Wallet, ShieldCheck, Check, TrendingUp, Boxes, AlertTriangle, Route } from "lucide-react";
 import { LOGIN_PATH, PRICING_PATH, REGISTER_PATH } from "@/shared/auth";
+import { ProductLogo } from "@/shared/ui/ProductLogo";
 
 const EASE_PREMIUM = "cubic-bezier(0.16, 1, 0.3, 1)";
 
@@ -12,30 +13,6 @@ function buildRegisterHref(plan: string, trial = false) {
   const params = new URLSearchParams({ next: "/dashboard", plan, billing: "monthly" });
   if (trial) params.set("mode", "trial");
   return `${REGISTER_PATH}?${params.toString()}`;
-}
-
-/* ========================================================================
-   1. 社会认同标签
-   ======================================================================== */
-function SocialProofBadge() {
-  return (
-    <div
-      className="-translate-y-4 mb-8 inline-flex items-center gap-2.5 rounded-full border border-white/50 bg-white/[0.72] px-4 py-2 text-[14px] font-semibold tracking-[-0.02em] text-black/[0.68] backdrop-blur-[18px] shadow-[0_8px_24px_rgba(0,0,0,0.06)] transition-all duration-300 hover:-translate-y-0.5 hover:border-black/[0.08] hover:shadow-[0_12px_30px_rgba(0,0,0,0.06)]"
-      style={{
-        animation: "floating 6s ease-in-out infinite",
-      }}
-    >
-      <span
-        className="h-2 w-2 rounded-full"
-        style={{
-          background: "linear-gradient(135deg, #00C896, #34D399)",
-          boxShadow: "0 0 12px rgba(0, 200, 150, 0.22)",
-          animation: "pulse-dot-breathe 2.8s ease-in-out infinite",
-        }}
-      />
-      <span>实时库存 · 销售 · 财务同步</span>
-    </div>
-  );
 }
 
 /* ========================================================================
@@ -150,39 +127,17 @@ function FloatingMicroCards() {
 }
 
 /* ========================================================================
-   4. 模块引导标签
-   ======================================================================== */
-function SectionEyebrow({ icon, label }: { icon: React.ReactNode; label: string }) {
-  return (
-    <div className="mb-5 inline-flex items-center gap-2.5 rounded-full border border-neutral-200/80 bg-gradient-to-r from-white to-neutral-50/80 px-4 py-2 text-[13px] font-semibold text-neutral-600 shadow-sm backdrop-blur-sm">
-      <span className="flex h-5 w-5 items-center justify-center rounded-md bg-neutral-100 text-neutral-500">
-        {icon}
-      </span>
-      <span>{label}</span>
-    </div>
-  );
-}
-
-/* ========================================================================
    NAVIGATION
    ======================================================================== */
 function HeroNav() {
   return (
     <header className="fixed inset-x-0 top-0 z-50 border-b border-neutral-200/60 bg-white/80 backdrop-blur-xl">
       <nav className="mx-auto flex h-16 max-w-[1440px] items-center justify-between px-6 sm:px-10 lg:px-16">
-        <Link href="/" className="flex items-center gap-3" aria-label="回到 ComeBike 首页">
-          <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-[#111111]">
-            <span className="text-xs font-bold text-white">CB</span>
-          </div>
-          <span className="text-[17px] font-semibold tracking-tight text-[#111111]">ComeBike</span>
+        <Link href="/" className="flex items-center gap-3" aria-label="回到金车管首页">
+          <ProductLogo mark alt="" priority className="h-8 w-8 shrink-0 rounded-lg" />
+          <span className="text-[17px] font-semibold tracking-tight text-[#111111]">金车管</span>
         </Link>
         <div className="hidden items-center gap-8 md:flex">
-          <a href="#features" className="text-[13px] font-medium text-neutral-500 transition-colors duration-300 hover:text-[#111111]">
-            核心模块
-          </a>
-          <a href="#workflow" className="text-[13px] font-medium text-neutral-500 transition-colors duration-300 hover:text-[#111111]">
-            业务流转
-          </a>
           <Link href={PRICING_PATH} className="text-[13px] font-medium text-neutral-500 transition-colors duration-300 hover:text-[#111111]">
             订阅方案
           </Link>
@@ -367,9 +322,6 @@ function HeroSection() {
          主内容（z-10，在最上层）
          ═══════════════════════════════════════════════════════════════ */}
       <div className="relative z-10 mx-auto flex w-full max-w-[860px] flex-col items-center text-center">
-        {/* 社会认同 */}
-        <SocialProofBadge />
-
         <div className="flex flex-col items-center -translate-y-6">
           <h1 className="mx-auto max-w-[860px] pb-9 text-[44px] font-black leading-[0.95] tracking-tighter text-[#111111] sm:text-[64px] lg:text-[80px]">
             管理电动车门店，
@@ -485,7 +437,7 @@ const features = [
       { text: "低库存自动预警，按车型独立设置阈值", implemented: true },
       { text: "单车台账追踪车架号全生命周期", implemented: true },
     ],
-    image: "/hero/comebike-stock-screen.png",
+    image: "/hero/jincheguan-stock-screen.png",
   },
   {
     id: "procurement",
@@ -496,7 +448,7 @@ const features = [
       { text: "入库确认后库存自动增加并留痕", implemented: true },
       { text: "车架号批量录入，单车台账自动生成", implemented: true },
     ],
-    image: "/hero/comebike-dashboard-shot.png",
+    image: "/hero/jincheguan-dashboard-shot.png",
   },
   {
     id: "sales",
@@ -507,7 +459,7 @@ const features = [
       { text: "出库后库存实时扣减并记录变动轨迹", implemented: true },
       { text: "实收金额当场记录，应收实收一目了然", implemented: true },
     ],
-    image: "/hero/comebike-stock-screen.png",
+    image: "/hero/jincheguan-stock-screen.png",
   },
   {
     id: "vehicle-status",
@@ -518,7 +470,7 @@ const features = [
       { text: "按车架号追踪付款、送验、选号到交付的全流程", implemented: true },
       { text: "验车任务一键创建，检测场与预约时间自动安排", implemented: true },
     ],
-    image: "/hero/comebike-stock-screen.png",
+    image: "/hero/jincheguan-stock-screen.png",
   },
   {
     id: "finance",
@@ -529,7 +481,7 @@ const features = [
       { text: "每笔收支关联原始业务单据双向追溯", implemented: true },
       { text: "多资金账户余额自动计算更新", implemented: true },
     ],
-    image: "/hero/comebike-dashboard-shot.png",
+    image: "/hero/jincheguan-dashboard-shot.png",
   },
 ];
 
@@ -544,7 +496,7 @@ function MacWindow({ children, title = "门店工作台" }: { children: React.Re
           <span className="h-3 w-3 rounded-full bg-[#28c840] ring-1 ring-black/5" />
         </div>
         <div className="mx-auto flex h-6 w-48 items-center justify-center rounded-md bg-neutral-100/80 text-[11px] text-neutral-400">
-          ComeBike — {title}
+          金车管 — {title}
         </div>
       </div>
       <div className="relative overflow-hidden bg-neutral-50/50">{children}</div>
@@ -777,8 +729,7 @@ function FeatureShowcase() {
       <div className="mx-auto max-w-7xl px-6 py-32 sm:px-10 lg:px-16">
         {/* Header */}
         <div className="mb-16 text-center">
-          <SectionEyebrow icon={<Layers size={12} />} label="核心功能" />
-          <h2 className="mx-auto mt-2 text-[32px] font-semibold leading-[1.15] tracking-tight text-[#111111] sm:text-[44px] lg:text-[52px]">
+          <h2 className="mx-auto text-[32px] font-semibold leading-[1.15] tracking-tight text-[#111111] sm:text-[44px] lg:text-[52px]">
             五大功能，覆盖门店全链路。
           </h2>
         </div>
@@ -943,7 +894,7 @@ function WorkflowSection() {
             </div>
           </div>
 
-          {/* AFTER — 数字化的 ComeBike */}
+          {/* AFTER — 数字化的金车管 */}
           <div className="relative flex min-h-[480px] flex-col overflow-hidden rounded-[2.5rem] border border-slate-100 bg-white p-10 shadow-[0_20px_80px_-15px_rgba(0,0,0,0.1)] lg:p-14">
             {/* Soft emerald glow */}
             <div className="absolute -bottom-32 -left-32 z-0 h-96 w-96 rounded-full bg-emerald-100/50 blur-[80px]" />
@@ -951,7 +902,7 @@ function WorkflowSection() {
             {/* Text — top, safe zone */}
             <div className="relative z-10 shrink-0 pb-6">
               <span className="mb-4 inline-block rounded-full border border-emerald-100 bg-emerald-50 px-3 py-1 text-sm font-medium text-emerald-600">
-                [ 使用 ComeBike ]
+                使用金车管
               </span>
               <h3 className="mb-4 text-3xl font-bold leading-tight text-slate-900 lg:text-4xl">
                 拥抱数字化的一目了然
@@ -961,12 +912,9 @@ function WorkflowSection() {
               </p>
             </div>
 
-            {/* Dashboard spacer — flex-1, UI sits at bottom-right */}
-            <div className="relative z-0 mt-2 min-h-[220px] flex-1">
-              <div
-                className="absolute bottom-0 right-0 w-[230px] sm:w-[270px]"
-                style={{ transform: "translate(8px, 8px)" }}
-              >
+            {/* Dashboard summary — stays below copy to avoid overlap */}
+            <div className="relative z-10 mt-8 flex min-h-[230px] flex-1 items-end justify-end">
+              <div className="w-full max-w-[270px]">
                 <div className="relative rounded-xl border border-white/90 bg-white/95 p-4 shadow-xl backdrop-blur-sm">
                   {/* Honor badge — inline at top, no overflow */}
                   <div className="mb-3 inline-flex items-center gap-1.5 rounded-full border border-emerald-200/80 bg-emerald-50 px-2.5 py-1 shadow-sm">
@@ -1078,23 +1026,13 @@ function CTASection() {
           />
 
           <div className="relative text-center">
-            {/* Light badge */}
-            <div className="mx-auto inline-flex items-center gap-2 rounded-full border border-slate-200 bg-white px-4 py-1.5 text-sm text-slate-600 shadow-sm">
-              <Check size={12} className="text-slate-400" />
-              Ready for Store Ops
-            </div>
-
-            <h2 className="mx-auto mt-6 max-w-3xl text-[32px] font-bold leading-[1.1] tracking-tight text-slate-900 sm:text-[48px] lg:text-[56px]">
+            <h2 className="mx-auto max-w-3xl text-[32px] font-bold leading-[1.1] tracking-tight text-slate-900 sm:text-[48px] lg:text-[56px]">
               把门店经营
               <br />
               从表格和口头对账里解放出来。
             </h2>
 
-            <p className="mx-auto mt-6 max-w-xl text-[15px] leading-relaxed text-slate-500">
-              先从库存、采购、销售与经营收支的核心链路跑顺，再逐步接入商品信息、车辆状态、资金账户和系统管理。
-            </p>
-
-            <div className="mt-10 flex flex-col items-center justify-center gap-4 sm:flex-row">
+            <div className="mt-8 flex flex-col items-center justify-center gap-4 sm:flex-row">
               {/* Primary — solid dark */}
               <Link
                 href={buildRegisterHref("trial", true)}
@@ -1180,10 +1118,10 @@ function MegaFooter() {
               <div className="flex h-6 w-6 items-center justify-center rounded-md bg-slate-900">
                 <span className="text-[10px] font-bold text-white">CB</span>
               </div>
-              <span className="text-[13px] font-medium text-slate-500">ComeBike</span>
+              <span className="text-[13px] font-medium text-slate-500">金车管</span>
             </div>
             <p className="text-[12px] text-slate-400">
-              © {new Date().getFullYear()} ComeBike. 电动车门店经营系统。
+              © {new Date().getFullYear()} 金车管。电动车门店经营系统。
             </p>
           </div>
         </div>

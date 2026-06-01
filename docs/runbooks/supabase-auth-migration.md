@@ -32,7 +32,7 @@ SUPABASE_AUTH_EMAIL_DOMAIN=
 先在生产库备份完成后执行 Alembic：
 
 ```bash
-cd /Users/qianqian/Develpoment/ComeBike/backend
+cd /Users/qianqian/Develpoment/jincheguan/backend
 alembic upgrade head
 ```
 
@@ -48,7 +48,7 @@ alembic upgrade head
 干跑：
 
 ```bash
-cd /Users/qianqian/Develpoment/ComeBike
+cd /Users/qianqian/Develpoment/jincheguan
 SUPABASE_MIGRATION_TEMP_PASSWORD=<只在当前 shell 中输入强临时密码> \
 python3 scripts/migrate_supabase_auth_users.py --create-missing
 ```

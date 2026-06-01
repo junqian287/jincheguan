@@ -19,6 +19,7 @@ import {
   useUpdateWarehouse,
   useWarehouses,
 } from "@/features/inventory/warehouses/hooks/useWarehouses";
+import { setAssistantPageContextOverride } from "@/features/assistant/lib/pageContext";
 import { hasPermission } from "@/shared/auth/permissions";
 import { usePersistentPageState } from "@/shared/layout/hooks/usePersistentPageState";
 import type { Warehouse, WarehousePayload, WarehouseStatus } from "@/features/inventory/warehouses/types/warehouse";
@@ -54,6 +55,26 @@ export default function WarehouseManagementPage({
     }),
     [warehouses]
   );
+  const assistantContextWarehouse = dialog.open ? dialog.warehouse : null;
+
+  useEffect(() => {
+    if (!assistantContextWarehouse) return undefined;
+
+    return setAssistantPageContextOverride({
+      resource_type: "warehouse",
+      resource_id: assistantContextWarehouse.id,
+      filters: {
+        warehouse_id: assistantContextWarehouse.id,
+        warehouse_name: assistantContextWarehouse.name,
+        name: assistantContextWarehouse.name,
+        contact_name: assistantContextWarehouse.contact_name || undefined,
+        contact_phone: assistantContextWarehouse.contact_phone || undefined,
+        address: assistantContextWarehouse.address || undefined,
+        status: assistantContextWarehouse.status,
+        is_default: assistantContextWarehouse.is_default,
+      },
+    });
+  }, [assistantContextWarehouse]);
 
   async function handleSubmit(payload: WarehousePayload) {
     if (dialog.warehouse) {

@@ -23,7 +23,11 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { dispatchAssistantMessage } from "@/features/assistant";
-import type { AssistantPageContext } from "@/features/assistant/types/assistant";
+import {
+  buildAssistantContextualPrompts,
+  type AssistantContextualPrompt,
+} from "@/features/assistant/lib/contextualPrompts";
+import { useAssistantPageContext } from "@/features/assistant/lib/useAssistantPageContext";
 import { type User, UserAvatar, useAuth } from "@/shared/auth";
 import { cn } from "@/shared/lib/utils";
 
@@ -46,12 +50,7 @@ type ChatMessage = {
   attachments?: ChatAttachment[];
 };
 
-type SearchParamsLike = {
-  forEach(callback: (value: string, key: string) => void): void;
-  toString(): string;
-};
-
-const ASSISTANT_CONVERSATION_STORAGE_KEY = "comebike.assistant.conversationId";
+const ASSISTANT_CONVERSATION_STORAGE_KEY = "jincheguan.assistant.conversationId";
 
 interface AssistantStockInPanelProps {
   compact?: boolean;
@@ -91,9 +90,10 @@ export function AssistantStockInPanel({ compact = false, onClose }: AssistantSto
   }, [user]);
 
   const hasMessages = messages.length > 0;
-  const pageContext = useMemo(
-    () => buildAssistantPageContext(pathname, searchParams),
-    [pathname, searchParams]
+  const pageContext = useAssistantPageContext(pathname, searchParams);
+  const contextualPrompts = useMemo(
+    () => buildAssistantContextualPrompts(pageContext),
+    [pageContext]
   );
 
   useEffect(() => {
@@ -174,6 +174,27 @@ export function AssistantStockInPanel({ compact = false, onClose }: AssistantSto
     await runAssistantMessage(filesForRequest, prompt);
   }
 
+  async function submitSuggestedPrompt(prompt: string) {
+    if (pending) return;
+    setMessage("");
+    setAttachments((current) => {
+      current.forEach((item) => {
+        URL.revokeObjectURL(item.url);
+        objectUrlsRef.current.delete(item.url);
+      });
+      return [];
+    });
+    setMessages((current) => [
+      ...current,
+      {
+        id: nextId("user"),
+        role: "user",
+        content: prompt,
+      },
+    ]);
+    await runAssistantMessage([], prompt);
+  }
+
   async function runAssistantMessage(files: File[], prompt: string) {
     setPending(true);
     try {
@@ -223,7 +244,12 @@ export function AssistantStockInPanel({ compact = false, onClose }: AssistantSto
           )}
         >
           {!hasMessages ? (
-            <EmptyChatState compact={compact} greetingName={greetingName} />
+            <EmptyChatState
+              compact={compact}
+              greetingName={greetingName}
+              prompts={contextualPrompts}
+              onPromptSelect={(prompt) => void submitSuggestedPrompt(prompt)}
+            />
           ) : (
             <ChatThread compact={compact} messages={messages} pending={pending} user={user} />
           )}
@@ -246,45 +272,6 @@ export function AssistantStockInPanel({ compact = false, onClose }: AssistantSto
   );
 }
 
-function buildAssistantPageContext(
-  pathname: string,
-  searchParams: SearchParamsLike
-): AssistantPageContext {
-  const filters: Record<string, unknown> = {};
-  searchParams.forEach((value, key) => {
-    if (filters[key] === undefined) {
-      filters[key] = value;
-      return;
-    }
-    const current = filters[key];
-    filters[key] = Array.isArray(current) ? [...current, value] : [current, value];
-  });
-
-  return {
-    current_path: searchParams.toString() ? `${pathname}?${searchParams.toString()}` : pathname,
-    page_title: typeof document === "undefined" ? null : document.title,
-    resource_type: inferResourceType(pathname),
-    filters,
-  };
-}
-
-function inferResourceType(pathname: string): string | null {
-  if (pathname.startsWith("/stock-in")) return "stock_in_order";
-  if (pathname.startsWith("/stock-out")) return "stock_out_order";
-  if (pathname.startsWith("/purchase")) return "purchase_document";
-  if (pathname.startsWith("/sales") || pathname.startsWith("/wholesale")) return "sales_document";
-  if (pathname.startsWith("/inventory")) return "product";
-  if (pathname.startsWith("/stock")) return "inventory";
-  if (pathname.startsWith("/finance")) return "financial_record";
-  if (pathname.startsWith("/accounts")) return "account";
-  if (pathname.startsWith("/counterparties")) return "counterparty";
-  if (pathname.startsWith("/vehicle-status")) return "vehicle_unit";
-  if (pathname.startsWith("/inspection")) return "inspection";
-  if (pathname.startsWith("/dashboard")) return "dashboard";
-  if (pathname.startsWith("/assistant")) return "assistant";
-  return null;
-}
-
 function CompactHeader({ onClose }: { onClose?: () => void }) {
   return (
     <div className="flex h-14 shrink-0 items-center justify-between border-b border-[var(--color-hairline)] px-4">
@@ -293,8 +280,8 @@ function CompactHeader({ onClose }: { onClose?: () => void }) {
           <Sparkles size={15} />
         </div>
         <div className="min-w-0">
-          <div className="truncate text-[13px] font-semibold text-[var(--color-ink)]">AI 总助理</div>
-          <div className="truncate text-[11px] text-[var(--color-ink-subtle)]">拍照入库</div>
+          <div className="truncate text-[13px] font-semibold text-[var(--color-ink)]">金车管 AI 助手</div>
+          <div className="truncate text-[11px] text-[var(--color-ink-subtle)]">门店经营</div>
         </div>
       </div>
       <div className="flex items-center gap-1.5">
@@ -311,15 +298,45 @@ function CompactHeader({ onClose }: { onClose?: () => void }) {
   );
 }
 
-function EmptyChatState({ compact, greetingName }: { compact: boolean; greetingName: string }) {
+function EmptyChatState({
+  compact,
+  greetingName,
+  prompts,
+  onPromptSelect,
+}: {
+  compact: boolean;
+  greetingName: string;
+  prompts: AssistantContextualPrompt[];
+  onPromptSelect: (prompt: string) => void;
+}) {
   return (
     <div className={cn("flex flex-1 flex-col items-center justify-center text-center", compact ? "pb-8" : "pb-20")}>
       <div className={cn("mb-5 flex items-center justify-center rounded-full bg-[var(--color-ink)] text-white", compact ? "h-11 w-11" : "h-14 w-14")}>
         <Bot size={compact ? 21 : 26} />
       </div>
       <h1 className={cn("font-display font-medium tracking-tight text-[var(--color-ink)]", compact ? "text-[22px]" : "text-[32px]")}>
-        你好{greetingName}。
+        金车管 AI 助手
       </h1>
+      <p className={cn("mt-3 text-[var(--color-ink-muted)]", compact ? "text-[12px]" : "text-[14px]")}>
+        你好{greetingName}。
+      </p>
+      {prompts.length > 0 ? (
+        <div className={cn("mt-5 flex flex-wrap justify-center gap-2", compact ? "max-w-[280px]" : "max-w-[520px]")}>
+          {prompts.map((item) => (
+            <button
+              key={`${item.label}-${item.prompt}`}
+              type="button"
+              onClick={() => onPromptSelect(item.prompt)}
+              className={cn(
+                "rounded-full border border-[var(--color-hairline)] bg-[var(--color-surface)] px-3 py-1.5 font-medium text-[var(--color-ink)] shadow-sm transition hover:border-[var(--color-ink)] hover:bg-[var(--color-surface-muted)]",
+                compact ? "text-[12px]" : "text-[13px]"
+              )}
+            >
+              {item.label}
+            </button>
+          ))}
+        </div>
+      ) : null}
     </div>
   );
 }
@@ -499,7 +516,7 @@ function ChatComposer({
             onKeyDown={onKeyDown}
             rows={1}
             className={cn("max-h-28 min-h-9 flex-1 resize-none bg-transparent py-2 text-[15px] leading-5 text-[var(--color-ink)] outline-none placeholder:text-[var(--color-ink-subtle)]", compact && "text-[13px]")}
-            placeholder="有问题，尽管问"
+            placeholder="输入业务意图"
           />
           <div className="mb-0.5 flex items-center gap-1">
             <button

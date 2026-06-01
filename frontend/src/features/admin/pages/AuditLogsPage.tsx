@@ -1,12 +1,13 @@
 "use client";
 
 import Link from "next/link";
-import { useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { ArrowLeft, ChevronLeft, ChevronRight, FileSearch, Loader2, Search } from "lucide-react";
 import { hasPermission, type AuditLog, useAuditLogs } from "@/features/admin";
 import { useAuth } from "@/shared/auth";
 import { PortalDropdown } from "@/shared/ui";
 import { usePersistentPageState } from "@/shared/layout/hooks/usePersistentPageState";
+import { setAssistantPageContextOverride } from "@/features/assistant/lib/pageContext";
 
 const PAGE_SIZE = 20;
 const ACTION_OPTIONS = ["全部", "create", "update", "delete", "confirm", "pay", "adjust", "mark_inbound"];
@@ -111,6 +112,27 @@ export default function AuditLogsPage({
     }),
     [rows, total]
   );
+
+  useEffect(() => {
+    if (!canView) return;
+    return setAssistantPageContextOverride({
+      resource_type: "audit_log",
+      resource_id: selectedLog?.id ?? null,
+      filters: {
+        audit_log_id: selectedLog?.id ?? null,
+        action: selectedLog?.action ?? filters.action,
+        actor_name: selectedLog?.actor_name ?? null,
+        audited_resource_type: selectedLog?.resource_type ?? filters.resource_type,
+        audited_resource_id: selectedLog?.resource_id ?? null,
+        resource_no: selectedLog?.resource_no ?? null,
+        resource_name: selectedLog?.resource_name ?? null,
+        summary: selectedLog?.summary ?? null,
+        search: filters.search,
+        start_date: filters.start_date,
+        end_date: filters.end_date,
+      },
+    });
+  }, [canView, filters, selectedLog]);
 
   function updateFilters(partial: Partial<typeof filters>) {
     setFilters((prev) => ({ ...prev, ...partial }));

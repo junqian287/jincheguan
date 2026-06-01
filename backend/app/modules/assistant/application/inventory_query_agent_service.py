@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import re
 import unicodedata
+import uuid
 from dataclasses import dataclass
 
 from sqlalchemy import select
@@ -13,7 +14,7 @@ from app.modules.assistant.application.stock_in_agent_service import (
     UploadedAssistantImage,
     VehicleLabelExtraction,
 )
-from app.modules.catalog.domain.vehicle import Vehicle
+from app.modules.catalog.domain.vehicle import Vehicle, VehicleSKU
 from app.modules.identity.domain.user import User
 from app.modules.procurement.application.vin_ocr_service import normalize_frame_number_candidate
 from app.modules.procurement.domain.stock_in import StockInOrder, VehicleUnit
@@ -47,31 +48,56 @@ class InventoryQueryAgentService:
         self.label_client = label_client or DashScopeVehicleLabelClient()
 
     async def answer(self, message: str) -> str:
+        return await self.answer_lookup(query=message, scope="filtered")
+
+    async def answer_lookup(
+        self,
+        *,
+        query: str | None,
+        scope: str = "filtered",
+        include_available_frame_numbers: bool = False,
+    ) -> str:
         vehicles = await self._load_vehicle_catalog()
         if not vehicles:
             return "系统里还没有整车商品资料。"
 
-        query = _extract_inventory_query_text(message)
-        color_filter = _extract_known_color_filter(message, vehicles)
-        all_inventory_query = _looks_like_all_inventory_query(message, query=query, color_filter=color_filter)
-        if not all_inventory_query and not query and not color_filter:
+        normalized_query = _normalize_optional_inventory_text(query) or ""
+        frame_number = _extract_frame_number_from_query(normalized_query)
+        if frame_number:
+            unit = await self._find_unit_by_frame_number(frame_number)
+            if unit is not None:
+                return _format_unit_inventory_answer(prefix="", unit=unit)
+            return "\n".join(["没找到这台车的库存记录。", f"车架号：{frame_number}"])
+
+        all_inventory_query = scope == "all"
+        color_filter = _extract_known_color_filter(normalized_query, vehicles) if normalized_query else None
+        effective_query = "" if all_inventory_query else normalized_query
+        if not all_inventory_query and not effective_query and not color_filter:
             return (
-                "我还没识别到要查的车型、颜色或车架号。"
-                "可以直接告诉我车型/颜色，或者上传车辆标签照片，我会按车架号帮你查这台车。"
+                "你想查哪辆车？"
+                "可以告诉我品牌、车型、颜色、车架号或商品名称；也可以上传车辆标签照片，我会按车架号帮你查。"
             )
         matches = _match_inventory_vehicles(
             vehicles=vehicles,
-            query=query,
+            query=effective_query,
             color_filter=color_filter,
             all_inventory_query=all_inventory_query,
         )
         if not matches:
-            label = query or color_filter or "这个条件"
+            label = effective_query or color_filter or "这个条件"
             return f"没找到“{label}”相关的整车库存。"
 
         summaries = [_build_vehicle_summary(vehicle, color_filter=color_filter) for vehicle in matches]
         total_stock = sum(item.total_stock for item in summaries)
         in_stock_summaries = [item for item in summaries if item.total_stock > 0]
+
+        if include_available_frame_numbers:
+            return await self._format_available_frame_numbers_answer(
+                matches=matches,
+                summaries=summaries,
+                color_filter=color_filter,
+                total_stock=total_stock,
+            )
 
         if all_inventory_query:
             return _format_all_inventory_answer(
@@ -273,24 +299,47 @@ class InventoryQueryAgentService:
         )
         return list(result.scalars().all())
 
+    async def _load_available_units_by_sku(self, sku_ids: list[uuid.UUID]) -> dict[uuid.UUID, list[VehicleUnit]]:
+        if not sku_ids:
+            return {}
+        result = await self.db.execute(
+            select(VehicleUnit)
+            .join(StockInOrder, StockInOrder.id == VehicleUnit.order_id)
+            .where(
+                VehicleUnit.sku_id.in_(sku_ids),
+                VehicleUnit.status == "in_stock",
+                StockInOrder.owner_user_id == self.owner_user_id,
+            )
+            .order_by(VehicleUnit.inbound_at.asc(), VehicleUnit.frame_number.asc())
+        )
+        rows = list(result.scalars().all())
+        grouped: dict[uuid.UUID, list[VehicleUnit]] = {}
+        for row in rows:
+            grouped.setdefault(row.sku_id, []).append(row)
+        return grouped
 
-def _extract_inventory_query_text(message: str) -> str:
-    text = message.strip()
-    text = re.sub(r"(库存里面|库存里|库存中|仓库里面|仓库里|店里|当前库存|现有库存)", "", text)
-    text = re.sub(r"(都是什么车|都有什么车|有哪些车|什么车|所有车|全部车|整车)", "", text)
-    text = re.sub(
-        r"(有没有|有没|是否有|是否还有|这辆车|这个车|这台车|这车|该车|这一个|这台|这个|这)",
-        "",
-        text,
-    )
-    text = re.sub(
-        r"(你|您|帮我|麻烦|请|看一下|查一下|查下|查询|看看|现在|当前|还有|剩余|剩下|库存|"
-        r"有多少|多少|几|辆|台|车|吗|呢|一下|里面|里|中|都|是|什么|有|的)",
-        "",
-        text,
-    )
-    text = re.sub(r"[\s，,。；;：:？?！!]+", "", text)
-    return text
+    async def _format_available_frame_numbers_answer(
+        self,
+        *,
+        matches: list[Vehicle],
+        summaries: list[InventoryVehicleSummary],
+        color_filter: str | None,
+        total_stock: int,
+    ) -> str:
+        sku_rows = [
+            (vehicle, sku)
+            for vehicle in matches
+            for sku in vehicle.skus
+            if color_filter is None or _colors_match(sku.color, color_filter)
+        ]
+        units_by_sku = await self._load_available_units_by_sku([sku.id for _, sku in sku_rows])
+        return _format_available_frame_numbers_answer(
+            matches=matches,
+            summaries=summaries,
+            sku_rows=sku_rows,
+            units_by_sku=units_by_sku,
+            total_stock=total_stock,
+        )
 
 
 def _extract_known_color_filter(message: str, vehicles: list[Vehicle]) -> str | None:
@@ -314,6 +363,15 @@ def _extract_known_color_filter(message: str, vehicles: list[Vehicle]) -> str | 
         return None
     matches.sort(key=lambda item: len(item[0]), reverse=True)
     return matches[0][1]
+
+
+def _extract_frame_number_from_query(value: str | None) -> str | None:
+    candidate = normalize_frame_number_candidate(value)
+    if not candidate or len(candidate) < 10:
+        return None
+    if not re.search(r"[A-Z]", candidate) or not re.search(r"\d", candidate):
+        return None
+    return candidate
 
 
 def _match_inventory_vehicles(
@@ -343,19 +401,6 @@ def _match_inventory_vehicles(
 
     scored.sort(key=lambda item: (-item[0], item[1].model_name))
     return [vehicle for _, vehicle in scored]
-
-
-def _looks_like_all_inventory_query(message: str, *, query: str, color_filter: str | None) -> bool:
-    if _looks_like_specific_vehicle_reference(message):
-        return False
-    if query:
-        return False
-    if color_filter:
-        return bool(re.search(r"(库存|还有|剩余|多少|几辆|几台|哪些|什么车|有货)", message))
-    return bool(
-        re.search(r"(库存|仓库|店里|现有|当前)", message)
-        and re.search(r"(多少|几辆|几台|哪些|什么车|都有什么|都是什么|所有|全部|有没有车|有车|有货|没货)", message)
-    )
 
 
 def _vehicle_match_score(vehicle: Vehicle, normalized_query: str) -> int:
@@ -439,6 +484,70 @@ def _format_all_inventory_answer(
     return "\n".join(lines)
 
 
+def _format_available_frame_numbers_answer(
+    *,
+    matches: list[Vehicle],
+    summaries: list[InventoryVehicleSummary],
+    sku_rows: list[tuple[Vehicle, VehicleSKU]],
+    units_by_sku: dict[uuid.UUID, list[VehicleUnit]],
+    total_stock: int,
+) -> str:
+    if not sku_rows:
+        return "没找到可用于查询车架号的颜色规格。"
+
+    available_lines: list[str] = []
+    stock_without_units: list[str] = []
+    for vehicle, sku in sku_rows:
+        units = units_by_sku.get(sku.id, [])
+        stock = int(sku.stock or 0)
+        label = _format_sku_vehicle_label(vehicle=vehicle, sku=sku)
+        if units:
+            frame_text = _format_frame_numbers([unit.frame_number for unit in units])
+            suffix = ""
+            if stock != len(units):
+                suffix = f"（库存数量 {stock} 辆，车架号台账可用 {len(units)} 个）"
+            available_lines.append(f"{label}：{len(units)} 个可销售车架号：{frame_text}{suffix}")
+        elif stock > 0:
+            stock_without_units.append(f"{label}：库存 {stock} 辆，但暂未找到可销售车架号台账")
+
+    if len(matches) == 1:
+        item = summaries[0]
+        lines = [f"{item.model_name} 当前库存 {item.total_stock} 辆。"]
+        if available_lines:
+            lines.append("可销售车架号：")
+            lines.extend(f"- {line}" for line in available_lines[:8])
+        else:
+            lines.append("当前没有可销售车架号。")
+        lines.extend(f"- {line}" for line in stock_without_units[:5])
+        if item.status != "在售":
+            lines.append(f"注意：这个车型当前状态是“{item.status}”。")
+        return "\n".join(lines)
+
+    lines = [f"找到 {len(matches)} 个相关车型，当前合计 {total_stock} 辆。"]
+    if available_lines:
+        lines.append("可销售车架号：")
+        lines.extend(f"- {line}" for line in available_lines[:8])
+        if len(available_lines) > 8:
+            lines.append(f"还有 {len(available_lines) - 8} 条颜色规格未展开。")
+    else:
+        lines.append("当前没有可销售车架号。")
+    lines.extend(f"- {line}" for line in stock_without_units[:5])
+    return "\n".join(lines)
+
+
+def _format_sku_vehicle_label(*, vehicle: Vehicle, sku: VehicleSKU) -> str:
+    color = sku.color or "无颜色"
+    return f"{vehicle.model_name} {color}"
+
+
+def _format_frame_numbers(frame_numbers: list[str], *, limit: int = 20) -> str:
+    visible = frame_numbers[:limit]
+    text = "、".join(visible)
+    if len(frame_numbers) > limit:
+        text = f"{text} 等 {len(frame_numbers)} 个"
+    return text
+
+
 def _colors_match(system_color: str | None, requested_color: str | None) -> bool:
     left = _normalize_color(system_color)
     right = _normalize_color(requested_color)
@@ -454,10 +563,6 @@ def _normalize_match_text(value: str | None) -> str:
         return ""
     normalized = unicodedata.normalize("NFKC", value).upper()
     return re.sub(r"[^0-9A-Z\u4E00-\u9FFF]", "", normalized)
-
-
-def _looks_like_specific_vehicle_reference(message: str) -> bool:
-    return bool(re.search(r"(这辆车|这个车|这台车|这车|该车|图片里.*车|照片里.*车|标签上.*车)", message))
 
 
 def _normalize_optional_inventory_text(value: str | None) -> str | None:

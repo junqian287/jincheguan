@@ -17,6 +17,7 @@ import {
   useUpdateUser,
   useUsers,
 } from "@/features/admin";
+import { setAssistantPageContextOverride } from "@/features/assistant/lib/pageContext";
 import { useAuth } from "@/shared/auth";
 import { PortalDropdown } from "@/shared/ui";
 import { usePersistentPageState } from "@/shared/layout/hooks/usePersistentPageState";
@@ -50,6 +51,7 @@ export default function SystemUsersPage({
   const resetPasswordMutation = useResetUserPassword();
 
   const users = useMemo(() => usersData?.items ?? [], [usersData]);
+  const assistantContextUser = dialog.open ? dialog.user : null;
   const stats = useMemo(
     () => ({
       total: users.length,
@@ -58,6 +60,24 @@ export default function SystemUsersPage({
     }),
     [users]
   );
+
+  useEffect(() => {
+    if (!assistantContextUser) return undefined;
+
+    return setAssistantPageContextOverride({
+      resource_type: "admin_user",
+      resource_id: assistantContextUser.id,
+      filters: {
+        user_id: assistantContextUser.id,
+        admin_user: assistantContextUser.username,
+        username: assistantContextUser.username,
+        real_name: assistantContextUser.real_name,
+        phone: assistantContextUser.phone,
+        role: assistantContextUser.role,
+        status: assistantContextUser.status,
+      },
+    });
+  }, [assistantContextUser]);
 
   async function handleSubmit(form: {
     username: string;

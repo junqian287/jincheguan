@@ -24,7 +24,7 @@ import { canAccessPath } from "@/shared/auth/permissions";
 import { isPlatformRoute } from "@/shared/platform/routing";
 import { ProductLogo } from "@/shared/ui/ProductLogo";
 
-const SCROLL_STATE_PREFIX = "comebike.pageScroll.v1";
+const SCROLL_STATE_PREFIX = "jincheguan.pageScroll.v1";
 
 type BreadcrumbItem = {
   label: string;
@@ -33,7 +33,7 @@ type BreadcrumbItem = {
 
 const ROUTE_BREADCRUMBS: Array<{ path: string; items: BreadcrumbItem[] }> = [
   { path: "/dashboard", items: [{ label: "经营总览" }] },
-  { path: "/assistant", items: [{ label: "AI 总助理" }] },
+  { path: "/assistant", items: [{ label: "金车管 AI 助手" }] },
   { path: "/inventory/vehicles", items: [{ label: "商品信息" }, { label: "整车" }] },
   { path: "/inventory/accessories", items: [{ label: "商品信息" }, { label: "配件" }] },
   { path: "/inventory/batteries", items: [{ label: "商品信息" }, { label: "电瓶" }] },
@@ -332,7 +332,7 @@ function TopBar({
         ) : (
           <>
             <Link
-              href="/dashboard"
+              href="/assistant"
               aria-label="金车管首页"
               className="group flex min-w-0 items-center rounded-md px-1 py-1 transition-colors duration-[var(--duration-fast)] hover:bg-[var(--color-surface-muted)]"
             >

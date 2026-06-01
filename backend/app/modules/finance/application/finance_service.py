@@ -174,8 +174,7 @@ class FinanceService:
     async def pay_record(self, record_id: uuid.UUID, data: FinancialRecordPaymentInput) -> FinancialRecordOut:
         item = await self._get_or_404(record_id)
         before = self._serialize_record(item).model_dump(mode="json")
-        if item.entry_type != "支出":
-            raise BadRequestError("只有支出记录可以登记付款")
+        action_label = "收款" if item.entry_type == "收入" else "付款"
 
         payment_method = self._normalize_optional_text(data.payment_method)
         if not payment_method:
@@ -217,7 +216,7 @@ class FinanceService:
             resource_id=item.id,
             resource_no=item.record_no,
             resource_name=item.counterparty_name,
-            summary=f"登记付款 {item.record_no}",
+            summary=f"登记{action_label} {item.record_no}",
             detail={
                 "request": data.model_dump(mode="json"),
                 "before": before,

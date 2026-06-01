@@ -1,6 +1,6 @@
 # 架构总览
 
-这是 ComeBike 的顶层架构地图。更细的模块边界见 [docs/architecture/module-boundaries.md](docs/architecture/module-boundaries.md)。
+这是金车管的顶层架构地图。更细的模块边界见 [docs/architecture/module-boundaries.md](docs/architecture/module-boundaries.md)。
 
 ## 系统形态
 

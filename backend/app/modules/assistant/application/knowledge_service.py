@@ -42,6 +42,29 @@ class AssistantKnowledgeService:
             lines.append(hit.content)
         return "\n\n".join(_dedupe_text(lines))
 
+    async def answer_article_list(self, *, source: str = "全部", limit: int = 20) -> str:
+        articles = await self.list_articles()
+        normalized_source = source if source in {"全部", "内置", "自定义"} else "全部"
+        if normalized_source == "内置":
+            articles = [item for item in articles if item.source == "builtin"]
+        elif normalized_source == "自定义":
+            articles = [item for item in articles if item.source == "custom"]
+
+        if not articles:
+            if normalized_source == "自定义":
+                return "当前还没有自定义 AI 知识。"
+            return "当前还没有可查看的 AI 知识。"
+
+        source_label = "AI 知识" if normalized_source == "全部" else f"{normalized_source} AI 知识"
+        lines = [f"当前共有 {len(articles)} 条{source_label}。"]
+        for index, item in enumerate(articles[:limit], start=1):
+            source_text = "自定义" if item.source == "custom" else "内置"
+            tags = "、".join(item.tags) if item.tags else "未设置标签"
+            lines.append(f"{index}. {item.title}（{source_text}，key：{item.key}，标签：{tags}）")
+        if len(articles) > limit:
+            lines.append(f"还有 {len(articles) - limit} 条未显示，可以告诉我标题或关键词继续查。")
+        return "\n".join(lines)
+
     async def search(self, query: str, *, limit: int = 3) -> list[AssistantKnowledgeArticle]:
         articles = [*_builtin_articles(), *await self._load_custom_articles()]
         if not query.strip():
@@ -131,7 +154,7 @@ def _builtin_articles() -> list[AssistantKnowledgeArticle]:
             key="ai-architecture",
             title="AI Agent 架构边界",
             content=(
-                "ComeBike 的 AI 助理是 ERP 的受控操作层，不是直接连数据库的聊天机器人。"
+                "金车管的 AI 助理是 ERP 的受控操作层，不是直接连数据库的聊天机器人。"
                 "主 Agent 负责理解意图、拆解任务和选择工具；Tool Gateway 负责参数校验、权限校验、风险等级和审计；"
                 "真实业务动作必须通过 ERP 后端服务完成。用户没有权限看的数据，AI 也不能看；用户没有权限做的动作，AI 也不能做。"
             ),
@@ -167,12 +190,26 @@ def _builtin_articles() -> list[AssistantKnowledgeArticle]:
             title="经营查询能力范围",
             content=(
                 "AI 可以查询库存、库存风险、经营总览、本月收入支出、经营收支流水、采购入库明细、销售出库明细、"
-                "应收应付、商品资料、仓库、往来对象、单据状态和车辆交付状态。"
+                "采购退货换货明细、销售退货换货明细、应收应付、商品资料、仓库、往来对象、单据状态、车辆交付状态、后台用户权限、审计日志和经营参数。"
+                "也可以查询文件上传格式、大小限制和当前账号是否有对应上传权限。"
                 "涉及真实数据时，AI 会调用受控工具查询当前 ERP 数据，不会凭空猜测。"
             ),
-            tags=("库存", "库存风险", "经营", "财务", "收支明细", "采购明细", "销售明细", "应收", "应付", "单据", "车辆状态"),
+            tags=("库存", "库存风险", "经营", "财务", "收支明细", "采购明细", "销售明细", "退货", "换货", "应收", "应付", "单据", "车辆状态", "权限", "审计", "经营参数", "文件"),
             source="builtin",
             priority=80,
+        ),
+        AssistantKnowledgeArticle(
+            key="file-upload-scope",
+            title="文件上传能力范围",
+            content=(
+                "系统支持上传车辆图片、头像、财务附件和往来对象附件。车辆图片只支持 jpg、png、webp；"
+                "财务附件和往来对象附件支持 pdf、Word、Excel、txt、csv 以及 jpg、png、webp。"
+                "AI 可以查询上传格式、大小限制和当前账号上传权限。"
+                "AI 聊天入口当前只把上传图片用于车辆标签识别和拍照入库；还没有接入文件列表查询、任意文件解析或替用户整理附件的能力。"
+            ),
+            tags=("文件", "上传", "附件", "图片", "财务附件", "往来对象附件", "车辆图片", "PDF", "Excel", "Word"),
+            source="builtin",
+            priority=82,
         ),
         AssistantKnowledgeArticle(
             key="risk-boundary",
@@ -204,8 +241,8 @@ def _tokenize(value: str) -> list[str]:
     normalized = value.casefold()
     tokens = [item for item in re.split(r"[\s，,。；;、/？?：:（）()]+", normalized) if item]
     keywords = re.findall(
-        r"(入库|出库|采购|销售|库存|库存风险|低库存|缺货|财务|收支|流水|明细|利润|应收|应付|单据|车型|商品|颜色|车架号|"
-        r"OCR|权限|越权|租户|隔离|审批|付款|价格|删除|确认|高风险|流程|怎么用|规则|AI|Agent)",
+        r"(入库|出库|采购|销售|退货|换货|库存|库存风险|低库存|缺货|财务|收支|流水|明细|利润|应收|应付|单据|车型|商品|颜色|车架号|"
+        r"文件|上传|附件|图片|PDF|Excel|Word|权限|审计|日志|经营参数|支付方式|收支分类|OCR|权限|越权|租户|隔离|审批|付款|价格|删除|确认|高风险|流程|怎么用|规则|AI|Agent)",
         value,
         flags=re.IGNORECASE,
     )

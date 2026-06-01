@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { ArrowRightLeft, Loader2, Package, X } from "lucide-react";
 import { useStocktakeVehicleSku, useTransferVehicleUnits, useVehicleUnits, type Vehicle } from "@/features/catalog/inventory";
+import { setAssistantPageContextOverride } from "@/features/assistant/lib/pageContext";
 import { useWarehouses } from "@/features/inventory/warehouses";
 import { PortalDropdown } from "@/shared/ui";
 
@@ -106,6 +107,32 @@ export function VehicleUnitsModal({ vehicle, open, onClose }: VehicleUnitsModalP
   const requiredTrackedRemovalCount = activeStocktakeSku
     ? Math.max(shortage - activeStocktakeSku.untracked_count, 0)
     : 0;
+
+  useEffect(() => {
+    if (!open || !vehicle) return undefined;
+
+    const selectedFrameNumbers = Array.from(
+      new Set([...selectedTransferFrameNumbers, ...selectedStocktakeFrameNumbers])
+    );
+
+    return setAssistantPageContextOverride({
+      resource_type: selectedFrameNumbers.length > 0 ? "vehicle_unit" : "product",
+      resource_id: selectedFrameNumbers.length === 1 ? selectedFrameNumbers[0] : vehicle.id,
+      filters: {
+        product_id: vehicle.id,
+        vehicle_id: vehicle.id,
+        product_name: vehicle.model_name,
+        model_name: vehicle.model_name,
+        vehicle_name: vehicle.model_name,
+        brand: vehicle.brand,
+        product_type: vehicle.product_type,
+        frame_numbers: selectedFrameNumbers,
+        selected_transfer_frame_numbers: selectedTransferFrameNumbers,
+        selected_stocktake_frame_numbers: selectedStocktakeFrameNumbers,
+        stocktake_color: activeStocktakeSku?.label ?? null,
+      },
+    });
+  }, [activeStocktakeSku?.label, open, selectedStocktakeFrameNumbers, selectedTransferFrameNumbers, vehicle]);
 
   if (!open || !vehicle) return null;
 

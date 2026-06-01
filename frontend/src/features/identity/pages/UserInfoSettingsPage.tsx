@@ -1,12 +1,13 @@
 "use client";
 
-import { useRef, useState, type ChangeEvent, type FormEvent, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ChangeEvent, type FormEvent, type ReactNode } from "react";
 import { ArrowLeft, Camera, Loader2, LogOut, RotateCcw } from "lucide-react";
 import { toast } from "sonner";
 import { updateProfile } from "@/shared/auth/api/auth";
 import { UserAvatar, useAuth } from "@/shared/auth";
 import { uploadAvatar } from "@/shared/storage/api/upload";
 import { useUpdateOwnPassword } from "@/features/identity";
+import { setAssistantPageContextOverride } from "@/features/assistant/lib/pageContext";
 
 const ACCEPTED_AVATAR_TYPES = "image/jpeg,image/png,image/webp";
 
@@ -67,6 +68,22 @@ export default function UserInfoSettingsPage() {
 
   const displayName = user?.real_name || user?.username || "未登录";
   const isAvatarBusy = isUploadingAvatar || isClearingAvatar;
+
+  useEffect(() => {
+    return setAssistantPageContextOverride({
+      resource_type: "profile",
+      resource_id: user?.id ?? null,
+      filters: {
+        username: user?.username ?? null,
+        real_name: user?.real_name ?? null,
+        phone: user?.phone ?? null,
+        role: user?.role ?? null,
+        company_name: user?.company_name ?? null,
+        company_id: user?.company_id ?? null,
+        is_company_admin: user?.is_company_admin ?? false,
+      },
+    });
+  }, [user]);
 
   if (view === "password") {
     return (

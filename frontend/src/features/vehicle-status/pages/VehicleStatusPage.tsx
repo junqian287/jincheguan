@@ -1,6 +1,6 @@
 "use client";
 
-import { useDeferredValue, useMemo, useState } from "react";
+import { useDeferredValue, useEffect, useMemo, useState } from "react";
 import {
   AlertTriangle,
   CheckCircle2,
@@ -9,6 +9,7 @@ import {
   Search,
 } from "lucide-react";
 import { VehicleStatusActionDrawer } from "@/features/vehicle-status/components/VehicleStatusActionDrawer";
+import { setAssistantPageContextOverride } from "@/features/assistant/lib/pageContext";
 import { useVehicleStatus } from "@/features/vehicle-status/hooks/useVehicleStatus";
 import type {
   VehicleStatusFilters,
@@ -80,6 +81,21 @@ export default function VehicleStatusPage() {
     selectedRow && selected
       ? selectedRow.steps.find((item) => item.key === selected.stepKey) ?? null
       : null;
+
+  useEffect(() => {
+    if (!drawerOpen || !selectedRow) return undefined;
+
+    return setAssistantPageContextOverride({
+      resource_type: "vehicle_unit",
+      resource_id: selectedRow.frame_number,
+      filters: {
+        frame_number: selectedRow.frame_number,
+        vehicle_name: selectedRow.vehicle_name,
+        customer_name: selectedRow.customer_name,
+        step: selected?.stepKey,
+      },
+    });
+  }, [drawerOpen, selected?.stepKey, selectedRow]);
 
   function handleOpenDrawer(row: VehicleStatusRow, clickedStep: VehicleStatusStep) {
     setSelected({

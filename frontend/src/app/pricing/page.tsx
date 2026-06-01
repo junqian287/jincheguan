@@ -101,7 +101,7 @@ export default function PricingPage() {
           className="mx-auto mt-5 max-w-xl text-balance text-[14px] leading-relaxed"
           style={{ color: "var(--color-ink-muted)" }}
         >
-          从单店入门到连锁集成，金车管 给你一条清晰的增长路径。
+          从单店入门到连锁集成，金车管给你一条清晰的增长路径。
           新客户由平台统一开通账号和试用权限，避免外部自助开户注册。
         </p>
 
