@@ -1,6 +1,7 @@
 import json
 import uuid
 from typing import Literal
+from pathlib import Path
 
 from cryptography.fernet import Fernet
 from pydantic import field_validator, model_validator
@@ -8,7 +9,10 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
 class Settings(BaseSettings):
-    model_config = SettingsConfigDict(env_file=".env", extra="ignore")
+    model_config = SettingsConfigDict(
+        env_file=Path(__file__).resolve().parents[4] / ".env",
+        extra="ignore",
+    )
 
     ENVIRONMENT: Literal["development", "staging", "production", "test"] = "development"
     LOG_LEVEL: str = "INFO"
@@ -79,7 +83,7 @@ class Settings(BaseSettings):
     PII_FERNET_KEYS: str = ""
 
     # 应用
-    PROJECT_NAME: str = "ComeBike"
+    PROJECT_NAME: str = "金车管"
     API_V1_PREFIX: str = "/api/v1"
     BUSINESS_TIMEZONE: str = "Asia/Shanghai"
     CORS_ORIGINS: list[str] = [

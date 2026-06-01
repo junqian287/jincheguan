@@ -20,6 +20,7 @@ import {
   type CompanyAccessStatus,
   type PlatformCompany,
 } from "@/features/admin";
+import { setAssistantPageContextOverride } from "@/features/assistant/lib/pageContext";
 import { useAuth } from "@/shared/auth";
 import { PortalDropdown } from "@/shared/ui";
 import { usePersistentPageState } from "@/shared/layout/hooks/usePersistentPageState";
@@ -81,6 +82,27 @@ export function PlatformCompaniesPage({
     }),
     [companies]
   );
+  const assistantContextCompany = dialog.open ? dialog.company : null;
+
+  useEffect(() => {
+    if (!assistantContextCompany) return undefined;
+
+    return setAssistantPageContextOverride({
+      resource_type: "platform_company",
+      resource_id: assistantContextCompany.id,
+      filters: {
+        platform_company_id: assistantContextCompany.id,
+        company_id: assistantContextCompany.id,
+        admin_user_id: assistantContextCompany.admin_user_id,
+        company_name: assistantContextCompany.company_name || undefined,
+        company: assistantContextCompany.company_name || undefined,
+        username: assistantContextCompany.username,
+        real_name: assistantContextCompany.real_name,
+        phone: assistantContextCompany.phone || undefined,
+        access_status: assistantContextCompany.access.status,
+      },
+    });
+  }, [assistantContextCompany]);
 
   async function handleSubmit(form: CompanyFormState) {
     if (dialog.mode === "create") {

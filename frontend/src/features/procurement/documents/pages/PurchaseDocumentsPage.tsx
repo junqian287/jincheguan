@@ -64,6 +64,7 @@ import {
   usePurchaseReturnStats,
   useUpdatePurchaseReturnDraft,
 } from "@/features/procurement/purchase-return/hooks/usePurchaseReturnOrders";
+import { setAssistantPageContextOverride } from "@/features/assistant/lib/pageContext";
 import { PortalDropdown } from "@/shared/ui";
 import { formatPrice } from "@/shared/lib/utils";
 import { usePersistentPageState } from "@/shared/layout/hooks/usePersistentPageState";
@@ -116,6 +117,24 @@ function documentTypePill(type: string) {
   if (type === "采购入库") return "pill pill-success";
   if (type === "采购退货") return "pill pill-danger";
   return "pill";
+}
+
+type PurchaseDocumentDetailContext = {
+  id?: string;
+  order_no?: string;
+  status?: string;
+  supplier_name?: string | null;
+  counterparty_name?: string | null;
+  warehouse_name?: string | null;
+  total_quantity?: number;
+  total_amount?: string | number | null;
+};
+
+function purchaseDocumentResourceType(kind: PurchaseDocumentKind) {
+  if (kind === "purchase_order") return "purchase_order";
+  if (kind === "stock_in") return "stock_in_order";
+  if (kind === "purchase_return") return "purchase_return_order";
+  return "purchase_exchange_order";
 }
 
 export default function PurchaseDocumentsPage() {
@@ -180,7 +199,7 @@ export default function PurchaseDocumentsPage() {
     skip: page * PAGE_SIZE,
     limit: PAGE_SIZE,
   });
-  const rows = documentQuery.data?.items ?? [];
+  const rows = useMemo(() => documentQuery.data?.items ?? [], [documentQuery.data?.items]);
   const total = documentQuery.data?.total ?? 0;
   const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
 
@@ -278,6 +297,59 @@ export default function PurchaseDocumentsPage() {
     (activeDocument?.kind === "stock_in" && stockInDetail.isLoading && !stockInDetail.data) ||
     (activeDocument?.kind === "purchase_return" && returnDetail.isLoading && !returnDetail.data) ||
     (activeDocument?.kind === "purchase_exchange" && exchangeDetail.isLoading && !exchangeDetail.data);
+
+  useEffect(() => {
+    const activeRow = activeDocument
+      ? rows.find((row) => row.id === activeDocument.id && row.document_kind === activeDocument.kind)
+      : undefined;
+    const row = pendingAction?.row ?? activeRow;
+    const kind = (pendingAction?.row.document_kind ?? activeDocument?.kind) as PurchaseDocumentKind | undefined;
+    if (!kind) return undefined;
+
+    const detail = (
+      activeDocument?.kind === "purchase_order"
+        ? orderDetail.data
+        : activeDocument?.kind === "stock_in"
+          ? stockInDetail.data
+          : activeDocument?.kind === "purchase_return"
+            ? returnDetail.data
+            : activeDocument?.kind === "purchase_exchange"
+              ? exchangeDetail.data
+              : null
+    ) as PurchaseDocumentDetailContext | null;
+    const id = row?.id ?? activeDocument?.id ?? detail?.id;
+    if (!id) return undefined;
+
+    const orderNo = row?.order_no ?? detail?.order_no ?? null;
+    const counterpartyName = row?.counterparty_name ?? detail?.supplier_name ?? detail?.counterparty_name ?? null;
+    return setAssistantPageContextOverride({
+      resource_type: purchaseDocumentResourceType(kind),
+      resource_id: orderNo ?? id,
+      filters: {
+        id,
+        order_id: id,
+        document_id: id,
+        order_no: orderNo ?? undefined,
+        document_kind: kind,
+        document_type: row?.document_type_label,
+        status: row?.status ?? detail?.status,
+        counterparty_name: counterpartyName ?? undefined,
+        supplier_name: counterpartyName ?? undefined,
+        warehouse_name: detail?.warehouse_name ?? undefined,
+        mode: pendingAction ? pendingAction.type : activeDocument?.mode,
+        total_quantity: row?.total_quantity ?? detail?.total_quantity,
+        amount: row?.amount ?? detail?.total_amount,
+      },
+    });
+  }, [
+    activeDocument,
+    exchangeDetail.data,
+    orderDetail.data,
+    pendingAction,
+    returnDetail.data,
+    rows,
+    stockInDetail.data,
+  ]);
 
   function updateFilters(partial: Partial<typeof filters>) {
     setFilters((prev) => ({ ...prev, ...partial }));

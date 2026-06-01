@@ -247,6 +247,51 @@ async def test_purchase_order_payment_updates_actual_amount_and_status(client: A
 
 
 @pytest.mark.asyncio
+async def test_income_receivable_payment_updates_actual_amount_and_account(client: AsyncClient):
+    account_res = await client.post(
+        "/api/v1/accounts",
+        json={"name": "应收微信", "account_type": "微信", "initial_balance": 0, "status": "启用"},
+    )
+    assert account_res.status_code == 201
+    account = account_res.json()
+
+    create_res = await client.post(
+        "/api/v1/financial-records",
+        json={
+            "entry_type": "收入",
+            "category": "零售收款",
+            "amount": 800,
+            "counterparty_name": "张三客户",
+            "status": "未结清",
+        },
+    )
+    assert create_res.status_code == 201
+    record = create_res.json()
+    assert record["unsettled_amount"] == "800.00"
+
+    pay_res = await client.post(
+        f"/api/v1/financial-records/{record['id']}/pay",
+        json={"amount": 800, "payment_method": "微信", "account_id": account["id"]},
+    )
+    assert pay_res.status_code == 200
+    paid = pay_res.json()
+    assert paid["entry_type"] == "收入"
+    assert paid["amount"] == "800.00"
+    assert paid["status"] == "已结清"
+    assert paid["payment_method"] == "微信"
+    assert paid["account_name"] == "应收微信"
+    assert paid["unsettled_amount"] == "0.00"
+
+    tx_res = await client.get(f"/api/v1/accounts/{account['id']}/transactions")
+    assert tx_res.status_code == 200
+    tx_body = tx_res.json()
+    assert tx_body["total"] == 1
+    assert tx_body["items"][0]["entry_type"] == "收入"
+    assert tx_body["items"][0]["amount"] == "800.00"
+    assert tx_body["items"][0]["balance_after"] == "800.00"
+
+
+@pytest.mark.asyncio
 async def test_financial_record_persists_attachments_and_payment_vouchers(client: AsyncClient):
     account_res = await client.post(
         "/api/v1/accounts",

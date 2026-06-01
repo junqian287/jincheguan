@@ -39,6 +39,29 @@ docker compose --profile full up -d --build
 
 这会同时启动前端、后端、PostgreSQL、Redis、本地 MinIO。这个模式用于本机自测或演示，不是当前阿里云 OSS 生产形态。
 
+## 密码恢复
+
+当前阶段不依赖邮箱或短信找回密码，避免为了 1-2 个月试用额外购买验证服务。密码恢复走人工重置：
+
+- 员工忘记密码：本公司超级管理员在「后台管理 → 系统用户」重置。
+- 客户公司唯一超级管理员忘记密码：平台管理员在客户公司管理里重置该公司管理员密码。
+- 平台管理员自己忘记密码：有服务器和数据库权限的人执行脚本重置。
+
+服务器脚本示例：
+
+```bash
+backend/.venv/bin/python scripts/reset_user_password.py --username admin
+```
+
+也可以按手机号或用户 ID 定位：
+
+```bash
+backend/.venv/bin/python scripts/reset_user_password.py --phone 13800000000
+backend/.venv/bin/python scripts/reset_user_password.py --user-id 4d7db27f-1fcb-4a7e-99a8-6a67e3e4c100
+```
+
+脚本会要求输入两次新密码，并复用系统的密码强度规则。生产 `AUTH_PROVIDER=supabase` 时，必须保证 `.env` 里 Supabase service role 配置可用。
+
 ## 慢查询日志
 
 后端已经在 SQLAlchemy 引擎层打开慢查询日志。
@@ -144,8 +167,8 @@ PostgreSQL 备份不包含上传图片和附件。当前阿里云部署的上传
 
 ```env
 COSCLI_CONFIG_PATH=/home/ubuntu/.cos.yaml
-COS_BACKUP_BUCKET_ALIAS=comebike-backup
-COS_BACKUP_PREFIX=comebike/production/backups
+COS_BACKUP_BUCKET_ALIAS=jincheguan-backup
+COS_BACKUP_PREFIX=jincheguan/production/backups
 ```
 
 异地备份桶建议配置：

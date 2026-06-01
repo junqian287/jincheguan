@@ -8,7 +8,8 @@ import {
   deleteAssistantKnowledge,
   listAssistantKnowledge,
   upsertAssistantKnowledge,
-} from "@/features/assistant";
+} from "@/features/assistant/api/assistant";
+import { setAssistantPageContextOverride } from "@/features/assistant/lib/pageContext";
 import type { AssistantKnowledgeArticle } from "@/features/assistant/types/assistant";
 
 export function AssistantKnowledgePage() {
@@ -18,6 +19,7 @@ export function AssistantKnowledgePage() {
   const [tagsText, setTagsText] = useState("");
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [selectedArticleKey, setSelectedArticleKey] = useState<string | null>(null);
 
   async function loadArticles() {
     setLoading(true);
@@ -34,6 +36,30 @@ export function AssistantKnowledgePage() {
   useEffect(() => {
     void loadArticles();
   }, []);
+
+  const selectedArticle = useMemo(
+    () => articles.find((item) => item.key === selectedArticleKey) ?? null,
+    [articles, selectedArticleKey]
+  );
+
+  useEffect(() => {
+    if (selectedArticleKey && !selectedArticle) {
+      setSelectedArticleKey(null);
+    }
+  }, [selectedArticle, selectedArticleKey]);
+
+  useEffect(() => {
+    return setAssistantPageContextOverride({
+      resource_type: "knowledge_article",
+      resource_id: selectedArticle?.key ?? null,
+      filters: {
+        knowledge_key: selectedArticle?.key ?? null,
+        title: selectedArticle?.title ?? null,
+        source: selectedArticle?.source ?? "全部",
+        tags: selectedArticle?.tags ?? [],
+      },
+    });
+  }, [selectedArticle]);
 
   async function saveArticle() {
     if (!title.trim() || !content.trim()) {
@@ -62,6 +88,7 @@ export function AssistantKnowledgePage() {
   async function deleteArticle(key: string) {
     try {
       await deleteAssistantKnowledge(key);
+      setSelectedArticleKey((current) => (current === key ? null : current));
       await loadArticles();
       toast.success("已删除 AI 知识");
     } catch (error) {
@@ -144,7 +171,18 @@ export function AssistantKnowledgePage() {
           ) : (
             <div className="divide-y divide-[var(--color-hairline)] overflow-hidden rounded-xl border border-[var(--color-hairline)]">
               {articles.map((item) => (
-                <article key={`${item.source}:${item.key}`} className="px-5 py-4">
+                <article
+                  key={`${item.source}:${item.key}`}
+                  tabIndex={0}
+                  data-selected={item.key === selectedArticleKey}
+                  onClick={() => setSelectedArticleKey(item.key)}
+                  onFocus={() => setSelectedArticleKey(item.key)}
+                  className={`cursor-pointer px-5 py-4 outline-none transition ${
+                    item.key === selectedArticleKey
+                      ? "bg-[var(--color-surface-muted)]"
+                      : "hover:bg-[var(--color-surface-muted)] focus:bg-[var(--color-surface-muted)]"
+                  }`}
+                >
                   <div className="flex items-start justify-between gap-4">
                     <div className="min-w-0">
                       <div className="flex flex-wrap items-center gap-2">
@@ -166,7 +204,10 @@ export function AssistantKnowledgePage() {
                     {item.source === "custom" ? (
                       <button
                         type="button"
-                        onClick={() => void deleteArticle(item.key)}
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          void deleteArticle(item.key);
+                        }}
                         className="btn-ghost h-8 w-8 p-0 text-red-600"
                         aria-label={`删除 ${item.title}`}
                       >

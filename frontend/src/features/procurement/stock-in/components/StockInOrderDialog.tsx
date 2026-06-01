@@ -19,6 +19,7 @@ import {
   type PortalDropdownOption as DropdownOption,
 } from "@/shared/ui";
 import { SupplierQuickCreateDialog } from "@/features/partners";
+import { setAssistantPageContextOverride } from "@/features/assistant/lib/pageContext";
 import {
   fetchStockInProductOptions,
   recognizeStockInVinFromImage,
@@ -489,6 +490,39 @@ export function StockInOrderDialog({
       return changed ? { ...prev, items: nextItems } : prev;
     });
   }, [open, productOptionsByVehicle, readOnly]);
+
+  useEffect(() => {
+    if (!open) return undefined;
+
+    return setAssistantPageContextOverride({
+      resource_type: order?.id ? "stock_in_order" : "stock_in_form",
+      resource_id: order?.id ?? null,
+      filters: {
+        order_id: order?.id ?? null,
+        order_no: order?.order_no ?? null,
+        supplier_name: form.supplier_name.trim() || null,
+        warehouse_name: form.warehouse_name.trim() || null,
+        handler_name: form.handler_name.trim() || null,
+        stock_in_form_items: form.items
+          .map((row) => {
+            const product = row.sku_id ? findProduct(productOptionsByVehicle[row.vehicle_id], row.sku_id) : null;
+            const vehicle = row.vehicle_id ? vehicleMap[row.vehicle_id] ?? null : null;
+            const frameNumbers = parseFrameNumbers(row.frame_numbers_text);
+            const manualQuantity = parseQuantity(row.quantity);
+            const quantity = frameNumbers.length > 0 ? frameNumbers.length : manualQuantity;
+            return {
+              sku_id: row.sku_id || null,
+              product_query: product?.model_name ?? vehicle?.model_name ?? null,
+              color: row.selected_color || product?.color || null,
+              quantity,
+              unit_cost: parseMoney(row.unit_cost) ?? null,
+              frame_numbers: frameNumbers,
+            };
+          })
+          .filter((item) => item.sku_id || item.product_query || item.frame_numbers.length > 0),
+      },
+    });
+  }, [form, open, order?.id, order?.order_no, productOptionsByVehicle, vehicleMap]);
 
   if (!open) return null;
   const brandOptions = Array.from(

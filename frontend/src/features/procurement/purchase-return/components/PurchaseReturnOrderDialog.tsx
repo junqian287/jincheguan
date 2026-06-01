@@ -19,6 +19,7 @@ import {
   type PortalDropdownOption as DropdownOption,
 } from "@/shared/ui";
 import { SupplierQuickCreateDialog } from "@/features/partners";
+import { setAssistantPageContextOverride } from "@/features/assistant/lib/pageContext";
 import { fetchPurchaseReturnProductOptions } from "@/features/procurement/purchase-return/api/purchase-return";
 import {
   PURCHASE_RETURN_PRODUCT_OPTIONS_KEY,
@@ -371,6 +372,39 @@ export function PurchaseReturnOrderDialog({
       return changed ? { ...prev, items: nextItems } : prev;
     });
   }, [open, productOptionsByVehicle, readonly]);
+
+  useEffect(() => {
+    if (!open) return undefined;
+
+    return setAssistantPageContextOverride({
+      resource_type: order?.id ? "purchase_return_order" : "purchase_return_form",
+      resource_id: order?.id ?? null,
+      filters: {
+        order_id: order?.id ?? null,
+        order_no: order?.order_no ?? null,
+        supplier_name: form.supplier_name.trim() || null,
+        warehouse_name: form.warehouse_name.trim() || null,
+        handler_name: form.handler_name.trim() || null,
+        remark: form.remark.trim() || null,
+        purchase_return_form_items: form.items
+          .map((row) => {
+            const product = row.sku_id ? productMap[row.sku_id] ?? null : null;
+            const vehicle = row.vehicle_id ? vehicleMap[row.vehicle_id] ?? null : null;
+            const frameNumbers = parseFrameNumbers(row.frame_numbers_text);
+            const quantity = frameNumbers.length > 0 ? frameNumbers.length : parseQuantity(row.quantity);
+            return {
+              sku_id: row.sku_id || null,
+              product_query: product?.model_name ?? vehicle?.model_name ?? null,
+              color: row.selected_color || product?.color || null,
+              quantity,
+              unit_cost: parseMoney(row.unit_cost) ?? null,
+              frame_numbers: frameNumbers,
+            };
+          })
+          .filter((item) => item.sku_id || item.product_query || item.frame_numbers.length > 0),
+      },
+    });
+  }, [form, open, order?.id, order?.order_no, productMap, vehicleMap]);
 
   const supplierOptions = (meta?.suppliers ?? []).map((supplier) => ({
     value: supplier,

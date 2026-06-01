@@ -7,10 +7,10 @@ import {
   Building2,
   ChevronDown,
   FileSearch,
-  LayoutDashboard,
   LogOut,
   Menu,
   Settings,
+  Sparkles,
   X,
   type LucideIcon,
 } from "lucide-react";
@@ -101,9 +101,9 @@ export function PlatformShell({ children }: { children: React.ReactNode }) {
           </div>
 
           <div className="flex shrink-0 items-center gap-2">
-            <Link href="/dashboard" className="btn-outline hidden h-9 px-3 text-[12px] sm:inline-flex">
-              <LayoutDashboard size={14} />
-              业务系统
+            <Link href="/assistant" className="btn-outline hidden h-9 px-3 text-[12px] sm:inline-flex">
+              <Sparkles size={14} />
+              AI 助理
             </Link>
             <div ref={userMenuRef} className="relative">
               <button
@@ -144,12 +144,12 @@ export function PlatformShell({ children }: { children: React.ReactNode }) {
                   </div>
                   <div className="border-t border-[var(--color-hairline)] py-1">
                     <Link
-                      href="/dashboard"
+                      href="/assistant"
                       role="menuitem"
                       className="flex items-center gap-3 px-4 py-2.5 text-[13px] font-medium text-[var(--color-ink-muted)] transition-colors hover:bg-[var(--color-surface-muted)] hover:text-[var(--color-ink)]"
                     >
-                      <LayoutDashboard size={16} />
-                      业务系统
+                      <Sparkles size={16} />
+                      AI 助理
                     </Link>
                     <button
                       type="button"

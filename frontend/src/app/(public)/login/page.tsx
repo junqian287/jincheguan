@@ -11,18 +11,14 @@ import {
   Lock,
   Eye,
   EyeOff,
-  CheckCircle2,
-  AlertCircle,
-  TrendingUp,
+  X,
 } from "lucide-react";
-import { toast } from "sonner";
 import {
   useAuth,
   DEFAULT_AUTHENTICATED_PATH,
   REGISTER_PATH,
 } from "@/shared/auth";
-
-const BRAND = "#00C896";
+import { ProductLogo } from "@/shared/ui/ProductLogo";
 
 function buildRegisterHref(search: { toString(): string }) {
   const params = new URLSearchParams(search.toString());
@@ -50,6 +46,7 @@ function LoginPageContent() {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [mousePos, setMousePos] = useState({ x: 0, y: 0 });
+  const [passwordHelpOpen, setPasswordHelpOpen] = useState(false);
 
   const redirectTo = searchParams.get("next") || DEFAULT_AUTHENTICATED_PATH;
   const registerHref = buildRegisterHref(searchParams);
@@ -162,88 +159,21 @@ function LoginPageContent() {
               应该更轻松。
             </h2>
           </div>
-
-          {/* Floating glass cards — diagonal visual flow */}
-          <div className="relative z-10 mt-20 px-12">
-            <div className="relative h-[320px] w-full max-w-[480px]">
-              {/* Card 1 — 营业正常：左上偏中 */}
-              <div
-                className="absolute left-[20px] top-[20px] rounded-2xl border border-white/50 bg-white/40 px-5 py-4 shadow-[0_8px_32px_rgba(0,0,0,0.04)] backdrop-blur-xl"
-                style={{ animation: "floating 5s ease-in-out infinite" }}
-              >
-                <div className="flex items-center gap-2.5">
-                  <CheckCircle2 size={16} strokeWidth={2} style={{ color: BRAND }} />
-                  <span className="text-[13px] font-semibold" style={{ color: "rgba(0,0,0,0.82)" }}>
-                    今日营业正常
-                  </span>
-                </div>
-                <p className="mt-1 text-[12px]" style={{ color: "rgba(0,0,0,0.42)" }}>
-                  订单同步成功
-                </p>
-              </div>
-
-              {/* Card 2 — 库存稳定：左下 */}
-              <div
-                className="absolute left-[10px] top-[170px] rounded-2xl border border-white/50 bg-white/40 px-5 py-4 shadow-[0_8px_32px_rgba(0,0,0,0.04)] backdrop-blur-xl"
-                style={{ animation: "floating 6s ease-in-out infinite 0.8s" }}
-              >
-                <div className="flex items-center gap-2.5">
-                  <AlertCircle size={16} strokeWidth={2} className="text-amber-500" />
-                  <span className="text-[13px] font-semibold" style={{ color: "rgba(0,0,0,0.82)" }}>
-                    库存状态稳定
-                  </span>
-                </div>
-                <p className="mt-1 text-[12px]" style={{ color: "rgba(0,0,0,0.42)" }}>
-                  低库存商品 2 件
-                </p>
-              </div>
-
-              {/* Card 3 — 今日营收：中间偏右 */}
-              <div
-                className="absolute right-[20px] top-[90px] rounded-2xl border border-white/50 bg-white/40 px-5 py-4 shadow-[0_8px_32px_rgba(0,0,0,0.04)] backdrop-blur-xl"
-                style={{ animation: "floating 5.5s ease-in-out infinite 1.5s" }}
-              >
-                <div className="flex items-center gap-2">
-                  <TrendingUp size={14} strokeWidth={2} style={{ color: BRAND }} />
-                  <span className="text-[11px] font-medium" style={{ color: "rgba(0,0,0,0.38)" }}>
-                    今日营收
-                  </span>
-                </div>
-                <p className="mt-1 text-[20px] font-bold tracking-tight" style={{ color: "rgba(0,0,0,0.88)" }}>
-                  ¥12,800
-                </p>
-              </div>
-            </div>
-          </div>
         </div>
 
         {/* RIGHT — Form */}
         <div className="flex flex-col justify-center overflow-y-auto py-14">
-          {/* Logo + Badge */}
+          {/* Logo */}
           <div className="mb-10 flex items-center gap-5">
             <Link
               href="/"
               className="inline-flex items-center gap-2.5 transition-opacity hover:opacity-60"
             >
-              <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-[#111111]">
-                <span className="text-[10px] font-bold text-white">CB</span>
-              </div>
+              <ProductLogo mark alt="金车管" priority className="h-7 w-7 shrink-0 rounded-lg" />
               <span className="text-[13px] font-semibold tracking-tight text-[#111111]">
-                ComeBike
+                金车管
               </span>
             </Link>
-            <div
-              className="inline-flex items-center gap-2 rounded-full border border-white/50 bg-white/[0.72] px-3.5 py-1.5 text-[13px] font-semibold tracking-[-0.02em] text-black/[0.68] backdrop-blur-[18px] shadow-[0_8px_24px_rgba(0,0,0,0.06)] transition-all duration-300 hover:-translate-y-0.5 hover:border-black/[0.08] hover:shadow-[0_12px_30px_rgba(0,0,0,0.06)]"
-            >
-              <span
-                className="h-1.5 w-1.5 rounded-full"
-                style={{
-                  background: "linear-gradient(135deg, #00C896, #34D399)",
-                  boxShadow: "0 0 12px rgba(0, 200, 150, 0.22)",
-                }}
-              />
-              <span>实时库存 · 销售 · 财务同步</span>
-            </div>
           </div>
 
           {/* Headline */}
@@ -253,12 +183,6 @@ function LoginPageContent() {
           >
             欢迎回来
           </h1>
-          <p
-            className="mt-6 max-w-[420px] font-normal"
-            style={{ fontSize: 16, lineHeight: 1.6, color: "rgba(0,0,0,0.48)" }}
-          >
-            继续查看你的门店经营数据。
-          </p>
 
           {/* Form */}
           <form className="mt-10 w-full max-w-[480px]" onSubmit={handleSubmit}>
@@ -336,37 +260,11 @@ function LoginPageContent() {
               </label>
             </div>
 
-            {/* Remember me + Forgot password */}
-            <div className="mt-5 flex items-center justify-between">
-              <label className="inline-flex cursor-pointer items-center gap-2.5 text-[13px] text-neutral-500 select-none">
-                <input
-                  type="checkbox"
-                  name="rememberMe"
-                  className="peer sr-only"
-                />
-                <span
-                  aria-hidden
-                  className="relative flex h-[15px] w-[15px] items-center justify-center rounded-[3px] bg-white shadow-[inset_0_0_0_1px_rgba(0,0,0,0.12)] transition peer-checked:bg-[#111111] peer-checked:shadow-[inset_0_0_0_1px_#111111]"
-                >
-                  <svg
-                    className="h-[9px] w-[9px] scale-0 text-white transition-transform duration-150 peer-checked:scale-100"
-                    viewBox="0 0 10 10"
-                    fill="none"
-                    stroke="currentColor"
-                    strokeWidth="2"
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                  >
-                    <polyline points="1.5,5 4,7.5 8.5,2.5" />
-                  </svg>
-                </span>
-                <span>保持登录状态</span>
-              </label>
+            {/* Forgot password */}
+            <div className="mt-5 flex items-center justify-end">
               <button
                 type="button"
-                onClick={() => {
-                  toast("暂未开放自助重置密码，请联系管理员处理。");
-                }}
+                onClick={() => setPasswordHelpOpen(true)}
                 className="text-[13px] font-medium text-neutral-500 transition-colors hover:text-[#111111]"
               >
                 忘记密码？
@@ -405,7 +303,7 @@ function LoginPageContent() {
                 <Loader2 className="h-5 w-5 animate-spin" />
               ) : (
                 <>
-                  <span className="relative z-10">进入 ComeBike</span>
+                  <span className="relative z-10">进入金车管</span>
                   <ArrowRight className="relative z-10 h-5 w-5 transition-transform duration-300 group-hover:translate-x-1" />
                 </>
               )}
@@ -425,6 +323,48 @@ function LoginPageContent() {
           </div>
         </div>
       </div>
+
+      {passwordHelpOpen ? (
+        <div className="fixed inset-0 z-[80] flex items-center justify-center bg-black/20 px-4 backdrop-blur-sm">
+          <div className="w-full max-w-[430px] rounded-[24px] border border-white/70 bg-white/90 p-6 shadow-[0_24px_80px_rgba(0,0,0,0.16)]">
+            <div className="flex items-start justify-between gap-4">
+              <div>
+                <h2 className="text-[20px] font-semibold tracking-[-0.03em] text-[#111111]">
+                  找回密码
+                </h2>
+                <p className="mt-2 text-[13px] leading-6 text-neutral-500">
+                  为了保护门店数据，金车管不支持仅凭账号在登录页直接改密码。
+                </p>
+              </div>
+              <button
+                type="button"
+                aria-label="关闭"
+                onClick={() => setPasswordHelpOpen(false)}
+                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-neutral-400 transition hover:bg-neutral-100 hover:text-neutral-700"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="mt-5 space-y-3 text-[14px] leading-6 text-neutral-700">
+              <div className="rounded-2xl bg-neutral-50 px-4 py-3">
+                员工账号：联系本公司超级管理员，在「后台管理 → 系统用户」里重置密码。
+              </div>
+              <div className="rounded-2xl bg-neutral-50 px-4 py-3">
+                公司唯一超级管理员：联系平台管理员，为客户公司管理员重置密码。
+              </div>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setPasswordHelpOpen(false)}
+              className="mt-6 flex h-11 w-full items-center justify-center rounded-full bg-[#111111] text-[14px] font-semibold text-white transition hover:bg-black"
+            >
+              我知道了
+            </button>
+          </div>
+        </div>
+      ) : null}
     </div>
   );
 }

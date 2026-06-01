@@ -4,7 +4,7 @@ import { type CSSProperties, type MouseEvent, type PointerEvent, useEffect, useR
 import { Bot, Grip, Sparkles } from "lucide-react";
 import { AssistantStockInPanel } from "@/features/assistant/components";
 
-const STORAGE_KEY = "comebike.assistantFloat.v1";
+const STORAGE_KEY = "jincheguan.assistantFloat.v1";
 const BUTTON_SIZE = 58;
 
 type FloatPosition = {
@@ -180,8 +180,8 @@ export function AssistantFloatingEntry() {
       ) : null}
       <button
         type="button"
-        aria-label="AI 总助理"
-        title="AI 总助理"
+        aria-label="金车管 AI 助手"
+        title="金车管 AI 助手"
         onPointerDown={handlePointerDown}
         onPointerMove={handlePointerMove}
         onPointerUp={handlePointerUp}

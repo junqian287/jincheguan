@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import {
   Clock3,
   Loader2,
@@ -25,6 +25,7 @@ import {
   useDeleteCounterparty,
   useUpdateCounterparty,
 } from "@/features/partners";
+import { setAssistantPageContextOverride } from "@/features/assistant/lib/pageContext";
 import { useFinancialStatement } from "@/features/finance";
 import { PortalDropdown } from "@/shared/ui";
 import { cn, formatPrice } from "@/shared/lib/utils";
@@ -79,6 +80,7 @@ export default function CounterpartiesPage() {
   const total = data?.total ?? 0;
   const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
   const pagedRows = rows.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE);
+  const assistantContextCounterparty = dialogOpen ? editingItem : statementItem;
 
   const roleStats = useMemo(
     () => ({
@@ -89,6 +91,23 @@ export default function CounterpartiesPage() {
     }),
     [rows]
   );
+
+  useEffect(() => {
+    if (!assistantContextCounterparty) return undefined;
+
+    return setAssistantPageContextOverride({
+      resource_type: "counterparty",
+      resource_id: assistantContextCounterparty.id,
+      filters: {
+        counterparty_id: assistantContextCounterparty.id,
+        counterparty_name: assistantContextCounterparty.name,
+        name: assistantContextCounterparty.name,
+        roles: assistantContextCounterparty.roles,
+        subject_type: assistantContextCounterparty.subject_type,
+        status: assistantContextCounterparty.status,
+      },
+    });
+  }, [assistantContextCounterparty]);
 
   function updateFilters(partial: Partial<CounterpartyFilters>) {
     setFilters((prev) => ({ ...prev, ...partial }));

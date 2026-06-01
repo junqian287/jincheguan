@@ -23,6 +23,7 @@ AssistantAutoStockInStatus = Literal[
     "waiting_for_vehicle_info",
     "waiting_for_supplier",
     "waiting_for_unit_cost",
+    "waiting_for_confirmation",
     "failed",
 ]
 

@@ -16,6 +16,7 @@ import {
 } from "@/features/catalog/inventory/hooks/useVehicles";
 import { VEHICLE_TYPES } from "@/features/catalog/inventory/types/vehicle";
 import type { ProductType, Vehicle, VehicleFilters, VehicleTypeOrderItem } from "@/features/catalog/inventory/types/vehicle";
+import { setAssistantPageContextOverride } from "@/features/assistant/lib/pageContext";
 import { cn } from "@/shared/lib/utils";
 import { usePersistentPageState } from "@/shared/layout/hooks/usePersistentPageState";
 
@@ -72,11 +73,30 @@ export function ProductManagementPage({
   const updateVehicleTypeOrdersMutation = useUpdateVehicleTypeOrders();
 
   const productFilters = useMemo(() => stripStockStatus(filters), [filters]);
+  const assistantContextVehicle = drawerOpen ? editingVehicle : deletingVehicle;
 
   useEffect(() => {
     if (!("stock_status" in filters)) return;
     setFilters(stripStockStatus(filters));
   }, [filters, setFilters]);
+
+  useEffect(() => {
+    if (!assistantContextVehicle) return undefined;
+
+    return setAssistantPageContextOverride({
+      resource_type: "product",
+      resource_id: assistantContextVehicle.id,
+      filters: {
+        product_id: assistantContextVehicle.id,
+        vehicle_id: assistantContextVehicle.id,
+        product_name: assistantContextVehicle.model_name,
+        model_name: assistantContextVehicle.model_name,
+        vehicle_name: assistantContextVehicle.model_name,
+        brand: assistantContextVehicle.brand,
+        product_type: assistantContextVehicle.product_type,
+      },
+    });
+  }, [assistantContextVehicle]);
 
   const queryFilters = {
     ...productFilters,

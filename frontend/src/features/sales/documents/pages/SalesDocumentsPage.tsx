@@ -55,6 +55,7 @@ import {
   useSalesReturnStats,
   useUpdateSalesReturnDraft,
 } from "@/features/sales/sales-return/hooks/useSalesReturnOrders";
+import { setAssistantPageContextOverride } from "@/features/assistant/lib/pageContext";
 import { PortalDropdown } from "@/shared/ui";
 import { formatPrice } from "@/shared/lib/utils";
 import { usePersistentPageState } from "@/shared/layout/hooks/usePersistentPageState";
@@ -113,6 +114,26 @@ function documentTypePill(type: string) {
   if (type.endsWith("出库")) return "pill pill-accent";
   if (type.endsWith("退货")) return "pill pill-warning";
   return "pill";
+}
+
+type SalesDocumentDetailContext = {
+  id?: string;
+  order_no?: string;
+  status?: string;
+  customer_name?: string | null;
+  counterparty_name?: string | null;
+  warehouse_name?: string | null;
+  source_order_no?: string | null;
+  source_stock_out_order_no?: string | null;
+  total_quantity?: number;
+  total_amount?: string | number | null;
+  outbound_type?: string | null;
+};
+
+function salesDocumentResourceType(kind: SalesDocumentKind) {
+  if (kind === "stock_out") return "stock_out_order";
+  if (kind === "sales_return") return "sales_return_order";
+  return "sales_exchange_order";
 }
 
 export default function SalesDocumentsPage({
@@ -184,7 +205,7 @@ export default function SalesDocumentsPage({
     },
     businessType
   );
-  const rows = documentQuery.data?.items ?? [];
+  const rows = useMemo(() => documentQuery.data?.items ?? [], [documentQuery.data?.items]);
   const total = documentQuery.data?.total ?? 0;
   const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
 
@@ -245,6 +266,61 @@ export default function SalesDocumentsPage({
     (activeDocument?.kind === "stock_out" && outDetail.isLoading && !outDetail.data) ||
     (activeDocument?.kind === "sales_return" && returnDetail.isLoading && !returnDetail.data) ||
     (activeDocument?.kind === "sales_exchange" && exchangeDetail.isLoading && !exchangeDetail.data);
+
+  useEffect(() => {
+    const activeRow = activeDocument
+      ? rows.find((row) => row.id === activeDocument.id && row.document_kind === activeDocument.kind)
+      : undefined;
+    const row = pendingAction?.row ?? activeRow;
+    const kind = (pendingAction?.row.document_kind ?? activeDocument?.kind) as SalesDocumentKind | undefined;
+    if (!kind) return undefined;
+
+    const detail = (
+      activeDocument?.kind === "stock_out"
+        ? outDetail.data
+        : activeDocument?.kind === "sales_return"
+          ? returnDetail.data
+          : activeDocument?.kind === "sales_exchange"
+            ? exchangeDetail.data
+            : null
+    ) as SalesDocumentDetailContext | null;
+    const id = row?.id ?? activeDocument?.id ?? detail?.id;
+    if (!id) return undefined;
+
+    const orderNo = row?.order_no ?? detail?.order_no ?? null;
+    const counterpartyName = row?.counterparty_name ?? detail?.customer_name ?? detail?.counterparty_name ?? null;
+    const sourceOrderNo = row?.source_order_no ?? detail?.source_order_no ?? detail?.source_stock_out_order_no ?? null;
+    return setAssistantPageContextOverride({
+      resource_type: salesDocumentResourceType(kind),
+      resource_id: orderNo ?? id,
+      filters: {
+        id,
+        order_id: id,
+        document_id: id,
+        order_no: orderNo ?? undefined,
+        document_kind: kind,
+        document_type: row?.document_type_label,
+        business_type: businessType,
+        status: row?.status ?? detail?.status,
+        counterparty_name: counterpartyName ?? undefined,
+        customer_name: counterpartyName ?? undefined,
+        warehouse_name: detail?.warehouse_name ?? undefined,
+        source_order_no: sourceOrderNo ?? undefined,
+        mode: pendingAction ? pendingAction.type : activeDocument?.mode,
+        total_quantity: row?.total_quantity ?? detail?.total_quantity,
+        amount: row?.amount ?? detail?.total_amount,
+        outbound_type: detail?.outbound_type ?? businessType,
+      },
+    });
+  }, [
+    activeDocument,
+    businessType,
+    exchangeDetail.data,
+    outDetail.data,
+    pendingAction,
+    returnDetail.data,
+    rows,
+  ]);
 
   function updateFilters(partial: Partial<typeof filters>) {
     setFilters((prev) => ({ ...prev, ...partial }));

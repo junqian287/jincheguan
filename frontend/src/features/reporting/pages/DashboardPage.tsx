@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   AlertTriangle,
   ArrowRight,
@@ -17,6 +17,7 @@ import {
   type DashboardTrendPoint,
   useDashboardOverview,
 } from "@/features/reporting";
+import { setAssistantPageContextOverride } from "@/features/assistant/lib/pageContext";
 import { cn, formatPrice } from "@/shared/lib/utils";
 
 type TrendView = "monthly" | "weekly";
@@ -233,6 +234,18 @@ export default function DashboardPage() {
     () => activeTrend.reduce((sum, p) => sum + toNumber(p.net), 0),
     [activeTrend]
   );
+
+  useEffect(() => {
+    return setAssistantPageContextOverride({
+      resource_type: "dashboard",
+      resource_id: null,
+      filters: {
+        dashboard_view: "经营总览",
+        trend_view: trendView === "weekly" ? "week" : "month",
+        period: "this_month",
+      },
+    });
+  }, [trendView]);
 
   if (isLoading) return <DashboardSkeleton />;
 

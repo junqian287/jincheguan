@@ -890,7 +890,7 @@ function MobileFrame({
               </span>
               <div className="min-w-0">
                 <p className="truncate text-[14px] font-semibold text-[var(--color-ink)]">
-                  ComeBike Mobile
+                  金车管移动端
                 </p>
                 <p className="truncate text-[11px] text-[var(--color-ink-muted)]">
                   {userName || "当前账号"}

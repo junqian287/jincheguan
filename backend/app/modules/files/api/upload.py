@@ -1,76 +1,21 @@
-from typing import Literal
-
 from fastapi import APIRouter, File, Form, HTTPException, UploadFile
 
 from app.modules.files.contracts.upload import UploadedFileResponse
+from app.modules.files.application.upload_policy import (
+    UploadPurpose,
+    required_permission_for_purpose,
+    resolve_upload_policy,
+)
 from app.modules.identity.application.auth_service import CurrentUserDep
-from app.shared.config.settings import settings
-from app.shared.security.permissions import PermissionCode, has_permission
+from app.shared.security.permissions import has_permission
 from app.shared.storage.service import storage_service
 from app.shared.web.exceptions import BadRequestError
 
 router = APIRouter(prefix="/upload", tags=["upload"])
 
-UploadPurpose = Literal[
-    "vehicle_image",
-    "profile_avatar",
-    "financial_attachment",
-    "counterparty_attachment",
-]
-
-ATTACHMENT_ALLOWED_CONTENT_TYPES = {
-    "application/pdf",
-    "application/msword",
-    "application/vnd.ms-excel",
-    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-    "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-    "text/plain",
-    "text/csv",
-    "image/jpeg",
-    "image/png",
-    "image/webp",
-}
-IMAGE_ALLOWED_CONTENT_TYPES = {
-    "image/jpeg",
-    "image/png",
-    "image/webp",
-}
-
-
-def _resolve_upload_policy(purpose: UploadPurpose) -> tuple[str, set[str], int]:
-    if purpose == "vehicle_image":
-        return ("vehicle-images", IMAGE_ALLOWED_CONTENT_TYPES, settings.UPLOAD_IMAGE_MAX_BYTES)
-    if purpose == "profile_avatar":
-        return ("profile-avatars", IMAGE_ALLOWED_CONTENT_TYPES, settings.UPLOAD_IMAGE_MAX_BYTES)
-    if purpose == "financial_attachment":
-        return (
-            "financial-attachments",
-            ATTACHMENT_ALLOWED_CONTENT_TYPES,
-            settings.UPLOAD_ATTACHMENT_MAX_BYTES,
-        )
-    if purpose == "counterparty_attachment":
-        return (
-            "counterparty-attachments",
-            ATTACHMENT_ALLOWED_CONTENT_TYPES,
-            settings.UPLOAD_ATTACHMENT_MAX_BYTES,
-        )
-    raise HTTPException(status_code=400, detail="不支持的上传类型")
-
-
-def _required_permission_for_purpose(purpose: UploadPurpose) -> PermissionCode | None:
-    if purpose == "vehicle_image":
-        return "inventory.manage"
-    if purpose == "profile_avatar":
-        return None
-    if purpose == "financial_attachment":
-        return "finance.manage"
-    if purpose == "counterparty_attachment":
-        return "counterparties.manage"
-    raise HTTPException(status_code=400, detail="不支持的上传类型")
-
 
 def _ensure_upload_permission(*, current_user: CurrentUserDep, purpose: UploadPurpose) -> None:
-    required_permission = _required_permission_for_purpose(purpose)
+    required_permission = required_permission_for_purpose(purpose)
     if required_permission is None:
         return
     if not has_permission(current_user.permissions, required_permission):
@@ -88,7 +33,7 @@ def _validate_upload_metadata(
         raise HTTPException(status_code=400, detail="文件名不能为空")
 
     normalized_content_type = (content_type or "").strip().lower()
-    category, allowed_content_types, max_bytes = _resolve_upload_policy(purpose)
+    category, allowed_content_types, max_bytes = resolve_upload_policy(purpose)
     if normalized_content_type not in allowed_content_types:
         raise HTTPException(status_code=400, detail="文件类型不支持")
     return normalized_filename, normalized_content_type, max_bytes, category

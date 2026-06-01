@@ -21,6 +21,7 @@ import type {
   ColorGroup,
   ColorGroupPayload,
 } from "@/features/catalog/color-groups/types/color-group";
+import { setAssistantPageContextOverride } from "@/features/assistant/lib/pageContext";
 import { useBrands } from "@/features/catalog/inventory/hooks/useVehicles";
 import { isValidColorName, normalizeColor } from "@/features/catalog/color-groups/lib/colorValidation";
 import { cn } from "@/shared/lib/utils";
@@ -54,6 +55,24 @@ export function ColorGroupsPage() {
       return text.includes(keyword);
     });
   }, [groups, search]);
+  const assistantContextGroup = dialog.open ? dialog.group : null;
+
+  useEffect(() => {
+    if (!assistantContextGroup) return undefined;
+
+    return setAssistantPageContextOverride({
+      resource_type: "color_group",
+      resource_id: assistantContextGroup.id,
+      filters: {
+        color_group_id: assistantContextGroup.id,
+        color_group_name: assistantContextGroup.name,
+        color_group: assistantContextGroup.name,
+        name: assistantContextGroup.name,
+        brand: assistantContextGroup.brand,
+        colors: assistantContextGroup.colors,
+      },
+    });
+  }, [assistantContextGroup]);
 
   async function handleSubmit(payload: ColorGroupPayload) {
     if (dialog.group) {

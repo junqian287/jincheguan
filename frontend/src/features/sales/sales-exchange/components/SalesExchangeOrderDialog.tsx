@@ -30,6 +30,7 @@ import {
   fetchSalesExchangeTargetProductOptions,
 } from "@/features/sales/sales-exchange/api/sales-exchange";
 import { fetchStockOutOrders, getStockOutOrder } from "@/features/sales/stock-out/api/stock-out";
+import { setAssistantPageContextOverride } from "@/features/assistant/lib/pageContext";
 import {
   SALES_EXCHANGE_TARGET_FRAME_OPTIONS_KEY,
   SALES_EXCHANGE_TARGET_PRODUCT_OPTIONS_KEY,
@@ -429,6 +430,69 @@ export function SalesExchangeOrderDialog({
       ),
     [customerOrdersQuery.data]
   );
+  const selectedCustomerOrder = useMemo(
+    () => customerOrders.find((item) => item.id === selectedStockOutOrderId) ?? null,
+    [customerOrders, selectedStockOutOrderId]
+  );
+
+  useEffect(() => {
+    if (!open) return undefined;
+
+    return setAssistantPageContextOverride({
+      resource_type: order?.id ? "sales_exchange_order" : "sales_exchange_form",
+      resource_id: order?.id ?? null,
+      filters: {
+        order_id: order?.id ?? null,
+        order_no: order?.order_no ?? null,
+        business_type: businessType,
+        customer_name: form.customer_name.trim() || null,
+        warehouse_name: form.warehouse_name.trim() || null,
+        handler_name: form.handler_name.trim() || null,
+        remark: form.remark.trim() || null,
+        source_stock_out_order_id: selectedStockOutOrderId ?? order?.source_stock_out_order_id ?? null,
+        source_stock_out_order_no:
+          selectedCustomerOrder?.order_no ?? order?.source_stock_out_order_no ?? null,
+        sales_exchange_form_items: form.items
+          .map((row) => {
+            const targetProduct = targetProductMap[row.to_sku_id];
+            const sourceFrames = row.selected_frame_numbers;
+            const targetFrames = row.selected_to_frame_numbers;
+            return {
+              from_sku_id: row.from_sku_id || null,
+              from_product_query: row.from_label || null,
+              from_color: null,
+              to_sku_id: row.to_sku_id || null,
+              to_product_query: row.to_label || targetProduct?.label || targetProduct?.model_name || null,
+              to_color: targetProduct?.color || null,
+              quantity: sourceFrames.length > 0 ? sourceFrames.length : null,
+              frame_numbers: sourceFrames,
+              to_frame_numbers: targetFrames,
+              difference_amount: row.difference_amount.trim() ? parseMoney(row.difference_amount) : null,
+            };
+          })
+          .filter(
+            (item) =>
+              item.from_sku_id ||
+              item.from_product_query ||
+              item.to_sku_id ||
+              item.to_product_query ||
+              item.frame_numbers.length > 0 ||
+              item.to_frame_numbers.length > 0
+          ),
+      },
+    });
+  }, [
+    businessType,
+    form,
+    open,
+    order?.id,
+    order?.order_no,
+    order?.source_stock_out_order_id,
+    order?.source_stock_out_order_no,
+    selectedCustomerOrder,
+    selectedStockOutOrderId,
+    targetProductMap,
+  ]);
 
   const buildRowsFromStockOutOrder = useCallback(
     (stockOutOrder: StockOutOrderDetail, currentRows: DraftRow[] = []) => {

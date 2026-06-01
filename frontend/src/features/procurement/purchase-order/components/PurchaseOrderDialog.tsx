@@ -19,6 +19,7 @@ import {
   type PortalDropdownOption as DropdownOption,
 } from "@/shared/ui";
 import { SupplierQuickCreateDialog } from "@/features/partners";
+import { setAssistantPageContextOverride } from "@/features/assistant/lib/pageContext";
 import { fetchPurchaseOrderProductOptions } from "@/features/procurement/purchase-order/api/purchase-order";
 import {
   PURCHASE_ORDER_PRODUCT_OPTIONS_KEY,
@@ -127,6 +128,10 @@ function parseMoney(value: string | number | null | undefined) {
 function parseQuantity(value: string) {
   const num = Number(value);
   return Number.isInteger(num) && num > 0 ? num : null;
+}
+
+function findProduct(options: PurchaseOrderProductOption[] | undefined, skuId: string) {
+  return options?.find((item) => item.sku_id === skuId) ?? null;
 }
 
 function getComputedLineTotal(row: Pick<DraftRow, "quantity" | "unit_cost">) {
@@ -362,6 +367,36 @@ export function PurchaseOrderDialog({
       return changed ? { ...prev, items: nextItems } : prev;
     });
   }, [open, productOptionsByVehicle, readonly]);
+
+  useEffect(() => {
+    if (!open) return undefined;
+
+    return setAssistantPageContextOverride({
+      resource_type: order?.id ? "purchase_order" : "purchase_order_form",
+      resource_id: order?.id ?? null,
+      filters: {
+        order_id: order?.id ?? null,
+        order_no: order?.order_no ?? null,
+        supplier_name: form.supplier_name.trim() || null,
+        handler_name: form.handler_name.trim() || null,
+        remark: form.remark.trim() || null,
+        purchase_order_form_items: form.items
+          .map((row) => {
+            const product = row.sku_id ? findProduct(productOptionsByVehicle[row.vehicle_id], row.sku_id) : null;
+            const vehicle = row.vehicle_id ? vehicleMap[row.vehicle_id] ?? null : null;
+            return {
+              sku_id: row.sku_id || null,
+              product_query: product?.model_name ?? vehicle?.model_name ?? null,
+              color: row.selected_color || product?.color || null,
+              quantity: parseQuantity(row.quantity),
+              unit_cost: parseMoney(row.unit_cost) ?? null,
+              remark: row.remark.trim() || null,
+            };
+          })
+          .filter((item) => item.sku_id || item.product_query),
+      },
+    });
+  }, [form, open, order?.id, order?.order_no, productOptionsByVehicle, vehicleMap]);
 
   const brandOptions = useMemo(
     () =>

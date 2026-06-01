@@ -38,7 +38,7 @@ const featureBlocks: Array<{
     icon: Boxes,
     label: "Catalog & Stock",
     title: "车型、SKU、仓库和单车台账放在一张经营地图里。",
-    body: "金车管 围绕电动车门店的真实库存设计：商品主数据、颜色 SKU、仓库库存、已录车架号车辆和未录车架号数量各归其位。",
+    body: "金车管围绕电动车门店的真实库存设计：商品主数据、颜色 SKU、仓库库存、已录车架号车辆和未录车架号数量各归其位。",
     points: ["库存查看中心", "车架号明细", "低库存与缺货预警"],
   },
   {
@@ -88,7 +88,7 @@ export function ColorBendsHero() {
           <div className="max-w-3xl pb-4">
             <div className="mb-6 inline-flex items-center gap-2 rounded-full border border-hairline bg-surface/78 px-3 py-1.5 text-[12px] font-medium text-ink-muted shadow-xs backdrop-blur">
               <span className="h-1.5 w-1.5 rounded-full bg-accent" />
-              金车管 电动车门店经营系统
+              金车管电动车门店经营系统
             </div>
             <h1 className="font-display text-[50px] leading-[1.04] text-ink sm:text-[72px] lg:text-[88px]">
               <span className="block">让每一台车、</span>
@@ -178,7 +178,7 @@ export function ColorBendsHero() {
                 从采购到报表，库存和财务都能回到源单据。
               </h2>
               <p className="mt-5 max-w-md text-[15px] leading-7 text-ink-muted">
-                高风险动作需要明确状态变化。金车管 把确认、作废、退货、换货、收付款都放进可追溯流程里。
+                高风险动作需要明确状态变化。金车管把确认、作废、退货、换货、收付款都放进可追溯流程里。
               </p>
             </div>
 
@@ -242,7 +242,7 @@ function HeroNav() {
   return (
     <header className="fixed inset-x-0 top-0 z-50 border-b border-hairline bg-canvas/82 backdrop-blur-xl">
       <nav className="mx-auto flex h-16 max-w-[1440px] items-center justify-between px-5 sm:px-8 lg:px-12">
-        <Link href="/" className="flex items-center gap-3" aria-label="回到 金车管 首页">
+        <Link href="/" className="flex items-center gap-3" aria-label="回到金车管首页">
           <ProductLogo alt="" priority className="h-8 w-auto" />
           <span className="sr-only">金车管</span>
         </Link>
@@ -364,8 +364,8 @@ function ProductPreview() {
                 <div className="grid gap-5">
                   <div className="relative min-h-[220px] overflow-hidden rounded-[10px] border border-hairline bg-surface">
                     <Image
-                      src="/hero/comebike-dashboard-shot.png"
-                      alt="金车管 经营报表截图"
+                      src="/hero/jincheguan-dashboard-shot.png"
+                      alt="金车管经营报表截图"
                       fill
                       sizes="(max-width: 1024px) 100vw, 420px"
                       className="object-cover object-left-top opacity-90"

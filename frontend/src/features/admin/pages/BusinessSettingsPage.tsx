@@ -9,6 +9,9 @@ import {
   useUpdateCompanySettings,
 } from "@/features/admin/hooks/useCompanySettings";
 import { hasPermission } from "@/shared/auth/permissions";
+import { setAssistantPageContextOverride } from "@/features/assistant/lib/pageContext";
+
+type BusinessSettingsAssistantScope = "库存预警" | "收入分类" | "支出分类" | "支付方式";
 
 function toMultilineValue(items: string[]) {
   return items.join("\n");
@@ -34,6 +37,7 @@ export default function BusinessSettingsPage({
   const [incomeCategories, setIncomeCategories] = useState("");
   const [expenseCategories, setExpenseCategories] = useState("");
   const [paymentMethods, setPaymentMethods] = useState("");
+  const [assistantScope, setAssistantScope] = useState<BusinessSettingsAssistantScope | null>(null);
 
   useEffect(() => {
     if (!data) return;
@@ -51,6 +55,21 @@ export default function BusinessSettingsPage({
     }),
     [expenseCategories, incomeCategories, paymentMethods]
   );
+
+  useEffect(() => {
+    if (!canManage) return;
+    return setAssistantPageContextOverride({
+      resource_type: "business_settings",
+      resource_id: null,
+      filters: {
+        section: assistantScope ?? "经营参数",
+        default_stock_warning: defaultStockWarning,
+        income_categories: preview.income,
+        expense_categories: preview.expense,
+        payment_methods: preview.payment,
+      },
+    });
+  }, [assistantScope, canManage, defaultStockWarning, preview]);
 
   async function handleSave() {
     await updateMutation.mutateAsync({
@@ -157,6 +176,7 @@ export default function BusinessSettingsPage({
                       min="0"
                       value={defaultStockWarning}
                       onChange={(e) => setDefaultStockWarning(e.target.value)}
+                      onFocus={() => setAssistantScope("库存预警")}
                       className="input-ink w-40 font-mono"
                     />
                     <span className="text-[12px]" style={{ color: "var(--color-ink-muted)" }}>
@@ -173,6 +193,7 @@ export default function BusinessSettingsPage({
                     rows={6}
                     value={incomeCategories}
                     onChange={(e) => setIncomeCategories(e.target.value)}
+                    onFocus={() => setAssistantScope("收入分类")}
                     className="input-ink w-full py-2.5 font-mono text-[13px]"
                     placeholder="零售收款&#10;批发收款&#10;其他收入"
                   />
@@ -186,6 +207,7 @@ export default function BusinessSettingsPage({
                     rows={6}
                     value={expenseCategories}
                     onChange={(e) => setExpenseCategories(e.target.value)}
+                    onFocus={() => setAssistantScope("支出分类")}
                     className="input-ink w-full py-2.5 font-mono text-[13px]"
                     placeholder="进货付款&#10;运费&#10;售后费用"
                   />
@@ -199,6 +221,7 @@ export default function BusinessSettingsPage({
                     rows={6}
                     value={paymentMethods}
                     onChange={(e) => setPaymentMethods(e.target.value)}
+                    onFocus={() => setAssistantScope("支付方式")}
                     className="input-ink w-full py-2.5 font-mono text-[13px]"
                     placeholder="现金&#10;对公转账&#10;微信&#10;支付宝"
                   />

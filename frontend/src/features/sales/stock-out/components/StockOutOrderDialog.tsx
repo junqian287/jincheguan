@@ -28,6 +28,7 @@ import {
 } from "@/features/sales/stock-out/hooks/useStockOutOrders";
 import { CounterpartyQuickCreateDialog } from "@/features/partners";
 import { fetchCounterparties, updateCounterparty } from "@/features/partners/api/counterparties";
+import { setAssistantPageContextOverride } from "@/features/assistant/lib/pageContext";
 import { uploadAttachment } from "@/shared/storage/api/upload";
 import { AccountQuickCreateDialog } from "@/features/finance/components/AccountQuickCreateDialog";
 import type { Account } from "@/features/finance/types/account";
@@ -568,6 +569,39 @@ export function StockOutOrderDialog({
   const filteredFrameNumbers = availableFrameNumbersForActiveRow.filter((item) =>
     item.toLowerCase().includes(deferredFrameSearch.trim().toLowerCase())
   );
+
+  useEffect(() => {
+    if (!open) return undefined;
+
+    return setAssistantPageContextOverride({
+      resource_type: order?.id ? "stock_out_order" : "stock_out_form",
+      resource_id: order?.id ?? null,
+      filters: {
+        order_id: order?.id ?? null,
+        order_no: order?.order_no ?? null,
+        outbound_type: form.outbound_type,
+        customer_name: form.customer_name.trim() || null,
+        warehouse_name: form.warehouse_name.trim() || null,
+        handler_name: form.handler_name.trim() || null,
+        remark: form.remark.trim() || null,
+        stock_out_form_items: form.items
+          .map((row) => {
+            const product = row.sku_id ? productMap[row.sku_id] ?? null : null;
+            const quantity = getRowQuantity(row, product);
+            return {
+              sku_id: row.sku_id || null,
+              product_query: product?.model_name ?? (row.vehicle_label.trim() || null),
+              color: row.selected_color || product?.color || null,
+              quantity: quantity > 0 ? quantity : null,
+              unit_price: parseMoney(row.unit_price) ?? null,
+              frame_numbers: row.frame_numbers,
+              remark: row.remark.trim() || null,
+            };
+          })
+          .filter((item) => item.sku_id || item.product_query || item.frame_numbers.length > 0),
+      },
+    });
+  }, [form, open, order?.id, order?.order_no, productMap]);
 
   if (!open) return null;
 

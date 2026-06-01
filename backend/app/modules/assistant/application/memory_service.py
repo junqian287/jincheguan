@@ -142,6 +142,7 @@ class AssistantMemoryService:
         conversation_id: str | None,
         status: str,
         prepared: AssistantStockInPrepareOut,
+        extra_payload: dict[str, Any] | None = None,
     ) -> None:
         normalized_conversation_id = _normalize_conversation_id(conversation_id)
         if normalized_conversation_id is None:
@@ -149,6 +150,8 @@ class AssistantMemoryService:
         payload = {
             "prepared": prepared.model_dump(mode="json"),
         }
+        if extra_payload:
+            payload.update(extra_payload)
         expires_at = datetime.now(timezone.utc) + timedelta(hours=TASK_CONTEXT_TTL_HOURS)
         row = await self.load_task_context(normalized_conversation_id)
         if row is None:

@@ -19,6 +19,7 @@ import {
 } from "@/shared/ui";
 import { fetchCounterparties } from "@/features/partners/api/counterparties";
 import { CounterpartyQuickCreateDialog } from "@/features/partners";
+import { setAssistantPageContextOverride } from "@/features/assistant/lib/pageContext";
 import {
   SALES_BUSINESS_TYPE_OPTIONS,
   matchesCounterpartyForBusiness,
@@ -303,6 +304,50 @@ export function SalesReturnOrderDialog({
     setSelectedStockOutOrderId(null);
     setForm((prev) => ({ ...prev, items: [makeRow()] }));
   }, [customerOrders, readonly, selectedStockOutOrderId]);
+
+  useEffect(() => {
+    if (!open) return undefined;
+
+    const sourceOrder = customerOrders.find((item) => item.id === selectedStockOutOrderId) ?? null;
+    return setAssistantPageContextOverride({
+      resource_type: order?.id ? "sales_return_order" : "sales_return_form",
+      resource_id: order?.id ?? null,
+      filters: {
+        order_id: order?.id ?? null,
+        order_no: order?.order_no ?? null,
+        business_type: businessType,
+        customer_name: form.customer_name.trim() || null,
+        warehouse_name: form.warehouse_name.trim() || null,
+        handler_name: form.handler_name.trim() || null,
+        remark: form.remark.trim() || null,
+        source_stock_out_order_id: selectedStockOutOrderId ?? order?.source_stock_out_order_id ?? null,
+        source_stock_out_order_no: sourceOrder?.order_no ?? order?.source_stock_out_order_no ?? null,
+        sales_return_form_items: form.items
+          .map((row) => {
+            const frameNumbers = row.selected_frame_numbers;
+            return {
+              sku_id: row.sku_id || null,
+              product_query: row.from_label || null,
+              color: row.selected_color || null,
+              quantity: frameNumbers.length > 0 ? frameNumbers.length : null,
+              unit_price: parseMoney(row.unit_price) ?? null,
+              frame_numbers: frameNumbers,
+            };
+          })
+          .filter((item) => item.sku_id || item.product_query || item.frame_numbers.length > 0),
+      },
+    });
+  }, [
+    businessType,
+    customerOrders,
+    form,
+    open,
+    order?.id,
+    order?.order_no,
+    order?.source_stock_out_order_id,
+    order?.source_stock_out_order_no,
+    selectedStockOutOrderId,
+  ]);
 
   if (!open) return null;
 

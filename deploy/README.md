@@ -15,7 +15,7 @@
 ## Required Server Files
 
 - `.env`: copy from `deploy/production.env.example` and replace placeholders.
-- `/etc/nginx/sites-available/comebike`: render from `deploy/nginx/comebike.conf.template`.
+- `/etc/nginx/sites-available/jincheguan`: render from `deploy/nginx/jincheguan.conf.template`.
 
 ## Start
 
@@ -66,8 +66,8 @@ Required `.env` values:
 
 ```env
 COSCLI_CONFIG_PATH=/home/ubuntu/.cos.yaml
-COS_BACKUP_BUCKET_ALIAS=comebike-backup
-COS_BACKUP_PREFIX=comebike/production/backups
+COS_BACKUP_BUCKET_ALIAS=jincheguan-backup
+COS_BACKUP_PREFIX=jincheguan/production/backups
 ```
 
 Use a private COS bucket, enable versioning/lifecycle retention in Tencent Cloud, and grant the CAM key access only to this backup bucket.
@@ -75,9 +75,9 @@ Use a private COS bucket, enable versioning/lifecycle retention in Tencent Cloud
 Recommended cron entries:
 
 ```cron
-15 2 * * * ubuntu cd /opt/comebike && ./scripts/backup_postgres.sh >> /opt/comebike/backups/backup.log 2>&1 && ./scripts/verify_postgres_backup.sh >> /opt/comebike/backups/backup.log 2>&1
-35 2 * * * ubuntu cd /opt/comebike && ./scripts/backup_minio.sh >> /opt/comebike/backups/backup.log 2>&1
-50 2 * * * ubuntu cd /opt/comebike && ./scripts/sync_backups_to_cos.sh >> /opt/comebike/backups/cos-upload.log 2>&1
+15 2 * * * ubuntu cd /opt/jincheguan && ./scripts/backup_postgres.sh >> /opt/jincheguan/backups/backup.log 2>&1 && ./scripts/verify_postgres_backup.sh >> /opt/jincheguan/backups/backup.log 2>&1
+35 2 * * * ubuntu cd /opt/jincheguan && ./scripts/backup_minio.sh >> /opt/jincheguan/backups/backup.log 2>&1
+50 2 * * * ubuntu cd /opt/jincheguan && ./scripts/sync_backups_to_cos.sh >> /opt/jincheguan/backups/cos-upload.log 2>&1
 ```
 
 ## Certificate Renewal
