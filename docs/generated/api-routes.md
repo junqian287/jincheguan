@@ -10,6 +10,12 @@
 | PUT | /api/v1/accounts/{account_id} | accounts | update_account | backend/app/modules/finance/api/accounts.py |
 | POST | /api/v1/accounts/{account_id}/adjust | accounts | adjust_account_balance | backend/app/modules/finance/api/accounts.py |
 | GET | /api/v1/accounts/{account_id}/transactions | accounts | list_account_transactions | backend/app/modules/finance/api/accounts.py |
+| GET | /api/v1/assistant/knowledge | assistant | list_assistant_knowledge | backend/app/modules/assistant/api/stock_in_agent.py |
+| POST | /api/v1/assistant/knowledge | assistant | upsert_assistant_knowledge | backend/app/modules/assistant/api/stock_in_agent.py |
+| DELETE | /api/v1/assistant/knowledge/{key} | assistant | delete_assistant_knowledge | backend/app/modules/assistant/api/stock_in_agent.py |
+| POST | /api/v1/assistant/messages | assistant | dispatch_assistant_message | backend/app/modules/assistant/api/stock_in_agent.py |
+| GET | /api/v1/assistant/runs | assistant | list_assistant_runs | backend/app/modules/assistant/api/stock_in_agent.py |
+| POST | /api/v1/assistant/stock-in/prepare | assistant | prepare_stock_in_from_images | backend/app/modules/assistant/api/stock_in_agent.py |
 | GET | /api/v1/audit-logs | audit-logs | list_audit_logs | backend/app/modules/audit/api/audit_logs.py |
 | POST | /api/v1/auth/login | auth | login | backend/app/modules/identity/api/auth.py |
 | POST | /api/v1/auth/logout | auth | logout | backend/app/modules/identity/api/auth.py |
@@ -57,10 +63,13 @@
 | POST | /api/v1/inspection/vehicle-units/{frame_number}/ship-plate | inspection | mark_plate_shipped | backend/app/modules/inspection/api/inspection_tasks.py |
 | GET | /api/v1/navigation-items | navigation-items | list_navigation_items | backend/app/modules/admin/api/navigation.py |
 | PUT | /api/v1/navigation-items | navigation-items | update_navigation_items | backend/app/modules/admin/api/navigation.py |
+| GET | /api/v1/platform/audit-logs | platform | list_platform_audit_logs | backend/app/modules/admin/api/platform_audit.py |
 | GET | /api/v1/platform/companies | platform | list_companies | backend/app/modules/admin/api/platform.py |
 | POST | /api/v1/platform/companies | platform | create_company | backend/app/modules/admin/api/platform.py |
 | PUT | /api/v1/platform/companies/{company_id} | platform | update_company | backend/app/modules/admin/api/platform.py |
 | PUT | /api/v1/platform/companies/{company_id}/admin-password | platform | reset_company_admin_password | backend/app/modules/admin/api/platform.py |
+| GET | /api/v1/platform/companies/{company_id}/assistant-key | platform | get_company_assistant_key | backend/app/modules/admin/api/platform.py |
+| PUT | /api/v1/platform/companies/{company_id}/assistant-key | platform | update_company_assistant_key | backend/app/modules/admin/api/platform.py |
 | GET | /api/v1/purchase-documents | purchase-documents | list_purchase_documents | backend/app/modules/procurement/api/documents.py |
 | GET | /api/v1/purchase-exchange-orders | purchase-exchange-orders | list_purchase_exchange_orders | backend/app/modules/procurement/api/purchase_exchange_orders.py |
 | POST | /api/v1/purchase-exchange-orders | purchase-exchange-orders | create_purchase_exchange_draft | backend/app/modules/procurement/api/purchase_exchange_orders.py |
@@ -126,6 +135,7 @@
 | GET | /api/v1/stock-in-orders/product-options | stock-in-orders | list_stock_in_product_options | backend/app/modules/procurement/api/stock_in_orders.py |
 | GET | /api/v1/stock-in-orders/stats | stock-in-orders | get_stock_in_stats | backend/app/modules/procurement/api/stock_in_orders.py |
 | GET | /api/v1/stock-in-orders/vehicle-options | stock-in-orders | list_stock_in_vehicle_options | backend/app/modules/procurement/api/stock_in_orders.py |
+| POST | /api/v1/stock-in-orders/vin-ocr/recognize | stock-in-orders | recognize_stock_in_vin | backend/app/modules/procurement/api/stock_in_orders.py |
 | DELETE | /api/v1/stock-in-orders/{order_id} | stock-in-orders | delete_stock_in_draft | backend/app/modules/procurement/api/stock_in_orders.py |
 | GET | /api/v1/stock-in-orders/{order_id} | stock-in-orders | get_stock_in_order | backend/app/modules/procurement/api/stock_in_orders.py |
 | PUT | /api/v1/stock-in-orders/{order_id} | stock-in-orders | update_stock_in_draft | backend/app/modules/procurement/api/stock_in_orders.py |

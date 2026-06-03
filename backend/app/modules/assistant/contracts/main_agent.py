@@ -168,6 +168,8 @@ class AssistantReplayRunOut(BaseModel):
     decision_summary: str | None = None
     response_summary: str | None = None
     context: dict[str, Any] = Field(default_factory=dict)
+    graph_trace: list[dict[str, Any]] = Field(default_factory=list)
+    tool_result: dict[str, Any] | None = None
     tool_calls: list[AssistantReplayToolCallOut] = Field(default_factory=list)
     created_at: datetime
 

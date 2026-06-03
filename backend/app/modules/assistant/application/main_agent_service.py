@@ -37,6 +37,7 @@ from app.modules.assistant.contracts.main_agent import (
     AssistantMainMessageOut,
     AssistantPageContext,
 )
+from app.modules.admin.application.company_settings_service import get_effective_assistant_api_key
 from app.modules.admin.application.platform_service import PlatformService
 from app.modules.audit.application.audit_log_service import log_audit_event
 from app.modules.catalog.domain.color_group import ColorGroup
@@ -347,6 +348,9 @@ BUSINESS_DRAFT_CONTEXT_TOOLS: set[str] = {
 
 
 class DashScopeMainAgentClient:
+    def __init__(self, api_key: str | None = None) -> None:
+        self.api_key = api_key
+
     async def classify(
         self,
         *,
@@ -356,9 +360,10 @@ class DashScopeMainAgentClient:
         conversation_history: list[AssistantConversationTurn] | None = None,
         active_task_context: Any | None = None,
     ) -> MainAgentDecision:
+        api_key = self.api_key
         if (
             not settings.ASSISTANT_MAIN_AGENT_ENABLED
-            or not settings.DASHSCOPE_API_KEY
+            or not api_key
             or not settings.ASSISTANT_MAIN_AGENT_MODEL
         ):
             raise RuntimeError("main agent model is not configured")
@@ -382,7 +387,7 @@ class DashScopeMainAgentClient:
             response = await client.post(
                 endpoint,
                 headers={
-                    "Authorization": f"Bearer {settings.DASHSCOPE_API_KEY}",
+                    "Authorization": f"Bearer {api_key}",
                     "Content-Type": "application/json",
                 },
                 json=payload,
@@ -402,9 +407,10 @@ class DashScopeMainAgentClient:
         message: str,
         conversation_history: list[AssistantConversationTurn] | None = None,
     ) -> str:
+        api_key = self.api_key
         if (
             not settings.ASSISTANT_MAIN_AGENT_ENABLED
-            or not settings.DASHSCOPE_API_KEY
+            or not api_key
             or not settings.ASSISTANT_MAIN_AGENT_MODEL
         ):
             raise RuntimeError("main agent model is not configured")
@@ -425,7 +431,7 @@ class DashScopeMainAgentClient:
             response = await client.post(
                 endpoint,
                 headers={
-                    "Authorization": f"Bearer {settings.DASHSCOPE_API_KEY}",
+                    "Authorization": f"Bearer {api_key}",
                     "Content-Type": "application/json",
                 },
                 json=payload,
@@ -452,6 +458,7 @@ class MainAgentService:
     ) -> None:
         self.db = db
         self.current_user = current_user
+        self.owner_user_id = current_user.scope_owner_user_id
         self.main_agent_client = main_agent_client or DashScopeMainAgentClient()
         self.stock_in_agent = stock_in_agent or AssistantStockInAgentService(db, current_user)
         self.inventory_query_agent = inventory_query_agent or InventoryQueryAgentService(db, current_user)
@@ -477,514 +484,22 @@ class MainAgentService:
         conversation_id: str | None = None,
         page_context: AssistantPageContext | None = None,
     ) -> AssistantMainMessageOut:
-        normalized_message = (message or "").strip()
-        effective_conversation_id = _normalize_or_create_conversation_id(conversation_id)
-        conversation_history = await self.memory.list_recent_conversation_messages(effective_conversation_id)
-        context_override = _extract_stock_in_context_override(normalized_message)
-        effective_supplier_name = supplier_name or context_override.supplier_name
-        effective_warehouse_name = warehouse_name or context_override.warehouse_name
-        runtime_context = build_runtime_context(current_user=self.current_user, page_context=page_context)
-        trace: list[AssistantAgentTraceStep] = []
-        has_active_stock_in_context = await self.stock_in_agent.has_active_stock_in_context(effective_conversation_id)
-        active_task_context = await self.memory.load_task_context(effective_conversation_id)
-        pending_confirmation_decision = _build_pending_confirmation_decision(
-            active_task_context=active_task_context,
-            message=normalized_message,
-        )
-        if pending_confirmation_decision is not None:
-            decision = pending_confirmation_decision
-            trace.append(
-                AssistantAgentTraceStep(
-                    agent="main_agent",
-                    action="resume_confirmation",
-                    status="completed",
-                    summary=decision.summary,
-                    tool=decision.tool_name,
-                    model=decision.model,
-                )
-            )
-        elif _is_active_task_cancel(active_task_context=active_task_context, message=normalized_message):
-            cancel_message = _format_active_task_cancel_message(active_task_context)
-            await self.memory.clear_task_context(effective_conversation_id)
-            decision = MainAgentDecision(
-                intent="general_chat",
-                summary="用户取消了上一次未完成操作。",
-                model=None,
-            )
-            response = AssistantMainMessageOut(
-                intent="general_chat",
-                message=cancel_message,
-                agent_trace=trace,
-                conversation_id=effective_conversation_id,
-            )
-            await self._remember_conversation_turns(
-                conversation_id=effective_conversation_id,
-                user_message=normalized_message,
-                images=images,
-                decision=decision,
-                response=response,
-                runtime_context=runtime_context,
-            )
-            await self._log_assistant_run(
-                message=normalized_message,
-                has_images=bool(images),
-                decision=decision,
-                response=response,
-                runtime_context=runtime_context,
-            )
-            return response
-        else:
-            decision = await self._decide_intent(
-                message=normalized_message,
-                has_images=bool(images) or has_active_stock_in_context,
-                trace=trace,
-                runtime_context=runtime_context,
-                conversation_history=conversation_history,
-                active_task_context=active_task_context,
-            )
-            if decision.model_unavailable:
-                risk_boundary_reply = _format_forced_risk_boundary_reply(normalized_message)
-                unavailable_boundary_reply = _format_forced_unsupported_boundary_reply(normalized_message)
-                if risk_boundary_reply or unavailable_boundary_reply:
-                    trace.append(
-                        AssistantAgentTraceStep(
-                            agent="main_agent",
-                            action="boundary_guard",
-                            status="skipped",
-                            summary="主模型不可用，但请求命中明确边界。",
-                        )
-                    )
-                capability_help_reply = (
-                    None
-                    if risk_boundary_reply or unavailable_boundary_reply
-                    else _format_forced_capability_help_reply(normalized_message)
-                )
-                if capability_help_reply:
-                    trace.append(
-                        AssistantAgentTraceStep(
-                            agent="main_agent",
-                            action="capability_help",
-                            status="completed",
-                            summary="主模型不可用，但用户明确询问 AI 助手能力。",
-                        )
-                    )
-                response = AssistantMainMessageOut(
-                    intent=(
-                        "risk_boundary"
-                        if risk_boundary_reply
-                        else ("capability_help" if capability_help_reply else "unknown")
-                    ),
-                    message=risk_boundary_reply
-                    or unavailable_boundary_reply
-                    or capability_help_reply
-                    or MAIN_AGENT_UNAVAILABLE_MESSAGE,
-                    agent_trace=trace,
-                    conversation_id=effective_conversation_id,
-                )
-                await self._remember_conversation_turns(
-                    conversation_id=effective_conversation_id,
-                    user_message=normalized_message,
-                    images=images,
-                    decision=decision,
-                    response=response,
-                    runtime_context=runtime_context,
-                )
-                await self._log_assistant_run(
-                    message=normalized_message,
-                    has_images=bool(images),
-                    decision=decision,
-                    response=response,
-                    runtime_context=runtime_context,
-                )
-                return response
-            decision = _resume_pending_tool_decision(
-                active_task_context=active_task_context,
-                decision=decision,
-            )
-            if _should_clear_active_task_for_new_decision(
-                active_task_context=active_task_context,
-                decision=decision,
-            ):
-                await self.memory.clear_task_context(effective_conversation_id)
-                active_task_context = None
-                trace.append(
-                    AssistantAgentTraceStep(
-                        agent="main_agent",
-                        action="clear_active_task_context",
-                        status="completed",
-                        summary="用户转向新的业务意图，已清理上一次未完成操作。",
-                        tool=None,
-                        model=None,
-                    )
-                )
+        # Compatibility shim: LangGraph is the single orchestration entry; this
+        # legacy service still owns helper services used by graph nodes.
+        from app.modules.assistant.application.graph import AssistantLangGraphService
 
-        tool_request = AssistantToolExecutionRequest(
-            message=normalized_message,
+        return await AssistantLangGraphService(
+            self.db,
+            self.current_user,
+            main_agent_service=self,
+        ).dispatch_message(
+            message=message,
             images=images,
-            supplier_name=effective_supplier_name,
-            warehouse_name=effective_warehouse_name,
-            conversation_id=effective_conversation_id,
-            runtime_context=runtime_context,
+            supplier_name=supplier_name,
+            warehouse_name=warehouse_name,
+            conversation_id=conversation_id,
+            page_context=page_context,
         )
-
-        response: AssistantMainMessageOut
-        forced_risk_boundary_reply = _format_forced_risk_boundary_reply(normalized_message)
-        forced_boundary_reply = (
-            None
-            if forced_risk_boundary_reply
-            else _format_forced_unsupported_boundary_reply(normalized_message)
-        )
-        if forced_risk_boundary_reply:
-            trace.append(
-                AssistantAgentTraceStep(
-                    agent="main_agent",
-                    action="boundary_guard",
-                    status="skipped",
-                    summary="请求命中高风险动作边界，未调用工具。",
-                )
-            )
-            response = AssistantMainMessageOut(
-                intent="risk_boundary",
-                message=forced_risk_boundary_reply,
-                agent_trace=trace,
-                conversation_id=effective_conversation_id,
-            )
-        elif forced_boundary_reply:
-            trace.append(
-                AssistantAgentTraceStep(
-                    agent="main_agent",
-                    action="boundary_guard",
-                    status="skipped",
-                    summary="请求命中未接入能力边界，未调用工具。",
-                )
-            )
-            response = AssistantMainMessageOut(
-                intent="unknown",
-                message=forced_boundary_reply,
-                agent_trace=trace,
-                conversation_id=effective_conversation_id,
-            )
-        elif decision.intent in QUERY_TOOL_INTENTS:
-            decision = await self._enrich_contextual_inventory_query(
-                decision=decision,
-                message=normalized_message,
-                conversation_history=conversation_history,
-                runtime_context=runtime_context,
-            )
-            decision = await self._enrich_contextual_inventory_unit_transfer(
-                decision=decision,
-                message=normalized_message,
-                conversation_history=conversation_history,
-                runtime_context=runtime_context,
-            )
-            decision = await self._enrich_contextual_inventory_stocktake(
-                decision=decision,
-                message=normalized_message,
-                conversation_history=conversation_history,
-                runtime_context=runtime_context,
-            )
-            decision = await self._enrich_contextual_purchase_order_draft(
-                decision=decision,
-                message=normalized_message,
-                conversation_history=conversation_history,
-                runtime_context=runtime_context,
-            )
-            decision = await self._enrich_contextual_stock_in_draft(
-                decision=decision,
-                message=normalized_message,
-                conversation_history=conversation_history,
-                runtime_context=runtime_context,
-            )
-            decision = await self._enrich_contextual_purchase_return_draft(
-                decision=decision,
-                message=normalized_message,
-                conversation_history=conversation_history,
-                runtime_context=runtime_context,
-            )
-            decision = await self._enrich_contextual_purchase_exchange_draft(
-                decision=decision,
-                message=normalized_message,
-                conversation_history=conversation_history,
-                runtime_context=runtime_context,
-            )
-            decision = await self._enrich_contextual_sales_return_draft(
-                decision=decision,
-                message=normalized_message,
-                conversation_history=conversation_history,
-                runtime_context=runtime_context,
-            )
-            decision = await self._enrich_contextual_sales_exchange_draft(
-                decision=decision,
-                message=normalized_message,
-                conversation_history=conversation_history,
-                runtime_context=runtime_context,
-            )
-            decision = await self._enrich_contextual_stock_out_draft(
-                decision=decision,
-                message=normalized_message,
-                conversation_history=conversation_history,
-                runtime_context=runtime_context,
-            )
-            decision = await self._enrich_contextual_business_overview(
-                decision=decision,
-                message=normalized_message,
-                conversation_history=conversation_history,
-                runtime_context=runtime_context,
-            )
-            decision = await self._enrich_contextual_product_write(
-                decision=decision,
-                message=normalized_message,
-                conversation_history=conversation_history,
-                runtime_context=runtime_context,
-            )
-            decision = await self._enrich_contextual_color_group_write(
-                decision=decision,
-                message=normalized_message,
-                conversation_history=conversation_history,
-                runtime_context=runtime_context,
-            )
-            decision = await self._enrich_contextual_counterparty_query(
-                decision=decision,
-                message=normalized_message,
-                conversation_history=conversation_history,
-                runtime_context=runtime_context,
-            )
-            decision = await self._enrich_contextual_counterparty_write(
-                decision=decision,
-                message=normalized_message,
-                conversation_history=conversation_history,
-                runtime_context=runtime_context,
-            )
-            decision = await self._enrich_contextual_counterparty_business_query(
-                decision=decision,
-                message=normalized_message,
-                conversation_history=conversation_history,
-                runtime_context=runtime_context,
-            )
-            decision = await self._enrich_contextual_document_status_query(
-                decision=decision,
-                message=normalized_message,
-                conversation_history=conversation_history,
-                runtime_context=runtime_context,
-            )
-            decision = await self._enrich_contextual_document_draft_delete(
-                decision=decision,
-                message=normalized_message,
-                conversation_history=conversation_history,
-                runtime_context=runtime_context,
-            )
-            decision = await self._enrich_contextual_purchase_order_mark_inbound(
-                decision=decision,
-                message=normalized_message,
-                conversation_history=conversation_history,
-                runtime_context=runtime_context,
-            )
-            decision = await self._enrich_contextual_business_draft_write(
-                decision=decision,
-                message=normalized_message,
-                conversation_history=conversation_history,
-                runtime_context=runtime_context,
-            )
-            decision = await self._enrich_contextual_financial_record_write(
-                decision=decision,
-                message=normalized_message,
-                conversation_history=conversation_history,
-                runtime_context=runtime_context,
-            )
-            decision = await self._enrich_contextual_account_transaction_query(
-                decision=decision,
-                message=normalized_message,
-                conversation_history=conversation_history,
-                runtime_context=runtime_context,
-            )
-            decision = await self._enrich_contextual_account_write(
-                decision=decision,
-                message=normalized_message,
-                conversation_history=conversation_history,
-                runtime_context=runtime_context,
-            )
-            decision = await self._enrich_contextual_profile_update(
-                decision=decision,
-                message=normalized_message,
-                conversation_history=conversation_history,
-                runtime_context=runtime_context,
-            )
-            decision = await self._enrich_contextual_warehouse_write(
-                decision=decision,
-                message=normalized_message,
-                conversation_history=conversation_history,
-                runtime_context=runtime_context,
-            )
-            decision = await self._enrich_contextual_admin_user_write(
-                decision=decision,
-                message=normalized_message,
-                conversation_history=conversation_history,
-                runtime_context=runtime_context,
-            )
-            decision = await self._enrich_contextual_platform_company_write(
-                decision=decision,
-                message=normalized_message,
-                conversation_history=conversation_history,
-                runtime_context=runtime_context,
-            )
-            decision = await self._enrich_contextual_business_settings_update(
-                decision=decision,
-                message=normalized_message,
-                conversation_history=conversation_history,
-                runtime_context=runtime_context,
-            )
-            decision = await self._enrich_contextual_file_upload_policy(
-                decision=decision,
-                message=normalized_message,
-                conversation_history=conversation_history,
-                runtime_context=runtime_context,
-            )
-            decision = await self._enrich_contextual_knowledge(
-                decision=decision,
-                message=normalized_message,
-                conversation_history=conversation_history,
-                runtime_context=runtime_context,
-            )
-            decision = await self._enrich_contextual_audit_log_query(
-                decision=decision,
-                message=normalized_message,
-                conversation_history=conversation_history,
-                runtime_context=runtime_context,
-            )
-            decision = await self._enrich_contextual_vehicle_write(
-                decision=decision,
-                message=normalized_message,
-                conversation_history=conversation_history,
-                runtime_context=runtime_context,
-            )
-            decision = await self._enrich_contextual_vehicle_status_query(
-                decision=decision,
-                message=normalized_message,
-                conversation_history=conversation_history,
-                runtime_context=runtime_context,
-            )
-            tool_name = decision.tool_name or _tool_name_for_intent(decision.intent)
-            tool_result = await self.tool_gateway.execute(
-                tool_name=tool_name or "",
-                arguments=decision.arguments,
-                request=tool_request,
-            )
-            await self._remember_tool_task_context(
-                conversation_id=effective_conversation_id,
-                decision=decision,
-                tool_name=tool_name,
-                tool_result=tool_result,
-            )
-            trace.append(
-                AssistantAgentTraceStep(
-                    agent=f"{decision.intent}_agent",
-                    action=tool_name or "tool_call",
-                    status="completed" if tool_result.status == "completed" else "failed",
-                    summary=tool_result.message[:120],
-                    tool=tool_name,
-                )
-            )
-            response = AssistantMainMessageOut(
-                intent=decision.intent,
-                message=tool_result.message,
-                agent_trace=trace,
-                conversation_id=effective_conversation_id,
-            )
-        elif decision.intent == "capability_help":
-            response = AssistantMainMessageOut(
-                intent="capability_help",
-                message=format_capability_help(),
-                agent_trace=trace,
-                conversation_id=effective_conversation_id,
-            )
-        elif decision.intent == "general_chat":
-            message_out = await self._reply_general(
-                normalized_message,
-                trace,
-                conversation_history,
-            )
-            response = AssistantMainMessageOut(
-                intent=decision.intent,
-                message=message_out,
-                agent_trace=trace,
-                conversation_id=effective_conversation_id,
-            )
-        elif decision.intent == "unknown":
-            response = AssistantMainMessageOut(
-                intent="unknown",
-                message=_format_unknown_boundary_reply(normalized_message),
-                agent_trace=trace,
-                conversation_id=effective_conversation_id,
-            )
-        elif decision.intent != "stock_in":
-            trace.append(
-                AssistantAgentTraceStep(
-                    agent="main_agent",
-                    action="handoff",
-                    status="skipped",
-                    summary="未找到可执行的已接入任务。",
-                )
-            )
-            response = AssistantMainMessageOut(
-                intent="unknown",
-                message="我理解到你可能要执行一个业务动作，但这个动作还没有接入可执行工具。",
-                agent_trace=trace,
-                conversation_id=effective_conversation_id,
-            )
-        else:
-            trace.append(
-                AssistantAgentTraceStep(
-                    agent="main_agent",
-                    action="handoff",
-                    status="completed",
-                    summary="已将采购入库任务交给入库 Agent。",
-                    model=decision.model,
-                    tool=decision.tool_name or "stock_in_auto",
-                )
-            )
-            tool_result = await self.tool_gateway.execute(
-                tool_name=decision.tool_name or "stock_in_auto",
-                arguments=decision.arguments,
-                request=tool_request,
-            )
-            stock_in_rows = len(tool_result.stock_in.rows) if tool_result.stock_in is not None else 0
-            trace.append(
-                AssistantAgentTraceStep(
-                    agent="stock_in_agent",
-                    action="auto_stock_in",
-                    status="failed" if tool_result.status == "failed" else "completed",
-                    summary=(
-                        f"入库 Agent 已处理 {stock_in_rows} 张图片，"
-                        f"当前状态：{tool_result.stock_in_auto.status if tool_result.stock_in_auto else tool_result.status}。"
-                    ),
-                    tool=decision.tool_name or "stock_in_auto",
-                )
-            )
-            response = AssistantMainMessageOut(
-                intent="stock_in",
-                message=tool_result.message,
-                agent_trace=trace,
-                stock_in=tool_result.stock_in,
-                stock_in_auto=tool_result.stock_in_auto,
-                conversation_id=effective_conversation_id,
-            )
-
-        await self._remember_conversation_turns(
-            conversation_id=effective_conversation_id,
-            user_message=normalized_message,
-            images=images,
-            decision=decision,
-            response=response,
-            runtime_context=runtime_context,
-        )
-        await self._log_assistant_run(
-            message=normalized_message,
-            has_images=bool(images),
-            decision=decision,
-            response=response,
-            runtime_context=runtime_context,
-        )
-        return response
 
     async def _decide_intent(
         self,
@@ -1045,6 +560,7 @@ class MainAgentService:
         conversation_history: list[AssistantConversationTurn],
         active_task_context: Any | None,
     ) -> MainAgentDecision:
+        await self._configure_main_agent_client()
         try:
             return await self.main_agent_client.classify(
                 message=message,
@@ -1061,6 +577,10 @@ class MainAgentService:
             ):
                 raise
             return await self.main_agent_client.classify(message=message, has_images=has_images)
+
+    async def _configure_main_agent_client(self) -> None:
+        api_key = await get_effective_assistant_api_key(self.db, owner_user_id=self.owner_user_id)
+        setattr(self.main_agent_client, "api_key", api_key)
 
     async def _remember_conversation_turns(
         self,
@@ -3389,6 +2909,8 @@ class MainAgentService:
         decision: MainAgentDecision,
         response: AssistantMainMessageOut,
         runtime_context: AssistantRuntimeContext,
+        graph_trace: list[dict[str, Any]] | None = None,
+        tool_result: dict[str, Any] | None = None,
     ) -> None:
         await log_audit_event(
             self.db,
@@ -3417,6 +2939,10 @@ class MainAgentService:
                     "has_stock_in_auto": response.stock_in_auto is not None,
                 },
                 "context": runtime_context.to_audit_detail(),
+                "graph": {
+                    "trace": graph_trace or [],
+                    "tool_result": tool_result,
+                },
             },
         )
 
@@ -3428,6 +2954,7 @@ class MainAgentService:
         *,
         fallback_message: str | None = None,
     ) -> str:
+        await self._configure_main_agent_client()
         try:
             try:
                 reply = await self.main_agent_client.reply_general(
@@ -3538,11 +3065,11 @@ def _build_main_agent_user_prompt(
         "- inventory_query：查询车型/颜色/库存数量、文字车架号库存状态、可销售/可出库车架号，或上传车辆标签图片后问库存里有没有这台车；用户说某款车还有吗、有货吗、还有没有，也按此意图处理。\n"
         "- finance_query：查询收入、支出、净收入、赚了多少钱、亏赚情况。\n"
         "- finance_detail_query：查询经营收支流水、收入明细、支出明细、未结清明细。\n"
-        "- business_overview：经营总览、今日/本月经营情况、待处理事项、库存风险、收入支出趋势和经营报表趋势；用户在看板页说这里情况怎么样、这个图怎么看，也按此意图处理。\n"
+        "- business_overview：经营总览、今日/本月经营情况、待处理事项、库存风险、收入支出趋势和经营报表趋势；用户说今天门店经营情况怎么样，或在看板页说这里情况怎么样、这个图怎么看，也按此意图处理。\n"
         "- product_query：查询商品资料、车型参数、颜色规格、售价、批发价；用户说这车多少钱、什么价、报价多少，也按此意图处理。\n"
         "- product_brand_query：查询系统里已维护的整车、电池、配件或全部商品品牌列表。\n"
         "- knowledge_query：询问系统使用方法、流程规则、AI 权限边界、入库/库存/财务操作说明，或列出当前 AI 知识库条目；在知识库页问这条规则/这个知识是什么时，也按此意图处理。\n"
-        "- knowledge_create：新增或更新 AI 知识库里的门店规则、SOP、操作说明；用户说记一条规则、保存一条知识、以后按这个 SOP 回答，也按此意图处理；写入前需要确认。\n"
+        "- knowledge_create：新增或更新 AI 知识库里的门店规则、SOP、操作说明；用户说记一条规则、记一条交车 SOP、保存一条知识、以后按这个 SOP 回答，也按此意图处理；写入前需要确认。\n"
         "- knowledge_delete：删除 AI 知识库里的自定义知识；用户说删掉某条知识、移除某个 SOP、不要再按这条规则回答，或在知识库页说删除这个知识/删掉这条规则，也按此意图处理；写入前需要确认。\n"
         "- file_upload_policy_query：查询车辆图片、头像、财务附件、往来对象附件的上传格式、大小限制和当前账号权限；用户问附件支持什么格式、能不能上传某类附件，或在财务/往来对象/商品/个人资料页问这里能传什么格式，也按此意图处理。\n"
         "- risk_boundary：用户要求直接审批付款、手工改库存数量、批量改价、作废关键数据等尚未接入或必须人工处理的高风险动作。\n"
@@ -3618,7 +3145,7 @@ def _build_main_agent_user_prompt(
         "- stock_in_draft：根据文字创建入库草稿；用户说做一张入库单、生成入库草稿、到货先录一张入库单，也按此意图处理；只保存草稿，不增加库存。\n"
         "- stock_in_draft_update：修改已有入库草稿；用户说给入库草稿补车架号、改供应商、改仓库、改入库明细，也按此意图处理；只更新草稿，不增加库存。\n"
         "- stock_in_confirm：确认已有入库草稿；用户说确认入库单、提交入库草稿、正式入库，也按此意图处理；刚列出唯一草稿后说确认这张入库草稿，单号可为空由上下文补全；写入前需要确认，会写入库存和车架号台账。\n"
-        "- purchase_order_mark_inbound：把已下单采购单标记为已入库；用户说采购单到货了、标记采购单已入库，也按此意图处理；只更新采购下单状态，不增加库存，写入前需要确认。\n"
+        "- purchase_order_mark_inbound：把已下单采购单标记为已入库；用户说采购单到货了、标记采购单已入库、厂家送来了、订的车到了、这批货收到了，也按此意图处理；只更新采购下单状态，不增加库存，写入前需要确认。\n"
         "- purchase_return_draft：创建采购退货草稿；用户说退给供应商、供应商退货，也按此意图处理；只保存草稿，不确认退货。\n"
         "- purchase_return_draft_update：修改已有采购退货草稿；用户说给采购退货草稿改供应商、改仓库、改数量、改进价、补车架号，也按此意图处理；只更新草稿，不扣库存。\n"
         "- purchase_return_confirm：确认已有采购退货草稿；用户说确认采购退货单、提交采购退货草稿、正式退货，也按此意图处理；刚列出唯一草稿后说确认这张采购退货草稿，单号可为空由上下文补全；写入前需要确认，会扣减库存并生成应收退款记录。\n"
@@ -3664,7 +3191,7 @@ def _build_main_agent_user_prompt(
         '如果上下文无法确定“这款车”，query 填 null，由工具追问。\n'
         '- 用户直接说“查车架号 LBUDWDTE2T1778301”时，输出 tool_name "vehicle_inventory_lookup"，'
         'arguments {"scope":"filtered","query":"LBUDWDTE2T1778301","include_available_frame_numbers":false}。\n'
-        '- 用户问“帮我看一下这辆车/那辆车有红色吗”且上下文无法确定指代车辆时，输出 '
+        '- 用户问“帮我看一下这辆车有红色吗/帮我看一下这辆车或那辆车有红色吗”且上下文无法确定指代车辆时，输出 '
         '{"intent":"inventory_query","tool_name":"vehicle_inventory_lookup","arguments":{"scope":"filtered","query":null}}；'
         '如果最近对话或页面上下文能确定车型，则 query 放“车型 红色”。\n'
         '- 用户上传图片并问“库存里有没有这辆车/帮我看一下这台车在不在库存”时，'
@@ -3737,7 +3264,7 @@ def _build_main_agent_user_prompt(
         '用户问“现在知识库里有哪些规则/列一下 AI 记住的知识/自定义知识有哪些”时仍用 knowledge_base_lookup，但 mode="list"；'
         '如果明确问自定义知识，source="自定义"，明确问内置知识，source="内置"，否则 source="全部"；'
         '用户在知识库页问“这个知识是什么/这条规则是什么/这个 SOP 怎么写的”时，仍输出 knowledge_base_lookup，query 可为 null，由上下文补全。\n'
-        '- 用户要求新增或更新 AI 知识库、自定义门店 SOP、让 AI 以后记住某条经营规则，例如“记一条知识，标题交车 SOP，内容交车前必须核对电池编号”，输出 tool_name "knowledge_article_create"，'
+        '- 用户要求新增或更新 AI 知识库、自定义门店 SOP、让 AI 以后记住某条经营规则，例如“记一条交车 SOP：交车前必须核对电池编号”或“记一条知识，标题交车 SOP，内容交车前必须核对电池编号”，输出 tool_name "knowledge_article_create"，'
         'arguments {"key":null或"知识键","title":"标题或规则名","content":"完整规则内容","tags":["标签"]}；缺标题或内容也要选择此工具，由工具追问。\n'
         '- 用户要求删除 AI 知识库里的自定义知识、移除某条 SOP、不要再按某条规则回答，例如“删除知识 交车 SOP”，输出 tool_name "knowledge_article_delete"，'
         'arguments {"key":"知识键或标题或null","query":"用户提供的知识标题/关键词或null"}；'
@@ -3888,7 +3415,7 @@ def _build_main_agent_user_prompt(
         'arguments {"ordered_items":["AI 助理","商品信息","资料","库存","采购","销售","车辆状态","验车","财务"],"move_item":null,"position":null}；'
         '如果只说“把财务排第一”，arguments {"ordered_items":[],"move_item":"财务","position":1}；'
         '如果缺顺序或导航项，仍输出 navigation_order_update，由工具追问；只影响个人页面导航，不影响业务数据。\n'
-        '- 用户问“最近有哪些审计记录/谁改过商品资料/最近谁操作过入库单/谁重置过密码/这个用户谁改过”时，输出 tool_name "audit_log_lookup"，'
+        '- 用户问“最近有哪些审计记录/谁改过商品资料/最近谁改过商品资料/最近谁操作过入库单/谁重置过密码/这个用户谁改过”时，输出 tool_name "audit_log_lookup"，'
         'arguments {"query":"人名、单号或关键词或null","action":"create/update/delete/confirm/reset_password或null","resource_type":"vehicle/user/stock_in_order/stock_out_order/purchase_order/financial_record/counterparty/warehouse/account/color_group/platform_company或null"}。'
         '刚查过唯一业务对象后继续问“这个用户谁改过/这个账户谁操作过/这家公司谁改过/这张单谁确认过”，query 可先填 null，由上下文补全；能判断操作类型或资源类型时要填 action/resource_type。\n'
         '- 用户问“库存预警值是多少/财务收入分类有哪些/支出分类有哪些/系统里有哪些支付方式”时，输出 tool_name "business_settings_lookup"，'
@@ -4129,6 +3656,6659 @@ def _format_forced_capability_help_reply(message: str) -> str | None:
     if not _looks_like_capability_help_request(message):
         return None
     return format_capability_help()
+
+
+def _repair_pending_field_decision(
+    *,
+    active_task_context: Any | None,
+    decision: MainAgentDecision,
+    message: str,
+) -> MainAgentDecision:
+    if decision.intent not in NO_TOOL_INTENTS:
+        return decision
+    if getattr(active_task_context, "status", None) != "waiting_for_fields":
+        return decision
+    if _format_forced_risk_boundary_reply(message) or _format_forced_unsupported_boundary_reply(message):
+        return decision
+
+    task_type = str(getattr(active_task_context, "task_type", "") or "")
+    payload = getattr(active_task_context, "payload", None)
+    previous_arguments = payload.get("arguments") if isinstance(payload, dict) and isinstance(payload.get("arguments"), dict) else {}
+    if task_type == "stock_out_draft":
+        field_arguments = _extract_stock_out_pending_field_arguments(message)
+        tool_name = "stock_out_draft_create"
+    elif task_type == "stock_out_draft_update":
+        field_arguments = _extract_stock_out_draft_update_pending_field_arguments(message)
+        tool_name = "stock_out_draft_update"
+    elif task_type == "purchase_order_draft":
+        field_arguments = _extract_purchase_order_draft_pending_field_arguments(message)
+        tool_name = "purchase_order_draft_create"
+    elif task_type == "purchase_order_draft_update":
+        field_arguments = _extract_purchase_order_draft_update_pending_field_arguments(message)
+        tool_name = "purchase_order_draft_update"
+    elif task_type == "stock_in_draft":
+        field_arguments = _extract_stock_in_draft_pending_field_arguments(message)
+        tool_name = "stock_in_draft_create"
+    elif task_type == "stock_in_draft_update":
+        field_arguments = _extract_stock_in_draft_update_pending_field_arguments(message)
+        tool_name = "stock_in_draft_update"
+    elif task_type == "purchase_return_draft":
+        field_arguments = _extract_purchase_return_draft_pending_field_arguments(message)
+        tool_name = "purchase_return_draft_create"
+    elif task_type == "purchase_return_draft_update":
+        field_arguments = _extract_purchase_return_draft_update_pending_field_arguments(message)
+        tool_name = "purchase_return_draft_update"
+    elif task_type == "purchase_exchange_draft":
+        field_arguments = _extract_purchase_exchange_draft_pending_field_arguments(message)
+        tool_name = "purchase_exchange_draft_create"
+    elif task_type == "purchase_exchange_draft_update":
+        field_arguments = _extract_purchase_exchange_draft_update_pending_field_arguments(message)
+        tool_name = "purchase_exchange_draft_update"
+    elif task_type == "sales_return_draft":
+        field_arguments = _extract_sales_return_draft_pending_field_arguments(message)
+        tool_name = "sales_return_draft_create"
+    elif task_type == "sales_return_draft_update":
+        field_arguments = _extract_sales_return_draft_update_pending_field_arguments(message)
+        tool_name = "sales_return_draft_update"
+    elif task_type == "sales_exchange_draft":
+        field_arguments = _extract_sales_exchange_draft_pending_field_arguments(message)
+        tool_name = "sales_exchange_draft_create"
+    elif task_type == "sales_exchange_draft_update":
+        field_arguments = _extract_sales_exchange_draft_update_pending_field_arguments(message)
+        tool_name = "sales_exchange_draft_update"
+    elif task_type == "vehicle_type_order_update":
+        field_arguments = _extract_vehicle_type_order_update_pending_field_arguments(message)
+        tool_name = "vehicle_type_order_update"
+    elif task_type == "color_group_create":
+        field_arguments = _extract_color_group_create_pending_field_arguments(message)
+        tool_name = "color_group_create"
+    elif task_type == "color_group_update":
+        field_arguments = _extract_color_group_update_pending_field_arguments(message)
+        tool_name = "color_group_update"
+    elif task_type == "color_group_delete":
+        field_arguments = _extract_color_group_delete_pending_field_arguments(message)
+        tool_name = "color_group_delete"
+    elif task_type == "knowledge_create":
+        field_arguments = _extract_knowledge_create_pending_field_arguments(message)
+        tool_name = "knowledge_article_create"
+    elif task_type == "knowledge_delete":
+        field_arguments = _extract_knowledge_delete_pending_field_arguments(message)
+        tool_name = "knowledge_article_delete"
+    elif task_type == "product_create":
+        field_arguments = _extract_product_create_pending_field_arguments(message)
+        tool_name = "product_create"
+    elif task_type == "product_update":
+        field_arguments = _extract_product_update_pending_field_arguments(message)
+        tool_name = "product_update"
+    elif task_type == "product_delete":
+        field_arguments = _extract_product_delete_pending_field_arguments(message)
+        tool_name = "product_delete"
+    elif task_type == "counterparty_create":
+        field_arguments = _extract_counterparty_create_pending_field_arguments(message)
+        tool_name = "counterparty_create"
+    elif task_type == "counterparty_update":
+        field_arguments = _extract_counterparty_update_pending_field_arguments(message)
+        tool_name = "counterparty_update"
+    elif task_type == "counterparty_delete":
+        field_arguments = _extract_counterparty_delete_pending_field_arguments(message)
+        tool_name = "counterparty_delete"
+    elif task_type == "financial_record_pay":
+        field_arguments = _extract_financial_record_pay_pending_field_arguments(message)
+        tool_name = "financial_record_pay"
+    elif task_type == "financial_record_create":
+        field_arguments = _extract_financial_record_create_pending_field_arguments(message)
+        tool_name = "financial_record_create"
+    elif task_type == "financial_record_update":
+        field_arguments = _extract_financial_record_update_pending_field_arguments(message)
+        tool_name = "financial_record_update"
+    elif task_type == "financial_record_delete":
+        field_arguments = _extract_financial_record_delete_pending_field_arguments(message)
+        tool_name = "financial_record_delete"
+    elif task_type == "warehouse_create":
+        field_arguments = _extract_warehouse_create_pending_field_arguments(message)
+        tool_name = "warehouse_create"
+    elif task_type == "warehouse_update":
+        field_arguments = _extract_warehouse_update_pending_field_arguments(message)
+        tool_name = "warehouse_update"
+    elif task_type == "warehouse_delete":
+        field_arguments = _extract_warehouse_delete_pending_field_arguments(message)
+        tool_name = "warehouse_delete"
+    elif task_type == "account_create":
+        field_arguments = _extract_account_create_pending_field_arguments(message)
+        tool_name = "account_create"
+    elif task_type == "account_update":
+        field_arguments = _extract_account_update_pending_field_arguments(message)
+        tool_name = "account_update"
+    elif task_type == "account_adjust":
+        field_arguments = _extract_account_adjust_pending_field_arguments(message)
+        tool_name = "account_adjust"
+    elif task_type == "inventory_unit_transfer":
+        field_arguments = _extract_inventory_unit_transfer_pending_field_arguments(message)
+        tool_name = "inventory_unit_transfer"
+    elif task_type == "inventory_stocktake":
+        field_arguments = _extract_inventory_stocktake_pending_field_arguments(message)
+        tool_name = "inventory_stocktake"
+    elif task_type == "vehicle_inspection_task_create":
+        field_arguments = _extract_vehicle_inspection_task_create_pending_field_arguments(message)
+        tool_name = "vehicle_inspection_task_create"
+    elif task_type == "vehicle_inspection_cancel":
+        field_arguments = _extract_vehicle_inspection_cancel_pending_field_arguments(message)
+        tool_name = "vehicle_inspection_cancel"
+    elif task_type == "vehicle_owner_bind":
+        field_arguments = _extract_vehicle_owner_bind_pending_field_arguments(message)
+        tool_name = "vehicle_owner_bind"
+    elif task_type == "vehicle_plate_update":
+        field_arguments = _extract_vehicle_plate_update_pending_field_arguments(message)
+        tool_name = "vehicle_plate_update"
+    elif task_type == "vehicle_plate_schedule_update":
+        field_arguments = _extract_vehicle_plate_schedule_update_pending_field_arguments(message)
+        tool_name = "vehicle_plate_schedule_update"
+    elif task_type == "vehicle_plate_revert":
+        field_arguments = _extract_vehicle_plate_revert_pending_field_arguments(message)
+        tool_name = "vehicle_plate_revert"
+    elif task_type == "vehicle_inspection_result_update":
+        field_arguments = _extract_vehicle_inspection_result_update_pending_field_arguments(message)
+        tool_name = "vehicle_inspection_result_update"
+    elif task_type == "vehicle_inspection_result_revert":
+        field_arguments = _extract_vehicle_inspection_result_revert_pending_field_arguments(message)
+        tool_name = "vehicle_inspection_result_revert"
+    elif task_type == "profile_update":
+        field_arguments = _extract_profile_update_pending_field_arguments(message)
+        tool_name = "profile_update"
+    elif task_type == "profile_password_update":
+        field_arguments = _extract_profile_password_update_pending_field_arguments(message)
+        tool_name = "profile_password_update"
+    elif task_type == "business_settings_update":
+        field_arguments = _extract_business_settings_update_pending_field_arguments(message)
+        tool_name = "business_settings_update"
+    elif task_type == "navigation_order_update":
+        field_arguments = _extract_navigation_order_update_pending_field_arguments(message)
+        tool_name = "navigation_order_update"
+    elif task_type == "admin_user_create":
+        field_arguments = _extract_admin_user_create_pending_field_arguments(message)
+        tool_name = "admin_user_create"
+    elif task_type == "admin_user_update":
+        field_arguments = _extract_admin_user_update_pending_field_arguments(message)
+        tool_name = "admin_user_update"
+    elif task_type == "admin_user_password_reset":
+        field_arguments = _extract_admin_user_password_reset_pending_field_arguments(message)
+        tool_name = "admin_user_password_reset"
+    elif task_type == "admin_user_permission_update":
+        field_arguments = _extract_admin_user_permission_update_pending_field_arguments(message)
+        tool_name = "admin_user_permission_update"
+    elif task_type == "platform_company_create":
+        field_arguments = _extract_platform_company_create_pending_field_arguments(message)
+        tool_name = "platform_company_create"
+    elif task_type == "platform_company_update":
+        field_arguments = _extract_platform_company_update_pending_field_arguments(message)
+        tool_name = "platform_company_update"
+    elif task_type == "platform_company_admin_password_reset":
+        field_arguments = _extract_platform_company_admin_password_reset_pending_field_arguments(message)
+        tool_name = "platform_company_admin_password_reset"
+    elif task_type in {
+        "purchase_order_confirm",
+        "stock_in_confirm",
+        "purchase_order_mark_inbound",
+        "purchase_return_confirm",
+        "purchase_exchange_confirm",
+        "stock_out_confirm",
+        "sales_return_confirm",
+        "sales_exchange_confirm",
+        "document_draft_delete",
+    }:
+        field_arguments = _extract_business_order_reference_pending_field_arguments(message)
+        tool_name = task_type
+    else:
+        return decision
+
+    if not field_arguments:
+        return decision
+
+    return MainAgentDecision(
+        intent=task_type,
+        summary="继续补全上一次未完成的业务任务。",
+        model=decision.model,
+        tool_name=tool_name,
+        arguments=_merge_tool_arguments(previous_arguments, field_arguments),
+        model_unavailable=decision.model_unavailable,
+    )
+
+
+def _extract_business_order_reference_pending_field_arguments(message: str) -> dict[str, Any]:
+    normalized = re.sub(r"[\s，,。.!！?？；;、]", "", message or "")
+    if not normalized:
+        return {}
+
+    order_no = _extract_business_order_no(normalized)
+    if order_no:
+        return {"order_no": order_no}
+
+    query = _extract_business_order_reference_query(message, normalized=normalized)
+    if query:
+        return {"query": query}
+    return {}
+
+
+def _extract_inventory_unit_transfer_pending_field_arguments(message: str) -> dict[str, Any]:
+    normalized = re.sub(r"[\s，,。.!！?？；;、]", "", message or "")
+    if not normalized:
+        return {}
+
+    arguments: dict[str, Any] = {}
+    frame_numbers = _extract_sales_return_frame_numbers(message)
+    if frame_numbers:
+        arguments["frame_numbers"] = frame_numbers
+
+    target_warehouse_name = _extract_inventory_transfer_target_warehouse_name(message)
+    if target_warehouse_name:
+        arguments["target_warehouse_name"] = target_warehouse_name
+
+    if not frame_numbers:
+        query = _extract_inventory_transfer_query(message, target_warehouse_name=target_warehouse_name)
+        if query:
+            arguments["query"] = query
+
+    return arguments
+
+
+def _extract_inventory_transfer_target_warehouse_name(message: str) -> str | None:
+    normalized = re.sub(r"[\s，,。.!！?？；;、]", "", message or "")
+    match = re.search(
+        r"(?:调拨到|调到|转到|移到|挪到|放到|目标仓库|调拨仓库|转入仓库|调入仓库)(?:是|为|叫|:|：)?(?P<name>[\u4e00-\u9fffA-Za-z0-9_\-]{2,30}?)(?=仓库|车架号|车架|备注|$)",
+        normalized,
+    )
+    if match:
+        name = _strip_repair_query_noise(match.group("name"))
+        if name:
+            return name
+
+    match = re.search(
+        r"(?P<name>[\u4e00-\u9fffA-Za-z0-9_\-]{2,30}?)(?:仓|仓库)",
+        normalized,
+    )
+    if match:
+        name = _strip_repair_query_noise(match.group("name"))
+        if name:
+            return f"{name}仓" if not name.endswith("仓") else name
+    return None
+
+
+def _extract_inventory_transfer_query(message: str, *, target_warehouse_name: str | None) -> str | None:
+    candidate = re.sub(r"[\s，,。.!！?？；;、]", "", message or "")
+    if target_warehouse_name:
+        candidate = candidate.replace(target_warehouse_name, "")
+    for frame_number in _extract_sales_return_frame_numbers(message):
+        candidate = candidate.replace(frame_number, "")
+    for token in (
+        "调拨库存车辆",
+        "库存车辆调拨",
+        "调拨车辆",
+        "调拨",
+        "调到",
+        "调拨到",
+        "转到",
+        "移到",
+        "挪到",
+        "放到",
+        "目标仓库",
+        "调拨仓库",
+        "转入仓库",
+        "调入仓库",
+        "车架号",
+        "车架",
+        "车辆",
+        "这辆车",
+        "那辆车",
+        "这台车",
+        "那台车",
+        "这辆",
+        "那辆",
+        "这台",
+        "那台",
+    ):
+        candidate = candidate.replace(token, "")
+    candidate = _strip_repair_query_noise(candidate)
+    if _looks_like_business_order_reference_query_candidate(candidate):
+        return candidate
+    return None
+
+
+def _extract_inventory_stocktake_pending_field_arguments(message: str) -> dict[str, Any]:
+    normalized = re.sub(r"[\s，,。.!！?？；;、]", "", message or "")
+    if not normalized:
+        return {}
+
+    arguments: dict[str, Any] = {}
+    frame_numbers = _extract_sales_return_frame_numbers(message)
+    if frame_numbers:
+        arguments["frame_numbers"] = frame_numbers
+
+    actual_quantity = _extract_inventory_stocktake_actual_quantity(message)
+    if actual_quantity is not None:
+        arguments["actual_quantity"] = actual_quantity
+
+    color = _extract_common_color(message)
+    if color:
+        arguments["color"] = color
+
+    product_query = _extract_inventory_stocktake_product_query(
+        message,
+        color=color,
+        frame_numbers=frame_numbers,
+    )
+    if product_query:
+        arguments["product_query"] = product_query
+
+    remark = _extract_inventory_stocktake_remark(message)
+    if remark:
+        arguments["remark"] = remark
+
+    return arguments
+
+
+def _extract_inventory_stocktake_actual_quantity(message: str) -> int | None:
+    normalized = re.sub(r"[\s，,。.!！?？；;、]", "", message or "")
+    if not normalized:
+        return None
+    if any(token in normalized for token in ("没了", "没有了", "无库存", "库存清零", "清零")):
+        return 0
+
+    digit_patterns = (
+        r"(?:盘点后实际库存|盘点后的实际库存|实际库存|实盘库存|实际|实盘|盘点后|盘后|现在|现有|还有|剩下|剩|库存|数量)(?:还有|有|是|为|到|成|:|：)?(?P<quantity>\d{1,4})(?:辆|台)?",
+        r"(?P<quantity>\d{1,4})(?:辆|台)(?=库存|实盘|实际|了|$)",
+    )
+    for pattern in digit_patterns:
+        match = re.search(pattern, normalized)
+        if match:
+            quantity = int(match.group("quantity"))
+            return quantity if 0 <= quantity <= 9999 else None
+
+    chinese_patterns = (
+        r"(?:盘点后实际库存|盘点后的实际库存|实际库存|实盘库存|实际|实盘|盘点后|盘后|现在|现有|还有|剩下|剩|库存|数量)(?:还有|有|是|为|到|成|:|：)?(?P<quantity>[零一二两三四五六七八九十])(?:辆|台)?",
+        r"(?P<quantity>[零一二两三四五六七八九十])(?:辆|台)(?=库存|实盘|实际|了|$)",
+    )
+    for pattern in chinese_patterns:
+        match = re.search(pattern, normalized)
+        if match:
+            value = match.group("quantity")
+            if value == "零":
+                return 0
+            quantity = _parse_simple_chinese_quantity(value)
+            return quantity if quantity is not None else None
+    return None
+
+
+def _extract_inventory_stocktake_product_query(
+    message: str,
+    *,
+    color: str | None,
+    frame_numbers: list[str],
+) -> str | None:
+    candidate = re.sub(r"[\s，,。.!！?？；;、]", "", message or "")
+    if not candidate:
+        return None
+
+    candidate = re.sub(r"(?:备注|说明|原因)(?:是|为|:|：)?[\u4e00-\u9fffA-Za-z0-9_\-]{1,80}$", "", candidate)
+    if color:
+        candidate = candidate.replace(color, "")
+    for frame_number in frame_numbers:
+        candidate = candidate.replace(frame_number, "")
+    candidate = re.sub(
+        r"(?:盘点后实际库存|盘点后的实际库存|实际库存|实盘库存|实际|实盘|盘点后|盘后|现在|现有|还有|剩下|剩|库存|数量)(?:还有|有|是|为|到|成|:|：)?\d{1,4}(?:辆|台)?",
+        "",
+        candidate,
+    )
+    candidate = re.sub(
+        r"(?:盘点后实际库存|盘点后的实际库存|实际库存|实盘库存|实际|实盘|盘点后|盘后|现在|现有|还有|剩下|剩|库存|数量)(?:还有|有|是|为|到|成|:|：)?[零一二两三四五六七八九十](?:辆|台)?",
+        "",
+        candidate,
+    )
+    candidate = re.sub(r"\d{1,4}(?:辆|台)", "", candidate)
+    candidate = re.sub(r"[零一二两三四五六七八九十](?:辆|台)", "", candidate)
+    for token in (
+        "帮我",
+        "帮忙",
+        "库存盘点",
+        "盘点库存",
+        "盘点",
+        "盘盈",
+        "盘亏",
+        "实际库存",
+        "实盘库存",
+        "实际",
+        "实盘",
+        "盘后",
+        "现在",
+        "现有",
+        "还有",
+        "剩下",
+        "没了",
+        "没有了",
+        "无库存",
+        "库存清零",
+        "清零",
+        "库存",
+        "数量",
+        "车型",
+        "商品",
+        "颜色",
+        "车架号",
+        "车架",
+        "车辆",
+        "这辆车",
+        "那辆车",
+        "这台车",
+        "那台车",
+        "这款车",
+        "那款车",
+        "这个车型",
+        "那个车型",
+        "这个商品",
+        "那个商品",
+    ):
+        candidate = candidate.replace(token, "")
+    candidate = _strip_repair_query_noise(candidate)
+    if _looks_like_inventory_stocktake_product_query_candidate(candidate):
+        return candidate
+    return None
+
+
+def _extract_inventory_stocktake_remark(message: str) -> str | None:
+    normalized = re.sub(r"[\s，,。.!！?？；;、]", "", message or "")
+    match = re.search(r"(?:备注|说明|原因)(?:是|为|:|：)?(?P<remark>[\u4e00-\u9fffA-Za-z0-9_\-]{1,80})", normalized)
+    if not match:
+        return None
+    remark = _strip_repair_query_noise(match.group("remark"))
+    return remark if remark else None
+
+
+def _looks_like_inventory_stocktake_product_query_candidate(query: str | None) -> bool:
+    if not query:
+        return False
+    if len(query) < 2 or len(query) > 100:
+        return False
+    if query in {"盘点", "库存", "实际", "实盘", "数量", "车型", "商品", "这个", "那个", "当前"}:
+        return False
+    if any(token in query for token in ("盘点", "库存", "实际", "实盘", "数量", "备注")):
+        return False
+    return bool(re.search(r"[\u4e00-\u9fffA-Za-z0-9]", query))
+
+
+def _extract_vehicle_inspection_task_create_pending_field_arguments(message: str) -> dict[str, Any]:
+    normalized = re.sub(r"[\s，,。.!！?？；;、]", "", message or "")
+    if not normalized:
+        return {}
+
+    arguments: dict[str, Any] = {}
+    frame_numbers = _extract_sales_return_frame_numbers(message)
+    if frame_numbers:
+        arguments["frame_numbers"] = frame_numbers
+
+    inspection_site_name = _extract_vehicle_inspection_site_name(message)
+    if inspection_site_name:
+        arguments["inspection_site_name"] = inspection_site_name
+
+    inspector_name = _extract_vehicle_inspector_name(message)
+    if inspector_name:
+        arguments["inspector_name"] = inspector_name
+
+    scheduled_at = _extract_vehicle_workflow_scheduled_at(message)
+    if scheduled_at:
+        arguments["scheduled_at"] = scheduled_at
+
+    remark = _extract_vehicle_workflow_remark(message)
+    if remark:
+        arguments["remark"] = remark
+
+    if not frame_numbers:
+        query = _extract_vehicle_inspection_task_query(
+            message,
+            inspection_site_name=inspection_site_name,
+            inspector_name=inspector_name,
+            remark=remark,
+        )
+        if query:
+            arguments["query"] = query
+
+    return arguments
+
+
+def _extract_vehicle_inspection_site_name(message: str) -> str | None:
+    spaced_patterns = (
+        r"(?:安排到|送到|送去|派到|预约到|到)\s*(?P<name>[\u4e00-\u9fffA-Za-z0-9_\-\s]{2,80}?(?:检测场|检测站|车管所|验车点))(?=[\s，,。；;、]*(?:验车|检测|安排|派检|检测人|验车人|代办|预约|选号|时间|备注|20\d{2}|$))",
+        r"(?:检测场|检测站|验车点)(?:是|为|叫|:|：)?\s*(?P<name>[\u4e00-\u9fffA-Za-z0-9_\-\s]{2,80}?(?:检测场|检测站|车管所|验车点)?)(?=[\s，,。；;、]*(?:检测人|验车人|代办|预约|选号|时间|备注|20\d{2}|$))",
+    )
+    for pattern in spaced_patterns:
+        match = re.search(pattern, message or "")
+        if match:
+            name = _strip_vehicle_workflow_name(match.group("name"))
+            if _looks_like_vehicle_workflow_counterparty_name(name):
+                return name
+
+    normalized = re.sub(r"[\s，,。.!！?？；;、]", "", message or "")
+    if not normalized:
+        return None
+
+    patterns = (
+        r"(?:安排到|送到|送去|派到|预约到|到)(?P<name>[\u4e00-\u9fffA-Za-z0-9_\-]{2,50}?(?:检测场|检测站|车管所|验车点))(?=验车|检测|安排|派检|检测人|验车人|代办|预约|时间|备注|20\d{2}|$)",
+        r"(?:检测场|检测站|验车点)(?:是|为|叫|:|：)?(?P<name>[\u4e00-\u9fffA-Za-z0-9_\-]{2,50}?(?:检测场|检测站|车管所|验车点)?)(?=检测人|验车人|代办|预约|时间|备注|20\d{2}|$)",
+    )
+    for pattern in patterns:
+        match = re.search(pattern, normalized)
+        if match:
+            name = _strip_vehicle_workflow_name(match.group("name"))
+            if _looks_like_vehicle_workflow_counterparty_name(name):
+                return name
+
+    match = re.search(r"(?P<name>[\u4e00-\u9fffA-Za-z0-9_\-]{2,50}?(?:检测场|检测站|车管所|验车点))", normalized)
+    if match:
+        name = _strip_vehicle_workflow_name(match.group("name"))
+        if _looks_like_vehicle_workflow_counterparty_name(name):
+            return name
+    return None
+
+
+def _extract_vehicle_inspector_name(message: str) -> str | None:
+    spaced_patterns = (
+        r"(?:检测人|验车人|派检人|代办人|代办|经办人)(?:是|为|叫|:|：)?\s*(?P<name>[\u4e00-\u9fffA-Za-z0-9_\-\s]{2,80}?)(?=[\s，,。；;、]*(?:检测场|检测站|车管所|验车点|预约|时间|备注|20\d{2}|$))",
+        r"(?:由|让|找)\s*(?P<name>[\u4e00-\u9fffA-Za-z0-9_\-\s]{2,80}?)(?:去验车|办验车|负责验车|派检)",
+    )
+    for pattern in spaced_patterns:
+        match = re.search(pattern, message or "")
+        if match:
+            name = _strip_vehicle_workflow_name(match.group("name"))
+            if _looks_like_vehicle_workflow_counterparty_name(name):
+                return name
+
+    normalized = re.sub(r"[\s，,。.!！?？；;、]", "", message or "")
+    if not normalized:
+        return None
+
+    patterns = (
+        r"(?:检测人|验车人|派检人|代办人|代办|经办人)(?:是|为|叫|:|：)?(?P<name>[\u4e00-\u9fffA-Za-z0-9_\-]{2,50}?)(?=检测场|检测站|车管所|验车点|预约|时间|备注|20\d{2}|$)",
+        r"(?:由|让|找)(?P<name>[\u4e00-\u9fffA-Za-z0-9_\-]{2,50}?)(?:去验车|办验车|负责验车|派检)",
+    )
+    for pattern in patterns:
+        match = re.search(pattern, normalized)
+        if match:
+            name = _strip_vehicle_workflow_name(match.group("name"))
+            if _looks_like_vehicle_workflow_counterparty_name(name):
+                return name
+    return None
+
+
+def _extract_vehicle_workflow_scheduled_at(message: str) -> str | None:
+    normalized = re.sub(r"[\s，,。.!！?？；;、]", "", message or "")
+    if not normalized:
+        return None
+
+    match = re.search(
+        r"(?P<year>20\d{2})[-年](?P<month>\d{1,2})[-月](?P<day>\d{1,2})(?:日|号)?(?:(?P<hour>\d{1,2})(?:[:：点时](?P<minute>\d{1,2})?分?)?)?",
+        normalized,
+    )
+    if match:
+        year = int(match.group("year"))
+        month = int(match.group("month"))
+        day = int(match.group("day"))
+        hour = int(match.group("hour") or 0)
+        minute = int(match.group("minute") or 0)
+        if 1 <= month <= 12 and 1 <= day <= 31 and 0 <= hour <= 23 and 0 <= minute <= 59:
+            return f"{year:04d}-{month:02d}-{day:02d}T{hour:02d}:{minute:02d}:00Z"
+    return None
+
+
+def _extract_vehicle_workflow_remark(message: str) -> str | None:
+    normalized = re.sub(r"[\s，,。.!！?？；;、]", "", message or "")
+    match = re.search(r"(?:备注|说明)(?:是|为|:|：)?(?P<remark>[\u4e00-\u9fffA-Za-z0-9_\-]{1,100})", normalized)
+    if not match:
+        return None
+    remark = _strip_repair_query_noise(match.group("remark"))
+    return remark if remark else None
+
+
+def _extract_vehicle_inspection_task_query(
+    message: str,
+    *,
+    inspection_site_name: str | None,
+    inspector_name: str | None,
+    remark: str | None,
+) -> str | None:
+    candidate = re.sub(r"[\s，,。.!！?？；;、]", "", message or "")
+    if inspection_site_name:
+        candidate = candidate.replace(inspection_site_name, "")
+    if inspector_name:
+        candidate = candidate.replace(inspector_name, "")
+    if remark:
+        candidate = candidate.replace(remark, "")
+    for frame_number in _extract_sales_return_frame_numbers(message):
+        candidate = candidate.replace(frame_number, "")
+    candidate = re.sub(r"20\d{2}[-年]\d{1,2}[-月]\d{1,2}(?:日|号)?(?:\d{1,2}(?:[:：点时]\d{1,2}?分?)?)?", "", candidate)
+    for token in (
+        "安排验车任务",
+        "安排验车",
+        "派检",
+        "送去验车",
+        "送到验车",
+        "送到",
+        "送去",
+        "安排到",
+        "预约到",
+        "验车",
+        "检测",
+        "检测场",
+        "检测站",
+        "车管所",
+        "验车点",
+        "检测人",
+        "验车人",
+        "派检人",
+        "代办人",
+        "代办",
+        "经办人",
+        "预约",
+        "时间",
+        "备注",
+        "车架号",
+        "车架",
+        "车辆",
+        "这辆车",
+        "那辆车",
+        "这台车",
+        "那台车",
+        "这辆",
+        "那辆",
+        "这台",
+        "那台",
+    ):
+        candidate = candidate.replace(token, "")
+    candidate = _strip_repair_query_noise(candidate)
+    if _looks_like_business_order_reference_query_candidate(candidate):
+        return candidate
+    return None
+
+
+def _strip_vehicle_workflow_name(value: str | None) -> str:
+    text = re.sub(r"[，,。.!！?？；;、：:]", "", value or "")
+    for token in ("请", "帮我", "帮忙", "一下", "这个", "那个", "这位", "那位", "把"):
+        text = text.replace(token, "")
+    for token in ("安排", "派检", "预约", "时间"):
+        text = text.replace(token, "")
+    return re.sub(r"\s+", " ", text).strip()
+
+
+def _looks_like_vehicle_workflow_counterparty_name(value: str | None) -> bool:
+    if not value:
+        return False
+    if len(value) < 2 or len(value) > 100:
+        return False
+    if value in {"检测场", "检测站", "检测人", "验车人", "代办", "车管所", "这个", "那个"}:
+        return False
+    return bool(re.search(r"[\u4e00-\u9fffA-Za-z0-9]", value))
+
+
+def _extract_vehicle_inspection_cancel_pending_field_arguments(message: str) -> dict[str, Any]:
+    normalized = re.sub(r"[\s，,。.!！?？；;、]", "", message or "")
+    if not normalized:
+        return {}
+
+    arguments: dict[str, Any] = {}
+    frame_number = _extract_frame_number(message)
+    if frame_number:
+        arguments["frame_number"] = frame_number
+    else:
+        query = _extract_vehicle_inspection_cancel_query(message)
+        if query:
+            arguments["query"] = query
+    return arguments
+
+
+def _extract_vehicle_inspection_cancel_query(message: str) -> str | None:
+    candidate = re.sub(r"[\s，,。.!！?？；;、]", "", message or "")
+    for token in (
+        "取消验车预约",
+        "取消验车任务",
+        "取消派检",
+        "撤销验车预约",
+        "撤销验车任务",
+        "这辆车先不要验车了",
+        "这台车先不要验车了",
+        "先不要验车",
+        "不要验车",
+        "取消",
+        "撤销",
+        "验车预约",
+        "验车任务",
+        "验车",
+        "派检",
+        "车架号",
+        "车辆",
+        "这辆车",
+        "那辆车",
+        "这台车",
+        "那台车",
+        "这辆",
+        "那辆",
+        "这台",
+        "那台",
+    ):
+        candidate = candidate.replace(token, "")
+    candidate = _strip_repair_query_noise(candidate)
+    if _looks_like_business_order_reference_query_candidate(candidate):
+        return candidate
+    return None
+
+
+def _extract_vehicle_owner_bind_pending_field_arguments(message: str) -> dict[str, Any]:
+    normalized = re.sub(r"[\s，,。.!！?？；;、]", "", message or "")
+    if not normalized:
+        return {}
+
+    arguments: dict[str, Any] = {}
+    frame_number = _extract_frame_number(message)
+    if frame_number:
+        arguments["frame_number"] = frame_number
+
+    owner_name = _extract_vehicle_owner_bind_owner_name(message, frame_number=frame_number)
+    if owner_name:
+        arguments["owner_name"] = owner_name
+
+    if not frame_number:
+        query = _extract_vehicle_owner_bind_query(message, owner_name=owner_name)
+        if query:
+            arguments["query"] = query
+
+    return arguments
+
+
+def _extract_vehicle_owner_bind_owner_name(message: str, *, frame_number: str | None) -> str | None:
+    patterns = (
+        r"(?:车主资料绑定|绑定车主资料|绑定车主|车主档案用|设为车主|关联到车主档案)(?:给|到|为|成|是|叫|:|：)?\s*(?P<name>[\u4e00-\u9fffA-Za-z0-9_\-\s]{2,80}?)(?=[，,。；;、]|车架号|车辆|这辆|那辆|这台|那台|$)",
+        r"(?:客户|车主档案|车主)(?:是|为|叫|用|绑定到|绑定|:|：)\s*(?P<name>[\u4e00-\u9fffA-Za-z0-9_\-\s]{2,80}?)(?=[，,。；;、]|车架号|车辆|这辆|那辆|这台|那台|$)",
+    )
+    for pattern in patterns:
+        match = re.search(pattern, message or "")
+        if match:
+            name = _strip_vehicle_owner_bind_name(match.group("name"))
+            if _looks_like_vehicle_owner_bind_name(name):
+                return name
+
+    candidate = message or ""
+    if frame_number:
+        candidate = re.sub(re.escape(frame_number), " ", candidate, flags=re.IGNORECASE)
+    candidate = re.sub(r"[，,。.!！?？；;、：:]", " ", candidate)
+    for token in (
+        "车主资料绑定",
+        "绑定车主资料",
+        "绑定车主",
+        "车主档案用",
+        "设为车主",
+        "关联到车主档案",
+        "客户",
+        "车主档案",
+        "车主",
+        "车架号",
+        "车辆",
+        "这辆车",
+        "那辆车",
+        "这台车",
+        "那台车",
+        "这辆",
+        "那辆",
+        "这台",
+        "那台",
+    ):
+        candidate = candidate.replace(token, " ")
+    candidate = _strip_vehicle_owner_bind_name(candidate)
+    if _looks_like_vehicle_owner_bind_name(candidate):
+        return candidate
+    return None
+
+
+def _extract_vehicle_owner_bind_query(message: str, *, owner_name: str | None) -> str | None:
+    candidate = re.sub(r"[\s，,。.!！?？；;、]", "", message or "")
+    if owner_name:
+        candidate = candidate.replace(re.sub(r"\s+", "", owner_name), "")
+        candidate = candidate.replace(owner_name, "")
+    for token in (
+        "车主资料绑定",
+        "绑定车主资料",
+        "绑定车主",
+        "车主档案用",
+        "设为车主",
+        "关联到车主档案",
+        "客户",
+        "车主档案",
+        "车主",
+        "车架号",
+        "车辆",
+        "这辆车",
+        "那辆车",
+        "这台车",
+        "那台车",
+        "这辆",
+        "那辆",
+        "这台",
+        "那台",
+    ):
+        candidate = candidate.replace(token, "")
+    candidate = _strip_repair_query_noise(candidate)
+    if _looks_like_business_order_reference_query_candidate(candidate):
+        return candidate
+    return None
+
+
+def _strip_vehicle_owner_bind_name(value: str | None) -> str:
+    text = re.sub(r"[，,。.!！?？；;、：:]", " ", value or "")
+    for token in ("请", "帮我", "帮忙", "一下", "这个", "那个", "这位", "那位", "把", "的"):
+        text = text.replace(token, " ")
+    return re.sub(r"\s+", " ", text).strip()
+
+
+def _looks_like_vehicle_owner_bind_name(value: str | None) -> bool:
+    if not value:
+        return False
+    if len(value) < 2 or len(value) > 100:
+        return False
+    if value in {"客户", "车主", "车主档案", "这个", "那个", "这辆车", "那辆车"}:
+        return False
+    return bool(re.search(r"[\u4e00-\u9fffA-Za-z0-9]", value))
+
+
+def _extract_vehicle_plate_update_pending_field_arguments(message: str) -> dict[str, Any]:
+    normalized = re.sub(r"[\s，,。.!！?？；;、]", "", message or "")
+    if not normalized:
+        return {}
+
+    arguments: dict[str, Any] = {}
+    frame_number = _extract_frame_number(message)
+    if frame_number:
+        arguments["frame_number"] = frame_number
+
+    plate_number = _extract_vehicle_plate_number(message)
+    if plate_number:
+        arguments["plate_number"] = plate_number
+
+    action = _extract_vehicle_plate_update_action(message, plate_number=plate_number)
+    if action:
+        arguments["action"] = action
+
+    if not frame_number:
+        query = _extract_vehicle_plate_update_query(message, plate_number=plate_number)
+        if query:
+            arguments["query"] = query
+
+    return arguments
+
+
+def _extract_vehicle_plate_number(message: str) -> str | None:
+    match = re.search(
+        r"([京津沪渝冀豫云辽黑湘皖鲁新苏浙赣鄂桂甘晋蒙陕吉闽贵粤青藏川宁琼][A-Z][A-Z0-9]{5,6})",
+        message or "",
+        flags=re.IGNORECASE,
+    )
+    return match.group(1).upper() if match else None
+
+
+def _extract_vehicle_plate_update_action(message: str, *, plate_number: str | None) -> str | None:
+    normalized = re.sub(r"\s+", "", message or "")
+    if not normalized:
+        return None
+    if any(token in normalized for token in ("牌照寄出", "牌照寄出了", "号牌寄出", "号牌寄出了", "号牌已寄", "牌照已寄", "邮寄了", "已邮寄", "寄出")):
+        return "ship_plate"
+    if plate_number or any(
+        token in normalized
+        for token in ("车牌号", "牌照号", "号牌号", "上牌好了", "已上牌", "标记已上牌", "登记车牌", "录车牌")
+    ):
+        return "record_plate"
+    if any(token in normalized for token in ("选号好了", "已选号", "号选好了", "标记已选号")):
+        return "number_picked"
+    return None
+
+
+def _extract_vehicle_plate_update_query(message: str, *, plate_number: str | None) -> str | None:
+    candidate = re.sub(r"[\s，,。.!！?？；;、]", "", message or "")
+    if plate_number:
+        candidate = candidate.replace(plate_number, "")
+    for token in (
+        "更新上牌进度",
+        "上牌进度",
+        "车牌号",
+        "牌照号",
+        "号牌号",
+        "选号好了",
+        "已选号",
+        "号选好了",
+        "标记已选号",
+        "上牌好了",
+        "已上牌",
+        "标记已上牌",
+        "登记车牌",
+        "录车牌",
+        "牌照寄出了",
+        "牌照寄出",
+        "号牌寄出了",
+        "号牌寄出",
+        "号牌已寄",
+        "牌照已寄",
+        "邮寄了",
+        "已邮寄",
+        "寄出",
+        "车架号",
+        "车辆",
+        "这辆车",
+        "那辆车",
+        "这台车",
+        "那台车",
+        "这辆",
+        "那辆",
+        "这台",
+        "那台",
+    ):
+        candidate = candidate.replace(token, "")
+    candidate = _strip_repair_query_noise(candidate)
+    if _looks_like_business_order_reference_query_candidate(candidate):
+        return candidate
+    return None
+
+
+def _extract_vehicle_plate_schedule_update_pending_field_arguments(message: str) -> dict[str, Any]:
+    normalized = re.sub(r"[\s，,。.!！?？；;、]", "", message or "")
+    if not normalized:
+        return {}
+
+    arguments: dict[str, Any] = {}
+    frame_number = _extract_frame_number(message)
+    if frame_number:
+        arguments["frame_number"] = frame_number
+
+    clear_schedule = any(token in normalized for token in ("取消选号预约", "清空选号预约", "取消预约", "清空预约", "不要预约"))
+    if clear_schedule:
+        arguments["clear_schedule"] = True
+    else:
+        scheduled_at = _extract_vehicle_workflow_scheduled_at(message)
+        if scheduled_at:
+            arguments["scheduled_at"] = scheduled_at
+        inspection_site_name = _extract_vehicle_inspection_site_name(message)
+        if inspection_site_name:
+            arguments["inspection_site_name"] = inspection_site_name
+
+    if not frame_number:
+        query = _extract_vehicle_plate_schedule_query(message, arguments=arguments)
+        if query:
+            arguments["query"] = query
+
+    return arguments
+
+
+def _extract_vehicle_plate_schedule_query(message: str, *, arguments: dict[str, Any]) -> str | None:
+    candidate = re.sub(r"[\s，,。.!！?？；;、]", "", message or "")
+    inspection_site_name = arguments.get("inspection_site_name")
+    if isinstance(inspection_site_name, str) and inspection_site_name:
+        candidate = candidate.replace(re.sub(r"\s+", "", inspection_site_name), "")
+        candidate = candidate.replace(inspection_site_name, "")
+    candidate = re.sub(r"20\d{2}[-年]\d{1,2}[-月]\d{1,2}(?:日|号)?(?:\d{1,2}(?:[:：点时]\d{1,2}?分?)?)?", "", candidate)
+    for token in (
+        "设置选号预约",
+        "安排选号预约",
+        "修改选号预约",
+        "更新选号预约",
+        "取消选号预约",
+        "清空选号预约",
+        "选号预约",
+        "预约选号",
+        "预约到",
+        "改到",
+        "改成",
+        "取消预约",
+        "清空预约",
+        "不要预约",
+        "选号",
+        "预约",
+        "检测场",
+        "检测站",
+        "车管所",
+        "验车点",
+        "时间",
+        "车架号",
+        "车辆",
+        "这辆车",
+        "那辆车",
+        "这台车",
+        "那台车",
+        "这辆",
+        "那辆",
+        "这台",
+        "那台",
+    ):
+        candidate = candidate.replace(token, "")
+    candidate = _strip_repair_query_noise(candidate)
+    if _looks_like_business_order_reference_query_candidate(candidate):
+        return candidate
+    return None
+
+
+def _extract_vehicle_plate_revert_pending_field_arguments(message: str) -> dict[str, Any]:
+    normalized = re.sub(r"[\s，,。.!！?？；;、]", "", message or "")
+    if not normalized:
+        return {}
+
+    arguments: dict[str, Any] = {}
+    frame_number = _extract_frame_number(message)
+    if frame_number:
+        arguments["frame_number"] = frame_number
+
+    action = _extract_vehicle_plate_revert_action(message)
+    if action:
+        arguments["action"] = action
+
+    if not frame_number:
+        query = _extract_vehicle_plate_revert_query(message)
+        if query:
+            arguments["query"] = query
+
+    return arguments
+
+
+def _extract_vehicle_plate_revert_action(message: str) -> str | None:
+    normalized = re.sub(r"\s+", "", message or "")
+    if not normalized:
+        return None
+    if any(token in normalized for token in ("号牌邮寄", "牌照邮寄", "号牌已寄", "牌照已寄", "邮寄", "寄出", "退回已上牌")):
+        return "revert_plate_shipment"
+    if any(
+        token in normalized
+        for token in (
+            "车牌录错",
+            "车牌号录错",
+            "撤销上牌",
+            "回退上牌",
+            "取消上牌",
+            "退回已选号",
+            "撤销车牌",
+            "撤销号牌",
+            "上牌错了",
+            "车牌错了",
+        )
+    ):
+        return "revert_plate_number"
+    if any(token in normalized for token in ("撤销选号", "回退选号", "取消选号", "退回待选号", "选号错了")):
+        return "revert_number_picked"
+    return None
+
+
+def _extract_vehicle_plate_revert_query(message: str) -> str | None:
+    candidate = re.sub(r"[\s，,。.!！?？；;、]", "", message or "")
+    for token in (
+        "撤销上牌进度",
+        "回退上牌进度",
+        "取消上牌进度",
+        "回退车辆上牌进度",
+        "撤销车辆上牌进度",
+        "撤销选号",
+        "回退选号",
+        "取消选号",
+        "退回待选号",
+        "撤销上牌",
+        "回退上牌",
+        "取消上牌",
+        "退回已选号",
+        "撤销车牌",
+        "撤销号牌",
+        "车牌录错",
+        "车牌号录错",
+        "上牌错了",
+        "车牌错了",
+        "撤销号牌邮寄",
+        "撤销牌照邮寄",
+        "号牌邮寄",
+        "牌照邮寄",
+        "号牌已寄",
+        "牌照已寄",
+        "邮寄",
+        "寄出",
+        "退回已上牌",
+        "上牌进度",
+        "车架号",
+        "车辆",
+        "这辆车",
+        "那辆车",
+        "这台车",
+        "那台车",
+        "这辆",
+        "那辆",
+        "这台",
+        "那台",
+    ):
+        candidate = candidate.replace(token, "")
+    candidate = _strip_repair_query_noise(candidate)
+    if _looks_like_business_order_reference_query_candidate(candidate):
+        return candidate
+    return None
+
+
+def _extract_vehicle_inspection_result_update_pending_field_arguments(message: str) -> dict[str, Any]:
+    normalized = re.sub(r"[\s，,。.!！?？；;、]", "", message or "")
+    if not normalized:
+        return {}
+
+    arguments: dict[str, Any] = {}
+    frame_number = _extract_frame_number(message)
+    if frame_number:
+        arguments["frame_number"] = frame_number
+
+    result = _extract_vehicle_inspection_result_value(message)
+    if result:
+        arguments["result"] = result
+
+    remark = _extract_vehicle_inspection_result_remark(message)
+    if remark:
+        arguments["result_remark"] = remark
+
+    if not frame_number:
+        query = _extract_vehicle_inspection_result_query(message, remark=remark)
+        if query:
+            arguments["query"] = query
+
+    return arguments
+
+
+def _extract_vehicle_inspection_result_value(message: str) -> str | None:
+    normalized = re.sub(r"\s+", "", message or "")
+    if not normalized:
+        return None
+    if any(token in normalized for token in ("没过", "未通过", "不通过", "不合格", "验车失败", "检测失败")):
+        return "failed"
+    if any(token in normalized for token in ("通过了", "已通过", "通过", "合格", "验车好了", "验车完成")):
+        return "passed"
+    return None
+
+
+def _extract_vehicle_inspection_result_remark(message: str) -> str | None:
+    normalized = re.sub(r"[\s，,。.!！?？；;、]", "", message or "")
+    match = re.search(r"(?:备注|原因|说明)(?:是|为|:|：)?(?P<remark>[\u4e00-\u9fffA-Za-z0-9_\-]{1,100})", normalized)
+    if match:
+        remark = _strip_repair_query_noise(match.group("remark"))
+        return remark if remark else None
+
+    match = re.search(r"(?:没过|未通过|不通过|不合格)(?P<remark>[\u4e00-\u9fffA-Za-z0-9_\-]{2,100})", normalized)
+    if match:
+        remark = _strip_repair_query_noise(match.group("remark"))
+        return remark if remark else None
+    return None
+
+
+def _extract_vehicle_inspection_result_query(message: str, *, remark: str | None) -> str | None:
+    candidate = re.sub(r"[\s，,。.!！?？；;、]", "", message or "")
+    if remark:
+        candidate = candidate.replace(remark, "")
+    for token in (
+        "提交验车结果",
+        "标记验车结果",
+        "验车结果",
+        "验车通过了",
+        "验车通过",
+        "验车已通过",
+        "验车没过",
+        "验车未通过",
+        "验车不通过",
+        "验车不合格",
+        "验车失败",
+        "检测失败",
+        "通过了",
+        "已通过",
+        "通过",
+        "没过",
+        "未通过",
+        "不通过",
+        "不合格",
+        "合格",
+        "车架号",
+        "车辆",
+        "这辆车",
+        "那辆车",
+        "这台车",
+        "那台车",
+        "这辆",
+        "那辆",
+        "这台",
+        "那台",
+        "备注",
+        "原因",
+        "说明",
+    ):
+        candidate = candidate.replace(token, "")
+    candidate = _strip_repair_query_noise(candidate)
+    if _looks_like_business_order_reference_query_candidate(candidate):
+        return candidate
+    return None
+
+
+def _extract_vehicle_inspection_result_revert_pending_field_arguments(message: str) -> dict[str, Any]:
+    normalized = re.sub(r"[\s，,。.!！?？；;、]", "", message or "")
+    if not normalized:
+        return {}
+
+    arguments: dict[str, Any] = {}
+    frame_number = _extract_frame_number(message)
+    if frame_number:
+        arguments["frame_number"] = frame_number
+
+    if not frame_number:
+        query = _extract_vehicle_inspection_result_revert_query(message)
+        if query:
+            arguments["query"] = query
+
+    return arguments
+
+
+def _extract_vehicle_inspection_result_revert_query(message: str) -> str | None:
+    candidate = re.sub(r"[\s，,。.!！?？；;、]", "", message or "")
+    for token in (
+        "撤销验车结果",
+        "回退验车结果",
+        "撤回验车结果",
+        "验车结果标错了",
+        "验车标错了",
+        "撤销",
+        "回退",
+        "撤回",
+        "标错",
+        "验车结果",
+        "验车",
+        "结果",
+        "车架号",
+        "车辆",
+        "这辆车",
+        "那辆车",
+        "这台车",
+        "那台车",
+        "这辆",
+        "那辆",
+        "这台",
+        "那台",
+    ):
+        candidate = candidate.replace(token, "")
+    candidate = _strip_repair_query_noise(candidate)
+    if _looks_like_business_order_reference_query_candidate(candidate):
+        return candidate
+    return None
+
+
+def _extract_profile_update_pending_field_arguments(message: str) -> dict[str, Any]:
+    normalized = re.sub(r"\s+", "", message or "")
+    if not normalized:
+        return {}
+
+    arguments: dict[str, Any] = {}
+    phone_match = re.search(r"(?<!\d)1[3-9]\d{9}(?!\d)", message or "")
+    if phone_match and any(token in normalized for token in ("手机", "手机号", "电话", "联系方式", "号码")):
+        arguments["phone"] = phone_match.group(0)
+
+    company_name = _extract_profile_pending_field_value(
+        normalized,
+        labels=("公司名称", "公司名", "门店名称", "门店名", "公司", "门店"),
+    )
+    if company_name:
+        arguments["company_name"] = company_name
+
+    if "公司" not in normalized and "门店" not in normalized:
+        real_name = _extract_profile_pending_field_value(normalized, labels=("姓名", "名字", "名称"))
+        if real_name:
+            arguments["real_name"] = real_name
+
+    return arguments
+
+
+def _extract_profile_pending_field_value(normalized: str, *, labels: tuple[str, ...]) -> str | None:
+    labels_pattern = "|".join(re.escape(label) for label in sorted(labels, key=len, reverse=True))
+    stop_tokens = (
+        "姓名",
+        "名字",
+        "名称",
+        "手机号",
+        "手机",
+        "电话",
+        "联系方式",
+        "号码",
+        "公司名称",
+        "公司名",
+        "门店名称",
+        "门店名",
+        "公司",
+        "门店",
+    )
+    stop_pattern = "|".join(re.escape(token) for token in sorted(stop_tokens, key=len, reverse=True))
+    match = re.search(
+        rf"(?:{labels_pattern})(?:设置为|改成|改为|换成|补成|补为|设成|设为|变成|是|为|叫|:|：)?(?P<value>.+?)(?={stop_pattern}|$)",
+        normalized,
+    )
+    if not match:
+        return None
+    value = _strip_repair_query_noise(match.group("value").strip("：:，,。；;！!？?"))
+    if not value or value in {"我的资料", "当前账号资料", "资料"}:
+        return None
+    return value[:100]
+
+
+def _extract_profile_password_update_pending_field_arguments(message: str) -> dict[str, Any]:
+    normalized = re.sub(r"\s+", "", message or "")
+    if not normalized:
+        return {}
+
+    arguments: dict[str, Any] = {}
+    current_password = _extract_profile_password_labeled_value(
+        normalized,
+        labels=("当前密码", "原密码", "旧密码", "现在密码"),
+    )
+    if current_password:
+        arguments["current_password"] = current_password
+
+    new_password = _extract_profile_password_labeled_value(
+        normalized,
+        labels=("新密码", "改成", "改为", "设置为", "设为"),
+    )
+    if new_password:
+        arguments["new_password"] = new_password
+
+    if "current_password" not in arguments or "new_password" not in arguments:
+        passwords = _extract_password_candidates(message)
+        if "current_password" not in arguments and len(passwords) >= 2:
+            arguments["current_password"] = passwords[0]
+        if "new_password" not in arguments and passwords:
+            arguments["new_password"] = passwords[-1]
+
+    return arguments
+
+
+def _extract_profile_password_labeled_value(normalized: str, *, labels: tuple[str, ...]) -> str | None:
+    labels_pattern = "|".join(re.escape(label) for label in sorted(labels, key=len, reverse=True))
+    stop_tokens = (
+        "当前密码",
+        "原密码",
+        "旧密码",
+        "现在密码",
+        "新密码",
+        "改成",
+        "改为",
+        "设置为",
+        "设为",
+    )
+    stop_pattern = "|".join(re.escape(token) for token in sorted(stop_tokens, key=len, reverse=True))
+    match = re.search(
+        rf"(?:{labels_pattern})(?:是|为|:|：)?(?P<value>.+?)(?={stop_pattern}|$)",
+        normalized,
+    )
+    if not match:
+        return None
+    value = match.group("value").strip("：:，,。；;！!？?")
+    if _looks_like_profile_password_candidate(value):
+        return value
+    return None
+
+
+def _extract_password_candidates(message: str) -> list[str]:
+    candidates: list[str] = []
+    for match in re.finditer(r"[A-Za-z0-9][A-Za-z0-9_@#$%^&+=!?.-]{5,63}", message or ""):
+        value = match.group(0)
+        if _looks_like_profile_password_candidate(value) and value not in candidates:
+            candidates.append(value)
+    return candidates
+
+
+def _looks_like_profile_password_candidate(value: str | None) -> bool:
+    if not value:
+        return False
+    if len(value) < 6 or len(value) > 64:
+        return False
+    if re.search(r"[\u4e00-\u9fff]", value):
+        return False
+    return bool(re.search(r"[A-Za-z]", value) and re.search(r"\d", value))
+
+
+def _extract_business_settings_update_pending_field_arguments(message: str) -> dict[str, Any]:
+    normalized = re.sub(r"\s+", "", message or "")
+    if not normalized:
+        return {}
+
+    arguments: dict[str, Any] = {}
+    if "库存预警" in normalized:
+        match = re.search(r"(?<!\d)(?P<value>\d{1,3})(?!\d)", normalized)
+        if match:
+            arguments["default_stock_warning"] = int(match.group("value"))
+
+    action = _extract_settings_list_action(normalized)
+    category = _extract_settings_list_category(normalized)
+    item = _extract_settings_list_item(normalized, category=category)
+    if action and category and item:
+        key = f"{action}_{category}"
+        arguments[key] = [item]
+
+    return arguments
+
+
+def _extract_settings_list_action(normalized: str) -> str | None:
+    if any(token in normalized for token in ("删除", "移除", "去掉", "删掉")):
+        return "remove"
+    if any(token in normalized for token in ("新增", "增加", "添加", "加一个", "加个", "加上", "加")):
+        return "add"
+    return None
+
+
+def _extract_settings_list_category(normalized: str) -> str | None:
+    if "支付方式" in normalized:
+        return "payment_methods"
+    if "收入分类" in normalized:
+        return "income_categories"
+    if "支出分类" in normalized:
+        return "expense_categories"
+    return None
+
+
+def _extract_settings_list_item(normalized: str, *, category: str | None) -> str | None:
+    if category is None:
+        return None
+    candidate = normalized
+    for token in (
+        "经营参数",
+        "支付方式",
+        "收入分类",
+        "支出分类",
+        "新增",
+        "增加",
+        "添加",
+        "加一个",
+        "加个",
+        "加上",
+        "删除",
+        "移除",
+        "去掉",
+        "删掉",
+    ):
+        candidate = candidate.replace(token, "")
+    candidate = _strip_repair_query_noise(candidate)
+    if not candidate or candidate in {"一个", "一项"}:
+        return None
+    return candidate[:50]
+
+
+def _extract_navigation_order_update_pending_field_arguments(message: str) -> dict[str, Any]:
+    normalized = re.sub(r"\s+", "", message or "")
+    if not normalized:
+        return {}
+
+    move_item = _extract_navigation_move_item(normalized)
+    position = _extract_navigation_position(normalized)
+    if move_item and position is not None:
+        return {"move_item": move_item, "position": position}
+
+    ordered_items = _extract_navigation_ordered_items(normalized)
+    if ordered_items:
+        return {"ordered_items": ordered_items}
+
+    arguments: dict[str, Any] = {}
+    if move_item:
+        arguments["move_item"] = move_item
+    if position is not None:
+        arguments["position"] = position
+    return arguments
+
+
+def _extract_navigation_move_item(normalized: str) -> str | None:
+    labels = ("AI 助理", "AI助理", "商品信息", "资料", "库存", "采购", "销售", "车辆状态", "验车", "财务")
+    for label in labels:
+        if label.replace(" ", "") in normalized:
+            return label
+    return None
+
+
+def _extract_navigation_position(normalized: str) -> int | None:
+    if any(token in normalized for token in ("第一", "第1", "最前", "最前面", "排头")):
+        return 1
+    match = re.search(r"(?:第|排第|排到第|到第)(?P<value>\d{1,2})(?:位|个)?", normalized)
+    if match:
+        value = int(match.group("value"))
+        if value >= 1:
+            return value
+    return None
+
+
+def _extract_navigation_ordered_items(normalized: str) -> list[str]:
+    labels = ["AI助理", "商品信息", "资料", "库存", "采购", "销售", "车辆状态", "验车", "财务"]
+    matched = [label for label in labels if label in normalized]
+    if len(matched) < 2:
+        return []
+    return sorted(matched, key=normalized.index)
+
+
+def _extract_vehicle_type_order_update_pending_field_arguments(message: str) -> dict[str, Any]:
+    normalized = re.sub(r"\s+", "", message or "")
+    if not normalized:
+        return {}
+
+    ordered_types = _extract_vehicle_type_ordered_items(normalized)
+    if ordered_types:
+        return {"ordered_types": ordered_types}
+
+    move_key = _extract_vehicle_type_move_key(normalized)
+    position = _extract_order_position(normalized)
+    arguments: dict[str, Any] = {}
+    if move_key:
+        arguments["move_key"] = move_key
+    if position is not None:
+        arguments["position"] = position
+    return arguments
+
+
+def _extract_vehicle_type_ordered_items(normalized: str) -> list[str]:
+    vehicle_types = ["三开", "休闲", "半棚", "全棚"]
+    matched = [vehicle_type for vehicle_type in vehicle_types if vehicle_type in normalized]
+    if len(matched) != len(vehicle_types):
+        return []
+    if not any(token in normalized for token in ("顺序", "改成", "改为", "调整")):
+        return []
+    return sorted(matched, key=normalized.index)
+
+
+def _extract_vehicle_type_move_key(normalized: str) -> str | None:
+    for vehicle_type in ("三开", "休闲", "半棚", "全棚"):
+        if vehicle_type in normalized:
+            return vehicle_type
+    return None
+
+
+def _extract_order_position(normalized: str) -> int | None:
+    if any(token in normalized for token in ("第一", "第1", "最前", "最前面", "排头")):
+        return 1
+    if any(token in normalized for token in ("第二", "第2")):
+        return 2
+    if any(token in normalized for token in ("第三", "第3")):
+        return 3
+    if any(token in normalized for token in ("第四", "第4")):
+        return 4
+    match = re.search(r"(?:第|排第|排到第|到第)(?P<value>\d{1,2})(?:位|个)?", normalized)
+    if match:
+        value = int(match.group("value"))
+        if value >= 1:
+            return value
+    return None
+
+
+def _extract_color_group_create_pending_field_arguments(message: str) -> dict[str, Any]:
+    normalized = re.sub(r"\s+", "", message or "")
+    if not normalized:
+        return {}
+
+    arguments: dict[str, Any] = {}
+    brand = _extract_color_group_brand(normalized)
+    if brand:
+        arguments["brand"] = brand
+    name = _extract_color_group_name(normalized, brand=brand)
+    if name:
+        arguments["name"] = name
+    colors = _extract_color_group_colors(normalized)
+    if colors:
+        arguments["colors"] = colors
+    return arguments
+
+
+def _extract_color_group_update_pending_field_arguments(message: str) -> dict[str, Any]:
+    normalized = re.sub(r"\s+", "", message or "")
+    if not normalized:
+        return {}
+
+    arguments: dict[str, Any] = {}
+    brand = _extract_color_group_brand(normalized)
+    if brand:
+        arguments["lookup_brand"] = brand
+    query = _extract_color_group_name(normalized, brand=brand)
+    if query:
+        arguments["query"] = query
+
+    colors = _extract_color_group_colors(normalized)
+    if colors:
+        if any(token in normalized for token in ("移除", "去掉", "删除")):
+            arguments["remove_colors"] = colors
+        elif any(token in normalized for token in ("改成", "改为", "替换")) and "颜色" in normalized:
+            arguments["colors"] = colors
+        else:
+            arguments["add_colors"] = colors
+
+    new_name = _extract_color_group_rename(normalized)
+    if new_name:
+        arguments["name"] = new_name
+
+    return arguments
+
+
+def _extract_color_group_delete_pending_field_arguments(message: str) -> dict[str, Any]:
+    normalized = re.sub(r"\s+", "", message or "")
+    if not normalized:
+        return {}
+
+    arguments: dict[str, Any] = {}
+    brand = _extract_color_group_brand(normalized)
+    if brand:
+        arguments["lookup_brand"] = brand
+    query = _extract_color_group_name(normalized, brand=brand)
+    if query:
+        arguments["query"] = query
+    return arguments
+
+
+def _extract_color_group_brand(normalized: str) -> str | None:
+    for brand in ("金彭", "宗申"):
+        if brand in normalized:
+            return brand
+    return None
+
+
+def _extract_color_group_name(normalized: str, *, brand: str | None) -> str | None:
+    if "常用色" in normalized:
+        return "常用色"
+    match = re.search(r"(?P<name>[\u4e00-\u9fffA-Za-z0-9_-]{2,30}颜色组)", normalized)
+    if not match:
+        return None
+    name = match.group("name")
+    if brand and name.startswith(brand):
+        name = name[len(brand) :]
+    for token in ("新增", "创建", "建个", "删除", "删掉", "移除", "修改", "更新", "给", "把", "这个", "当前"):
+        name = name.replace(token, "")
+    name = _strip_repair_query_noise(name)
+    if name in {"颜色组", "这个颜色组", "当前颜色组"}:
+        return None
+    return name or None
+
+
+def _extract_color_group_rename(normalized: str) -> str | None:
+    match = re.search(r"(?:改名为|改名成|改名叫|名称改成|名称改为)(?P<name>[\u4e00-\u9fffA-Za-z0-9_-]{2,30})", normalized)
+    if not match:
+        return None
+    name = _strip_repair_query_noise(match.group("name"))
+    return name[:50] if name else None
+
+
+def _extract_color_group_colors(normalized: str) -> list[str]:
+    colors: list[str] = []
+    for color in ("白色", "冰川蓝", "星空灰", "红色", "灰色"):
+        if color in normalized and color not in colors:
+            colors.append(color)
+    return colors
+
+
+def _extract_knowledge_create_pending_field_arguments(message: str) -> dict[str, Any]:
+    normalized = re.sub(r"\s+", "", message or "")
+    if not normalized:
+        return {}
+
+    arguments: dict[str, Any] = {}
+    title = _extract_knowledge_title(message)
+    if title:
+        arguments["title"] = title
+        arguments["key"] = title.replace(" ", "")
+
+    content = _extract_knowledge_content(message)
+    if content:
+        arguments["content"] = content
+    elif not title and not any(token in normalized for token in ("标题", "题目", "名称", "知识标题")):
+        content_candidate = _strip_knowledge_text_noise(message)
+        if _looks_like_knowledge_content_candidate(content_candidate):
+            arguments["content"] = content_candidate
+
+    tags = _extract_knowledge_tags(message)
+    if tags:
+        arguments["tags"] = tags
+
+    return arguments
+
+
+def _extract_knowledge_delete_pending_field_arguments(message: str) -> dict[str, Any]:
+    target = _extract_knowledge_delete_target(message)
+    if not target:
+        return {}
+    return {"key": target.replace(" ", ""), "query": target}
+
+
+def _extract_knowledge_title(message: str) -> str | None:
+    match = re.search(
+        r"(?:知识标题|标题|题目|名称)(?:是|为|叫|:|：)?\s*(?P<title>.+?)(?=，|,|。|；|;|内容|正文|标签|$)",
+        message or "",
+    )
+    if not match:
+        return None
+    title = _strip_knowledge_text_noise(match.group("title"))
+    if not title or len(title) > 120:
+        return None
+    return title
+
+
+def _extract_knowledge_content(message: str) -> str | None:
+    match = re.search(r"(?:内容|正文)(?:是|为|:|：)?\s*(?P<content>.+?)(?=，?标签|,?标签|$)", message or "")
+    if not match:
+        return None
+    content = _strip_knowledge_text_noise(match.group("content"))
+    if _looks_like_knowledge_content_candidate(content):
+        return content[:4000]
+    return None
+
+
+def _extract_knowledge_tags(message: str) -> list[str]:
+    match = re.search(r"标签(?:是|为|:|：)?\s*(?P<tags>.+)$", message or "")
+    if not match:
+        return []
+    raw_tags = re.split(r"[、,，/\s]+", match.group("tags"))
+    tags = [_strip_knowledge_text_noise(tag) for tag in raw_tags]
+    return [tag for tag in dict.fromkeys(tags) if tag][:10]
+
+
+def _extract_knowledge_delete_target(message: str) -> str | None:
+    text = re.sub(r"[\s，,。.!！?？；;、]", "", message or "")
+    for token in (
+        "删除AI知识",
+        "删除知识",
+        "删掉知识",
+        "移除知识",
+        "删除SOP",
+        "删掉SOP",
+        "删除这条规则",
+        "删掉这条规则",
+        "删除这个知识",
+        "删掉这个知识",
+        "不要再按这个规则回答",
+        "不要再按这条规则回答",
+        "知识",
+        "规则",
+        "自定义",
+    ):
+        text = text.replace(token, "")
+    target = _strip_knowledge_text_noise(text)
+    if not target:
+        return None
+    if target in {"这个", "这条", "当前", "该条", "该"}:
+        return None
+    return target[:80]
+
+
+def _strip_knowledge_text_noise(value: str | None) -> str:
+    return str(value or "").strip(" \t\r\n，,。；;：:！!？?")
+
+
+def _looks_like_knowledge_content_candidate(value: str | None) -> bool:
+    text = str(value or "").strip()
+    if len(text) < 4:
+        return False
+    if text in {"知识内容", "内容", "正文"}:
+        return False
+    return bool(re.search(r"[\u4e00-\u9fffA-Za-z0-9]", text))
+
+
+def _extract_admin_user_create_pending_field_arguments(message: str) -> dict[str, Any]:
+    normalized = re.sub(r"\s+", "", message or "")
+    if not normalized:
+        return {}
+
+    arguments: dict[str, Any] = {}
+    username = _extract_admin_user_create_username(message, normalized)
+    if username:
+        arguments["username"] = username
+
+    real_name = _extract_admin_user_real_name(normalized)
+    if real_name:
+        arguments["real_name"] = real_name
+
+    password = _extract_admin_user_password_value(message, normalized)
+    if password:
+        arguments["password"] = password
+
+    phone = _extract_admin_user_phone(message, normalized)
+    if phone:
+        arguments["phone"] = phone
+
+    role = _extract_admin_user_role(normalized)
+    if role:
+        arguments["role"] = role
+
+    status = _extract_admin_user_status(normalized)
+    if status:
+        arguments["status"] = status
+
+    return arguments
+
+
+def _extract_admin_user_update_pending_field_arguments(message: str) -> dict[str, Any]:
+    normalized = re.sub(r"\s+", "", message or "")
+    if not normalized:
+        return {}
+
+    arguments: dict[str, Any] = {}
+    query = _extract_admin_user_update_query(message, normalized)
+    if query:
+        arguments["query"] = query
+
+    real_name = _extract_admin_user_real_name(normalized)
+    if real_name:
+        arguments["real_name"] = real_name
+
+    phone = _extract_admin_user_phone(message, normalized, require_phone_label=True)
+    if phone:
+        arguments["phone"] = phone
+
+    role = _extract_admin_user_role(normalized)
+    if role:
+        arguments["role"] = role
+
+    status = _extract_admin_user_status(normalized)
+    if status:
+        arguments["status"] = status
+
+    return arguments
+
+
+def _extract_admin_user_password_reset_pending_field_arguments(message: str) -> dict[str, Any]:
+    normalized = re.sub(r"\s+", "", message or "")
+    if not normalized:
+        return {}
+
+    arguments: dict[str, Any] = {}
+    query = _extract_admin_user_password_reset_query(message, normalized)
+    if query:
+        arguments["query"] = query
+
+    password = _extract_admin_user_password_value(message, normalized)
+    if password:
+        arguments["password"] = password
+
+    return arguments
+
+
+def _extract_admin_user_create_username(message: str, normalized: str) -> str | None:
+    labeled = _extract_admin_user_labeled_value(normalized, labels=("登录账号", "用户名", "账号"))
+    if _looks_like_admin_user_login_candidate(labeled):
+        return labeled
+    return _extract_admin_user_login_token(message)
+
+
+def _extract_admin_user_update_query(message: str, normalized: str) -> str | None:
+    labeled = _extract_admin_user_labeled_value(
+        normalized,
+        labels=("登录账号", "用户名", "后台账号", "账号", "用户", "员工"),
+    )
+    if _looks_like_admin_user_query_candidate(labeled):
+        return labeled
+
+    username = _extract_admin_user_login_token(message)
+    if username:
+        return username
+
+    phone_match = re.search(r"(?<!\d)1[3-9]\d{9}(?!\d)", message or "")
+    if phone_match and not any(token in normalized for token in ("手机", "手机号", "电话", "联系方式", "号码")):
+        return phone_match.group(0)
+
+    candidate = normalized
+    for marker in (
+        "真实姓名",
+        "姓名",
+        "名字",
+        "手机号",
+        "手机",
+        "电话",
+        "角色",
+        "状态",
+        "停用",
+        "启用",
+        "改成",
+        "改为",
+        "设成",
+        "设为",
+        "设置为",
+    ):
+        if marker in candidate:
+            candidate = candidate.split(marker, 1)[0]
+            break
+    for token in (
+        "给",
+        "把",
+        "将",
+        "后台账号",
+        "账号",
+        "用户",
+        "员工",
+        "改一下",
+        "修改",
+        "更新",
+        "资料",
+    ):
+        candidate = candidate.replace(token, "")
+    candidate = _strip_repair_query_noise(candidate)
+    if _looks_like_admin_user_query_candidate(candidate):
+        return candidate
+    return None
+
+
+def _extract_admin_user_password_reset_query(message: str, normalized: str) -> str | None:
+    labeled = _extract_admin_user_labeled_value(
+        normalized,
+        labels=("登录账号", "用户名", "后台账号", "账号", "用户", "员工"),
+    )
+    if _looks_like_admin_user_query_candidate(labeled):
+        return labeled
+
+    username = _extract_admin_user_login_token(message)
+    if username:
+        return username
+
+    phone_match = re.search(r"(?<!\d)1[3-9]\d{9}(?!\d)", message or "")
+    if phone_match:
+        return phone_match.group(0)
+
+    candidate = normalized
+    for marker in ("重置密码", "登录密码", "新密码", "密码", "设为", "设置为", "改成", "改为", "为"):
+        if marker in candidate:
+            candidate = candidate.split(marker, 1)[0]
+            break
+    for token in ("给", "帮", "帮我", "后台账号", "账号", "用户", "员工", "重置", "登录"):
+        candidate = candidate.replace(token, "")
+    candidate = _strip_repair_query_noise(candidate)
+    if _looks_like_admin_user_query_candidate(candidate):
+        return candidate
+    return None
+
+
+def _extract_admin_user_labeled_value(normalized: str, *, labels: tuple[str, ...], secret: bool = False) -> str | None:
+    labels_pattern = "|".join(re.escape(label) for label in sorted(labels, key=len, reverse=True))
+    stop_tokens = (
+        "登录账号",
+        "用户名",
+        "后台账号",
+        "账号",
+        "用户",
+        "员工",
+        "真实姓名",
+        "姓名",
+        "名字",
+        "手机号",
+        "手机",
+        "电话",
+        "联系方式",
+        "号码",
+        "初始密码",
+        "新密码",
+        "登录密码",
+        "密码",
+        "角色",
+        "状态",
+        "停用",
+        "启用",
+    )
+    stop_pattern = "|".join(re.escape(token) for token in sorted(stop_tokens, key=len, reverse=True))
+    match = re.search(
+        rf"(?:{labels_pattern})(?:设置为|改成|改为|换成|补成|补为|设成|设为|变成|是|为|叫|:|：)?(?P<value>.+?)(?={stop_pattern}|$)",
+        normalized,
+    )
+    if not match:
+        return None
+    value = match.group("value").strip("：:，,。；;！!？?")
+    if secret:
+        return value or None
+    value = _strip_repair_query_noise(value)
+    return value or None
+
+
+def _extract_admin_user_real_name(normalized: str) -> str | None:
+    value = _extract_admin_user_labeled_value(normalized, labels=("真实姓名", "姓名", "名字"))
+    if value and _looks_like_admin_user_real_name_candidate(value):
+        return value
+    match = re.search(r"(?:改名叫|改名为|改名成|叫)(?P<name>[\u4e00-\u9fffA-Za-z0-9_]{1,50})", normalized)
+    if match:
+        name = _strip_repair_query_noise(match.group("name"))
+        if _looks_like_admin_user_real_name_candidate(name):
+            return name
+    return None
+
+
+def _extract_admin_user_phone(
+    message: str,
+    normalized: str,
+    *,
+    require_phone_label: bool = False,
+) -> str | None:
+    if require_phone_label and not any(token in normalized for token in ("手机", "手机号", "电话", "联系方式", "号码")):
+        return None
+    phone_match = re.search(r"(?<!\d)1[3-9]\d{9}(?!\d)", message or "")
+    if phone_match:
+        return phone_match.group(0)
+    return None
+
+
+def _extract_admin_user_role(normalized: str) -> str | None:
+    for role in ("超级管理员", "店长", "销售", "财务", "仓管"):
+        if role in normalized:
+            return role
+    return None
+
+
+def _extract_admin_user_status(normalized: str) -> str | None:
+    if "停用" in normalized:
+        return "停用"
+    if "启用" in normalized:
+        return "启用"
+    return None
+
+
+def _extract_admin_user_login_token(message: str) -> str | None:
+    for match in re.finditer(r"[A-Za-z][A-Za-z0-9_-]{2,49}", message or ""):
+        candidate = match.group(0)
+        if _looks_like_admin_user_login_candidate(candidate):
+            return candidate
+    return None
+
+
+def _extract_admin_user_password_value(message: str, normalized: str) -> str | None:
+    labeled = _extract_admin_user_labeled_value(
+        normalized,
+        labels=("初始密码", "新密码", "登录密码", "密码"),
+        secret=True,
+    )
+    if _looks_like_admin_user_password_candidate(labeled, allow_login_like=True):
+        return labeled
+
+    matches = [
+        match.group(0)
+        for match in re.finditer(r"[A-Za-z0-9][A-Za-z0-9_@#$%^&+=!?.-]{5,63}", message or "")
+    ]
+    for candidate in reversed(matches):
+        if _looks_like_admin_user_password_candidate(candidate):
+            return candidate
+    return None
+
+
+def _looks_like_admin_user_login_candidate(value: str | None) -> bool:
+    if not value:
+        return False
+    if len(value) < 3 or len(value) > 50:
+        return False
+    if not re.fullmatch(r"[A-Za-z][A-Za-z0-9_-]*", value):
+        return False
+    lowered = value.lower()
+    if lowered in {"username", "user", "admin", "password", "pass"}:
+        return False
+    if "pass" in lowered and re.search(r"\d", value):
+        return False
+    return True
+
+
+def _looks_like_admin_user_query_candidate(value: str | None) -> bool:
+    if not value:
+        return False
+    if len(value) < 2 or len(value) > 100:
+        return False
+    if value in {"账号", "用户", "员工", "后台账号", "这个", "那个", "当前", "密码"}:
+        return False
+    if value in {"超级管理员", "店长", "销售", "财务", "仓管", "启用", "停用"}:
+        return False
+    return bool(re.search(r"[\u4e00-\u9fffA-Za-z0-9]", value))
+
+
+def _looks_like_admin_user_real_name_candidate(value: str | None) -> bool:
+    if not value:
+        return False
+    if len(value) > 50:
+        return False
+    if value in {"姓名", "名字", "账号", "用户", "员工"}:
+        return False
+    return bool(re.search(r"[\u4e00-\u9fffA-Za-z0-9]", value))
+
+
+def _looks_like_admin_user_password_candidate(value: str | None, *, allow_login_like: bool = False) -> bool:
+    if not value:
+        return False
+    if len(value) < 6 or len(value) > 64:
+        return False
+    if re.search(r"[\u4e00-\u9fff]", value):
+        return False
+    if not re.search(r"[A-Za-z]", value):
+        return False
+    if not re.search(r"\d", value):
+        return False
+    if not allow_login_like and _looks_like_admin_user_login_candidate(value):
+        return False
+    return True
+
+
+def _extract_admin_user_permission_update_pending_field_arguments(message: str) -> dict[str, Any]:
+    normalized = re.sub(r"[\s，,。.!！?？；;、]", "", message or "")
+    if not normalized:
+        return {}
+
+    arguments: dict[str, Any] = {}
+    action = _extract_admin_user_permission_action(message)
+    if action:
+        arguments["action"] = action
+
+    permission_names = _extract_admin_user_permission_names(message)
+    if permission_names:
+        arguments["permission_names"] = permission_names
+
+    query = _extract_admin_user_permission_query(
+        message,
+        permission_names=permission_names,
+    )
+    if query:
+        arguments["query"] = query
+
+    return arguments
+
+
+def _extract_admin_user_permission_action(message: str) -> str | None:
+    normalized = re.sub(r"\s+", "", message or "")
+    if not normalized:
+        return None
+    if any(token in normalized for token in ("只设成", "只设为", "只保留", "替换", "改成", "设成", "设为")):
+        return "set"
+    if any(token in normalized for token in ("去掉", "移除", "取消", "收回", "删除", "关掉", "禁用")):
+        return "remove"
+    if any(token in normalized for token in ("加", "新增", "添加", "开通", "授予", "给")):
+        return "add"
+    return None
+
+
+def _extract_admin_user_permission_names(message: str) -> list[str]:
+    normalized = re.sub(r"\s+", "", message or "")
+    permission_tokens = (
+        ("用户管理", "用户管理"),
+        ("账号管理", "用户管理"),
+        ("用户权限", "用户管理"),
+        ("后台账号", "用户管理"),
+        ("仓库管理", "仓库管理"),
+        ("仓库", "仓库管理"),
+        ("业务设置", "业务设置"),
+        ("经营参数", "业务设置"),
+        ("审计查看", "审计查看"),
+        ("审计", "审计查看"),
+        ("商品库存", "库存"),
+        ("库存", "库存"),
+        ("商品", "库存"),
+        ("往来对象", "客户"),
+        ("客户", "客户"),
+        ("供应商", "客户"),
+        ("采购入库", "采购"),
+        ("采购", "采购"),
+        ("入库", "采购"),
+        ("销售出库", "销售"),
+        ("销售", "销售"),
+        ("出库", "销售"),
+        ("财务记录", "财务"),
+        ("财务", "财务"),
+        ("资金账户", "资金账户"),
+        ("账户", "资金账户"),
+        ("验车上牌", "验车上牌"),
+        ("验车", "验车上牌"),
+        ("上牌", "验车上牌"),
+    )
+    result: list[str] = []
+    for token, label in permission_tokens:
+        if token in normalized and label not in result:
+            result.append(label)
+    return result
+
+
+def _extract_admin_user_permission_query(
+    message: str,
+    *,
+    permission_names: list[str],
+) -> str | None:
+    candidate = re.sub(r"[\s，,。.!！?？；;、]", "", message or "")
+    for permission_name in permission_names:
+        candidate = candidate.replace(permission_name, "")
+    for token in (
+        "用户管理",
+        "账号管理",
+        "用户权限",
+        "后台账号",
+        "仓库管理",
+        "仓库",
+        "业务设置",
+        "经营参数",
+        "审计查看",
+        "审计",
+        "商品库存",
+        "库存",
+        "商品",
+        "往来对象",
+        "客户",
+        "供应商",
+        "采购入库",
+        "采购",
+        "入库",
+        "销售出库",
+        "销售",
+        "出库",
+        "财务记录",
+        "财务",
+        "资金账户",
+        "账户",
+        "验车上牌",
+        "验车",
+        "上牌",
+        "权限明细",
+        "权限",
+        "改权限",
+        "调整权限",
+        "更新权限",
+        "新增权限",
+        "添加权限",
+        "开通权限",
+        "授予权限",
+        "移除权限",
+        "去掉权限",
+        "取消权限",
+        "收回权限",
+        "替换权限",
+        "给",
+        "帮",
+        "加",
+        "新增",
+        "添加",
+        "开通",
+        "授予",
+        "去掉",
+        "移除",
+        "取消",
+        "收回",
+        "删除",
+        "只设成",
+        "只设为",
+        "只保留",
+        "替换",
+        "改成",
+        "设成",
+        "设为",
+        "账号",
+        "用户",
+        "员工",
+    ):
+        candidate = candidate.replace(token, "")
+    candidate = _strip_repair_query_noise(candidate)
+    if _looks_like_admin_user_permission_query_candidate(candidate):
+        return candidate
+    return None
+
+
+def _looks_like_admin_user_permission_query_candidate(query: str | None) -> bool:
+    if not query:
+        return False
+    if len(query) < 2 or len(query) > 100:
+        return False
+    if query in {"权限", "账号", "用户", "员工", "这个", "那个", "当前"}:
+        return False
+    return bool(re.search(r"[\u4e00-\u9fffA-Za-z0-9]", query))
+
+
+def _extract_platform_company_create_pending_field_arguments(message: str) -> dict[str, Any]:
+    normalized = re.sub(r"\s+", "", message or "")
+    if not normalized:
+        return {}
+
+    arguments: dict[str, Any] = {}
+    company_name = _extract_platform_company_name(normalized)
+    if company_name:
+        arguments["company_name"] = company_name
+
+    username = _extract_platform_company_username(normalized)
+    if username:
+        arguments["username"] = username
+
+    real_name = _extract_platform_company_real_name(normalized)
+    if real_name:
+        arguments["real_name"] = real_name
+
+    phone = _extract_admin_user_phone(message, normalized)
+    if phone:
+        arguments["phone"] = phone
+
+    password = _extract_platform_company_password_value(message, normalized)
+    if password:
+        arguments["password"] = password
+
+    access_status = _extract_platform_company_access_status(normalized)
+    if access_status:
+        arguments["access_status"] = access_status
+
+    trial_days = _extract_platform_company_trial_days(normalized)
+    if trial_days is not None:
+        arguments["trial_days"] = trial_days
+
+    note = _extract_platform_company_note(normalized)
+    if note is not None:
+        arguments["note"] = note
+
+    return arguments
+
+
+def _extract_platform_company_update_pending_field_arguments(message: str) -> dict[str, Any]:
+    normalized = re.sub(r"\s+", "", message or "")
+    if not normalized:
+        return {}
+
+    arguments: dict[str, Any] = {}
+    query = _extract_platform_company_query(normalized)
+    if query:
+        arguments["query"] = query
+
+    company_name = _extract_platform_company_update_name(normalized)
+    if company_name:
+        arguments["company_name"] = company_name
+
+    access_status = _extract_platform_company_access_status(normalized)
+    if access_status:
+        arguments["access_status"] = access_status
+
+    note = _extract_platform_company_note(normalized)
+    if note is not None:
+        arguments["note"] = note
+
+    return arguments
+
+
+def _extract_platform_company_admin_password_reset_pending_field_arguments(message: str) -> dict[str, Any]:
+    normalized = re.sub(r"\s+", "", message or "")
+    if not normalized:
+        return {}
+
+    arguments: dict[str, Any] = {}
+    query = _extract_platform_company_password_reset_query(normalized)
+    if query:
+        arguments["query"] = query
+
+    password = _extract_platform_company_password_value(message, normalized)
+    if password:
+        arguments["password"] = password
+
+    return arguments
+
+
+def _extract_platform_company_labeled_value(normalized: str, *, labels: tuple[str, ...], secret: bool = False) -> str | None:
+    labels_pattern = "|".join(re.escape(label) for label in sorted(labels, key=len, reverse=True))
+    stop_tokens = (
+        "客户公司",
+        "门店公司",
+        "公司名称",
+        "公司名",
+        "管理员账号",
+        "登录账号",
+        "用户名",
+        "账号",
+        "联系人",
+        "管理员姓名",
+        "姓名",
+        "手机号",
+        "手机",
+        "电话",
+        "联系方式",
+        "号码",
+        "初始密码",
+        "新密码",
+        "管理员密码",
+        "密码",
+        "开通状态",
+        "状态",
+        "试用天数",
+        "试用期",
+        "试用截止",
+        "备注",
+        "说明",
+        "试用",
+        "正式",
+        "停用",
+    )
+    stop_pattern = "|".join(re.escape(token) for token in sorted(stop_tokens, key=len, reverse=True))
+    match = re.search(
+        rf"(?:{labels_pattern})(?:设置为|改成|改为|换成|补成|补为|设成|设为|变成|是|为|叫|:|：)?(?P<value>.+?)(?={stop_pattern}|$)",
+        normalized,
+    )
+    if not match:
+        return None
+    value = match.group("value").strip("：:，,。；;！!？?")
+    if secret:
+        return value or None
+    value = _strip_repair_query_noise(value)
+    return value or None
+
+
+def _extract_platform_company_name(normalized: str) -> str | None:
+    value = _extract_platform_company_labeled_value(
+        normalized,
+        labels=("公司名称", "公司名", "客户公司", "门店公司"),
+    )
+    if _looks_like_platform_company_name_candidate(value):
+        return value
+    return None
+
+
+def _extract_platform_company_update_name(normalized: str) -> str | None:
+    value = _extract_platform_company_labeled_value(normalized, labels=("公司名称", "公司名"))
+    if _looks_like_platform_company_name_candidate(value):
+        return value
+    return None
+
+
+def _extract_platform_company_username(normalized: str) -> str | None:
+    value = _extract_platform_company_labeled_value(
+        normalized,
+        labels=("管理员账号", "登录账号", "用户名", "账号"),
+        secret=True,
+    )
+    if _looks_like_platform_company_username_candidate(value):
+        return value
+    return None
+
+
+def _extract_platform_company_password_value(message: str, normalized: str) -> str | None:
+    labeled = _extract_platform_company_labeled_value(
+        normalized,
+        labels=("初始密码", "新密码", "管理员密码", "密码"),
+        secret=True,
+    )
+    if _looks_like_admin_user_password_candidate(labeled, allow_login_like=True):
+        return labeled
+    return _extract_admin_user_password_value(message, normalized)
+
+
+def _extract_platform_company_real_name(normalized: str) -> str | None:
+    value = _extract_platform_company_labeled_value(normalized, labels=("联系人", "管理员姓名", "姓名"))
+    if value and len(value) <= 50 and re.search(r"[\u4e00-\u9fffA-Za-z0-9]", value):
+        return value
+    return None
+
+
+def _extract_platform_company_access_status(normalized: str) -> str | None:
+    if "停用" in normalized:
+        return "停用"
+    if "转正式" in normalized or "正式" in normalized:
+        return "正式"
+    if "试用" in normalized:
+        return "试用"
+    return None
+
+
+def _extract_platform_company_trial_days(normalized: str) -> int | None:
+    match = re.search(r"试用(?:期|天数)?(?P<days>\d{1,3})天", normalized)
+    if not match:
+        match = re.search(r"(?P<days>\d{1,3})天", normalized)
+    if not match:
+        return None
+    days = int(match.group("days"))
+    if 1 <= days <= 365:
+        return days
+    return None
+
+
+def _extract_platform_company_note(normalized: str) -> str | None:
+    value = _extract_platform_company_labeled_value(normalized, labels=("备注", "说明"))
+    if value is None:
+        return None
+    return value[:500]
+
+
+def _extract_platform_company_query(normalized: str) -> str | None:
+    labeled = _extract_platform_company_labeled_value(normalized, labels=("客户公司", "门店公司"))
+    if _looks_like_platform_company_query_candidate(labeled):
+        return labeled
+
+    candidate = normalized
+    for marker in (
+        "转正式",
+        "恢复试用",
+        "试用截止",
+        "开通状态",
+        "状态",
+        "停用",
+        "正式",
+        "试用",
+        "备注",
+        "说明",
+        "公司名称",
+        "公司名",
+        "改成",
+        "改为",
+        "设成",
+        "设为",
+        "设置为",
+    ):
+        if marker in candidate:
+            candidate = candidate.split(marker, 1)[0]
+            break
+    for token in (
+        "给",
+        "把",
+        "将",
+        "帮",
+        "帮我",
+        "更新客户公司",
+        "更新门店公司",
+        "修改客户公司",
+        "修改门店公司",
+        "客户公司",
+        "门店公司",
+        "这家公司",
+        "这个公司",
+    ):
+        candidate = candidate.replace(token, "")
+    candidate = _strip_repair_query_noise(candidate)
+    if _looks_like_platform_company_query_candidate(candidate):
+        return candidate
+    return None
+
+
+def _extract_platform_company_password_reset_query(normalized: str) -> str | None:
+    labeled = _extract_platform_company_labeled_value(normalized, labels=("客户公司", "门店公司", "公司名称", "公司名"))
+    if _looks_like_platform_company_query_candidate(labeled):
+        return labeled
+
+    candidate = normalized
+    for marker in ("管理员密码", "新密码", "密码", "重置", "设为", "设置为", "改成", "改为", "为"):
+        if marker in candidate:
+            candidate = candidate.split(marker, 1)[0]
+            break
+    for token in (
+        "给",
+        "把",
+        "将",
+        "帮",
+        "帮我",
+        "客户公司",
+        "门店公司",
+        "这家公司",
+        "这个公司",
+        "管理员",
+    ):
+        candidate = candidate.replace(token, "")
+    candidate = _strip_repair_query_noise(candidate)
+    if _looks_like_admin_user_password_candidate(candidate, allow_login_like=True):
+        return None
+    if _looks_like_platform_company_query_candidate(candidate):
+        return candidate
+    return None
+
+
+def _looks_like_platform_company_name_candidate(value: str | None) -> bool:
+    if not value:
+        return False
+    if len(value) < 2 or len(value) > 100:
+        return False
+    if value in {"客户公司", "门店公司", "公司", "公司名称", "公司名"}:
+        return False
+    return bool(re.search(r"[\u4e00-\u9fffA-Za-z0-9]", value))
+
+
+def _looks_like_platform_company_username_candidate(value: str | None) -> bool:
+    if not value:
+        return False
+    if len(value) < 3 or len(value) > 50:
+        return False
+    if re.search(r"[\u4e00-\u9fff\s]", value):
+        return False
+    return bool(re.fullmatch(r"[A-Za-z0-9_.@-]+", value))
+
+
+def _looks_like_platform_company_query_candidate(value: str | None) -> bool:
+    if not value:
+        return False
+    if len(value) < 2 or len(value) > 100:
+        return False
+    if value in {"客户公司", "门店公司", "公司", "这家公司", "这个公司", "密码"}:
+        return False
+    return bool(re.search(r"[\u4e00-\u9fffA-Za-z0-9]", value))
+
+
+def _extract_business_order_reference_query(message: str, *, normalized: str) -> str | None:
+    labeled_query = _extract_account_labeled_value(
+        normalized,
+        labels=("单号", "供应商", "客户", "车型", "商品", "关键词"),
+    )
+    if _looks_like_business_order_reference_query_candidate(labeled_query):
+        return labeled_query
+
+    candidate = normalized
+    for token in (
+        "采购下单草稿",
+        "采购退货草稿",
+        "采购换货草稿",
+        "销售出库草稿",
+        "销售退货草稿",
+        "销售换货草稿",
+        "采购草稿",
+        "入库草稿",
+        "出库草稿",
+        "业务草稿单",
+        "业务草稿",
+        "采购下单",
+        "采购退货",
+        "采购换货",
+        "销售出库",
+        "销售退货",
+        "销售换货",
+        "确认入库",
+        "确认出库",
+        "确认采购",
+        "确认销售",
+        "确认",
+        "提交",
+        "正式",
+        "标记已入库",
+        "标记入库",
+        "到货了",
+        "已入库",
+        "入库",
+        "删除业务草稿单",
+        "删除草稿单",
+        "删除草稿",
+        "删掉草稿",
+        "删除",
+        "删掉",
+        "这张单",
+        "这张",
+        "这单",
+        "这个单",
+        "当前单",
+        "单据",
+        "草稿单",
+        "草稿",
+        "单号",
+        "供应商",
+        "客户",
+        "车型",
+        "商品",
+        "关键词",
+    ):
+        candidate = candidate.replace(token, "")
+    candidate = _strip_repair_query_noise(candidate)
+    if _looks_like_business_order_reference_query_candidate(candidate):
+        return candidate
+
+    leading_name = _extract_leading_counterparty_name(message)
+    if _looks_like_business_order_reference_query_candidate(leading_name):
+        return leading_name
+    return None
+
+
+def _looks_like_business_order_reference_query_candidate(query: str | None) -> bool:
+    if not query:
+        return False
+    if len(query) < 2 or len(query) > 100:
+        return False
+    if query in {"采购", "销售", "入库", "出库", "退货", "换货", "草稿", "单据", "单号", "这个", "当前"}:
+        return False
+    if any(token in query for token in ("确认", "提交", "删除", "删掉", "标记", "入库了", "已入库", "草稿")):
+        return False
+    return bool(re.search(r"[\u4e00-\u9fffA-Za-z0-9]", query))
+
+
+def _extract_purchase_order_draft_pending_field_arguments(message: str) -> dict[str, Any]:
+    normalized = re.sub(r"[\s，,。.!！?？；;、]", "", message or "")
+    if not normalized:
+        return {}
+
+    arguments: dict[str, Any] = {}
+    supplier_name = _extract_supplier_name_from_draft_message(message)
+    if supplier_name:
+        arguments["supplier_name"] = supplier_name
+
+    item = _extract_purchase_or_stock_in_draft_item(message, supplier_name=supplier_name, include_frame_numbers=False)
+    if item is not None:
+        arguments["items"] = [item]
+
+    return arguments
+
+
+def _extract_stock_in_draft_pending_field_arguments(message: str) -> dict[str, Any]:
+    normalized = re.sub(r"[\s，,。.!！?？；;、]", "", message or "")
+    if not normalized:
+        return {}
+
+    arguments: dict[str, Any] = {}
+    supplier_name = _extract_supplier_name_from_draft_message(message)
+    if supplier_name:
+        arguments["supplier_name"] = supplier_name
+
+    warehouse_name = _extract_warehouse_name_from_draft_message(message)
+    if warehouse_name:
+        arguments["warehouse_name"] = warehouse_name
+
+    item = _extract_purchase_or_stock_in_draft_item(message, supplier_name=supplier_name, include_frame_numbers=True)
+    if item is not None:
+        arguments["items"] = [item]
+
+    return arguments
+
+
+def _extract_purchase_order_draft_update_pending_field_arguments(message: str) -> dict[str, Any]:
+    normalized = re.sub(r"[\s，,。.!！?？；;、]", "", message or "")
+    if not normalized:
+        return {}
+
+    arguments: dict[str, Any] = {}
+    order_nos = _extract_business_order_numbers(message)
+    target_order_no = next((order_no for order_no in order_nos if order_no.startswith("CGXD")), None)
+    if target_order_no:
+        arguments["order_no"] = target_order_no
+
+    supplier_name = _extract_purchase_update_supplier_name(message)
+    if supplier_name:
+        arguments["supplier_name"] = supplier_name
+
+    item = _extract_purchase_order_draft_update_item(
+        message,
+        supplier_name=supplier_name,
+        order_no=target_order_no,
+    )
+    if item is not None:
+        arguments["items"] = [item]
+
+    if "order_no" not in arguments:
+        query = _extract_purchase_order_draft_update_query(message, item=item)
+        if query:
+            arguments["query"] = query
+
+    return arguments
+
+
+def _extract_stock_in_draft_update_pending_field_arguments(message: str) -> dict[str, Any]:
+    normalized = re.sub(r"[\s，,。.!！?？；;、]", "", message or "")
+    if not normalized:
+        return {}
+
+    arguments: dict[str, Any] = {}
+    order_nos = _extract_business_order_numbers(message)
+    target_order_no = next((order_no for order_no in order_nos if order_no.startswith("RK")), None)
+    if target_order_no:
+        arguments["order_no"] = target_order_no
+
+    supplier_name = _extract_purchase_update_supplier_name(message)
+    if supplier_name:
+        arguments["supplier_name"] = supplier_name
+
+    warehouse_name = _extract_warehouse_name_from_draft_message(message)
+    if warehouse_name:
+        arguments["warehouse_name"] = warehouse_name
+
+    item = _extract_stock_in_draft_update_item(
+        message,
+        supplier_name=supplier_name,
+        warehouse_name=warehouse_name,
+        order_no=target_order_no,
+    )
+    if item is not None:
+        arguments["items"] = [item]
+
+    if "order_no" not in arguments:
+        query = _extract_stock_in_draft_update_query(message, item=item)
+        if query:
+            arguments["query"] = query
+
+    return arguments
+
+
+def _extract_purchase_return_draft_pending_field_arguments(message: str) -> dict[str, Any]:
+    normalized = re.sub(r"[\s，,。.!！?？；;、]", "", message or "")
+    if not normalized:
+        return {}
+
+    arguments: dict[str, Any] = {}
+    supplier_name = _extract_supplier_name_from_draft_message(message)
+    if supplier_name:
+        arguments["supplier_name"] = supplier_name
+
+    warehouse_name = _extract_warehouse_name_from_draft_message(message)
+    if warehouse_name:
+        arguments["warehouse_name"] = warehouse_name
+
+    item = _extract_purchase_or_stock_in_draft_item(message, supplier_name=supplier_name, include_frame_numbers=True)
+    if item is not None:
+        arguments["items"] = [item]
+
+    return arguments
+
+
+def _extract_purchase_return_draft_update_pending_field_arguments(message: str) -> dict[str, Any]:
+    normalized = re.sub(r"[\s，,。.!！?？；;、]", "", message or "")
+    if not normalized:
+        return {}
+
+    arguments: dict[str, Any] = {}
+    order_nos = _extract_business_order_numbers(message)
+    target_order_no = next((order_no for order_no in order_nos if order_no.startswith("CGTH")), None)
+    if target_order_no:
+        arguments["order_no"] = target_order_no
+
+    supplier_name = _extract_purchase_update_supplier_name(message)
+    if supplier_name:
+        arguments["supplier_name"] = supplier_name
+
+    warehouse_name = _extract_warehouse_name_from_draft_message(message)
+    if warehouse_name:
+        arguments["warehouse_name"] = warehouse_name
+
+    item = _extract_purchase_return_draft_update_item(
+        message,
+        supplier_name=supplier_name,
+        warehouse_name=warehouse_name,
+        order_no=target_order_no,
+    )
+    if item is not None:
+        arguments["items"] = [item]
+
+    if "order_no" not in arguments:
+        query = _extract_purchase_return_draft_update_query(message, item=item)
+        if query:
+            arguments["query"] = query
+
+    return arguments
+
+
+def _extract_purchase_exchange_draft_pending_field_arguments(message: str) -> dict[str, Any]:
+    normalized = re.sub(r"[\s，,。.!！?？；;、]", "", message or "")
+    if not normalized:
+        return {}
+
+    arguments: dict[str, Any] = {}
+    supplier_name = _extract_supplier_name_from_draft_message(message)
+    if supplier_name:
+        arguments["supplier_name"] = supplier_name
+
+    warehouse_name = _extract_warehouse_name_from_draft_message(message)
+    if warehouse_name:
+        arguments["warehouse_name"] = warehouse_name
+
+    item = _extract_purchase_exchange_draft_item(message, supplier_name=supplier_name, warehouse_name=warehouse_name)
+    if item is not None:
+        arguments["items"] = [item]
+
+    return arguments
+
+
+def _extract_purchase_exchange_draft_update_pending_field_arguments(message: str) -> dict[str, Any]:
+    normalized = re.sub(r"[\s，,。.!！?？；;、]", "", message or "")
+    if not normalized:
+        return {}
+
+    arguments: dict[str, Any] = {}
+    order_nos = _extract_business_order_numbers(message)
+    target_order_no = next((order_no for order_no in order_nos if order_no.startswith("CGHH")), None)
+    if target_order_no:
+        arguments["order_no"] = target_order_no
+
+    supplier_name = _extract_purchase_update_supplier_name(message)
+    if supplier_name:
+        arguments["supplier_name"] = supplier_name
+
+    warehouse_name = _extract_warehouse_name_from_draft_message(message)
+    if warehouse_name:
+        arguments["warehouse_name"] = warehouse_name
+
+    item = _extract_purchase_exchange_draft_update_item(
+        message,
+        supplier_name=supplier_name,
+        warehouse_name=warehouse_name,
+        order_no=target_order_no,
+    )
+    if item is not None:
+        arguments["items"] = [item]
+
+    if "order_no" not in arguments:
+        query = _extract_purchase_exchange_draft_update_query(message, item=item)
+        if query:
+            arguments["query"] = query
+
+    return arguments
+
+
+def _extract_sales_return_draft_pending_field_arguments(message: str) -> dict[str, Any]:
+    normalized = re.sub(r"[\s，,。.!！?？；;、]", "", message or "")
+    if not normalized:
+        return {}
+
+    arguments: dict[str, Any] = {}
+    customer_name = _extract_sales_return_customer_name_from_draft_message(message)
+    if customer_name:
+        arguments["customer_name"] = customer_name
+
+    warehouse_name = _extract_warehouse_name_from_draft_message(message)
+    if warehouse_name:
+        arguments["warehouse_name"] = warehouse_name
+
+    order_no = _extract_business_order_no(message)
+    if order_no and order_no.startswith("CK"):
+        arguments["source_stock_out_order_no"] = order_no
+
+    item = _extract_sales_return_draft_item(
+        message,
+        customer_name=customer_name,
+        warehouse_name=warehouse_name,
+        source_stock_out_order_no=order_no if order_no and order_no.startswith("CK") else None,
+    )
+    if item is not None:
+        arguments["items"] = [item]
+
+    return arguments
+
+
+def _extract_sales_exchange_draft_pending_field_arguments(message: str) -> dict[str, Any]:
+    normalized = re.sub(r"[\s，,。.!！?？；;、]", "", message or "")
+    if not normalized:
+        return {}
+
+    arguments: dict[str, Any] = {}
+    customer_name = _extract_sales_return_customer_name_from_draft_message(message)
+    if customer_name:
+        arguments["customer_name"] = customer_name
+
+    warehouse_name = _extract_warehouse_name_from_draft_message(message)
+    if warehouse_name:
+        arguments["warehouse_name"] = warehouse_name
+
+    order_no = _extract_business_order_no(message)
+    if order_no and order_no.startswith("CK"):
+        arguments["source_stock_out_order_no"] = order_no
+
+    item = _extract_sales_exchange_draft_item(
+        message,
+        customer_name=customer_name,
+        warehouse_name=warehouse_name,
+        source_stock_out_order_no=order_no if order_no and order_no.startswith("CK") else None,
+    )
+    if item is not None:
+        arguments["items"] = [item]
+
+    return arguments
+
+
+def _extract_sales_return_draft_update_pending_field_arguments(message: str) -> dict[str, Any]:
+    normalized = re.sub(r"[\s，,。.!！?？；;、]", "", message or "")
+    if not normalized:
+        return {}
+
+    arguments: dict[str, Any] = {}
+    order_nos = _extract_business_order_numbers(message)
+    target_order_no = next((order_no for order_no in order_nos if order_no.startswith("XSTH")), None)
+    source_order_no = next((order_no for order_no in order_nos if order_no.startswith("CK")), None)
+    if target_order_no:
+        arguments["order_no"] = target_order_no
+    if source_order_no:
+        arguments["source_stock_out_order_no"] = source_order_no
+
+    customer_name = _extract_stock_out_update_customer_name(message)
+    if customer_name:
+        arguments["customer_name"] = customer_name
+
+    warehouse_name = _extract_warehouse_name_from_draft_message(message)
+    if warehouse_name:
+        arguments["warehouse_name"] = warehouse_name
+
+    business_type = _extract_sales_return_update_business_type(message)
+    if business_type:
+        arguments["business_type"] = business_type
+
+    item = _extract_sales_return_draft_update_item(
+        message,
+        customer_name=customer_name,
+        warehouse_name=warehouse_name,
+        target_order_no=target_order_no,
+        source_order_no=source_order_no,
+    )
+    if item is not None:
+        arguments["items"] = [item]
+
+    if "order_no" not in arguments:
+        query = _extract_sales_return_draft_update_query(message, item=item)
+        if query:
+            arguments["query"] = query
+
+    return arguments
+
+
+def _extract_sales_exchange_draft_update_pending_field_arguments(message: str) -> dict[str, Any]:
+    normalized = re.sub(r"[\s，,。.!！?？；;、]", "", message or "")
+    if not normalized:
+        return {}
+
+    arguments: dict[str, Any] = {}
+    order_nos = _extract_business_order_numbers(message)
+    target_order_no = next((order_no for order_no in order_nos if order_no.startswith("XSHH")), None)
+    source_order_no = next((order_no for order_no in order_nos if order_no.startswith("CK")), None)
+    if target_order_no:
+        arguments["order_no"] = target_order_no
+    if source_order_no:
+        arguments["source_stock_out_order_no"] = source_order_no
+
+    customer_name = _extract_stock_out_update_customer_name(message)
+    if customer_name:
+        arguments["customer_name"] = customer_name
+
+    warehouse_name = _extract_warehouse_name_from_draft_message(message)
+    if warehouse_name:
+        arguments["warehouse_name"] = warehouse_name
+
+    business_type = _extract_sales_exchange_update_business_type(message)
+    if business_type:
+        arguments["business_type"] = business_type
+
+    item = _extract_sales_exchange_draft_update_item(
+        message,
+        customer_name=customer_name,
+        warehouse_name=warehouse_name,
+        target_order_no=target_order_no,
+        source_order_no=source_order_no,
+    )
+    if item is not None:
+        arguments["items"] = [item]
+
+    if "order_no" not in arguments:
+        query = _extract_sales_exchange_draft_update_query(message, item=item)
+        if query:
+            arguments["query"] = query
+
+    return arguments
+
+
+def _extract_sales_return_customer_name_from_draft_message(message: str) -> str | None:
+    normalized = re.sub(r"[\s，,。.!！?？；;、]", "", message or "")
+    match = re.search(
+        r"(?:退货客户|客户)(?:是|为|叫|:|：)?(?P<name>[\u4e00-\u9fffA-Za-z0-9_\-]{2,30}?)(?=原出库单|出库单|仓库|车型|商品|金戈|雅迪|劲客|不要|不想要|退货|退掉|这辆|那辆|这台|那台|银白|红色|黑色|白色|蓝色|灰色|黄色|\d{1,3}[辆台]|[一二两三四五六七八九十][辆台]|售价|价格|单价|卖价|车架号|$)",
+        normalized,
+    )
+    if match:
+        name = _strip_repair_query_noise(match.group("name"))
+        if _looks_like_counterparty_repair_candidate(name):
+            return name
+
+    customer_name = _extract_stock_out_customer_name(message)
+    if customer_name:
+        return customer_name
+
+    leading_name = _extract_leading_counterparty_name(message)
+    if leading_name:
+        return leading_name
+    return None
+
+
+def _extract_sales_return_draft_item(
+    message: str,
+    *,
+    customer_name: str | None,
+    warehouse_name: str | None,
+    source_stock_out_order_no: str | None,
+) -> dict[str, Any] | None:
+    if not _looks_like_sales_return_item_supplement(message, customer_name=customer_name):
+        return None
+
+    normalized = re.sub(r"[\s，,。.!！?？；;、]", "", message or "")
+    quantity = _extract_contextual_stock_out_quantity(message) or 1
+    color = _extract_common_color(message)
+    unit_price = _extract_contextual_unit_price(message)
+    frame_numbers = _extract_sales_return_frame_numbers(message)
+
+    product_query = normalized
+    for value in (customer_name, warehouse_name, source_stock_out_order_no, color):
+        if value:
+            product_query = product_query.replace(value, "")
+    for frame_number in frame_numbers:
+        product_query = product_query.replace(frame_number, "")
+    product_query = re.sub(r"(?:CGXD|CGTH|CGHH|XSTH|XSHH|RK|CK|CG|CW)\d{6,}", "", product_query, flags=re.IGNORECASE)
+    product_query = re.sub(r"\d{1,3}[辆台]", "", product_query)
+    product_query = re.sub(r"[一二两三四五六七八九十][辆台]", "", product_query)
+    product_query = re.sub(r"(?:售价|价格|单价|卖价)(?:是|为|按|到|成|:|：)?\d{2,7}(?:\.\d{1,2})?(?:元)?", "", product_query)
+    product_query = re.sub(r"\d{2,7}(?:\.\d{1,2})?(?:元)?(?:售价|价格|单价|卖价)", "", product_query)
+    for token in (
+        "帮我",
+        "帮忙",
+        "销售退货",
+        "客户退货",
+        "退货草稿",
+        "退货单",
+        "给客户退车",
+        "客户不要",
+        "不要这辆车了",
+        "不要这台车了",
+        "不要这辆",
+        "不要这台",
+        "退掉这辆车",
+        "退掉这台车",
+        "退掉",
+        "原出库单",
+        "出库单",
+        "客户",
+        "仓库",
+        "车型",
+        "商品",
+        "车架号",
+        "车架",
+        "车辆",
+        "这辆车",
+        "那辆车",
+        "这台车",
+        "那台车",
+        "这辆",
+        "那辆",
+        "这台",
+        "那台",
+        "退货",
+        "退车",
+        "退",
+        "车",
+    ):
+        product_query = product_query.replace(token, "")
+    product_query = _strip_repair_query_noise(product_query)
+
+    item: dict[str, Any] = {"product_query": product_query or None, "color": color, "quantity": quantity}
+    if unit_price is not None:
+        item["unit_price"] = unit_price
+    if frame_numbers:
+        item["frame_numbers"] = frame_numbers
+    return item
+
+
+def _looks_like_sales_return_item_supplement(message: str, *, customer_name: str | None) -> bool:
+    normalized = re.sub(r"\s+", "", message or "")
+    if not normalized:
+        return False
+    if customer_name:
+        normalized = normalized.replace(customer_name, "")
+    normalized = re.sub(r"(?:CGXD|CGTH|CGHH|XSTH|XSHH|RK|CK|CG|CW)\d{6,}", "", normalized, flags=re.IGNORECASE)
+    for frame_number in _extract_sales_return_frame_numbers(message):
+        normalized = normalized.replace(frame_number, "")
+    return bool(_extract_sales_return_frame_numbers(message)) or any(
+        token in normalized
+        for token in (
+            "车",
+            "车型",
+            "金戈",
+            "雅迪",
+            "劲客",
+            "银白",
+            "红色",
+            "黑色",
+            "白色",
+            "辆",
+            "台",
+            "售价",
+            "价格",
+            "单价",
+            "卖价",
+        )
+    )
+
+
+def _extract_sales_return_frame_numbers(message: str) -> list[str]:
+    return [value for value in _extract_frame_numbers(message) if _extract_business_order_no(value) is None]
+
+
+def _extract_business_order_numbers(message: str | None) -> list[str]:
+    matches = re.findall(r"(?:CGXD|CGTH|CGHH|XSTH|XSHH|RK|CK|CG|CW)\d{6,}", message or "", flags=re.IGNORECASE)
+    return list(dict.fromkeys(match.upper() for match in matches))
+
+
+def _extract_sales_return_update_business_type(message: str) -> str | None:
+    normalized = re.sub(r"\s+", "", message or "")
+    if any(token in normalized for token in ("改成批发", "改为批发", "类型批发", "批发退货")):
+        return "批发"
+    if any(token in normalized for token in ("改成零售", "改为零售", "类型零售", "零售退货")):
+        return "零售"
+    return None
+
+
+def _extract_sales_return_draft_update_item(
+    message: str,
+    *,
+    customer_name: str | None,
+    warehouse_name: str | None,
+    target_order_no: str | None,
+    source_order_no: str | None,
+) -> dict[str, Any] | None:
+    normalized = re.sub(r"[\s，,。.!！?？；;、]", "", message or "")
+    if not normalized:
+        return None
+
+    quantity = _extract_contextual_stock_out_quantity(message)
+    color = _extract_common_color(message)
+    unit_price = _extract_money_after_labels(normalized, labels=("售价", "价格", "单价", "卖价"))
+    if unit_price is None:
+        unit_price = _extract_contextual_unit_price(message)
+    frame_numbers = _extract_sales_return_frame_numbers(message)
+
+    product_query = normalized
+    for value in (customer_name, warehouse_name, target_order_no, source_order_no, color):
+        if value:
+            product_query = product_query.replace(value, "")
+    for frame_number in frame_numbers:
+        product_query = product_query.replace(frame_number, "")
+    product_query = re.sub(r"(?:CGXD|CGTH|CGHH|XSTH|XSHH|RK|CK|CG|CW)\d{6,}", "", product_query, flags=re.IGNORECASE)
+    product_query = re.sub(r"\d{1,3}[辆台]", "", product_query)
+    product_query = re.sub(r"[一二两三四五六七八九十][辆台]", "", product_query)
+    product_query = re.sub(r"(?:售价|价格|单价|卖价)(?:设置为|改成|改为|设为|变成|是|为|按|到|成|:|：)?\d{1,7}(?:\.\d{1,2})?(?:元)?", "", product_query)
+    product_query = re.sub(r"\d{1,7}(?:\.\d{1,2})?(?:元)?(?:售价|价格|单价|卖价)", "", product_query)
+    for token in (
+        "修改销售退货草稿",
+        "销售退货草稿",
+        "销售退货单草稿",
+        "退货草稿",
+        "销售退货单",
+        "销售退货",
+        "退货单",
+        "退货",
+        "草稿单",
+        "草稿",
+        "原出库单",
+        "出库单",
+        "改成",
+        "改为",
+        "设置为",
+        "设为",
+        "变成",
+        "修改",
+        "更新",
+        "调整",
+        "要改",
+        "改",
+        "客户",
+        "顾客",
+        "类型",
+        "仓库",
+        "车型",
+        "商品",
+        "车架号",
+        "车架",
+        "车辆",
+        "车",
+        "这张",
+        "这单",
+        "这个单",
+        "当前单",
+        "的",
+    ):
+        product_query = product_query.replace(token, "")
+    product_query = _strip_repair_query_noise(product_query)
+
+    if not any((product_query, color, quantity is not None, unit_price is not None, frame_numbers)):
+        return None
+
+    item: dict[str, Any] = {}
+    if product_query:
+        item["product_query"] = product_query
+    if color:
+        item["color"] = color
+    if quantity is not None:
+        item["quantity"] = quantity
+    if unit_price is not None:
+        item["unit_price"] = unit_price
+    if frame_numbers:
+        item["frame_numbers"] = frame_numbers
+    return item
+
+
+def _extract_sales_return_draft_update_query(message: str, *, item: dict[str, Any] | None) -> str | None:
+    if item and _looks_like_business_order_reference_query_candidate(str(item.get("product_query") or "")):
+        return str(item["product_query"])
+
+    normalized = re.sub(r"[\s，,。.!！?？；;、]", "", message or "")
+    candidate = normalized
+    for order_no in _extract_business_order_numbers(message):
+        candidate = candidate.replace(order_no, "")
+    for token in (
+        "修改销售退货草稿",
+        "销售退货草稿",
+        "销售退货单草稿",
+        "退货草稿",
+        "销售退货单",
+        "销售退货",
+        "退货单",
+        "退货",
+        "草稿单",
+        "草稿",
+        "原出库单",
+        "出库单",
+        "修改",
+        "更新",
+        "调整",
+        "要改",
+        "改成",
+        "改为",
+        "设置为",
+        "设为",
+        "变成",
+        "改",
+    ):
+        candidate = candidate.replace(token, "")
+    candidate = re.sub(r"(?:售价|价格|单价|卖价)(?:设置为|改成|改为|设为|变成|是|为|按|到|成|:|：)?\d{1,7}(?:\.\d{1,2})?(?:元)?", "", candidate)
+    candidate = re.sub(r"\d{1,7}(?:\.\d{1,2})?(?:元)?(?:售价|价格|单价|卖价)", "", candidate)
+    candidate = re.sub(r"\d{1,3}[辆台]", "", candidate)
+    candidate = re.sub(r"[一二两三四五六七八九十][辆台]", "", candidate)
+    candidate = _strip_repair_query_noise(candidate)
+    if _looks_like_business_order_reference_query_candidate(candidate):
+        return candidate
+    return None
+
+
+def _extract_sales_exchange_update_business_type(message: str) -> str | None:
+    normalized = re.sub(r"\s+", "", message or "")
+    if any(token in normalized for token in ("改成批发", "改为批发", "类型批发", "批发换货")):
+        return "批发"
+    if any(token in normalized for token in ("改成零售", "改为零售", "类型零售", "零售换货")):
+        return "零售"
+    return None
+
+
+def _extract_sales_exchange_draft_update_item(
+    message: str,
+    *,
+    customer_name: str | None,
+    warehouse_name: str | None,
+    target_order_no: str | None,
+    source_order_no: str | None,
+) -> dict[str, Any] | None:
+    normalized = re.sub(r"[\s，,。.!！?？；;、]", "", message or "")
+    if not normalized:
+        return None
+
+    quantity = _extract_contextual_stock_out_quantity(message)
+    difference_amount = _extract_money_after_labels(normalized, labels=("补差额", "补差", "差额"))
+    source_frames, target_frames = _split_sales_exchange_frame_numbers(message)
+    item: dict[str, Any] = {}
+
+    split_match = re.search(r"(?:换成|换入|换回)", normalized)
+    if split_match:
+        from_segment = normalized[: split_match.start()]
+        to_segment = normalized[split_match.end() :]
+        from_color = _extract_common_color(from_segment)
+        to_color = _extract_common_color(to_segment)
+        from_product = _extract_sales_exchange_side_query(
+            from_segment,
+            customer_name=customer_name,
+            warehouse_name=warehouse_name,
+            source_stock_out_order_no=source_order_no,
+            color=from_color,
+        )
+        to_product = _extract_sales_exchange_side_query(
+            to_segment,
+            customer_name=None,
+            warehouse_name=None,
+            source_stock_out_order_no=None,
+            color=to_color,
+        )
+        if from_product:
+            item["from_product_query"] = from_product
+        if from_color:
+            item["from_color"] = from_color
+        if to_product:
+            item["to_product_query"] = to_product
+        if to_color:
+            item["to_color"] = to_color
+
+    if quantity is not None:
+        item["quantity"] = quantity
+    if difference_amount is not None:
+        item["difference_amount"] = difference_amount
+    if source_frames:
+        item["frame_numbers"] = source_frames
+    if target_frames:
+        item["to_frame_numbers"] = target_frames
+
+    if not item:
+        return None
+    return item
+
+
+def _extract_sales_exchange_draft_update_query(message: str, *, item: dict[str, Any] | None) -> str | None:
+    for key in ("from_product_query", "to_product_query"):
+        if item and _looks_like_business_order_reference_query_candidate(str(item.get(key) or "")):
+            return str(item[key])
+
+    normalized = re.sub(r"[\s，,。.!！?？；;、]", "", message or "")
+    candidate = normalized
+    for order_no in _extract_business_order_numbers(message):
+        candidate = candidate.replace(order_no, "")
+    candidate = re.sub(r"(?:补差额|补差|差额)(?:设置为|改成|改为|设为|变成|是|为|按|到|成|:|：)?\d{1,7}(?:\.\d{1,2})?(?:元)?", "", candidate)
+    candidate = re.sub(r"\d{1,7}(?:\.\d{1,2})?(?:元)?(?:补差额|补差|差额)", "", candidate)
+    candidate = re.sub(r"\d{1,3}[辆台]", "", candidate)
+    candidate = re.sub(r"[一二两三四五六七八九十][辆台]", "", candidate)
+    for token in (
+        "修改销售换货草稿",
+        "销售换货草稿",
+        "销售换货单草稿",
+        "换货草稿",
+        "销售换货单",
+        "销售换货",
+        "换货单",
+        "换货",
+        "草稿单",
+        "草稿",
+        "原出库单",
+        "出库单",
+        "修改",
+        "更新",
+        "调整",
+        "要改",
+        "改成",
+        "改为",
+        "设置为",
+        "设为",
+        "变成",
+        "改",
+    ):
+        candidate = candidate.replace(token, "")
+    candidate = _strip_repair_query_noise(candidate)
+    if _looks_like_business_order_reference_query_candidate(candidate):
+        return candidate
+    return None
+
+
+def _extract_sales_exchange_draft_item(
+    message: str,
+    *,
+    customer_name: str | None,
+    warehouse_name: str | None,
+    source_stock_out_order_no: str | None,
+) -> dict[str, Any] | None:
+    normalized = re.sub(r"[\s，,。.!！?？；;、]", "", message or "")
+    if not normalized:
+        return None
+
+    split_match = re.search(r"(?:换成|换入|换回)", normalized)
+    if not split_match:
+        return None
+
+    from_segment = normalized[: split_match.start()]
+    to_segment = normalized[split_match.end() :]
+    from_color = _extract_common_color(from_segment)
+    to_color = _extract_common_color(to_segment)
+    from_product = _extract_sales_exchange_side_query(
+        from_segment,
+        customer_name=customer_name,
+        warehouse_name=warehouse_name,
+        source_stock_out_order_no=source_stock_out_order_no,
+        color=from_color,
+    )
+    to_product = _extract_sales_exchange_side_query(
+        to_segment,
+        customer_name=None,
+        warehouse_name=None,
+        source_stock_out_order_no=None,
+        color=to_color,
+    )
+    if not from_product and not to_product:
+        return None
+
+    source_frames, target_frames = _split_sales_exchange_frame_numbers(message)
+    item: dict[str, Any] = {
+        "from_product_query": from_product,
+        "from_color": from_color,
+        "to_product_query": to_product,
+        "to_color": to_color,
+        "quantity": _extract_contextual_stock_out_quantity(message) or 1,
+    }
+    difference_amount = _extract_money_after_labels(normalized, labels=("补差额", "补差", "差额"))
+    if difference_amount is not None:
+        item["difference_amount"] = difference_amount
+    if source_frames:
+        item["frame_numbers"] = source_frames
+    if target_frames:
+        item["to_frame_numbers"] = target_frames
+    return item
+
+
+def _extract_sales_exchange_side_query(
+    segment: str,
+    *,
+    customer_name: str | None,
+    warehouse_name: str | None,
+    source_stock_out_order_no: str | None,
+    color: str | None,
+) -> str | None:
+    candidate = segment
+    for value in (customer_name, warehouse_name, source_stock_out_order_no, color):
+        if value:
+            candidate = candidate.replace(value, "")
+    for frame_number in _extract_sales_return_frame_numbers(segment):
+        candidate = candidate.replace(frame_number, "")
+    candidate = re.sub(r"(?:CGXD|CGTH|CGHH|XSTH|XSHH|RK|CK|CG|CW)\d{6,}", "", candidate, flags=re.IGNORECASE)
+    candidate = re.sub(r"(?:补差额|补差|差额)(?:是|为|按|到|成|:|：)?\d{1,7}(?:\.\d{1,2})?(?:元)?", "", candidate)
+    candidate = re.sub(r"\d{1,7}(?:\.\d{1,2})?(?:元)?(?:补差额|补差|差额)", "", candidate)
+    candidate = re.sub(r"\d{1,3}[辆台]", "", candidate)
+    candidate = re.sub(r"[一二两三四五六七八九十][辆台]", "", candidate)
+    for token in (
+        "帮我",
+        "帮忙",
+        "销售换货",
+        "客户换货",
+        "换货草稿",
+        "换货单",
+        "给客户换车",
+        "客户要换车",
+        "原出库单",
+        "出库单",
+        "客户补",
+        "客户",
+        "仓库",
+        "车型",
+        "商品",
+        "车架号",
+        "车架",
+        "把",
+        "退回",
+        "退掉",
+        "退",
+        "换出",
+        "换入",
+        "换回",
+        "车辆",
+        "车",
+    ):
+        candidate = candidate.replace(token, "")
+    candidate = _strip_repair_query_noise(candidate)
+    if not candidate or len(candidate) > 100:
+        return None
+    return candidate
+
+
+def _split_sales_exchange_frame_numbers(message: str) -> tuple[list[str], list[str]]:
+    normalized = re.sub(r"[\s，,。.!！?？；;、]", "", message or "")
+    source_frames: list[str] = []
+    target_frames: list[str] = []
+    for frame_number in _extract_sales_return_frame_numbers(message):
+        index = normalized.find(frame_number)
+        prefix = normalized[max(0, index - 12) : index] if index >= 0 else ""
+        if any(token in prefix for token in ("换入车架号", "换入车架", "新车车架号", "新车车架", "换成车架号")):
+            target_frames.append(frame_number)
+        else:
+            source_frames.append(frame_number)
+    return source_frames, target_frames
+
+
+def _extract_supplier_name_from_draft_message(message: str) -> str | None:
+    normalized = re.sub(r"[\s，,。.!！?？；;、]", "", message or "")
+    match = re.search(
+        r"(?:供应商|厂家)(?:是|为|叫|:|：)?(?P<name>[\u4e00-\u9fffA-Za-z0-9_\-]{2,30}?)(?=仓库|车型|商品|金戈|雅迪|劲客|银白|红色|黑色|白色|蓝色|灰色|黄色|\d{1,3}[辆台]|[一二两三四五六七八九十][辆台]|进价|成本|车架号|$)",
+        normalized,
+    )
+    if match:
+        name = _strip_repair_query_noise(match.group("name"))
+        if _looks_like_counterparty_repair_candidate(name):
+            return name
+
+    for segment in re.split(r"[，,。；;、]", message or ""):
+        candidate = _strip_repair_query_noise(segment)
+        if not candidate:
+            continue
+        candidate = re.sub(r"^(?:向|找|从|给|供应商|厂家)(?:是|为|叫|:|：)?", "", candidate)
+        candidate = re.split(r"(?:订|采购|进货|入库|到货|收货|要|买|金戈|雅迪|劲客|\d{1,3}[辆台]|[一二两三四五六七八九十][辆台]|进价|成本)", candidate, maxsplit=1)[0]
+        candidate = _strip_repair_query_noise(candidate)
+        if _looks_like_counterparty_repair_candidate(candidate):
+            return candidate
+
+    leading_name = _extract_leading_counterparty_name(message)
+    if leading_name:
+        return leading_name
+    return None
+
+
+def _extract_warehouse_name_from_draft_message(message: str) -> str | None:
+    normalized = re.sub(r"[\s，,。.!！?？；;、]", "", message or "")
+    match = re.search(
+        r"(?:仓库|入库仓|入到|放到)(?:是|为|到|叫|:|：)?(?P<name>[\u4e00-\u9fffA-Za-z0-9_\-]{2,30}?)(?=把|换出|换成|换入|换回|车型|商品|金戈|雅迪|劲客|银白|红色|黑色|白色|蓝色|灰色|黄色|\d{1,3}[辆台]|[一二两三四五六七八九十][辆台]|进价|成本|车架号|$)",
+        normalized,
+    )
+    if not match:
+        return None
+    name = _strip_repair_query_noise(match.group("name"))
+    if not name or name in {"仓库", "入库", "主仓", "默认"}:
+        return name or None
+    return name
+
+
+def _extract_purchase_exchange_draft_item(
+    message: str,
+    *,
+    supplier_name: str | None,
+    warehouse_name: str | None,
+) -> dict[str, Any] | None:
+    normalized = re.sub(r"[\s，,。.!！?？；;、]", "", message or "")
+    if not normalized:
+        return None
+
+    split_match = re.search(r"(?:换成|换入|换回)", normalized)
+    if not split_match:
+        return None
+
+    from_segment = normalized[: split_match.start()]
+    to_segment = normalized[split_match.end() :]
+    from_color = _extract_common_color(from_segment)
+    to_color = _extract_common_color(to_segment)
+    from_product = _extract_purchase_exchange_side_query(
+        from_segment,
+        supplier_name=supplier_name,
+        warehouse_name=warehouse_name,
+        color=from_color,
+    )
+    to_product = _extract_purchase_exchange_side_query(
+        to_segment,
+        supplier_name=None,
+        warehouse_name=None,
+        color=to_color,
+    )
+    if not from_product and not to_product:
+        return None
+
+    item: dict[str, Any] = {
+        "from_product_query": from_product,
+        "from_color": from_color,
+        "to_product_query": to_product,
+        "to_color": to_color,
+        "quantity": _extract_contextual_stock_out_quantity(message) or 1,
+    }
+    difference_amount = _extract_money_after_labels(normalized, labels=("补差额", "补差", "差额"))
+    if difference_amount is not None:
+        item["difference_amount"] = difference_amount
+    return item
+
+
+def _extract_purchase_exchange_side_query(
+    segment: str,
+    *,
+    supplier_name: str | None,
+    warehouse_name: str | None,
+    color: str | None,
+) -> str | None:
+    candidate = segment
+    for value in (supplier_name, warehouse_name, color):
+        if value:
+            candidate = candidate.replace(value, "")
+    candidate = re.sub(r"(?:补差额|补差|差额)(?:是|为|按|到|成|:|：)?\d{1,7}(?:\.\d{1,2})?(?:元)?", "", candidate)
+    candidate = re.sub(r"\d{1,7}(?:\.\d{1,2})?(?:元)?(?:补差额|补差|差额)", "", candidate)
+    candidate = re.sub(r"\d{1,3}[辆台]", "", candidate)
+    candidate = re.sub(r"[一二两三四五六七八九十][辆台]", "", candidate)
+    for token in (
+        "帮我",
+        "帮忙",
+        "采购换货",
+        "供应商换货",
+        "换货草稿",
+        "换货",
+        "退给供应商",
+        "退回供应商",
+        "退给",
+        "退回",
+        "供应商",
+        "厂家",
+        "仓库",
+        "把",
+        "退",
+        "换出",
+        "换入",
+        "换回",
+        "车辆",
+        "车",
+    ):
+        candidate = candidate.replace(token, "")
+    candidate = _strip_repair_query_noise(candidate)
+    if not candidate or len(candidate) > 100:
+        return None
+    return candidate
+
+
+def _extract_purchase_or_stock_in_draft_item(
+    message: str,
+    *,
+    supplier_name: str | None,
+    include_frame_numbers: bool,
+) -> dict[str, Any] | None:
+    if not _looks_like_purchase_or_stock_in_item_supplement(message):
+        return None
+
+    normalized = re.sub(r"[\s，,。.!！?？；;、]", "", message or "")
+    quantity = _extract_contextual_stock_out_quantity(message) or 1
+    color = _extract_common_color(message)
+    unit_cost = _extract_money_after_labels(normalized, labels=("进价", "成本价", "成本", "单价"))
+    frame_numbers = _extract_frame_numbers(message) if include_frame_numbers else []
+
+    product_query = normalized
+    for value in (supplier_name, _extract_warehouse_name_from_draft_message(message), color):
+        if value:
+            product_query = product_query.replace(value, "")
+    for frame_number in frame_numbers:
+        product_query = product_query.replace(frame_number, "")
+    for token in (
+        "帮我",
+        "帮忙",
+        "采购下单",
+        "采购草稿",
+        "采购单",
+        "入库草稿",
+        "入库单",
+        "采购",
+        "订货",
+        "进货",
+        "订",
+        "到货",
+        "收货",
+        "入库",
+        "供应商",
+        "厂家",
+        "仓库",
+        "车型",
+        "商品",
+        "车架号",
+        "车架",
+        "车辆",
+        "车",
+    ):
+        product_query = product_query.replace(token, "")
+    product_query = re.sub(r"\d{1,3}[辆台]", "", product_query)
+    product_query = re.sub(r"[一二两三四五六七八九十][辆台]", "", product_query)
+    product_query = re.sub(r"(?:进价|成本价|成本|单价)(?:是|为|按|到|成|:|：)?\d{1,7}(?:\.\d{1,2})?(?:元)?", "", product_query)
+    product_query = re.sub(r"\d{1,7}(?:\.\d{1,2})?(?:元)?(?:进价|成本价|成本|单价)", "", product_query)
+    product_query = _strip_repair_query_noise(product_query)
+
+    item: dict[str, Any] = {"product_query": product_query or None, "color": color, "quantity": quantity}
+    if unit_cost is not None:
+        item["unit_cost"] = unit_cost
+    if frame_numbers:
+        item["frame_numbers"] = frame_numbers
+    return item
+
+
+def _extract_purchase_update_supplier_name(message: str) -> str | None:
+    normalized = re.sub(r"[\s，,。.!！?？；;、]", "", message or "")
+    match = re.search(
+        r"(?:供应商|厂家)(?:改成|改为|换成|设置为|设为|是|为|叫|:|：)(?P<name>[\u4e00-\u9fffA-Za-z0-9_\-]{2,30}?)(?=仓库|车型|商品|金戈|雅迪|劲客|银白|红色|黑色|白色|蓝色|灰色|黄色|\d{1,3}[辆台]|[一二两三四五六七八九十][辆台]|进价|成本|单价|车架号|$)",
+        normalized,
+    )
+    if not match:
+        return None
+    name = _strip_repair_query_noise(match.group("name"))
+    if _looks_like_counterparty_repair_candidate(name):
+        return name
+    return None
+
+
+def _extract_purchase_order_draft_update_item(
+    message: str,
+    *,
+    supplier_name: str | None,
+    order_no: str | None,
+) -> dict[str, Any] | None:
+    normalized = re.sub(r"[\s，,。.!！?？；;、]", "", message or "")
+    if not normalized:
+        return None
+
+    quantity = _extract_contextual_stock_out_quantity(message)
+    color = _extract_common_color(message)
+    unit_cost = _extract_money_after_labels(normalized, labels=("进价", "成本价", "成本", "单价"))
+    product_query = normalized
+    for value in (supplier_name, order_no, color):
+        if value:
+            product_query = product_query.replace(value, "")
+    product_query = re.sub(r"(?:CGXD|CGTH|CGHH|XSTH|XSHH|RK|CK|CG|CW)\d{6,}", "", product_query, flags=re.IGNORECASE)
+    product_query = re.sub(r"\d{1,3}[辆台]", "", product_query)
+    product_query = re.sub(r"[一二两三四五六七八九十][辆台]", "", product_query)
+    product_query = re.sub(r"(?:进价|成本价|成本|单价)(?:设置为|改成|改为|设为|变成|是|为|按|到|成|:|：)?\d{1,7}(?:\.\d{1,2})?(?:元)?", "", product_query)
+    product_query = re.sub(r"\d{1,7}(?:\.\d{1,2})?(?:元)?(?:进价|成本价|成本|单价)", "", product_query)
+    for token in (
+        "修改采购下单草稿",
+        "修改采购草稿",
+        "采购下单草稿",
+        "采购单草稿",
+        "采购草稿",
+        "采购下单",
+        "采购单",
+        "采购",
+        "草稿单",
+        "草稿",
+        "供应商",
+        "厂家",
+        "车型",
+        "商品",
+        "数量",
+        "备注",
+        "改成",
+        "改为",
+        "设置为",
+        "设为",
+        "变成",
+        "修改",
+        "更新",
+        "调整",
+        "要改",
+        "改",
+        "这张",
+        "这单",
+        "这个单",
+        "当前单",
+        "的",
+        "车",
+    ):
+        product_query = product_query.replace(token, "")
+    product_query = _strip_repair_query_noise(product_query)
+
+    if not any((product_query, color, quantity is not None, unit_cost is not None)):
+        return None
+
+    item: dict[str, Any] = {}
+    if product_query:
+        item["product_query"] = product_query
+    if color:
+        item["color"] = color
+    if quantity is not None:
+        item["quantity"] = quantity
+    if unit_cost is not None:
+        item["unit_cost"] = unit_cost
+    return item
+
+
+def _extract_stock_in_draft_update_item(
+    message: str,
+    *,
+    supplier_name: str | None,
+    warehouse_name: str | None,
+    order_no: str | None,
+) -> dict[str, Any] | None:
+    normalized = re.sub(r"[\s，,。.!！?？；;、]", "", message or "")
+    if not normalized:
+        return None
+
+    quantity = _extract_contextual_stock_out_quantity(message)
+    color = _extract_common_color(message)
+    unit_cost = _extract_money_after_labels(normalized, labels=("进价", "成本价", "成本", "单价"))
+    frame_numbers = _extract_sales_return_frame_numbers(message)
+    product_query = normalized
+    for value in (supplier_name, warehouse_name, order_no, color):
+        if value:
+            product_query = product_query.replace(value, "")
+    for frame_number in frame_numbers:
+        product_query = product_query.replace(frame_number, "")
+    product_query = re.sub(r"(?:CGXD|CGTH|CGHH|XSTH|XSHH|RK|CK|CG|CW)\d{6,}", "", product_query, flags=re.IGNORECASE)
+    product_query = re.sub(r"\d{1,3}[辆台]", "", product_query)
+    product_query = re.sub(r"[一二两三四五六七八九十][辆台]", "", product_query)
+    product_query = re.sub(r"(?:进价|成本价|成本|单价)(?:设置为|改成|改为|设为|变成|是|为|按|到|成|:|：)?\d{1,7}(?:\.\d{1,2})?(?:元)?", "", product_query)
+    product_query = re.sub(r"\d{1,7}(?:\.\d{1,2})?(?:元)?(?:进价|成本价|成本|单价)", "", product_query)
+    for token in (
+        "修改入库草稿",
+        "入库单草稿",
+        "入库草稿",
+        "入库单",
+        "入库",
+        "草稿单",
+        "草稿",
+        "供应商",
+        "厂家",
+        "仓库",
+        "车型",
+        "商品",
+        "数量",
+        "补车架号",
+        "补车架",
+        "车架号",
+        "车架",
+        "改成",
+        "改为",
+        "设置为",
+        "设为",
+        "变成",
+        "修改",
+        "更新",
+        "调整",
+        "要改",
+        "改",
+        "补",
+        "这张",
+        "这单",
+        "这个单",
+        "当前单",
+        "的",
+        "车",
+    ):
+        product_query = product_query.replace(token, "")
+    product_query = _strip_repair_query_noise(product_query)
+
+    if not any((product_query, color, quantity is not None, unit_cost is not None, frame_numbers)):
+        return None
+
+    item: dict[str, Any] = {}
+    if product_query:
+        item["product_query"] = product_query
+    if color:
+        item["color"] = color
+    if quantity is not None:
+        item["quantity"] = quantity
+    if unit_cost is not None:
+        item["unit_cost"] = unit_cost
+    if frame_numbers:
+        item["frame_numbers"] = frame_numbers
+    return item
+
+
+def _extract_purchase_return_draft_update_item(
+    message: str,
+    *,
+    supplier_name: str | None,
+    warehouse_name: str | None,
+    order_no: str | None,
+) -> dict[str, Any] | None:
+    normalized = re.sub(r"[\s，,。.!！?？；;、]", "", message or "")
+    if not normalized:
+        return None
+
+    quantity = _extract_contextual_stock_out_quantity(message)
+    color = _extract_common_color(message)
+    unit_cost = _extract_money_after_labels(normalized, labels=("进价", "成本价", "成本", "单价"))
+    frame_numbers = _extract_sales_return_frame_numbers(message)
+    product_query = normalized
+    for value in (supplier_name, warehouse_name, order_no, color):
+        if value:
+            product_query = product_query.replace(value, "")
+    for frame_number in frame_numbers:
+        product_query = product_query.replace(frame_number, "")
+    product_query = re.sub(r"(?:CGXD|CGTH|CGHH|XSTH|XSHH|RK|CK|CG|CW)\d{6,}", "", product_query, flags=re.IGNORECASE)
+    product_query = re.sub(r"\d{1,3}[辆台]", "", product_query)
+    product_query = re.sub(r"[一二两三四五六七八九十][辆台]", "", product_query)
+    product_query = re.sub(r"(?:进价|成本价|成本|单价)(?:设置为|改成|改为|设为|变成|是|为|按|到|成|:|：)?\d{1,7}(?:\.\d{1,2})?(?:元)?", "", product_query)
+    product_query = re.sub(r"\d{1,7}(?:\.\d{1,2})?(?:元)?(?:进价|成本价|成本|单价)", "", product_query)
+    for token in (
+        "修改采购退货草稿",
+        "采购退货草稿",
+        "采购退货单草稿",
+        "退货草稿",
+        "采购退货单",
+        "采购退货",
+        "退货单",
+        "退货",
+        "草稿单",
+        "草稿",
+        "供应商",
+        "厂家",
+        "仓库",
+        "车型",
+        "商品",
+        "数量",
+        "补车架号",
+        "补车架",
+        "车架号",
+        "车架",
+        "改成",
+        "改为",
+        "设置为",
+        "设为",
+        "变成",
+        "修改",
+        "更新",
+        "调整",
+        "要改",
+        "改",
+        "补",
+        "这张",
+        "这单",
+        "这个单",
+        "当前单",
+        "的",
+        "车",
+    ):
+        product_query = product_query.replace(token, "")
+    product_query = _strip_repair_query_noise(product_query)
+
+    if not any((product_query, color, quantity is not None, unit_cost is not None, frame_numbers)):
+        return None
+
+    item: dict[str, Any] = {}
+    if product_query:
+        item["product_query"] = product_query
+    if color:
+        item["color"] = color
+    if quantity is not None:
+        item["quantity"] = quantity
+    if unit_cost is not None:
+        item["unit_cost"] = unit_cost
+    if frame_numbers:
+        item["frame_numbers"] = frame_numbers
+    return item
+
+
+def _extract_purchase_exchange_draft_update_item(
+    message: str,
+    *,
+    supplier_name: str | None,
+    warehouse_name: str | None,
+    order_no: str | None,
+) -> dict[str, Any] | None:
+    normalized = re.sub(r"[\s，,。.!！?？；;、]", "", message or "")
+    if not normalized:
+        return None
+
+    quantity = _extract_contextual_stock_out_quantity(message)
+    difference_amount = _extract_money_after_labels(normalized, labels=("补差额", "补差", "差额"))
+    item: dict[str, Any] = {}
+
+    split_match = re.search(r"(?:换成|换入|换回)", normalized)
+    if split_match:
+        from_segment = normalized[: split_match.start()]
+        to_segment = normalized[split_match.end() :]
+        from_color = _extract_common_color(from_segment)
+        to_color = _extract_common_color(to_segment)
+        from_product = _extract_purchase_exchange_side_query(
+            from_segment,
+            supplier_name=supplier_name,
+            warehouse_name=warehouse_name,
+            color=from_color,
+        )
+        to_product = _extract_purchase_exchange_side_query(
+            to_segment,
+            supplier_name=None,
+            warehouse_name=None,
+            color=to_color,
+        )
+        if order_no and from_product:
+            from_product = _strip_repair_query_noise(from_product.replace(order_no, ""))
+        if from_product:
+            item["from_product_query"] = from_product
+        if from_color:
+            item["from_color"] = from_color
+        if to_product:
+            item["to_product_query"] = to_product
+        if to_color:
+            item["to_color"] = to_color
+
+    if quantity is not None:
+        item["quantity"] = quantity
+    if difference_amount is not None:
+        item["difference_amount"] = difference_amount
+    return item or None
+
+
+def _extract_purchase_order_draft_update_query(message: str, *, item: dict[str, Any] | None) -> str | None:
+    if item and _looks_like_business_order_reference_query_candidate(str(item.get("product_query") or "")):
+        return str(item["product_query"])
+    return _extract_purchase_update_query_from_message(
+        message,
+        remove_tokens=(
+            "修改采购下单草稿",
+            "修改采购草稿",
+            "采购下单草稿",
+            "采购单草稿",
+            "采购草稿",
+            "采购下单",
+            "采购单",
+            "采购",
+            "草稿单",
+            "草稿",
+        ),
+    )
+
+
+def _extract_purchase_return_draft_update_query(message: str, *, item: dict[str, Any] | None) -> str | None:
+    if item and _looks_like_business_order_reference_query_candidate(str(item.get("product_query") or "")):
+        return str(item["product_query"])
+    return _extract_purchase_update_query_from_message(
+        message,
+        remove_tokens=(
+            "修改采购退货草稿",
+            "采购退货草稿",
+            "采购退货单草稿",
+            "退货草稿",
+            "采购退货单",
+            "采购退货",
+            "退货单",
+            "退货",
+            "草稿单",
+            "草稿",
+        ),
+    )
+
+
+def _extract_purchase_exchange_draft_update_query(message: str, *, item: dict[str, Any] | None) -> str | None:
+    for key in ("from_product_query", "to_product_query"):
+        if item and _looks_like_business_order_reference_query_candidate(str(item.get(key) or "")):
+            return str(item[key])
+    return _extract_purchase_update_query_from_message(
+        message,
+        remove_tokens=(
+            "修改采购换货草稿",
+            "采购换货草稿",
+            "采购换货单草稿",
+            "换货草稿",
+            "采购换货单",
+            "采购换货",
+            "换货单",
+            "换货",
+            "草稿单",
+            "草稿",
+        ),
+    )
+
+
+def _extract_stock_in_draft_update_query(message: str, *, item: dict[str, Any] | None) -> str | None:
+    if item and _looks_like_business_order_reference_query_candidate(str(item.get("product_query") or "")):
+        return str(item["product_query"])
+    return _extract_purchase_update_query_from_message(
+        message,
+        remove_tokens=(
+            "修改入库草稿",
+            "入库单草稿",
+            "入库草稿",
+            "入库单",
+            "入库",
+            "草稿单",
+            "草稿",
+        ),
+    )
+
+
+def _extract_purchase_update_query_from_message(message: str, *, remove_tokens: tuple[str, ...]) -> str | None:
+    normalized = re.sub(r"[\s，,。.!！?？；;、]", "", message or "")
+    candidate = normalized
+    for order_no in _extract_business_order_numbers(message):
+        candidate = candidate.replace(order_no, "")
+    candidate = re.sub(r"(?:进价|成本价|成本|单价)(?:设置为|改成|改为|设为|变成|是|为|按|到|成|:|：)?\d{1,7}(?:\.\d{1,2})?(?:元)?", "", candidate)
+    candidate = re.sub(r"\d{1,7}(?:\.\d{1,2})?(?:元)?(?:进价|成本价|成本|单价)", "", candidate)
+    candidate = re.sub(r"\d{1,3}[辆台]", "", candidate)
+    candidate = re.sub(r"[一二两三四五六七八九十][辆台]", "", candidate)
+    for frame_number in _extract_sales_return_frame_numbers(message):
+        candidate = candidate.replace(frame_number, "")
+    for token in remove_tokens:
+        candidate = candidate.replace(token, "")
+    for token in (
+        "供应商",
+        "厂家",
+        "仓库",
+        "车型",
+        "商品",
+        "数量",
+        "补车架号",
+        "补车架",
+        "车架号",
+        "车架",
+        "修改",
+        "更新",
+        "调整",
+        "要改",
+        "改成",
+        "改为",
+        "设置为",
+        "设为",
+        "变成",
+        "改",
+        "补",
+    ):
+        candidate = candidate.replace(token, "")
+    candidate = _strip_repair_query_noise(candidate)
+    if _looks_like_business_order_reference_query_candidate(candidate):
+        return candidate
+    return None
+
+
+def _looks_like_purchase_or_stock_in_item_supplement(message: str) -> bool:
+    normalized = re.sub(r"\s+", "", message or "")
+    if not normalized:
+        return False
+    if _extract_frame_numbers(message):
+        return True
+    return any(
+        token in normalized
+        for token in (
+            "车",
+            "车型",
+            "金戈",
+            "雅迪",
+            "劲客",
+            "银白",
+            "红色",
+            "黑色",
+            "白色",
+            "辆",
+            "台",
+            "进价",
+            "成本",
+            "单价",
+        )
+    )
+
+
+def _extract_stock_out_pending_field_arguments(message: str) -> dict[str, Any]:
+    normalized = re.sub(r"[\s，,。.!！?？]", "", message or "")
+    if not normalized:
+        return {}
+
+    customer_name = _extract_stock_out_customer_name(message) or _extract_leading_counterparty_name(message)
+    item: dict[str, Any] | None = None
+    if _looks_like_stock_out_item_supplement(message, customer_name=customer_name):
+        item = _extract_stock_out_item(message, customer_name=customer_name)
+
+    arguments: dict[str, Any] = {}
+    if customer_name:
+        arguments["customer_name"] = customer_name
+    if item is not None:
+        arguments["items"] = [item]
+    return arguments
+
+
+def _extract_stock_out_draft_update_pending_field_arguments(message: str) -> dict[str, Any]:
+    normalized = re.sub(r"[\s，,。.!！?？；;、]", "", message or "")
+    if not normalized:
+        return {}
+
+    arguments: dict[str, Any] = {}
+    order_no = _extract_business_order_no(message)
+    if order_no and order_no.startswith("CK"):
+        arguments["order_no"] = order_no
+
+    customer_name = _extract_stock_out_update_customer_name(message)
+    if customer_name:
+        arguments["customer_name"] = customer_name
+
+    warehouse_name = _extract_warehouse_name_from_draft_message(message)
+    if warehouse_name:
+        arguments["warehouse_name"] = warehouse_name
+
+    outbound_type = _extract_stock_out_update_outbound_type(message)
+    if outbound_type:
+        arguments["outbound_type"] = outbound_type
+
+    item = _extract_stock_out_draft_update_item(
+        message,
+        customer_name=customer_name,
+        warehouse_name=warehouse_name,
+        order_no=order_no if order_no and order_no.startswith("CK") else None,
+    )
+    if item is not None:
+        arguments["items"] = [item]
+
+    if "order_no" not in arguments:
+        query = _extract_stock_out_draft_update_query(message, item=item)
+        if query:
+            arguments["query"] = query
+
+    return arguments
+
+
+def _extract_stock_out_update_customer_name(message: str) -> str | None:
+    normalized = re.sub(r"[\s，,。.!！?？；;、]", "", message or "")
+    match = re.search(
+        r"(?:客户|顾客)(?:改成|改为|换成|设为|设置为|是|为|叫|:|：)(?P<name>[\u4e00-\u9fffA-Za-z0-9_\-]{2,30}?)(?=类型|仓库|车型|商品|金戈|雅迪|劲客|银白|红色|黑色|白色|蓝色|灰色|黄色|\d{1,3}[辆台]|[一二两三四五六七八九十][辆台]|售价|价格|单价|卖价|车架号|$)",
+        normalized,
+    )
+    if not match:
+        return None
+    name = _strip_repair_query_noise(match.group("name"))
+    if _looks_like_counterparty_repair_candidate(name):
+        return name
+    return None
+
+
+def _extract_stock_out_update_outbound_type(message: str) -> str | None:
+    normalized = re.sub(r"\s+", "", message or "")
+    if any(token in normalized for token in ("改成批发", "改为批发", "类型批发", "批发出库")):
+        return "批发"
+    if any(token in normalized for token in ("改成零售", "改为零售", "类型零售", "零售出库")):
+        return "零售"
+    if any(token in normalized for token in ("改成其他", "改为其他", "类型其他", "其他出库")):
+        return "其他"
+    return None
+
+
+def _extract_stock_out_draft_update_item(
+    message: str,
+    *,
+    customer_name: str | None,
+    warehouse_name: str | None,
+    order_no: str | None,
+) -> dict[str, Any] | None:
+    normalized = re.sub(r"[\s，,。.!！?？；;、]", "", message or "")
+    if not normalized:
+        return None
+
+    quantity = _extract_contextual_stock_out_quantity(message)
+    color = _extract_common_color(message)
+    unit_price = _extract_money_after_labels(normalized, labels=("售价", "价格", "单价", "卖价"))
+    if unit_price is None:
+        unit_price = _extract_contextual_unit_price(message)
+    frame_numbers = _extract_sales_return_frame_numbers(message)
+
+    product_query = normalized
+    for value in (customer_name, warehouse_name, order_no, color):
+        if value:
+            product_query = product_query.replace(value, "")
+    for frame_number in frame_numbers:
+        product_query = product_query.replace(frame_number, "")
+    product_query = re.sub(r"(?:CGXD|CGTH|CGHH|XSTH|XSHH|RK|CK|CG|CW)\d{6,}", "", product_query, flags=re.IGNORECASE)
+    product_query = re.sub(r"\d{1,3}[辆台]", "", product_query)
+    product_query = re.sub(r"[一二两三四五六七八九十][辆台]", "", product_query)
+    product_query = re.sub(r"(?:售价|价格|单价|卖价)(?:设置为|改成|改为|设为|变成|是|为|按|到|成|:|：)?\d{1,7}(?:\.\d{1,2})?(?:元)?", "", product_query)
+    product_query = re.sub(r"\d{1,7}(?:\.\d{1,2})?(?:元)?(?:售价|价格|单价|卖价)", "", product_query)
+    for token in (
+        "修改销售出库草稿",
+        "修改销售草稿",
+        "销售出库草稿",
+        "销售单草稿",
+        "出库草稿",
+        "销售草稿",
+        "草稿单",
+        "草稿",
+        "出库单",
+        "销售单",
+        "销售出库",
+        "改成",
+        "改为",
+        "设置为",
+        "设为",
+        "变成",
+        "修改",
+        "更新",
+        "调整",
+        "要改",
+        "改",
+        "客户",
+        "顾客",
+        "类型",
+        "仓库",
+        "车型",
+        "商品",
+        "车架号",
+        "车架",
+        "车辆",
+        "车",
+        "这张",
+        "这单",
+        "这个单",
+        "当前单",
+        "的",
+    ):
+        product_query = product_query.replace(token, "")
+    product_query = _strip_repair_query_noise(product_query)
+
+    if not any((product_query, color, quantity is not None, unit_price is not None, frame_numbers)):
+        return None
+
+    item: dict[str, Any] = {}
+    if product_query:
+        item["product_query"] = product_query
+    if color:
+        item["color"] = color
+    if quantity is not None:
+        item["quantity"] = quantity
+    if unit_price is not None:
+        item["unit_price"] = unit_price
+    if frame_numbers:
+        item["frame_numbers"] = frame_numbers
+    return item
+
+
+def _extract_stock_out_draft_update_query(message: str, *, item: dict[str, Any] | None) -> str | None:
+    if item and _looks_like_business_order_reference_query_candidate(str(item.get("product_query") or "")):
+        return str(item["product_query"])
+
+    normalized = re.sub(r"[\s，,。.!！?？；;、]", "", message or "")
+    candidate = normalized
+    for token in (
+        "修改销售出库草稿",
+        "修改销售草稿",
+        "销售出库草稿",
+        "销售单草稿",
+        "出库草稿",
+        "销售草稿",
+        "草稿单",
+        "草稿",
+        "出库单",
+        "销售单",
+        "销售出库",
+        "修改",
+        "更新",
+        "调整",
+        "要改",
+        "改成",
+        "改为",
+        "设置为",
+        "设为",
+        "变成",
+        "改",
+    ):
+        candidate = candidate.replace(token, "")
+    candidate = re.sub(r"(?:售价|价格|单价|卖价)(?:设置为|改成|改为|设为|变成|是|为|按|到|成|:|：)?\d{1,7}(?:\.\d{1,2})?(?:元)?", "", candidate)
+    candidate = re.sub(r"\d{1,7}(?:\.\d{1,2})?(?:元)?(?:售价|价格|单价|卖价)", "", candidate)
+    candidate = re.sub(r"\d{1,3}[辆台]", "", candidate)
+    candidate = re.sub(r"[一二两三四五六七八九十][辆台]", "", candidate)
+    candidate = _strip_repair_query_noise(candidate)
+    if _looks_like_business_order_reference_query_candidate(candidate):
+        return candidate
+    return None
+
+
+def _extract_product_create_pending_field_arguments(message: str) -> dict[str, Any]:
+    normalized = re.sub(r"[\s，,。.!！?？]", "", message or "")
+    if not normalized:
+        return {}
+
+    arguments: dict[str, Any] = {}
+    product_type = _extract_product_type_from_text(normalized)
+    if product_type:
+        arguments["product_type"] = product_type
+    brand = _extract_labeled_compact_value(normalized, labels=("品牌", "牌子"))
+    if brand:
+        arguments["brand"] = brand
+    model_name = _extract_labeled_compact_value(normalized, labels=("车型", "型号", "名称", "商品名"))
+    if model_name:
+        arguments["model_name"] = model_name
+    vehicle_category = _extract_vehicle_category_from_text(normalized)
+    if vehicle_category:
+        arguments["vehicle_category"] = vehicle_category
+    vehicle_type = _extract_vehicle_type_from_text(normalized)
+    if vehicle_type:
+        arguments["vehicle_type"] = vehicle_type
+    colors = _extract_common_colors(message)
+    if colors:
+        arguments["colors"] = colors
+    sale_price = _extract_money_after_labels(normalized, labels=("售价", "零售价", "卖价"))
+    if sale_price is not None:
+        arguments["sale_price"] = sale_price
+    cost_price = _extract_money_after_labels(normalized, labels=("进价", "成本价", "成本"))
+    if cost_price is not None:
+        arguments["cost_price"] = cost_price
+    wholesale_price = _extract_money_after_labels(normalized, labels=("批发价", "批发"))
+    if wholesale_price is not None:
+        arguments["wholesale_price"] = wholesale_price
+    return arguments
+
+
+def _extract_product_update_pending_field_arguments(message: str) -> dict[str, Any]:
+    normalized = re.sub(r"[\s，,。.!！?？；;、]", "", message or "")
+    if not normalized:
+        return {}
+
+    arguments: dict[str, Any] = {}
+    query = _extract_product_update_query(message)
+    if query:
+        arguments["query"] = query
+
+    product_type = _extract_product_update_type_from_text(normalized)
+    if product_type:
+        arguments["product_type"] = product_type
+
+    brand = _extract_product_update_labeled_value(normalized, labels=("品牌", "牌子"))
+    if brand:
+        arguments["brand"] = brand
+
+    model_name = _extract_product_update_labeled_value(
+        normalized,
+        labels=("车型名称", "车型名", "商品名称", "商品名", "名称", "名字", "型号"),
+    )
+    if model_name:
+        arguments["model_name"] = model_name
+
+    compatible_model = _extract_product_update_labeled_value(
+        normalized,
+        labels=("所属车型", "适配车型", "适用车型"),
+    )
+    if compatible_model:
+        arguments["compatible_model"] = compatible_model
+
+    vehicle_category = _extract_vehicle_category_from_text(normalized)
+    if vehicle_category:
+        arguments["vehicle_category"] = vehicle_category
+
+    vehicle_type = _extract_vehicle_type_from_text(normalized)
+    if vehicle_type:
+        arguments["vehicle_type"] = vehicle_type
+
+    motor_power = _extract_int_after_labels(normalized, labels=("电机功率", "功率"))
+    if motor_power is not None:
+        arguments["motor_power"] = motor_power
+
+    battery_spec = _extract_product_update_labeled_value(normalized, labels=("电池规格", "规格"))
+    if battery_spec:
+        arguments["battery_spec"] = battery_spec
+
+    stock_warning = _extract_int_after_labels(normalized, labels=("库存预警值", "库存预警", "预警值", "预警"))
+    if stock_warning is not None:
+        arguments["stock_warning"] = stock_warning
+
+    sale_price = _extract_money_after_labels(normalized, labels=("零售价", "售价", "卖价"))
+    if sale_price is not None:
+        arguments["sale_price"] = sale_price
+
+    cost_price = _extract_money_after_labels(normalized, labels=("成本价", "成本", "进价"))
+    if cost_price is not None:
+        arguments["cost_price"] = cost_price
+
+    wholesale_price = _extract_money_after_labels(normalized, labels=("批发价", "批发"))
+    if wholesale_price is not None:
+        arguments["wholesale_price"] = wholesale_price
+
+    image_url = _extract_product_image_url(message)
+    if image_url:
+        arguments["image_url"] = image_url
+
+    status = _extract_product_status_from_text(normalized)
+    if status:
+        arguments["status"] = status
+
+    return arguments
+
+
+def _extract_product_delete_pending_field_arguments(message: str) -> dict[str, Any]:
+    normalized = re.sub(r"[\s，,。.!！?？；;、]", "", message or "")
+    if not normalized:
+        return {}
+
+    arguments: dict[str, Any] = {}
+    product_type = _extract_product_update_type_from_text(normalized)
+    if product_type:
+        arguments["product_type"] = product_type
+
+    query = _extract_product_delete_query(message, normalized=normalized)
+    if query:
+        arguments["query"] = query
+
+    return arguments
+
+
+def _extract_counterparty_create_pending_field_arguments(message: str) -> dict[str, Any]:
+    normalized = re.sub(r"[\s，,。.!！?？；;、]", "", message or "")
+    if not normalized:
+        return {}
+
+    arguments: dict[str, Any] = {}
+    role = _infer_counterparty_role_from_message(message)
+    if role:
+        arguments["role"] = role
+
+    name = _extract_counterparty_create_name(message, role=role)
+    if name:
+        arguments["name"] = name
+
+    subject_type = _extract_counterparty_subject_type_from_text(normalized)
+    if subject_type:
+        arguments["subject_type"] = subject_type
+
+    contact_name = _extract_counterparty_labeled_value(normalized, labels=("联系人",))
+    if contact_name:
+        arguments["contact_name"] = contact_name
+
+    phone_match = re.search(r"(?<!\d)1[3-9]\d{9}(?!\d)", message or "")
+    if phone_match:
+        arguments["phone"] = phone_match.group(0)
+
+    address = _extract_counterparty_labeled_value(normalized, labels=("地址", "住址"))
+    if address:
+        arguments["address"] = address
+
+    id_card_match = re.search(r"(?<![\dXx])\d{17}[\dXx](?![\dXx])", normalized)
+    if id_card_match:
+        arguments["id_card_number"] = id_card_match.group(0).upper()
+
+    remark = _extract_counterparty_labeled_value(normalized, labels=("备注", "说明"))
+    if remark:
+        arguments["remark"] = remark
+
+    return arguments
+
+
+def _extract_counterparty_update_pending_field_arguments(message: str) -> dict[str, Any]:
+    normalized = re.sub(r"[\s，,。.!！?？；;、]", "", message or "")
+    if not normalized:
+        return {}
+
+    arguments: dict[str, Any] = {}
+    query = _extract_counterparty_update_query(message)
+    if query:
+        arguments["query"] = query
+        lookup_role = _infer_counterparty_role_from_message(message)
+        if lookup_role:
+            arguments["lookup_role"] = lookup_role
+
+    name = _extract_counterparty_labeled_value(normalized, labels=("名称", "姓名", "名字"))
+    if name:
+        arguments["name"] = _strip_counterparty_role_suffix(name, role=None)
+
+    subject_type = _extract_counterparty_subject_type_from_text(normalized)
+    if subject_type:
+        arguments["subject_type"] = subject_type
+
+    role = _extract_counterparty_update_role(normalized)
+    if role:
+        arguments["roles"] = [role]
+
+    contact_name = _extract_counterparty_labeled_value(normalized, labels=("联系人",))
+    if contact_name:
+        arguments["contact_name"] = contact_name
+
+    phone_match = re.search(r"(?<!\d)1[3-9]\d{9}(?!\d)", message or "")
+    if phone_match:
+        arguments["phone"] = phone_match.group(0)
+
+    address = _extract_counterparty_labeled_value(normalized, labels=("地址", "住址"))
+    if address:
+        arguments["address"] = address
+
+    id_card_match = re.search(r"(?<![\dXx])\d{17}[\dXx](?![\dXx])", normalized)
+    if id_card_match:
+        arguments["id_card_number"] = id_card_match.group(0).upper()
+
+    remark = _extract_counterparty_labeled_value(normalized, labels=("备注", "说明"))
+    if remark:
+        arguments["remark"] = remark
+
+    status = _extract_counterparty_status_from_text(normalized)
+    if status:
+        arguments["status"] = status
+
+    return arguments
+
+
+def _extract_counterparty_delete_pending_field_arguments(message: str) -> dict[str, Any]:
+    normalized = re.sub(r"[\s，,。.!！?？；;、]", "", message or "")
+    if not normalized:
+        return {}
+
+    arguments: dict[str, Any] = {}
+    lookup_role = _infer_counterparty_role_from_message(message)
+    if lookup_role:
+        arguments["lookup_role"] = lookup_role
+
+    query = _extract_counterparty_delete_query(message, role=lookup_role)
+    if query:
+        arguments["query"] = query
+
+    return arguments
+
+
+def _extract_financial_record_pay_pending_field_arguments(message: str) -> dict[str, Any]:
+    normalized = re.sub(r"[\s，,。.!！?？；;、]", "", message or "")
+    if not normalized:
+        return {}
+
+    arguments: dict[str, Any] = {}
+    entry_type = _infer_financial_payment_entry_type(normalized)
+    if entry_type:
+        arguments["entry_type"] = entry_type
+
+    counterparty_name = _extract_financial_payment_counterparty_name(message)
+    if counterparty_name:
+        arguments["query"] = counterparty_name
+        arguments["counterparty_name"] = counterparty_name
+
+    payment_method = _extract_payment_method(message)
+    if payment_method:
+        arguments["payment_method"] = payment_method
+
+    amount = _extract_financial_payment_amount(message)
+    if amount is not None:
+        arguments["amount"] = amount
+        if not _looks_like_financial_pay_full(normalized):
+            arguments["pay_full"] = False
+
+    if _looks_like_financial_pay_full(normalized):
+        arguments["pay_full"] = True
+
+    account_name = _extract_financial_account_name(normalized)
+    if account_name:
+        arguments["account_name"] = account_name
+
+    return arguments
+
+
+def _extract_financial_record_create_pending_field_arguments(message: str) -> dict[str, Any]:
+    normalized = re.sub(r"[\s，,。.!！?？；;、]", "", message or "")
+    if not normalized:
+        return {}
+
+    arguments: dict[str, Any] = {}
+    category = _extract_financial_record_category(normalized)
+    if category:
+        arguments["category"] = category
+
+    entry_type = _infer_financial_record_create_entry_type(normalized, category=category)
+    if entry_type:
+        arguments["entry_type"] = entry_type
+
+    amount = _extract_financial_record_create_amount(message)
+    if amount is not None:
+        arguments["amount"] = amount
+
+    counterparty_name = _extract_financial_record_counterparty_name(message)
+    if counterparty_name:
+        arguments["counterparty_name"] = counterparty_name
+
+    account_name = _extract_financial_account_name(normalized)
+    if account_name:
+        arguments["account_name"] = account_name
+
+    payment_method = _extract_payment_method(message)
+    if payment_method:
+        arguments["payment_method"] = payment_method
+
+    status = _extract_financial_record_status(normalized)
+    if status:
+        arguments["status"] = status
+
+    remark = _extract_account_labeled_value(normalized, labels=("备注", "说明"))
+    if remark:
+        arguments["remark"] = remark
+
+    return arguments
+
+
+def _extract_financial_record_update_pending_field_arguments(message: str) -> dict[str, Any]:
+    normalized = re.sub(r"[\s，,。.!！?？；;、]", "", message or "")
+    if not normalized:
+        return {}
+
+    arguments: dict[str, Any] = {}
+    record_no = _extract_financial_record_no(normalized)
+    if record_no:
+        arguments["record_no"] = record_no
+
+    query = _extract_financial_record_update_query(message)
+    if query:
+        arguments["query"] = query
+
+    category = _extract_financial_record_category(normalized)
+    if category:
+        arguments["category"] = category
+
+    entry_type = _infer_financial_record_create_entry_type(normalized, category=category)
+    if entry_type and any(token in normalized for token in ("类型", "收入", "支出")):
+        arguments["entry_type"] = entry_type
+
+    amount = _extract_financial_record_update_amount(message)
+    if amount is not None:
+        arguments["amount"] = amount
+
+    account_name = _extract_financial_account_name(normalized)
+    if account_name:
+        arguments["account_name"] = account_name
+
+    counterparty_name = _extract_financial_record_counterparty_name(message)
+    if counterparty_name:
+        arguments["counterparty_name"] = counterparty_name
+
+    handler_name = _extract_account_labeled_value(normalized, labels=("经办人", "经手人"))
+    if handler_name:
+        arguments["handler_name"] = handler_name
+
+    payment_method = _extract_payment_method(message)
+    if payment_method:
+        arguments["payment_method"] = payment_method
+
+    status = _extract_financial_record_status(normalized)
+    if status:
+        arguments["status"] = status
+
+    remark = _extract_account_labeled_value(normalized, labels=("备注", "说明"))
+    if remark:
+        arguments["remark"] = remark
+
+    return arguments
+
+
+def _extract_financial_record_delete_pending_field_arguments(message: str) -> dict[str, Any]:
+    normalized = re.sub(r"[\s，,。.!！?？；;、]", "", message or "")
+    if not normalized:
+        return {}
+
+    arguments: dict[str, Any] = {}
+    record_no = _extract_financial_record_no(normalized)
+    if record_no:
+        arguments["record_no"] = record_no
+
+    related_order_no = _extract_business_order_no(normalized)
+    if related_order_no:
+        arguments["related_order_no"] = related_order_no
+
+    if not arguments:
+        query = _extract_financial_record_delete_query(message)
+        if query:
+            arguments["query"] = query
+
+    return arguments
+
+
+def _extract_financial_record_no(normalized: str) -> str | None:
+    match = re.search(r"(JY[0-9A-Za-z]+)", normalized)
+    return match.group(1) if match else None
+
+
+def _extract_financial_record_update_query(message: str) -> str | None:
+    normalized = re.sub(r"[\s，,。.!！?？；;、]", "", message or "")
+    if not normalized:
+        return None
+    record_no = _extract_financial_record_no(normalized)
+    if record_no:
+        return None
+    for marker in (
+        "金额",
+        "分类",
+        "类别",
+        "账户",
+        "往来对象",
+        "客户",
+        "供应商",
+        "支付方式",
+        "经办人",
+        "经手人",
+        "状态",
+        "备注",
+        "说明",
+    ):
+        if marker not in normalized:
+            continue
+        candidate = normalized.split(marker, 1)[0]
+        for token in ("把", "帮我", "帮忙", "请", "将", "那笔", "这笔", "财务记录", "财务流水", "收支记录", "收支"):
+            candidate = candidate.replace(token, "")
+        candidate = _strip_repair_query_noise(candidate)
+        if _looks_like_financial_record_query_candidate(candidate):
+            return candidate
+    return None
+
+
+def _extract_financial_record_update_amount(message: str) -> float | None:
+    normalized = re.sub(r"[\s，,。.!！?？；;、]", "", message or "")
+    match = re.search(
+        r"(?:金额|收款|付款)(?:设置为|改成|改为|换成|补成|补为|设为|变成|是|为|到|成|:|：)?(?P<amount>\d{1,8}(?:\.\d{1,2})?)",
+        normalized,
+    )
+    if match:
+        return float(match.group("amount"))
+    return _extract_financial_record_create_amount(message)
+
+
+def _looks_like_financial_record_query_candidate(query: str | None) -> bool:
+    if not query:
+        return False
+    if query in {"这个", "当前", "这条", "这笔", "那笔"}:
+        return False
+    if any(token in query for token in ("客户", "供应商", "收款", "付款", "运费", "收入", "支出")):
+        return True
+    return bool(re.fullmatch(r"[\u4e00-\u9fffA-Za-z0-9_\-]{2,30}", query))
+
+
+def _extract_financial_record_delete_query(message: str) -> str | None:
+    normalized = re.sub(r"[\s，,。.!！?？；;、]", "", message or "")
+    if not normalized:
+        return None
+    if _extract_financial_record_no(normalized) or _extract_business_order_no(normalized):
+        return None
+
+    labeled_query = _extract_account_labeled_value(
+        normalized,
+        labels=("往来对象", "客户", "供应商", "分类", "类别", "关键词"),
+    )
+    if _looks_like_financial_record_query_candidate(labeled_query):
+        return labeled_query
+
+    candidate = normalized
+    for token in (
+        "删除财务收支记录",
+        "删除财务记录",
+        "删除财务流水",
+        "删除经营收支",
+        "删除收支记录",
+        "删掉财务收支记录",
+        "删掉财务记录",
+        "删掉财务流水",
+        "删掉经营收支",
+        "删掉收支记录",
+        "删了财务记录",
+        "删了财务流水",
+        "移除财务记录",
+        "移除财务流水",
+        "财务收支记录",
+        "财务记录",
+        "财务流水",
+        "经营收支",
+        "收支记录",
+        "流水",
+        "记录",
+        "那笔",
+        "这笔",
+        "这条",
+        "那条",
+        "当前",
+        "删除",
+        "删掉",
+        "删了",
+        "移除",
+        "往来对象",
+        "关键词",
+        "关联单号",
+        "流水号",
+        "单号",
+    ):
+        candidate = candidate.replace(token, "")
+    candidate = _strip_repair_query_noise(candidate)
+    if _looks_like_financial_record_query_candidate(candidate):
+        return candidate
+    return None
+
+
+def _extract_financial_record_category(normalized: str) -> str | None:
+    labeled = _extract_account_labeled_value(normalized, labels=("分类", "类别"))
+    if labeled:
+        return labeled
+    categories = (
+        "零售收款",
+        "批发收款",
+        "其他收入",
+        "进货付款",
+        "门店开销",
+        "售后费用",
+        "其他支出",
+        "运费",
+        "人工",
+    )
+    for category in categories:
+        if category in normalized:
+            return category
+    if "收款" in normalized or "应收" in normalized:
+        return "零售收款"
+    if "运费" in normalized:
+        return "运费"
+    return None
+
+
+def _infer_financial_record_create_entry_type(normalized: str, *, category: str | None) -> str | None:
+    if category in {"零售收款", "批发收款", "其他收入"}:
+        return "收入"
+    if category in {"进货付款", "运费", "人工", "门店开销", "售后费用", "其他支出"}:
+        return "支出"
+    if any(token in normalized for token in ("收入", "收款", "收到", "应收", "进账")):
+        return "收入"
+    if any(token in normalized for token in ("支出", "付款", "支付", "费用", "开销", "付了", "扣款")):
+        return "支出"
+    return None
+
+
+def _extract_financial_record_create_amount(message: str) -> float | None:
+    amount = _extract_financial_payment_amount(message)
+    if amount is not None:
+        return amount
+    normalized = re.sub(r"[\s，,。.!！?？；;、]", "", message or "")
+    for token in (
+        "零售收款",
+        "批发收款",
+        "其他收入",
+        "进货付款",
+        "门店开销",
+        "售后费用",
+        "其他支出",
+        "运费",
+        "人工",
+        "收入",
+        "支出",
+        "收款",
+        "付款",
+        "支付",
+        "费用",
+        "开销",
+    ):
+        match = re.search(rf"{re.escape(token)}(?P<amount>\d{{1,8}}(?:\.\d{{1,2}})?)", normalized)
+        if match:
+            return float(match.group("amount"))
+    return None
+
+
+def _extract_financial_record_counterparty_name(message: str) -> str | None:
+    for pattern in (
+        r"(?P<name>[\u4e00-\u9fffA-Za-z0-9_\-]{2,30}(?:客户|供应商|经销商))",
+        r"(?:往来对象|客户|供应商)(?:是|为|叫|:|：)?(?P<name>[\u4e00-\u9fffA-Za-z0-9_\-]{2,30})",
+    ):
+        match = re.search(pattern, message or "")
+        if not match:
+            continue
+        name = _strip_repair_query_noise(match.group("name"))
+        if name:
+            return name
+    return None
+
+
+def _extract_financial_record_status(normalized: str) -> str | None:
+    if "未结清" in normalized or "应收" in normalized or "应付" in normalized:
+        return "未结清"
+    if "已结清" in normalized or "结清" in normalized or "现结" in normalized:
+        return "已结清"
+    return None
+
+
+def _extract_warehouse_create_pending_field_arguments(message: str) -> dict[str, Any]:
+    normalized = re.sub(r"[\s，,。.!！?？；;、]", "", message or "")
+    if not normalized:
+        return {}
+
+    arguments: dict[str, Any] = {}
+    name = _extract_warehouse_create_name(message, normalized=normalized)
+    if name:
+        arguments["name"] = name
+
+    contact_name = _extract_counterparty_labeled_value(normalized, labels=("联系人",))
+    if contact_name:
+        arguments["contact_name"] = contact_name
+
+    phone_match = re.search(r"(?<!\d)1[3-9]\d{9}(?!\d)", message or "")
+    if phone_match:
+        arguments["contact_phone"] = phone_match.group(0)
+
+    address = _extract_counterparty_labeled_value(normalized, labels=("地址", "位置"))
+    if address:
+        arguments["address"] = address
+
+    status = _extract_counterparty_status_from_text(normalized)
+    if status:
+        arguments["status"] = status
+
+    is_default = _extract_warehouse_default_flag(normalized)
+    if is_default is not None:
+        arguments["is_default"] = is_default
+
+    remark = _extract_counterparty_labeled_value(normalized, labels=("备注", "说明"))
+    if remark:
+        arguments["remark"] = remark
+
+    return arguments
+
+
+def _extract_warehouse_update_pending_field_arguments(message: str) -> dict[str, Any]:
+    normalized = re.sub(r"[\s，,。.!！?？；;、]", "", message or "")
+    if not normalized:
+        return {}
+
+    arguments: dict[str, Any] = {}
+    query = _extract_warehouse_update_query(message)
+    if query:
+        arguments["query"] = query
+
+    name = _extract_counterparty_labeled_value(normalized, labels=("仓库名", "名称", "名字"))
+    if name:
+        arguments["name"] = name
+
+    contact_name = _extract_counterparty_labeled_value(normalized, labels=("联系人",))
+    if contact_name:
+        arguments["contact_name"] = contact_name
+
+    phone_match = re.search(r"(?<!\d)1[3-9]\d{9}(?!\d)", message or "")
+    if phone_match:
+        arguments["contact_phone"] = phone_match.group(0)
+
+    address = _extract_counterparty_labeled_value(normalized, labels=("地址", "位置"))
+    if address:
+        arguments["address"] = address
+
+    status = _extract_counterparty_status_from_text(normalized)
+    if status:
+        arguments["status"] = status
+
+    is_default = _extract_warehouse_default_flag(normalized)
+    if is_default is not None:
+        arguments["is_default"] = is_default
+
+    remark = _extract_counterparty_labeled_value(normalized, labels=("备注", "说明"))
+    if remark:
+        arguments["remark"] = remark
+
+    return arguments
+
+
+def _extract_warehouse_delete_pending_field_arguments(message: str) -> dict[str, Any]:
+    normalized = re.sub(r"[\s，,。.!！?？；;、]", "", message or "")
+    if not normalized:
+        return {}
+
+    query = _extract_warehouse_delete_query(message, normalized=normalized)
+    if not query:
+        return {}
+    return {"query": query}
+
+
+def _extract_warehouse_create_name(message: str, *, normalized: str) -> str | None:
+    name = _extract_counterparty_labeled_value(normalized, labels=("仓库名称", "仓库名", "名称", "名字"))
+    if name:
+        return name
+
+    for segment in re.split(r"[，,。.!！?？；;、]", message or ""):
+        candidate = re.sub(r"\s+", "", segment or "")
+        if not candidate:
+            continue
+        candidate = re.sub(r"(?<!\d)1[3-9]\d{9}(?!\d)", "", candidate)
+        candidate = re.sub(r"(?:联系人|电话|手机号|手机|联系方式|地址|位置|备注|说明).*$", "", candidate)
+        for token in (
+            "新增",
+            "创建",
+            "添加",
+            "加个",
+            "加一个",
+            "建个",
+            "建一个",
+            "仓库名称",
+            "仓库名",
+            "名称",
+            "名字",
+            "仓库",
+            "叫",
+            "是",
+            "为",
+        ):
+            candidate = candidate.replace(token, "")
+        candidate = _strip_repair_query_noise(candidate)
+        if _looks_like_warehouse_create_name_candidate(candidate):
+            return candidate
+    return None
+
+
+def _looks_like_warehouse_create_name_candidate(candidate: str | None) -> bool:
+    if not candidate:
+        return False
+    if len(candidate) > 50:
+        return False
+    if candidate in {"启用", "停用", "默认", "默认仓", "默认库", "联系人", "地址", "位置", "备注", "说明"}:
+        return False
+    return any(token in candidate for token in ("仓", "库", "门店", "总店", "分店"))
+
+
+def _extract_warehouse_delete_query(message: str, *, normalized: str) -> str | None:
+    labeled_query = _extract_counterparty_labeled_value(normalized, labels=("仓库名称", "仓库名", "名称", "名字"))
+    if _looks_like_warehouse_delete_query_candidate(labeled_query):
+        return labeled_query
+
+    candidate = normalized
+    for token in (
+        "删除仓库",
+        "删掉仓库",
+        "移除仓库",
+        "删除",
+        "删掉",
+        "移除",
+        "这个仓库",
+        "当前仓库",
+        "这个",
+        "当前",
+        "帮我",
+        "帮忙",
+        "请",
+        "把",
+        "将",
+    ):
+        candidate = candidate.replace(token, "")
+    candidate = _strip_repair_query_noise(candidate)
+    if _looks_like_warehouse_delete_query_candidate(candidate):
+        return candidate
+    return None
+
+
+def _looks_like_warehouse_delete_query_candidate(query: str | None) -> bool:
+    if not query:
+        return False
+    if len(query) < 2 or len(query) > 100:
+        return False
+    if query in {"仓库", "仓", "库", "这个仓库", "当前仓库", "这个", "当前"}:
+        return False
+    if any(token in query for token in ("删除", "删掉", "移除", "改成", "改为", "停用", "启用")):
+        return False
+    return any(token in query for token in ("仓库", "仓", "库", "门店", "总店", "分店")) or bool(
+        re.search(r"[\u4e00-\u9fffA-Za-z0-9]", query)
+    )
+
+
+def _extract_warehouse_update_query(message: str) -> str | None:
+    normalized = re.sub(r"[\s，,。.!！?？；;、]", "", message or "")
+    if not normalized:
+        return None
+    for marker in (
+        "电话",
+        "手机号",
+        "手机",
+        "联系方式",
+        "联系人",
+        "地址",
+        "位置",
+        "名称",
+        "仓库名",
+        "备注",
+        "说明",
+        "停用",
+        "启用",
+        "默认",
+    ):
+        if marker not in normalized:
+            continue
+        candidate = normalized.split(marker, 1)[0]
+        for token in ("把", "帮我", "帮忙", "请", "将", "这个仓库", "当前仓库", "仓库"):
+            candidate = candidate.replace(token, "")
+        candidate = _strip_repair_query_noise(candidate)
+        if _looks_like_warehouse_repair_candidate(candidate):
+            return candidate
+    return None
+
+
+def _extract_warehouse_default_flag(normalized: str) -> bool | None:
+    if "默认" not in normalized:
+        return None
+    if any(token in normalized for token in ("取消默认", "不要默认", "不设默认", "不是默认")):
+        return False
+    if any(token in normalized for token in ("设为默认", "设置默认", "默认仓库", "改成默认", "改为默认")):
+        return True
+    return None
+
+
+def _looks_like_warehouse_repair_candidate(query: str | None) -> bool:
+    if not query:
+        return False
+    if query in {"这个", "当前", "这一个", "那一个"}:
+        return False
+    return any(token in query for token in ("仓库", "仓", "库"))
+
+
+def _extract_account_create_pending_field_arguments(message: str) -> dict[str, Any]:
+    normalized = re.sub(r"[\s，,。.!！?？；;、]", "", message or "")
+    if not normalized:
+        return {}
+
+    arguments: dict[str, Any] = {}
+    account_type = _extract_account_create_type_from_text(normalized)
+    name = _extract_account_create_name(message, normalized=normalized, account_type=account_type)
+    if name:
+        arguments["name"] = name
+    if account_type:
+        arguments["account_type"] = account_type
+
+    institution_name = _extract_account_labeled_value(normalized, labels=("开户机构", "开户行", "机构"))
+    if institution_name:
+        arguments["institution_name"] = institution_name
+
+    account_holder = _extract_account_labeled_value(normalized, labels=("户名",))
+    if account_holder:
+        arguments["account_holder"] = account_holder
+
+    initial_balance = _extract_account_initial_balance(message)
+    if initial_balance is not None:
+        arguments["initial_balance"] = initial_balance
+
+    status = _extract_counterparty_status_from_text(normalized)
+    if status:
+        arguments["status"] = status
+
+    remark = _extract_account_labeled_value(normalized, labels=("备注", "说明"))
+    if remark:
+        arguments["remark"] = remark
+
+    return arguments
+
+
+def _extract_account_update_pending_field_arguments(message: str) -> dict[str, Any]:
+    normalized = re.sub(r"[\s，,。.!！?？；;、]", "", message or "")
+    if not normalized:
+        return {}
+
+    arguments: dict[str, Any] = {}
+    query = _extract_account_update_query(message)
+    if query:
+        arguments["query"] = query
+
+    name = _extract_account_labeled_value(normalized, labels=("账户名", "名称", "名字"))
+    if name:
+        arguments["name"] = name
+
+    account_type = _extract_account_type_from_text(normalized)
+    if account_type:
+        arguments["account_type"] = account_type
+
+    institution_name = _extract_account_labeled_value(normalized, labels=("开户机构", "机构"))
+    if institution_name:
+        arguments["institution_name"] = institution_name
+
+    account_holder = _extract_account_labeled_value(normalized, labels=("户名",))
+    if account_holder:
+        arguments["account_holder"] = account_holder
+
+    status = _extract_counterparty_status_from_text(normalized)
+    if status:
+        arguments["status"] = status
+
+    remark = _extract_account_labeled_value(normalized, labels=("备注", "说明"))
+    if remark:
+        arguments["remark"] = remark
+
+    return arguments
+
+
+def _extract_account_adjust_pending_field_arguments(message: str) -> dict[str, Any]:
+    normalized = re.sub(r"[\s，,。.!！?？；;、]", "", message or "")
+    if not normalized:
+        return {}
+
+    arguments: dict[str, Any] = {}
+    query = _extract_account_update_query(message)
+    if query:
+        arguments["query"] = query
+
+    entry_type = _extract_account_adjust_entry_type(normalized)
+    if entry_type:
+        arguments["entry_type"] = entry_type
+
+    amount = _extract_account_adjust_amount(message)
+    if amount is not None:
+        arguments["amount"] = amount
+
+    remark = _extract_account_labeled_value(normalized, labels=("备注", "说明"))
+    if remark:
+        arguments["remark"] = remark
+
+    return arguments
+
+
+def _extract_account_adjust_entry_type(normalized: str) -> str | None:
+    if any(token in normalized for token in ("补录收入", "加钱", "调增", "增加", "收入", "加", "存入", "进账")):
+        return "收入"
+    if any(token in normalized for token in ("扣钱", "调减", "减少", "支出", "扣", "扣掉", "转出")):
+        return "支出"
+    return None
+
+
+def _extract_account_adjust_amount(message: str) -> float | None:
+    amount = _extract_financial_payment_amount(message)
+    if amount is not None:
+        return amount
+    normalized = re.sub(r"\s+", "", message or "")
+    match = re.search(
+        r"(?:补录收入|调增|调减|加钱|扣钱|增加|减少|加|扣|支出|收入)(?P<amount>\d{1,8}(?:\.\d{1,2})?)",
+        normalized,
+    )
+    if match:
+        return float(match.group("amount"))
+    return None
+
+
+def _extract_account_create_name(
+    message: str,
+    *,
+    normalized: str,
+    account_type: str | None,
+) -> str | None:
+    name = _extract_account_labeled_value(normalized, labels=("账户名", "账户名称", "名称", "名字"))
+    if name:
+        return name
+
+    for segment in re.split(r"[，,。.!！?？；;、]", message or ""):
+        candidate = re.sub(r"\s+", "", segment or "")
+        if not candidate:
+            continue
+        candidate = re.sub(
+            r"(?:初始余额|余额|初始金额|金额)(?:是|为|:|：)?\d{1,8}(?:\.\d{1,2})?(?:元|块钱|块)?",
+            "",
+            candidate,
+        )
+        candidate = re.sub(
+            r"(?:账户类型|类型)(?:是|为|:|：)?(?:银行卡|银行|对公账户|微信|支付宝|现金|其他)",
+            "",
+            candidate,
+        )
+        candidate = re.sub(r"(?:开户机构|开户行|机构|户名|备注|说明).*$", "", candidate)
+        for token in (
+            "账户名称",
+            "账户名",
+            "名称",
+            "名字",
+            "新增",
+            "创建",
+            "添加",
+            "建个",
+            "建一个",
+            "加一个",
+            "资金账户",
+            "收款账户",
+            "账户",
+            "叫",
+            "是",
+            "为",
+        ):
+            candidate = candidate.replace(token, "")
+        candidate = _strip_repair_query_noise(candidate)
+        if _looks_like_account_create_name_candidate(candidate, account_type=account_type):
+            return candidate
+    return None
+
+
+def _looks_like_account_create_name_candidate(candidate: str | None, *, account_type: str | None) -> bool:
+    if not candidate:
+        return False
+    if len(candidate) > 50:
+        return False
+    if re.fullmatch(r"\d{1,8}(?:\.\d{1,2})?", candidate):
+        return False
+    if candidate in {
+        "启用",
+        "停用",
+        "余额",
+        "初始余额",
+        "金额",
+        "账户类型",
+        "类型",
+        "开户机构",
+        "开户行",
+        "机构",
+        "户名",
+        "备注",
+        "说明",
+    }:
+        return False
+    if account_type and candidate == account_type:
+        return True
+    return any(token in candidate for token in ("账户", "微信", "支付宝", "现金", "银行", "门店", "收款", "对公"))
+
+
+def _extract_account_initial_balance(message: str) -> float | None:
+    normalized = re.sub(r"\s+", "", message or "")
+    match = re.search(
+        r"(?:初始余额|余额|初始金额|金额)(?:是|为|:|：)?(?P<amount>\d{1,8}(?:\.\d{1,2})?)(?:元|块钱|块)?",
+        normalized,
+    )
+    if not match:
+        return None
+    return float(match.group("amount"))
+
+
+def _extract_account_update_query(message: str) -> str | None:
+    normalized = re.sub(r"[\s，,。.!！?？；;、]", "", message or "")
+    if not normalized:
+        return None
+    for marker in (
+        "账户名",
+        "名称",
+        "名字",
+        "账户类型",
+        "类型",
+        "开户机构",
+        "机构",
+        "户名",
+        "备注",
+        "说明",
+        "停用",
+        "启用",
+    ):
+        if marker not in normalized:
+            continue
+        candidate = normalized.split(marker, 1)[0]
+        for token in ("把", "帮我", "帮忙", "请", "将", "这个账户", "当前账户", "资金账户", "账户"):
+            candidate = candidate.replace(token, "")
+        candidate = _strip_repair_query_noise(candidate)
+        if _looks_like_account_repair_candidate(candidate):
+            return candidate
+    return None
+
+
+def _extract_account_type_from_text(normalized: str) -> str | None:
+    if not any(token in normalized for token in ("账户类型", "类型")):
+        return None
+    if any(token in normalized for token in ("银行卡", "银行", "对公账户")):
+        return "银行卡"
+    for account_type in ("微信", "支付宝", "现金", "其他"):
+        if account_type in normalized:
+            return account_type
+    return None
+
+
+def _extract_account_create_type_from_text(normalized: str) -> str | None:
+    account_type = _extract_account_type_from_text(normalized)
+    if account_type:
+        return account_type
+    if any(token in normalized for token in ("银行卡", "银行账户", "对公账户")):
+        return "银行卡"
+    for item in ("微信", "支付宝", "现金"):
+        if item in normalized:
+            return item
+    if "其他" in normalized and "账户" in normalized:
+        return "其他"
+    return None
+
+
+def _extract_account_labeled_value(normalized: str, *, labels: tuple[str, ...]) -> str | None:
+    label_patterns = [
+        r"(?<!账)户名" if label == "户名" else re.escape(label)
+        for label in sorted(labels, key=len, reverse=True)
+    ]
+    labels_pattern = "|".join(label_patterns)
+    stop_tokens = (
+        "账户名",
+        "账户名称",
+        "名称",
+        "名字",
+        "账户类型",
+        "类型",
+        "开户机构",
+        "开户行",
+        "机构",
+        "户名",
+        "初始余额",
+        "余额",
+        "初始金额",
+        "金额",
+        "状态",
+        "停用",
+        "启用",
+        "备注",
+        "说明",
+    )
+    stop_pattern = "|".join(re.escape(token) for token in sorted(stop_tokens, key=len, reverse=True))
+    match = re.search(
+        rf"(?:{labels_pattern})(?:设置为|改成|改为|换成|补成|补为|设为|变成|是|为|叫|到|成|:|：)?(?P<value>.+?)(?={stop_pattern}|$)",
+        normalized,
+    )
+    if not match:
+        return None
+    value = _strip_repair_query_noise(match.group("value"))
+    return value or None
+
+
+def _looks_like_account_repair_candidate(query: str | None) -> bool:
+    if not query:
+        return False
+    if query in {"这个", "当前", "这一个", "那一个"}:
+        return False
+    return any(token in query for token in ("账户", "微信", "支付宝", "现金", "银行卡", "银行"))
+
+
+def _infer_financial_payment_entry_type(normalized: str) -> str | None:
+    if any(token in normalized for token in ("应收", "收入", "收款", "收了", "收到", "收齐", "尾款")):
+        return "收入"
+    if any(token in normalized for token in ("应付", "支出", "付款", "付了", "付清", "支付")):
+        return "支出"
+    return None
+
+
+def _extract_financial_payment_counterparty_name(message: str) -> str | None:
+    leading_name = _extract_leading_counterparty_name(message)
+    if leading_name:
+        return leading_name
+
+    normalized = re.sub(r"[\s，,。.!！?？；;、]", "", message or "")
+    payment_method = _extract_payment_method(message)
+    if payment_method:
+        normalized = normalized.replace(payment_method, "")
+    normalized = re.sub(r"\d{1,8}(?:\.\d{1,2})?(?:元|块钱|块)?", "", normalized)
+    for token in (
+        "把",
+        "给",
+        "用",
+        "那笔",
+        "这笔",
+        "应收",
+        "应付",
+        "收入",
+        "支出",
+        "尾款",
+        "收款",
+        "付款",
+        "收了",
+        "收到",
+        "付了",
+        "支付",
+        "结清",
+        "付清",
+        "收齐",
+        "已经",
+        "了",
+    ):
+        normalized = normalized.replace(token, "")
+    candidate = _strip_repair_query_noise(normalized)
+    if _looks_like_counterparty_repair_candidate(candidate):
+        return candidate
+    return None
+
+
+def _extract_financial_payment_amount(message: str) -> float | None:
+    normalized = re.sub(r"\s+", "", message or "")
+    if not normalized:
+        return None
+
+    unit_match = re.search(r"(?<!\d)(?P<amount>\d{1,8}(?:\.\d{1,2})?)(?:元|块钱|块)(?!\d)", normalized)
+    if unit_match:
+        return float(unit_match.group("amount"))
+
+    cue_match = re.search(
+        r"(?:收了|收到|收款|付款|付了|支付|金额|累计|本次|到账|到|补到|收|付)(?P<amount>\d{1,8}(?:\.\d{1,2})?)",
+        normalized,
+    )
+    if cue_match:
+        return float(cue_match.group("amount"))
+
+    if re.fullmatch(r"\d{1,8}(?:\.\d{1,2})?", normalized):
+        return float(normalized)
+    return None
+
+
+def _looks_like_financial_pay_full(normalized: str) -> bool:
+    return any(token in normalized for token in ("结清", "付清", "收齐", "全款", "尾款清", "尾款结", "尾款收了"))
+
+
+def _extract_financial_account_name(normalized: str) -> str | None:
+    match = re.search(r"(?:资金账户|账户)(?:是|为|到|入|进|:|：)?(?P<value>.+)$", normalized)
+    if not match:
+        return None
+    value = match.group("value")
+    for token in ("支付方式", "金额", "收款", "付款"):
+        value = value.split(token, 1)[0]
+    value = _strip_repair_query_noise(value)
+    return value or None
+
+
+def _extract_counterparty_update_query(message: str) -> str | None:
+    normalized = re.sub(r"[\s，,。.!！?？；;、]", "", message or "")
+    if not normalized:
+        return None
+    for marker in (
+        "电话",
+        "手机号",
+        "手机",
+        "联系方式",
+        "联系人",
+        "地址",
+        "住址",
+        "身份证号",
+        "身份证",
+        "备注",
+        "说明",
+        "停用",
+        "启用",
+    ):
+        if marker not in normalized:
+            continue
+        candidate = normalized.split(marker, 1)[0]
+        for token in ("把", "帮我", "帮忙", "请", "给", "将"):
+            candidate = candidate.replace(token, "")
+        candidate = _strip_repair_query_noise(candidate)
+        if _looks_like_counterparty_repair_candidate(candidate):
+            return candidate
+
+    leading_name = _extract_leading_counterparty_name(message)
+    if leading_name and len(re.sub(r"\s+", "", message or "")) <= len(leading_name) + 4:
+        return leading_name
+    return None
+
+
+def _extract_counterparty_delete_query(message: str, *, role: str | None) -> str | None:
+    normalized = re.sub(r"[\s，,。.!！?？；;、]", "", message or "")
+    if not normalized:
+        return None
+
+    labeled_name = _extract_counterparty_labeled_value(normalized, labels=("名称", "姓名", "名字"))
+    if _looks_like_counterparty_delete_query_candidate(labeled_name):
+        return labeled_name
+
+    candidate = normalized
+    for token in (
+        "删除往来对象",
+        "删除客户",
+        "删除供应商",
+        "删除经销商",
+        "删除检测人",
+        "删除检测场",
+        "删掉往来对象",
+        "删掉客户",
+        "删掉供应商",
+        "删掉经销商",
+        "删掉检测人",
+        "删掉检测场",
+        "移除往来对象",
+        "移除客户",
+        "移除供应商",
+        "移除经销商",
+        "移除检测人",
+        "移除检测场",
+        "删除",
+        "删掉",
+        "移除",
+        "往来对象",
+        "这个客户",
+        "这个供应商",
+        "这个经销商",
+        "这个检测人",
+        "这个检测场",
+        "这个",
+        "那个",
+    ):
+        candidate = candidate.replace(token, "")
+    candidate = _strip_repair_query_noise(candidate)
+    if _looks_like_counterparty_delete_query_candidate(candidate):
+        return candidate
+
+    created_name = _extract_counterparty_create_name(message, role=role)
+    if _looks_like_counterparty_delete_query_candidate(created_name):
+        return created_name
+    return None
+
+
+def _looks_like_counterparty_delete_query_candidate(query: str | None) -> bool:
+    if not query:
+        return False
+    if len(query) < 2 or len(query) > 100:
+        return False
+    if query in {"客户", "供应商", "经销商", "检测人", "检测场", "往来对象", "这个", "那个", "当前"}:
+        return False
+    if any(token in query for token in ("删除", "删掉", "移除", "改成", "改为", "停用", "启用")):
+        return False
+    return _looks_like_counterparty_repair_candidate(query) or bool(re.search(r"[\u4e00-\u9fffA-Za-z0-9]", query))
+
+
+def _extract_counterparty_update_role(normalized: str) -> str | None:
+    if not any(token in normalized for token in ("角色", "改成", "改为", "换成", "设为", "设置为", "变成")):
+        return None
+    for role in ("客户", "供应商", "经销商", "检测人", "检测场"):
+        if role in normalized:
+            return role
+    return None
+
+
+def _extract_counterparty_status_from_text(normalized: str) -> str | None:
+    if "停用" in normalized:
+        return "停用"
+    if "启用" in normalized:
+        return "启用"
+    return None
+
+
+def _extract_counterparty_create_name(message: str, *, role: str | None) -> str | None:
+    normalized = re.sub(r"[\s，,。.!！?？；;、]", "", message or "")
+    labeled_name = _extract_counterparty_labeled_value(normalized, labels=("名称", "姓名", "名字"))
+    if labeled_name:
+        return _strip_counterparty_role_suffix(labeled_name, role=role)
+
+    role_labels = ("客户", "供应商", "经销商", "检测人", "检测场")
+    for role_label in role_labels:
+        match = re.search(
+            rf"(?:新增|创建|录入|登记|添加|加个|加|存个)?{role_label}(?P<name>[\u4e00-\u9fffA-Za-z0-9_\-]{{2,30}}?)(?=电话|手机号|手机|联系方式|地址|住址|联系人|身份证|备注|说明|个人|企业|公司|$)",
+            normalized,
+        )
+        if match:
+            name = _strip_repair_query_noise(match.group("name"))
+            if name and _looks_like_counterparty_repair_candidate(name):
+                return _strip_counterparty_role_suffix(name, role=role or role_label)
+
+        match = re.search(
+            rf"(?P<name>[\u4e00-\u9fffA-Za-z0-9_\-]{{2,30}}){role_label}(?:资料|信息|电话|联系方式|地址|备注|身份证|$)",
+            normalized,
+        )
+        if match:
+            name = _strip_repair_query_noise(match.group("name"))
+            if name and _looks_like_counterparty_repair_candidate(name):
+                return _strip_counterparty_role_suffix(name, role=role or role_label)
+
+    leading_name = _extract_leading_counterparty_name(message)
+    if leading_name:
+        return _strip_counterparty_role_suffix(leading_name, role=role)
+
+    candidate = normalized
+    for token in (
+        "电话",
+        "手机号",
+        "手机",
+        "联系方式",
+        "地址",
+        "住址",
+        "联系人",
+        "身份证号",
+        "身份证",
+        "备注",
+        "说明",
+        "个人",
+        "企业",
+        "公司",
+    ):
+        candidate = candidate.split(token, 1)[0]
+    candidate = re.sub(r"1[3-9]\d{9}", "", candidate)
+    candidate = _strip_counterparty_role_suffix(_strip_repair_query_noise(candidate), role=role)
+    if _looks_like_counterparty_repair_candidate(candidate):
+        return candidate
+    return None
+
+
+def _strip_counterparty_role_suffix(value: str | None, *, role: str | None) -> str | None:
+    text = _strip_repair_query_noise(value)
+    if not text or not role:
+        return text or None
+    if role in {"客户", "供应商", "经销商", "检测人"} and text.endswith(role) and len(text) > len(role):
+        stripped = _strip_repair_query_noise(text[: -len(role)])
+        return stripped or text
+    return text
+
+
+def _extract_counterparty_subject_type_from_text(normalized: str) -> str | None:
+    if any(token in normalized for token in ("企业", "公司", "单位")):
+        return "企业"
+    if any(token in normalized for token in ("个人", "自然人")):
+        return "个人"
+    return None
+
+
+def _extract_counterparty_labeled_value(normalized: str, *, labels: tuple[str, ...]) -> str | None:
+    labels_pattern = "|".join(re.escape(label) for label in sorted(labels, key=len, reverse=True))
+    stop_tokens = (
+        "名称",
+        "姓名",
+        "名字",
+        "仓库名称",
+        "仓库名",
+        "客户",
+        "供应商",
+        "经销商",
+        "检测人",
+        "检测场",
+        "个人",
+        "企业",
+        "公司",
+        "单位",
+        "联系人",
+        "联系",
+        "电话",
+        "手机号",
+        "手机",
+        "联系方式",
+        "地址",
+        "住址",
+        "位置",
+        "身份证号",
+        "身份证",
+        "备注",
+        "说明",
+        "状态",
+        "设为",
+        "设置",
+        "改为",
+        "改成",
+        "默认",
+    )
+    stop_pattern = "|".join(re.escape(token) for token in sorted(stop_tokens, key=len, reverse=True))
+    match = re.search(
+        rf"(?:{labels_pattern})(?:设置为|改成|改为|换成|补成|补为|设为|变成|是|为|叫|到|成|:|：)?(?P<value>.+?)(?={stop_pattern}|$)",
+        normalized,
+    )
+    if not match:
+        return None
+    value = _strip_repair_query_noise(match.group("value"))
+    return value or None
+
+
+def _extract_product_type_from_text(normalized: str) -> str | None:
+    if "电池" in normalized:
+        return "电池"
+    if "配件" in normalized or "零件" in normalized:
+        return "配件"
+    if any(token in normalized for token in ("整车", "车型", "车")):
+        return "整车"
+    return None
+
+
+def _extract_product_update_type_from_text(normalized: str) -> str | None:
+    return _extract_product_type_from_text(normalized)
+
+
+def _extract_vehicle_category_from_text(normalized: str) -> str | None:
+    if "三轮" in normalized:
+        return "三轮车"
+    if "两轮" in normalized or "二轮" in normalized:
+        return "两轮车"
+    return None
+
+
+def _extract_vehicle_type_from_text(normalized: str) -> str | None:
+    for vehicle_type in ("休闲", "三开", "半棚", "全棚"):
+        if vehicle_type in normalized:
+            return vehicle_type
+    return None
+
+
+def _extract_labeled_compact_value(normalized: str, *, labels: tuple[str, ...]) -> str | None:
+    labels_pattern = "|".join(re.escape(label) for label in labels)
+    stop_tokens = (
+        "品牌",
+        "牌子",
+        "车型",
+        "型号",
+        "名称",
+        "商品名",
+        "两轮车",
+        "三轮车",
+        "两轮",
+        "三轮",
+        "休闲",
+        "三开",
+        "半棚",
+        "全棚",
+        "颜色",
+        "售价",
+        "零售价",
+        "卖价",
+        "进价",
+        "成本价",
+        "成本",
+        "批发价",
+    )
+    stop_pattern = "|".join(re.escape(token) for token in stop_tokens)
+    match = re.search(rf"(?:{labels_pattern})(?P<value>.+?)(?={stop_pattern}|$)", normalized)
+    if not match:
+        return None
+    value = _strip_repair_query_noise(match.group("value"))
+    return value or None
+
+
+def _extract_product_update_query(message: str) -> str | None:
+    normalized = re.sub(r"[\s，,。.!！?？；;、]", "", message or "")
+    if not normalized:
+        return None
+    for marker in (
+        "品牌",
+        "牌子",
+        "车型名称",
+        "车型名",
+        "商品名称",
+        "商品名",
+        "名称",
+        "名字",
+        "型号",
+        "所属车型",
+        "适配车型",
+        "适用车型",
+        "车辆大类",
+        "车型分类",
+        "电机功率",
+        "功率",
+        "电池规格",
+        "规格",
+        "库存预警值",
+        "库存预警",
+        "预警值",
+        "预警",
+        "零售价",
+        "售价",
+        "卖价",
+        "成本价",
+        "成本",
+        "进价",
+        "批发价",
+        "批发",
+        "主图",
+        "图片",
+        "照片",
+        "停售",
+        "在售",
+        "上架",
+        "下架",
+    ):
+        if marker not in normalized:
+            continue
+        candidate = normalized.split(marker, 1)[0]
+        for token in ("把", "帮我", "帮忙", "请", "将", "这个商品", "当前商品", "这款车", "这辆车", "这台车"):
+            candidate = candidate.replace(token, "")
+        candidate = _strip_repair_query_noise(candidate)
+        if _looks_like_product_update_query_candidate(candidate):
+            return candidate
+    return None
+
+
+def _looks_like_product_update_query_candidate(query: str | None) -> bool:
+    if not query:
+        return False
+    if query in {"这个", "当前", "这一个", "那一个", "商品", "车型", "车"}:
+        return False
+    if len(query) < 2:
+        return False
+    if len(query) > 100:
+        return False
+    if any(
+        token in query
+        for token in (
+            "改成",
+            "改为",
+            "设置",
+            "设为",
+            "零售价",
+            "售价",
+            "卖价",
+            "成本价",
+            "成本",
+            "进价",
+            "批发价",
+            "批发",
+            "库存预警",
+            "预警值",
+            "预警",
+            "状态",
+            "停售",
+            "在售",
+            "主图",
+            "图片",
+            "照片",
+        )
+    ):
+        return False
+    return bool(re.search(r"[\u4e00-\u9fffA-Za-z0-9]", query))
+
+
+def _extract_product_update_labeled_value(normalized: str, *, labels: tuple[str, ...]) -> str | None:
+    labels_pattern = "|".join(re.escape(label) for label in sorted(labels, key=len, reverse=True))
+    stop_tokens = (
+        "品牌",
+        "牌子",
+        "车型名称",
+        "车型名",
+        "商品名称",
+        "商品名",
+        "名称",
+        "名字",
+        "型号",
+        "所属车型",
+        "适配车型",
+        "适用车型",
+        "车辆大类",
+        "车型分类",
+        "电机功率",
+        "功率",
+        "电池规格",
+        "规格",
+        "库存预警值",
+        "库存预警",
+        "预警值",
+        "预警",
+        "零售价",
+        "售价",
+        "卖价",
+        "成本价",
+        "成本",
+        "进价",
+        "批发价",
+        "批发",
+        "主图",
+        "图片",
+        "照片",
+        "状态",
+        "停售",
+        "在售",
+        "上架",
+        "下架",
+    )
+    stop_pattern = "|".join(re.escape(token) for token in sorted(stop_tokens, key=len, reverse=True))
+    match = re.search(
+        rf"(?:{labels_pattern})(?:设置为|改成|改为|换成|补成|补为|设为|变成|是|为|叫|到|成|:|：)?(?P<value>.+?)(?={stop_pattern}|$)",
+        normalized,
+    )
+    if not match:
+        return None
+    value = _strip_repair_query_noise(match.group("value"))
+    return value or None
+
+
+def _extract_int_after_labels(normalized: str, *, labels: tuple[str, ...]) -> int | None:
+    labels_pattern = "|".join(re.escape(label) for label in sorted(labels, key=len, reverse=True))
+    match = re.search(rf"(?:{labels_pattern})(?:设置为|改成|改为|到|为|是|:|：)?(?P<value>\d{{1,7}})", normalized)
+    if not match:
+        return None
+    return int(match.group("value"))
+
+
+def _extract_product_image_url(message: str) -> str | None:
+    if not any(token in (message or "") for token in ("主图", "图片", "照片")):
+        return None
+    match = re.search(r"https?://[^\s，,。]+", message or "")
+    if match:
+        return match.group(0)
+    return None
+
+
+def _extract_product_status_from_text(normalized: str) -> str | None:
+    if any(token in normalized for token in ("停售", "停卖", "下架", "暂停销售")):
+        return "停售"
+    if any(token in normalized for token in ("在售", "上架", "恢复销售", "继续销售")):
+        return "在售"
+    return None
+
+
+def _extract_product_delete_query(message: str, *, normalized: str) -> str | None:
+    query = _extract_product_update_labeled_value(
+        normalized,
+        labels=("商品名称", "商品名", "车型名称", "车型名", "车型", "型号", "名称", "名字"),
+    )
+    if _looks_like_product_delete_query_candidate(query):
+        return query
+
+    candidate = normalized
+    for token in (
+        "删除商品资料",
+        "删除商品",
+        "删除车型",
+        "删掉商品",
+        "删掉车型",
+        "移除商品",
+        "移除车型",
+        "删除",
+        "删掉",
+        "移除",
+        "商品资料",
+        "商品",
+        "车型",
+        "这款车",
+        "这辆车",
+        "这台车",
+        "这个",
+        "那个",
+        "整车",
+        "电池",
+        "配件",
+    ):
+        candidate = candidate.replace(token, "")
+    candidate = _strip_repair_query_noise(candidate)
+    if _looks_like_product_delete_query_candidate(candidate):
+        return candidate
+    return None
+
+
+def _looks_like_product_delete_query_candidate(query: str | None) -> bool:
+    if not query:
+        return False
+    if len(query) < 2 or len(query) > 100:
+        return False
+    if query in {"商品", "车型", "整车", "电池", "配件", "这个", "那个", "当前"}:
+        return False
+    if any(token in query for token in ("删除", "删掉", "移除", "改成", "改为", "停售", "在售")):
+        return False
+    return bool(re.search(r"[\u4e00-\u9fffA-Za-z0-9]", query))
+
+
+def _extract_money_after_labels(normalized: str, *, labels: tuple[str, ...]) -> float | None:
+    labels_pattern = "|".join(re.escape(label) for label in labels)
+    match = re.search(
+        rf"(?:{labels_pattern})(?:设置为|改成|改为|设为|变成|是|为|按|到|成|:|：)?(?P<amount>\d{{1,7}}(?:\.\d{{1,2}})?)",
+        normalized,
+    )
+    if not match:
+        return None
+    return float(match.group("amount"))
+
+
+def _looks_like_stock_out_item_supplement(message: str, *, customer_name: str | None) -> bool:
+    normalized = re.sub(r"\s+", "", message or "")
+    if not normalized:
+        return False
+    if customer_name:
+        normalized = normalized.replace(customer_name, "")
+    return any(
+        token in normalized
+        for token in (
+            "车",
+            "车型",
+            "金戈",
+            "雅迪",
+            "劲客",
+            "银白",
+            "红色",
+            "黑色",
+            "白色",
+            "辆",
+            "台",
+            "售价",
+            "价格",
+            "单价",
+            "卖价",
+        )
+    )
+
+
+def _repair_obvious_business_decision(*, decision: MainAgentDecision, message: str) -> MainAgentDecision:
+    if decision.intent not in NO_TOOL_INTENTS:
+        return decision
+    if not (message or "").strip():
+        return decision
+    if _format_forced_risk_boundary_reply(message) or _format_forced_unsupported_boundary_reply(message):
+        return decision
+
+    for builder in (
+        _repair_purchase_order_arrival_decision,
+        _repair_finance_decision,
+        _repair_product_lookup_decision,
+        _repair_sales_detail_decision,
+        _repair_stock_out_decision,
+        _repair_inventory_decision,
+        _repair_counterparty_decision,
+    ):
+        repaired = builder(message=message, model=decision.model)
+        if repaired is not None:
+            return repaired
+    return decision
+
+
+def _repair_purchase_order_arrival_decision(*, message: str, model: str | None) -> MainAgentDecision | None:
+    if not _looks_like_contextual_purchase_order_mark_inbound_reference(message):
+        return None
+    return MainAgentDecision(
+        intent="purchase_order_mark_inbound",
+        summary="已修正为采购单到货标记意图。",
+        model=model,
+        tool_name="purchase_order_mark_inbound",
+        arguments={"order_no": _extract_business_order_no(message), "query": _extract_purchase_arrival_query(message)},
+    )
+
+
+def _repair_finance_decision(*, message: str, model: str | None) -> MainAgentDecision | None:
+    normalized = re.sub(r"\s+", "", message or "")
+    if not normalized or "尾款" not in normalized:
+        return None
+
+    counterparty_name = _extract_name_before_marker(normalized, "尾款")
+    if any(token in normalized for token in ("还差", "还剩", "剩多少", "差多少", "多少")):
+        return MainAgentDecision(
+            intent="receivable_payable_query",
+            summary="已修正为客户尾款查询意图。",
+            model=model,
+            tool_name="receivable_payable_lookup",
+            arguments={"entry_type": "收入", "counterparty_name": counterparty_name},
+        )
+
+    if any(token in normalized for token in ("收了", "收齐", "结清", "结了", "付了", "给了")):
+        return MainAgentDecision(
+            intent="financial_record_pay",
+            summary="已修正为客户尾款收款登记意图。",
+            model=model,
+            tool_name="financial_record_pay",
+            arguments={
+                "entry_type": "收入",
+                "query": counterparty_name,
+                "counterparty_name": counterparty_name,
+                "payment_method": _extract_payment_method(message),
+                "pay_full": True,
+            },
+        )
+    return None
+
+
+def _repair_product_lookup_decision(*, message: str, model: str | None) -> MainAgentDecision | None:
+    normalized = re.sub(r"\s+", "", message or "")
+    if not normalized:
+        return None
+    if not any(token in normalized for token in ("多少钱", "什么价", "啥价", "价格", "售价", "报价", "卖多少钱")):
+        return None
+    if not any(token in normalized for token in ("车", "车型", "商品", "电池", "配件")):
+        return None
+
+    query = _extract_product_lookup_repair_query(message)
+    return MainAgentDecision(
+        intent="product_query",
+        summary="已修正为商品资料价格查询意图。",
+        model=model,
+        tool_name="product_info_lookup",
+        arguments={"query": query, "product_type": "全部", "include_cost": False},
+    )
+
+
+def _repair_sales_detail_decision(*, message: str, model: str | None) -> MainAgentDecision | None:
+    normalized = re.sub(r"\s+", "", message or "")
+    if not normalized:
+        return None
+    if not any(token in normalized for token in ("卖过什么车", "买过什么车", "买了什么车", "卖给过什么车", "销售记录")):
+        return None
+
+    query = _extract_sales_detail_repair_query(message)
+    return MainAgentDecision(
+        intent="sales_detail_query",
+        summary="已修正为客户销售明细查询意图。",
+        model=model,
+        tool_name="sales_detail_lookup",
+        arguments={
+            "period": "this_month",
+            "document_type": "销售出库",
+            "mode": "detail",
+            "status": None,
+            "outbound_type": "全部",
+            "query": query,
+        },
+    )
+
+
+def _repair_stock_out_decision(*, message: str, model: str | None) -> MainAgentDecision | None:
+    normalized = re.sub(r"\s+", "", message or "")
+    if not normalized:
+        return None
+    if not any(token in normalized for token in ("开单", "开一单", "卖给", "批发给", "给客户出车", "给经销商出车")):
+        return None
+    if any(token in normalized for token in ("退货", "换货", "不要这辆车", "不要这台车")):
+        return None
+
+    customer_name = _extract_stock_out_customer_name(message)
+    item = _extract_stock_out_item(message, customer_name=customer_name)
+    return MainAgentDecision(
+        intent="stock_out_draft",
+        summary="已修正为销售出库草稿意图。",
+        model=model,
+        tool_name="stock_out_draft_create",
+        arguments={
+            "outbound_type": "批发" if any(token in normalized for token in ("批发", "经销商")) else "零售",
+            "customer_name": customer_name,
+            "items": [item] if item else [],
+        },
+    )
+
+
+def _repair_inventory_decision(*, message: str, model: str | None) -> MainAgentDecision | None:
+    normalized = re.sub(r"\s+", "", message or "")
+    if not normalized:
+        return None
+
+    loose_lookup_terms = ("帮我查辆车", "查辆车", "查个车", "找辆车", "看辆车", "查台车", "找台车")
+    if any(token in normalized for token in loose_lookup_terms):
+        return MainAgentDecision(
+            intent="inventory_query",
+            summary="已修正为车辆库存查询意图。",
+            model=model,
+            tool_name="vehicle_inventory_lookup",
+            arguments={"scope": "filtered", "query": None},
+        )
+
+    availability_terms = ("有货", "还有货", "还有没有", "有现车", "有没有", "库存多少", "有几台", "多少辆")
+    if _looks_like_contextual_vehicle_reference(message) and (
+        any(token in normalized for token in availability_terms)
+        or ("有" in normalized and _extract_common_color(message) is not None)
+    ):
+        return MainAgentDecision(
+            intent="inventory_query",
+            summary="已修正为上下文车辆库存查询意图。",
+            model=model,
+            tool_name="vehicle_inventory_lookup",
+            arguments={"scope": "filtered", "query": None},
+        )
+
+    if not any(token in normalized for token in availability_terms):
+        return None
+    query = _extract_inventory_repair_query(message)
+    if not query:
+        return None
+    return MainAgentDecision(
+        intent="inventory_query",
+        summary="已修正为车辆库存查询意图。",
+        model=model,
+        tool_name="vehicle_inventory_lookup",
+        arguments={"scope": "filtered", "query": query},
+    )
+
+
+def _repair_counterparty_decision(*, message: str, model: str | None) -> MainAgentDecision | None:
+    query = _extract_counterparty_repair_query(message)
+    if not query:
+        return None
+    return MainAgentDecision(
+        intent="counterparty_query",
+        summary="已修正为往来对象查询意图。",
+        model=model,
+        tool_name="counterparty_lookup",
+        arguments={
+            "query": query,
+            "role": _infer_counterparty_role_from_message(message) or "全部",
+            "include_identity": _message_asks_counterparty_identity(message),
+        },
+    )
+
+
+def _extract_purchase_arrival_query(message: str) -> str | None:
+    order_no = _extract_business_order_no(message)
+    if order_no:
+        return None
+    normalized = re.sub(r"[\s，,。.!！?？]", "", message or "")
+    for token in ("采购单", "采购下单", "订的车", "订货", "厂家", "这批货", "到货了", "到了", "送来了", "收到了", "把"):
+        normalized = normalized.replace(token, "")
+    return normalized if len(normalized) > 1 else None
+
+
+def _extract_name_before_marker(normalized_message: str, marker: str) -> str | None:
+    pattern = rf"([\u4e00-\u9fffA-Za-z0-9_\-]{{2,30}}){re.escape(marker)}"
+    match = re.search(pattern, normalized_message)
+    if not match:
+        return None
+    value = _strip_repair_query_noise(match.group(1))
+    return value or None
+
+
+def _extract_payment_method(message: str) -> str | None:
+    normalized = re.sub(r"\s+", "", message or "")
+    for token in ("微信", "支付宝", "现金", "银行卡", "转账", "对公转账"):
+        if token in normalized:
+            return token
+    return None
+
+
+def _extract_stock_out_customer_name(message: str) -> str | None:
+    normalized = re.sub(r"[\s，,。.!！?？]", "", message or "")
+    patterns = (
+        r"批发给(?P<name>.+?)(?:[一二两三四五六七八九十\d]+[辆台]|卖|出|开)",
+        r"帮(?P<name>.+?)(?:开一单|开单)",
+        r"给(?P<name>.+?)(?:开一单|开单|出车)",
+        r"卖给(?P<name>.+?)(?:[一二两三四五六七八九十\d]+[辆台]|一辆|一台|这辆|那辆|这台|那台)",
+    )
+    for pattern in patterns:
+        match = re.search(pattern, normalized)
+        if match:
+            name = _strip_repair_query_noise(match.group("name"))
+            return name or None
+    return None
+
+
+def _extract_leading_counterparty_name(message: str) -> str | None:
+    parts = [part.strip() for part in re.split(r"[\s，,。；;]+", message or "") if part.strip()]
+    if not parts:
+        return None
+    first = _strip_repair_query_noise(parts[0])
+    if not first:
+        return None
+    if _looks_like_counterparty_repair_candidate(first):
+        return first
+    return None
+
+
+def _extract_stock_out_item(message: str, *, customer_name: str | None) -> dict[str, Any]:
+    normalized = re.sub(r"[\s，,。.!！?？]", "", message or "")
+    quantity = _extract_contextual_stock_out_quantity(message) or 1
+    color = _extract_common_color(message)
+    product_query = normalized
+    for token in (
+        "帮我",
+        "帮",
+        "帮忙",
+        "批发",
+        "零售",
+        "开一单",
+        "开单",
+        "卖给",
+        "批发给",
+        "给",
+        "出车",
+        "那辆车",
+        "这辆车",
+        "那台车",
+        "这台车",
+        "那款车",
+        "这款车",
+    ):
+        product_query = product_query.replace(token, "")
+    if customer_name:
+        product_query = product_query.replace(customer_name, "")
+    if color:
+        product_query = product_query.replace(color, "")
+    product_query = re.sub(r"\d{1,3}[辆台]", "", product_query)
+    product_query = re.sub(r"[一二两三四五六七八九十][辆台]", "", product_query)
+    product_query = re.sub(r"(?:售价|价格|单价|卖价)(?:是|为|按|到|成|:|：)?\d{2,7}(?:\.\d{1,2})?(?:元)?", "", product_query)
+    product_query = _strip_repair_query_noise(product_query)
+    item: dict[str, Any] = {"product_query": product_query or None, "color": color, "quantity": quantity}
+    unit_price = _extract_contextual_unit_price(message)
+    if unit_price is not None:
+        item["unit_price"] = unit_price
+    return item
+
+
+def _extract_product_lookup_repair_query(message: str) -> str | None:
+    query = re.sub(r"[\s，,。.!！?？]", "", message or "")
+    for token in (
+        "帮我",
+        "帮忙",
+        "查一下",
+        "查下",
+        "查",
+        "看一下",
+        "看下",
+        "看看",
+        "这车多少钱",
+        "这款车多少钱",
+        "这个车多少钱",
+        "多少钱",
+        "什么价",
+        "啥价",
+        "价格",
+        "售价",
+        "报价",
+        "卖多少钱",
+        "这车",
+        "这款车",
+        "这个车",
+        "吗",
+    ):
+        query = query.replace(token, "")
+    return _strip_repair_query_noise(query) or None
+
+
+def _extract_sales_detail_repair_query(message: str) -> str | None:
+    query = re.sub(r"[\s，,。.!！?？]", "", message or "")
+    for token in (
+        "给",
+        "帮我",
+        "帮忙",
+        "查一下",
+        "查下",
+        "查",
+        "看一下",
+        "看下",
+        "看看",
+        "卖过什么车",
+        "买过什么车",
+        "买了什么车",
+        "卖给过什么车",
+        "销售记录",
+        "的",
+    ):
+        query = query.replace(token, "")
+    return _strip_repair_query_noise(query) or None
+
+
+def _extract_inventory_repair_query(message: str) -> str | None:
+    query = re.sub(r"[\s，,。.!！?？]", "", message or "")
+    for token in (
+        "帮我",
+        "帮忙",
+        "查一下",
+        "查下",
+        "查看",
+        "查",
+        "看一下",
+        "看下",
+        "看看",
+        "库存",
+        "有货吗",
+        "还有货吗",
+        "还有没有",
+        "有没有",
+        "有现车吗",
+        "有现车",
+        "库存多少",
+        "多少辆",
+        "有几台",
+        "吗",
+    ):
+        query = query.replace(token, "")
+    return _strip_repair_query_noise(query) or None
+
+
+def _extract_counterparty_repair_query(message: str) -> str | None:
+    normalized = re.sub(r"[\s，,。.!！?？]", "", message or "")
+    if not normalized:
+        return None
+    patterns = (
+        r"^(?:帮我)?(?:查一下|查下|查|找一下|找下|找)(?P<query>[\u4e00-\u9fffA-Za-z0-9_\-]{2,30})$",
+        r"^(?P<query>[\u4e00-\u9fffA-Za-z0-9_\-]{2,30})(?:是谁|是什么人|是哪位|资料|电话多少|联系方式)$",
+    )
+    for pattern in patterns:
+        match = re.search(pattern, normalized)
+        if not match:
+            continue
+        query = _strip_repair_query_noise(match.group("query"))
+        if _looks_like_counterparty_repair_candidate(query):
+            return query
+    return None
+
+
+def _looks_like_counterparty_repair_candidate(query: str | None) -> bool:
+    if not query:
+        return False
+    if query in {"你", "我", "他", "她", "它", "这个人", "那个人"}:
+        return False
+    if any(token in query for token in ("客户", "供应商", "经销商", "检测人", "检测场", "车行", "商行", "公司")):
+        return True
+    if re.fullmatch(r"[\u4e00-\u9fff]{2,4}", query):
+        common_surnames = (
+            "赵钱孙李周吴郑王冯陈褚卫蒋沈韩杨朱秦尤许何吕施张孔曹严华金魏陶姜"
+            "谢邹喻柏水窦章云苏潘葛奚范彭郎鲁韦昌马苗凤花方俞任袁柳鲍史唐"
+            "费廉岑薛雷贺倪汤滕殷罗毕郝邬安常乐于时傅皮卞齐康伍余元卜顾孟"
+            "平黄和穆萧尹姚邵汪祁毛禹狄米贝明臧计伏成戴宋庞熊纪舒屈项祝"
+            "董梁杜阮蓝闵席季麻强贾路娄江童颜郭梅盛林钟徐邱骆高夏蔡田胡"
+            "凌霍虞万支柯昝管卢莫经房裘缪干解应宗丁宣邓郁单杭洪包诸左石"
+            "崔吉龚程邢裴陆荣翁荀羊於惠甄曲家封芮羿储靳汲邴糜松井段富巫"
+            "乌焦巴弓牧隗山谷车侯宓蓬全郗班仰秋仲伊宫宁仇栾暴甘斜厉戎祖"
+            "武符刘景詹束龙叶幸司韶郜黎蓟薄印宿白怀蒲邰从鄂索咸籍赖卓蔺"
+            "屠蒙池乔阳胥能苍双闻莘党翟谭贡劳姬申扶堵冉宰郦雍郤璩桑桂濮"
+            "牛寿通边扈燕冀浦尚农温别庄晏柴瞿阎充慕连茹习宦艾鱼容向古易"
+            "慎戈廖庾终暨居衡步都耿满弘匡国文寇广禄阙东欧殳沃利蔚越夔隆"
+            "师巩厍聂晁勾敖融冷訾辛阚那简饶空曾毋沙乜养鞠须丰巢关蒯相查"
+            "后荆红游竺权逯盖益桓公"
+        )
+        return query[0] in common_surnames
+    return False
+
+
+def _extract_common_color(message: str) -> str | None:
+    colors = _extract_common_colors(message)
+    return colors[0] if colors else None
+
+
+def _extract_common_colors(message: str) -> list[str]:
+    normalized = re.sub(r"\s+", "", message or "")
+    colors: list[str] = []
+    for color in (
+        "银白",
+        "红色",
+        "黑色",
+        "白色",
+        "蓝色",
+        "绿色",
+        "灰色",
+        "黄色",
+        "金色",
+        "橙色",
+        "紫色",
+        "粉色",
+        "红",
+        "黑",
+        "白",
+        "蓝",
+        "绿",
+        "灰",
+        "黄",
+    ):
+        if color in normalized:
+            if len(color) == 1 and any(len(item) > 1 and color in item for item in colors):
+                continue
+            colors.append(color)
+    return colors
+
+
+def _strip_repair_query_noise(value: str | None) -> str:
+    text = re.sub(r"[\s，,。.!！?？]", "", value or "")
+    for token in ("请", "帮我", "帮忙", "一下", "这个", "那个", "这位", "那位", "把"):
+        text = text.replace(token, "")
+    return text.strip()
 
 
 def _looks_like_capability_help_request(message: str) -> bool:
@@ -5343,9 +11523,12 @@ def _looks_like_contextual_purchase_order_mark_inbound_reference(message: str) -
     normalized = re.sub(r"\s+", "", message or "")
     if not normalized:
         return False
-    if not any(token in normalized for token in ("采购单", "采购下单")):
+    if not any(token in normalized for token in ("采购单", "采购下单", "订的车", "订货", "厂家", "这批货")):
         return False
-    return any(token in normalized for token in ("到货", "已到货", "已入库", "标记", "设为", "改成已入库"))
+    return any(
+        token in normalized
+        for token in ("到货", "到了", "已到货", "已入库", "标记", "设为", "改成已入库", "送来了", "收到了")
+    )
 
 
 def _has_vehicle_target_arguments(arguments: dict[str, Any]) -> bool:
@@ -7107,7 +13290,7 @@ def _format_main_agent_tool_contracts() -> str:
         '- inventory_query -> vehicle_inventory_lookup，arguments {"scope":"all|filtered","query":null或"车型/颜色/车架号","include_available_frame_numbers":true或false}。'
         "用户问“库存里有啥/店里还有啥/现在有几台/库存有多少车”时 scope=all, query=null；"
         "用户问“帮我查辆车/查个车”但没说哪辆时 scope=filtered, query=null；"
-        "用户问“帮我看一下这辆车/那辆车有红色吗”且上下文不清时 scope=filtered, query=null；"
+        "用户问“帮我看一下这辆车有红色吗/帮我看一下这辆车或那辆车有红色吗”且上下文不清时 scope=filtered, query=null；"
         "用户问“金戈银白还有货吗/还有没有/有现车吗/这款车还有吗”时 scope=filtered, query 放车型和颜色线索；"
         "用户问具体车型或颜色时 scope=filtered, query 只放车型/颜色/车架号，不要放“查看/库存/多少/啥”等口语词；"
         "用户在库存弹窗里问“这个颜色库存多少/当前颜色有哪些车架号”时 query 可为空，由上下文补全车型和颜色；"
@@ -7283,7 +13466,7 @@ def _format_main_agent_tool_contracts() -> str:
         '- stock_in_confirm -> stock_in_confirm，arguments {"order_no":null或"入库单号","query":null或"供应商/车型/关键词"}。'
         "用户说“确认入库单、提交入库草稿、把 RK202605280001 正式入库、确认供应商甲那张入库草稿”且是在确认已有草稿时属于入库确认；刚列出唯一草稿后说“确认这张入库草稿/提交这张草稿”时仍用此工具，order_no 可为空由上下文补全；缺单号或对象也要选择此工具，由工具追问；确认后会写入库存和车架号台账。\n"
         '- purchase_order_mark_inbound -> purchase_order_mark_inbound，arguments {"order_no":null或"采购单号","query":null或"供应商/车型/关键词"}。'
-        "用户说“采购单到货了、这张采购单到货了、标记采购单已入库、把 CGXD202605280001 设为已入库”且是在更新采购下单到货状态时属于采购单到货标记；刚查过或列出唯一采购下单后说“这张采购单到货了/这张采购下单设为已入库”时 order_no 可为空由上下文补全；缺单号或对象也要选择此工具，由工具追问；它不新增库存，实际入库用入库单或拍照入库。\n"
+        "用户说“采购单到货了、这张采购单到货了、厂家送来了、订的车到了、这批货收到了、标记采购单已入库、把 CGXD202605280001 设为已入库”且是在更新采购下单到货状态时属于采购单到货标记；刚查过或列出唯一采购下单后说“这张采购单到货了/这张采购下单设为已入库/厂家把订的车送来了”时 order_no 可为空由上下文补全；缺单号或对象也要选择此工具，由工具追问；它不新增库存，实际入库用入库单或拍照入库。\n"
         '- purchase_return_draft -> purchase_return_draft_create，arguments {"supplier_name":null或"供应商","warehouse_name":null或"仓库","items":[{"product_query":"车型","color":null或"颜色","quantity":数量,"unit_cost":数字或null,"frame_numbers":["车架号"]}]}。'
         "用户说“采购退货、供应商退货、退给供应商、退回厂家、把当前采购退货页面保存成草稿、这单先存草稿”且是在创建单据或保存当前采购退货表单时属于采购退货草稿；缺供应商或明细也要选择此工具，由工具追问。\n"
         '- purchase_return_draft_update -> purchase_return_draft_update，arguments {"order_no":null或"采购退货单号","query":null或"供应商/车型/关键词","supplier_name":null或"新供应商","warehouse_name":null或"新仓库","items":[{"product_query":null或"车型","color":null或"颜色","quantity":数量或null,"unit_cost":数字或null,"frame_numbers":["车架号"],"remark":null或"备注"}]}。'

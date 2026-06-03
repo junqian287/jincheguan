@@ -7,10 +7,11 @@ import pytest
 from httpx import AsyncClient
 from sqlalchemy import select
 
+from app.modules.admin.application.company_settings_service import ensure_company_settings
 from app.modules.assistant.domain.memory import AssistantConversationMessage, AssistantMemory, AssistantTaskContext
-from app.modules.assistant.application import stock_in_agent_service
+from app.modules.assistant.application import main_agent_service, stock_in_agent_service
 from app.modules.assistant.application.main_agent_service import DashScopeMainAgentClient, MainAgentDecision
-from app.modules.assistant.application.tool_gateway import AssistantToolGateway
+from app.modules.assistant.application.tool_gateway import AssistantToolGateway, AssistantToolResult
 from app.modules.audit.domain.audit_log import AuditLog
 from app.modules.catalog.domain.color_group import ColorGroup
 from app.modules.catalog.domain.vehicle import Vehicle, VehicleSKU
@@ -32,6 +33,7 @@ from app.modules.assistant.application.stock_in_agent_service import (
 )
 from app.modules.identity.domain.user import User
 from app.modules.partners.domain.counterparty import Counterparty
+from app.shared.security.secret_crypto import encrypt_secret_value
 from app.shared.security.security import create_access_token, verify_password
 from tests.helpers import with_color_group
 from tests.modules.sales.test_stock_out import (
@@ -1018,9 +1020,21 @@ def _test_main_agent_decision(*, message: str, has_images: bool) -> MainAgentDec
                 "query": "测试供应商" if "测试供应商" in message else None,
             },
         )
+    purchase_order_arrival_subject = any(
+        token in message
+        for token in (
+            "采购单",
+            "采购下单",
+            "采购草稿",
+            "订的车",
+            "订货",
+            "厂家",
+            "这批货",
+        )
+    )
     if (
-        ("采购单" in message or "采购下单" in message or "采购草稿" in message)
-        and any(token in message for token in ("到货", "已入库", "标记", "设为"))
+        purchase_order_arrival_subject
+        and any(token in message for token in ("到货", "到了", "已入库", "标记", "设为", "送来了", "收到了"))
         and "入库单" not in message
     ):
         order_no_match = re.search(r"CGXD\d+", message)
@@ -1029,7 +1043,7 @@ def _test_main_agent_decision(*, message: str, has_images: bool) -> MainAgentDec
             "purchase_order_mark_inbound",
             {
                 "order_no": order_no_match.group(0) if order_no_match else None,
-                "query": "测试供应商" if "测试供应商" in message else None,
+                "query": "测试供应商" if "测试供应商" in message else ("供应商甲" if "供应商甲" in message else None),
             },
         )
     if (
@@ -2942,6 +2956,99 @@ async def test_main_agent_product_update_asks_for_missing_fields(client, db_sess
 
 
 @pytest.mark.asyncio
+async def test_main_agent_resumes_product_update_when_user_only_supplies_missing_fields(client, db_session):
+    conversation_id = "assistant-product-update-repair-pending-fields"
+    await _create_vehicle(client)
+
+    async def classify(
+        self,
+        *,
+        message,
+        has_images,
+        runtime_context=None,
+        conversation_history=None,
+        active_task_context=None,
+    ):
+        if "金戈" in message:
+            return _test_main_agent_decision(message=message, has_images=has_images)
+        return MainAgentDecision(intent="general_chat", summary="模型误判为普通闲聊", model="test-model")
+
+    monkeypatch = pytest.MonkeyPatch()
+    monkeypatch.setattr(DashScopeMainAgentClient, "classify", classify)
+    try:
+        first_res = await client.post(
+            "/api/v1/assistant/messages",
+            data={"message": "把金戈150-409D5这款车改一下", "conversation_id": conversation_id},
+        )
+        pending_context = (
+            await db_session.execute(
+                select(AssistantTaskContext).where(AssistantTaskContext.conversation_id == conversation_id)
+            )
+        ).scalar_one_or_none()
+        pending_task_type = pending_context.task_type if pending_context is not None else None
+        pending_status = pending_context.status if pending_context is not None else None
+        second_res = await client.post(
+            "/api/v1/assistant/messages",
+            data={"message": "零售价改成3500，库存预警值改成2，状态停售", "conversation_id": conversation_id},
+        )
+        before_confirm = (
+            await db_session.execute(select(Vehicle).where(Vehicle.model_name == "金戈150-409D5"))
+        ).scalar_one()
+        before_sale_price = before_confirm.sale_price
+        before_stock_warning = before_confirm.stock_warning
+        before_status = before_confirm.status
+        confirm_res = await _confirm_assistant_action(client, conversation_id)
+    finally:
+        monkeypatch.undo()
+
+    assert first_res.status_code == 200
+    assert first_res.json()["intent"] == "product_update"
+    assert "还不能更新商品资料" in first_res.json()["message"]
+    assert "要修改的商品资料" in first_res.json()["message"]
+    assert pending_context is not None
+    assert pending_task_type == "product_update"
+    assert pending_status == "waiting_for_fields"
+
+    assert second_res.status_code == 200
+    pending_body = second_res.json()
+    assert pending_body["intent"] == "product_update"
+    assert "操作：更新商品资料" in pending_body["message"]
+    assert "商品：金戈150-409D5" in pending_body["message"]
+    assert "零售价改为：3500" in pending_body["message"]
+    assert "库存预警值改为：2" in pending_body["message"]
+    assert "状态改为：停售" in pending_body["message"]
+    assert "确认后我再提交" in pending_body["message"]
+    assert any(step["action"] == "repair_pending_fields" for step in pending_body["agent_trace"])
+
+    assert float(before_sale_price) == 3200
+    assert before_stock_warning != 2
+    assert before_status == "在售"
+
+    assert confirm_res.status_code == 200
+    body = confirm_res.json()
+    assert body["intent"] == "product_update"
+    assert "已更新商品 金彭 金戈150-409D5" in body["message"]
+    assert "零售价：3500.00" in body["message"]
+    assert "库存预警值：" in body["message"]
+    assert "-> 2" in body["message"]
+    assert "状态：在售 -> 停售" in body["message"]
+
+    updated = (
+        await db_session.execute(select(Vehicle).where(Vehicle.model_name == "金戈150-409D5"))
+    ).scalar_one()
+    assert float(updated.sale_price) == 3500
+    assert updated.stock_warning == 2
+    assert updated.status == "停售"
+
+    context = (
+        await db_session.execute(
+            select(AssistantTaskContext).where(AssistantTaskContext.conversation_id == conversation_id)
+        )
+    ).scalar_one_or_none()
+    assert context is None
+
+
+@pytest.mark.asyncio
 async def test_main_agent_deletes_product_after_confirmation(client, db_session):
     await _create_vehicle(client)
 
@@ -3056,6 +3163,85 @@ async def test_main_agent_product_delete_asks_for_missing_fields(client):
 
 
 @pytest.mark.asyncio
+async def test_main_agent_resumes_product_delete_when_user_only_supplies_missing_fields(client, db_session):
+    conversation_id = "assistant-product-delete-repair-pending-fields"
+    await _create_vehicle(client)
+
+    async def classify(
+        self,
+        *,
+        message,
+        has_images,
+        runtime_context=None,
+        conversation_history=None,
+        active_task_context=None,
+    ):
+        if message == "删除商品":
+            return _test_main_agent_decision(message=message, has_images=has_images)
+        return MainAgentDecision(intent="general_chat", summary="模型误判为普通闲聊", model="test-model")
+
+    monkeypatch = pytest.MonkeyPatch()
+    monkeypatch.setattr(DashScopeMainAgentClient, "classify", classify)
+    try:
+        first_res = await client.post(
+            "/api/v1/assistant/messages",
+            data={"message": "删除商品", "conversation_id": conversation_id},
+        )
+        pending_context = (
+            await db_session.execute(
+                select(AssistantTaskContext).where(AssistantTaskContext.conversation_id == conversation_id)
+            )
+        ).scalar_one_or_none()
+        pending_task_type = pending_context.task_type if pending_context is not None else None
+        pending_status = pending_context.status if pending_context is not None else None
+        second_res = await client.post(
+            "/api/v1/assistant/messages",
+            data={"message": "金戈150-409D5", "conversation_id": conversation_id},
+        )
+        before_confirm = (
+            await db_session.execute(select(Vehicle).where(Vehicle.model_name == "金戈150-409D5"))
+        ).scalar_one_or_none()
+        confirm_res = await _confirm_assistant_action(client, conversation_id)
+    finally:
+        monkeypatch.undo()
+
+    assert first_res.status_code == 200
+    assert first_res.json()["intent"] == "product_delete"
+    assert "还不能删除商品资料" in first_res.json()["message"]
+    assert "要删除的商品或车型" in first_res.json()["message"]
+    assert pending_context is not None
+    assert pending_task_type == "product_delete"
+    assert pending_status == "waiting_for_fields"
+
+    assert second_res.status_code == 200
+    pending_body = second_res.json()
+    assert pending_body["intent"] == "product_delete"
+    assert "操作：删除商品资料" in pending_body["message"]
+    assert "商品：金戈150-409D5" in pending_body["message"]
+    assert "已有入库记录" in pending_body["message"]
+    assert "确认后我再提交" in pending_body["message"]
+    assert any(step["action"] == "repair_pending_fields" for step in pending_body["agent_trace"])
+    assert before_confirm is not None
+
+    assert confirm_res.status_code == 200
+    body = confirm_res.json()
+    assert body["intent"] == "product_delete"
+    assert "已删除商品 金彭 金戈150-409D5" in body["message"]
+
+    deleted = (
+        await db_session.execute(select(Vehicle).where(Vehicle.model_name == "金戈150-409D5"))
+    ).scalar_one_or_none()
+    assert deleted is None
+
+    context = (
+        await db_session.execute(
+            select(AssistantTaskContext).where(AssistantTaskContext.conversation_id == conversation_id)
+        )
+    ).scalar_one_or_none()
+    assert context is None
+
+
+@pytest.mark.asyncio
 async def test_main_agent_answers_vehicle_type_order_question(client):
     update_res = await client.put(
         "/api/v1/vehicles/type-orders",
@@ -3144,6 +3330,90 @@ async def test_main_agent_vehicle_type_order_update_asks_for_missing_order(clien
     assert body["intent"] == "vehicle_type_order_update"
     assert "还不能调整车型分类顺序" in body["message"]
     assert "新的顺序" in body["message"]
+
+
+@pytest.mark.asyncio
+async def test_main_agent_resumes_vehicle_type_order_update_when_user_only_supplies_missing_fields(
+    client,
+    db_session,
+):
+    conversation_id = "assistant-vehicle-type-order-update-repair-pending-fields"
+    update_res = await client.put(
+        "/api/v1/vehicles/type-orders",
+        json=[
+            {"key": "三开", "sort_order": 0},
+            {"key": "休闲", "sort_order": 1},
+            {"key": "半棚", "sort_order": 2},
+            {"key": "全棚", "sort_order": 3},
+        ],
+    )
+    assert update_res.status_code == 200
+
+    async def classify(
+        self,
+        *,
+        message,
+        has_images,
+        runtime_context=None,
+        conversation_history=None,
+        active_task_context=None,
+    ):
+        if message == "调整车型分类顺序":
+            return _test_main_agent_decision(message=message, has_images=has_images)
+        return MainAgentDecision(intent="general_chat", summary="模型误判为普通闲聊", model="test-model")
+
+    monkeypatch = pytest.MonkeyPatch()
+    monkeypatch.setattr(DashScopeMainAgentClient, "classify", classify)
+    try:
+        first_res = await client.post(
+            "/api/v1/assistant/messages",
+            data={"message": "调整车型分类顺序", "conversation_id": conversation_id},
+        )
+        pending_context = (
+            await db_session.execute(
+                select(AssistantTaskContext).where(AssistantTaskContext.conversation_id == conversation_id)
+            )
+        ).scalar_one_or_none()
+        pending_task_type = pending_context.task_type if pending_context is not None else None
+        pending_status = pending_context.status if pending_context is not None else None
+        second_res = await client.post(
+            "/api/v1/assistant/messages",
+            data={"message": "休闲排第一", "conversation_id": conversation_id},
+        )
+        before_res = await client.get("/api/v1/vehicles/type-orders")
+        confirm_res = await _confirm_assistant_action(client, conversation_id)
+    finally:
+        monkeypatch.undo()
+
+    assert first_res.status_code == 200
+    first_body = first_res.json()
+    assert first_body["intent"] == "vehicle_type_order_update"
+    assert "还不能调整车型分类顺序" in first_body["message"]
+    assert "新的顺序" in first_body["message"]
+    assert pending_context is not None
+    assert pending_task_type == "vehicle_type_order_update"
+    assert pending_status == "waiting_for_fields"
+
+    assert second_res.status_code == 200
+    pending_body = second_res.json()
+    assert pending_body["intent"] == "vehicle_type_order_update"
+    assert "调整车型分类顺序" in pending_body["message"]
+    assert "休闲 排第 1" in pending_body["message"]
+    assert "不影响库存" in pending_body["message"]
+    assert "确认后我再提交" in pending_body["message"]
+    assert any(step["action"] == "repair_pending_fields" for step in pending_body["agent_trace"])
+    assert before_res.status_code == 200
+    assert [item["key"] for item in before_res.json()] == ["三开", "休闲", "半棚", "全棚"]
+
+    assert confirm_res.status_code == 200
+    body = confirm_res.json()
+    assert body["intent"] == "vehicle_type_order_update"
+    assert "已更新车型分类顺序" in body["message"]
+    assert "当前顺序：休闲、三开、半棚、全棚" in body["message"]
+
+    list_res = await client.get("/api/v1/vehicles/type-orders")
+    assert list_res.status_code == 200
+    assert [item["key"] for item in list_res.json()] == ["休闲", "三开", "半棚", "全棚"]
 
 
 @pytest.mark.asyncio
@@ -3467,6 +3737,225 @@ async def test_main_agent_color_group_create_asks_for_missing_fields(client):
     assert "还不能创建颜色组" in body["message"]
     assert "品牌" in body["message"]
     assert "颜色组名称" in body["message"]
+
+
+@pytest.mark.asyncio
+async def test_main_agent_resumes_color_group_create_when_user_only_supplies_missing_fields(client, db_session):
+    conversation_id = "assistant-color-group-create-repair-pending-fields"
+
+    async def classify(
+        self,
+        *,
+        message,
+        has_images,
+        runtime_context=None,
+        conversation_history=None,
+        active_task_context=None,
+    ):
+        if message == "新增颜色组":
+            return _test_main_agent_decision(message=message, has_images=has_images)
+        return MainAgentDecision(intent="general_chat", summary="模型误判为普通闲聊", model="test-model")
+
+    monkeypatch = pytest.MonkeyPatch()
+    monkeypatch.setattr(DashScopeMainAgentClient, "classify", classify)
+    try:
+        first_res = await client.post(
+            "/api/v1/assistant/messages",
+            data={"message": "新增颜色组", "conversation_id": conversation_id},
+        )
+        pending_context = (
+            await db_session.execute(
+                select(AssistantTaskContext).where(AssistantTaskContext.conversation_id == conversation_id)
+            )
+        ).scalar_one_or_none()
+        pending_task_type = pending_context.task_type if pending_context is not None else None
+        pending_status = pending_context.status if pending_context is not None else None
+        second_res = await client.post(
+            "/api/v1/assistant/messages",
+            data={"message": "金彭三开颜色组，颜色白色、冰川蓝", "conversation_id": conversation_id},
+        )
+        before_confirm = (
+            await db_session.execute(
+                select(ColorGroup).where(ColorGroup.brand == "金彭", ColorGroup.name == "三开颜色组")
+            )
+        ).scalar_one_or_none()
+        confirm_res = await _confirm_assistant_action(client, conversation_id)
+    finally:
+        monkeypatch.undo()
+
+    assert first_res.status_code == 200
+    first_body = first_res.json()
+    assert first_body["intent"] == "color_group_create"
+    assert "还不能创建颜色组" in first_body["message"]
+    assert "品牌" in first_body["message"]
+    assert "颜色组名称" in first_body["message"]
+    assert pending_context is not None
+    assert pending_task_type == "color_group_create"
+    assert pending_status == "waiting_for_fields"
+
+    assert second_res.status_code == 200
+    pending_body = second_res.json()
+    assert pending_body["intent"] == "color_group_create"
+    assert "创建颜色组" in pending_body["message"]
+    assert "品牌：金彭" in pending_body["message"]
+    assert "名称：三开颜色组" in pending_body["message"]
+    assert "颜色：白色、冰川蓝" in pending_body["message"]
+    assert "确认后我再提交" in pending_body["message"]
+    assert any(step["action"] == "repair_pending_fields" for step in pending_body["agent_trace"])
+    assert before_confirm is None
+
+    assert confirm_res.status_code == 200
+    body = confirm_res.json()
+    assert body["intent"] == "color_group_create"
+    assert "已创建颜色组 金彭/三开颜色组" in body["message"]
+    assert "白色、冰川蓝" in body["message"]
+
+
+@pytest.mark.asyncio
+async def test_main_agent_resumes_color_group_update_when_user_only_supplies_missing_fields(client, db_session):
+    conversation_id = "assistant-color-group-update-repair-pending-fields"
+    create_res = await client.post(
+        "/api/v1/color-groups",
+        json={"brand": "金彭", "name": "三开颜色组", "colors": ["白色", "冰川蓝"]},
+    )
+    assert create_res.status_code == 201
+
+    async def classify(
+        self,
+        *,
+        message,
+        has_images,
+        runtime_context=None,
+        conversation_history=None,
+        active_task_context=None,
+    ):
+        if message == "修改颜色组":
+            return _test_main_agent_decision(message=message, has_images=has_images)
+        return MainAgentDecision(intent="general_chat", summary="模型误判为普通闲聊", model="test-model")
+
+    monkeypatch = pytest.MonkeyPatch()
+    monkeypatch.setattr(DashScopeMainAgentClient, "classify", classify)
+    try:
+        first_res = await client.post(
+            "/api/v1/assistant/messages",
+            data={"message": "修改颜色组", "conversation_id": conversation_id},
+        )
+        pending_context = (
+            await db_session.execute(
+                select(AssistantTaskContext).where(AssistantTaskContext.conversation_id == conversation_id)
+            )
+        ).scalar_one_or_none()
+        pending_task_type = pending_context.task_type if pending_context is not None else None
+        pending_status = pending_context.status if pending_context is not None else None
+        second_res = await client.post(
+            "/api/v1/assistant/messages",
+            data={"message": "三开颜色组加星空灰", "conversation_id": conversation_id},
+        )
+        before_list = await client.get("/api/v1/color-groups", params={"brand": "金彭"})
+        confirm_res = await _confirm_assistant_action(client, conversation_id)
+    finally:
+        monkeypatch.undo()
+
+    assert first_res.status_code == 200
+    first_body = first_res.json()
+    assert first_body["intent"] == "color_group_update"
+    assert "还不能更新颜色组" in first_body["message"]
+    assert "要修改的颜色组" in first_body["message"]
+    assert "要修改的颜色组内容" in first_body["message"]
+    assert pending_context is not None
+    assert pending_task_type == "color_group_update"
+    assert pending_status == "waiting_for_fields"
+
+    assert second_res.status_code == 200
+    pending_body = second_res.json()
+    assert pending_body["intent"] == "color_group_update"
+    assert "更新颜色组" in pending_body["message"]
+    assert "颜色组：三开颜色组" in pending_body["message"]
+    assert "新增颜色：星空灰" in pending_body["message"]
+    assert "确认后我再提交" in pending_body["message"]
+    assert any(step["action"] == "repair_pending_fields" for step in pending_body["agent_trace"])
+    assert before_list.status_code == 200
+    assert before_list.json()[0]["colors"] == ["白色", "冰川蓝"]
+
+    assert confirm_res.status_code == 200
+    body = confirm_res.json()
+    assert body["intent"] == "color_group_update"
+    assert "已更新颜色组 金彭/三开颜色组" in body["message"]
+    assert "白色、冰川蓝、星空灰" in body["message"]
+
+
+@pytest.mark.asyncio
+async def test_main_agent_resumes_color_group_delete_when_user_only_supplies_missing_fields(client, db_session):
+    conversation_id = "assistant-color-group-delete-repair-pending-fields"
+    create_res = await client.post(
+        "/api/v1/color-groups",
+        json={"brand": "金彭", "name": "三开颜色组", "colors": ["白色", "冰川蓝"]},
+    )
+    assert create_res.status_code == 201
+
+    async def classify(
+        self,
+        *,
+        message,
+        has_images,
+        runtime_context=None,
+        conversation_history=None,
+        active_task_context=None,
+    ):
+        if message == "删除颜色组":
+            return _test_main_agent_decision(message=message, has_images=has_images)
+        return MainAgentDecision(intent="general_chat", summary="模型误判为普通闲聊", model="test-model")
+
+    monkeypatch = pytest.MonkeyPatch()
+    monkeypatch.setattr(DashScopeMainAgentClient, "classify", classify)
+    try:
+        first_res = await client.post(
+            "/api/v1/assistant/messages",
+            data={"message": "删除颜色组", "conversation_id": conversation_id},
+        )
+        pending_context = (
+            await db_session.execute(
+                select(AssistantTaskContext).where(AssistantTaskContext.conversation_id == conversation_id)
+            )
+        ).scalar_one_or_none()
+        pending_task_type = pending_context.task_type if pending_context is not None else None
+        pending_status = pending_context.status if pending_context is not None else None
+        second_res = await client.post(
+            "/api/v1/assistant/messages",
+            data={"message": "三开颜色组", "conversation_id": conversation_id},
+        )
+        before_list = await client.get("/api/v1/color-groups", params={"brand": "金彭"})
+        confirm_res = await _confirm_assistant_action(client, conversation_id)
+    finally:
+        monkeypatch.undo()
+
+    assert first_res.status_code == 200
+    first_body = first_res.json()
+    assert first_body["intent"] == "color_group_delete"
+    assert "还不能删除颜色组" in first_body["message"]
+    assert "要删除的颜色组" in first_body["message"]
+    assert pending_context is not None
+    assert pending_task_type == "color_group_delete"
+    assert pending_status == "waiting_for_fields"
+
+    assert second_res.status_code == 200
+    pending_body = second_res.json()
+    assert pending_body["intent"] == "color_group_delete"
+    assert "删除颜色组" in pending_body["message"]
+    assert "颜色组：三开颜色组" in pending_body["message"]
+    assert "确认后我再提交" in pending_body["message"]
+    assert any(step["action"] == "repair_pending_fields" for step in pending_body["agent_trace"])
+    assert before_list.status_code == 200
+    assert before_list.json()[0]["name"] == "三开颜色组"
+
+    assert confirm_res.status_code == 200
+    body = confirm_res.json()
+    assert body["intent"] == "color_group_delete"
+    assert "已删除颜色组 金彭/三开颜色组" in body["message"]
+
+    list_res = await client.get("/api/v1/color-groups", params={"brand": "金彭"})
+    assert list_res.status_code == 200
+    assert list_res.json() == []
 
 
 @pytest.mark.asyncio
@@ -3953,6 +4442,75 @@ async def test_main_agent_resumes_product_create_after_missing_fields(client, db
 
 
 @pytest.mark.asyncio
+async def test_main_agent_resumes_product_create_when_user_only_supplies_missing_fields(client, db_session):
+    conversation_id = "assistant-product-create-repair-pending-fields"
+
+    async def classify(
+        self,
+        *,
+        message,
+        has_images,
+        runtime_context=None,
+        conversation_history=None,
+        active_task_context=None,
+    ):
+        if "新增车型" in message:
+            return _test_main_agent_decision(message=message, has_images=has_images)
+        return MainAgentDecision(intent="general_chat", summary="模型误判为普通闲聊", model="test-model")
+
+    monkeypatch = pytest.MonkeyPatch()
+    monkeypatch.setattr(DashScopeMainAgentClient, "classify", classify)
+    try:
+        first_res = await client.post(
+            "/api/v1/assistant/messages",
+            data={"message": "帮我新增车型金戈150-409D5", "conversation_id": conversation_id},
+        )
+        second_res = await client.post(
+            "/api/v1/assistant/messages",
+            data={
+                "message": "品牌金彭，三轮车，三开，颜色银白，售价3200，进价2600",
+                "conversation_id": conversation_id,
+            },
+        )
+        confirm_res = await _confirm_assistant_action(client, conversation_id)
+    finally:
+        monkeypatch.undo()
+
+    assert first_res.status_code == 200
+    assert "还不能创建商品资料" in first_res.json()["message"]
+
+    assert second_res.status_code == 200
+    pending_body = second_res.json()
+    assert pending_body["intent"] == "product_create"
+    assert "操作：创建整车商品资料" in pending_body["message"]
+    assert "商品：金彭 金戈150-409D5" in pending_body["message"]
+    assert "车辆大类：三轮车" in pending_body["message"]
+    assert "车型分类：三开" in pending_body["message"]
+    assert "颜色：银白" in pending_body["message"]
+    assert "确认后我再提交" in pending_body["message"]
+    assert any(step["action"] == "repair_pending_fields" for step in pending_body["agent_trace"])
+
+    assert confirm_res.status_code == 200
+    body = confirm_res.json()
+    assert body["intent"] == "product_create"
+    assert "已创建整车商品 金彭 金戈150-409D5" in body["message"]
+
+    vehicle = (
+        await db_session.execute(
+            select(Vehicle).where(
+                Vehicle.brand == "金彭",
+                Vehicle.model_name == "金戈150-409D5",
+            )
+        )
+    ).scalar_one()
+    assert vehicle.vehicle_category == "三轮车"
+    assert vehicle.vehicle_type == "三开"
+    assert float(vehicle.sale_price) == 3200
+    assert float(vehicle.cost_price) == 2600
+    assert [sku.color for sku in vehicle.skus] == ["银白"]
+
+
+@pytest.mark.asyncio
 async def test_main_agent_write_tool_is_idempotent_within_conversation(client, db_session):
     conversation_id = "assistant-product-create-idempotent"
 
@@ -4101,6 +4659,97 @@ async def test_main_agent_warehouse_create_asks_for_missing_fields(client, db_se
         await db_session.execute(select(Warehouse).where(Warehouse.name == "城南仓库"))
     ).scalars().all()
     assert not warehouses
+
+
+@pytest.mark.asyncio
+async def test_main_agent_resumes_warehouse_create_when_user_only_supplies_missing_fields(client, db_session):
+    conversation_id = "assistant-warehouse-create-repair-pending-fields"
+
+    async def classify(
+        self,
+        *,
+        message,
+        has_images,
+        runtime_context=None,
+        conversation_history=None,
+        active_task_context=None,
+    ):
+        if message == "新增仓库":
+            return _test_main_agent_decision(message=message, has_images=has_images)
+        return MainAgentDecision(intent="general_chat", summary="模型误判为普通闲聊", model="test-model")
+
+    monkeypatch = pytest.MonkeyPatch()
+    monkeypatch.setattr(DashScopeMainAgentClient, "classify", classify)
+    try:
+        first_res = await client.post(
+            "/api/v1/assistant/messages",
+            data={"message": "新增仓库", "conversation_id": conversation_id},
+        )
+        pending_context = (
+            await db_session.execute(
+                select(AssistantTaskContext).where(AssistantTaskContext.conversation_id == conversation_id)
+            )
+        ).scalar_one_or_none()
+        pending_task_type = pending_context.task_type if pending_context is not None else None
+        pending_status = pending_context.status if pending_context is not None else None
+        second_res = await client.post(
+            "/api/v1/assistant/messages",
+            data={
+                "message": "仓库名称城北仓库，联系人赵六，电话13900003333，地址城北路9号，设为默认仓库",
+                "conversation_id": conversation_id,
+            },
+        )
+        before_confirm = (
+            await db_session.execute(select(Warehouse).where(Warehouse.name == "城北仓库"))
+        ).scalar_one_or_none()
+        confirm_res = await _confirm_assistant_action(client, conversation_id)
+    finally:
+        monkeypatch.undo()
+
+    assert first_res.status_code == 200
+    assert first_res.json()["intent"] == "warehouse_create"
+    assert "还不能创建仓库" in first_res.json()["message"]
+    assert "仓库名称" in first_res.json()["message"]
+    assert pending_context is not None
+    assert pending_task_type == "warehouse_create"
+    assert pending_status == "waiting_for_fields"
+
+    assert second_res.status_code == 200
+    pending_body = second_res.json()
+    assert pending_body["intent"] == "warehouse_create"
+    assert "操作：创建仓库" in pending_body["message"]
+    assert "名称：城北仓库" in pending_body["message"]
+    assert "联系人：赵六" in pending_body["message"]
+    assert "电话：13900003333" in pending_body["message"]
+    assert "地址：城北路9号" in pending_body["message"]
+    assert "设为默认：是" in pending_body["message"]
+    assert "确认后我再提交" in pending_body["message"]
+    assert any(step["action"] == "repair_pending_fields" for step in pending_body["agent_trace"])
+    assert before_confirm is None
+
+    assert confirm_res.status_code == 200
+    body = confirm_res.json()
+    assert body["intent"] == "warehouse_create"
+    assert "已创建仓库 城北仓库" in body["message"]
+    assert "默认仓库：是" in body["message"]
+    assert "联系人：赵六" in body["message"]
+    assert "电话：13900003333" in body["message"]
+    assert "地址：城北路9号" in body["message"]
+
+    warehouse = (
+        await db_session.execute(select(Warehouse).where(Warehouse.name == "城北仓库"))
+    ).scalar_one()
+    assert warehouse.contact_name == "赵六"
+    assert warehouse.contact_phone == "13900003333"
+    assert warehouse.address == "城北路9号"
+    assert warehouse.is_default is True
+
+    context = (
+        await db_session.execute(
+            select(AssistantTaskContext).where(AssistantTaskContext.conversation_id == conversation_id)
+        )
+    ).scalar_one_or_none()
+    assert context is None
 
 
 @pytest.mark.asyncio
@@ -4320,6 +4969,112 @@ async def test_main_agent_warehouse_update_asks_for_missing_fields(client, db_se
 
 
 @pytest.mark.asyncio
+async def test_main_agent_resumes_warehouse_update_when_user_only_supplies_missing_fields(client, db_session):
+    conversation_id = "assistant-warehouse-update-repair-pending-fields"
+    create_res = await client.post(
+        "/api/v1/warehouses",
+        json={
+            "name": "城南仓库",
+            "contact_name": "王五",
+            "contact_phone": "13900002222",
+            "address": "城南路8号",
+            "status": "启用",
+            "is_default": False,
+        },
+    )
+    assert create_res.status_code == 201
+
+    async def classify(
+        self,
+        *,
+        message,
+        has_images,
+        runtime_context=None,
+        conversation_history=None,
+        active_task_context=None,
+    ):
+        if "城南仓库" in message:
+            return _test_main_agent_decision(message=message, has_images=has_images)
+        return MainAgentDecision(intent="general_chat", summary="模型误判为普通闲聊", model="test-model")
+
+    monkeypatch = pytest.MonkeyPatch()
+    monkeypatch.setattr(DashScopeMainAgentClient, "classify", classify)
+    try:
+        first_res = await client.post(
+            "/api/v1/assistant/messages",
+            data={"message": "改一下城南仓库", "conversation_id": conversation_id},
+        )
+        pending_context = (
+            await db_session.execute(
+                select(AssistantTaskContext).where(AssistantTaskContext.conversation_id == conversation_id)
+            )
+        ).scalar_one_or_none()
+        pending_task_type = pending_context.task_type if pending_context is not None else None
+        pending_status = pending_context.status if pending_context is not None else None
+        second_res = await client.post(
+            "/api/v1/assistant/messages",
+            data={
+                "message": "联系人李四，电话13900003333，地址人民路2号",
+                "conversation_id": conversation_id,
+            },
+        )
+        before_confirm = (
+            await db_session.execute(select(Warehouse).where(Warehouse.name == "城南仓库"))
+        ).scalar_one()
+        before_contact_name = before_confirm.contact_name
+        before_contact_phone = before_confirm.contact_phone
+        before_address = before_confirm.address
+        confirm_res = await _confirm_assistant_action(client, conversation_id)
+    finally:
+        monkeypatch.undo()
+
+    assert first_res.status_code == 200
+    assert first_res.json()["intent"] == "warehouse_update"
+    assert "还不能更新仓库" in first_res.json()["message"]
+    assert "要修改的仓库资料" in first_res.json()["message"]
+    assert pending_context is not None
+    assert pending_task_type == "warehouse_update"
+    assert pending_status == "waiting_for_fields"
+
+    assert second_res.status_code == 200
+    pending_body = second_res.json()
+    assert pending_body["intent"] == "warehouse_update"
+    assert "操作：更新仓库" in pending_body["message"]
+    assert "仓库：城南仓库" in pending_body["message"]
+    assert "联系人改为：李四" in pending_body["message"]
+    assert "电话改为：13900003333" in pending_body["message"]
+    assert "地址改为：人民路2号" in pending_body["message"]
+    assert "确认后我再提交" in pending_body["message"]
+    assert any(step["action"] == "repair_pending_fields" for step in pending_body["agent_trace"])
+
+    assert before_contact_name == "王五"
+    assert before_contact_phone == "13900002222"
+    assert before_address == "城南路8号"
+
+    assert confirm_res.status_code == 200
+    body = confirm_res.json()
+    assert body["intent"] == "warehouse_update"
+    assert "已更新仓库 城南仓库" in body["message"]
+    assert "联系人：李四" in body["message"]
+    assert "电话：13900003333" in body["message"]
+    assert "地址：人民路2号" in body["message"]
+
+    updated = (
+        await db_session.execute(select(Warehouse).where(Warehouse.name == "城南仓库"))
+    ).scalar_one()
+    assert updated.contact_name == "李四"
+    assert updated.contact_phone == "13900003333"
+    assert updated.address == "人民路2号"
+
+    context = (
+        await db_session.execute(
+            select(AssistantTaskContext).where(AssistantTaskContext.conversation_id == conversation_id)
+        )
+    ).scalar_one_or_none()
+    assert context is None
+
+
+@pytest.mark.asyncio
 async def test_main_agent_deletes_warehouse_after_confirmation(client, db_session):
     create_res = await client.post(
         "/api/v1/warehouses",
@@ -4453,6 +5208,95 @@ async def test_main_agent_warehouse_delete_asks_for_missing_fields(client):
     assert body["intent"] == "warehouse_delete"
     assert "还不能删除仓库" in body["message"]
     assert "要删除的仓库" in body["message"]
+
+
+@pytest.mark.asyncio
+async def test_main_agent_resumes_warehouse_delete_when_user_only_supplies_missing_fields(client, db_session):
+    conversation_id = "assistant-warehouse-delete-repair-pending-fields"
+    create_res = await client.post(
+        "/api/v1/warehouses",
+        json={
+            "name": "城南仓库",
+            "contact_name": "王五",
+            "contact_phone": "13900002222",
+            "address": "城南路8号",
+            "status": "启用",
+            "is_default": False,
+        },
+    )
+    assert create_res.status_code == 201
+
+    async def classify(
+        self,
+        *,
+        message,
+        has_images,
+        runtime_context=None,
+        conversation_history=None,
+        active_task_context=None,
+    ):
+        if message == "删除仓库":
+            return _test_main_agent_decision(message=message, has_images=has_images)
+        return MainAgentDecision(intent="general_chat", summary="模型误判为普通闲聊", model="test-model")
+
+    monkeypatch = pytest.MonkeyPatch()
+    monkeypatch.setattr(DashScopeMainAgentClient, "classify", classify)
+    try:
+        first_res = await client.post(
+            "/api/v1/assistant/messages",
+            data={"message": "删除仓库", "conversation_id": conversation_id},
+        )
+        pending_context = (
+            await db_session.execute(
+                select(AssistantTaskContext).where(AssistantTaskContext.conversation_id == conversation_id)
+            )
+        ).scalar_one_or_none()
+        pending_task_type = pending_context.task_type if pending_context is not None else None
+        pending_status = pending_context.status if pending_context is not None else None
+        second_res = await client.post(
+            "/api/v1/assistant/messages",
+            data={"message": "城南仓库", "conversation_id": conversation_id},
+        )
+        before_confirm = (
+            await db_session.execute(select(Warehouse).where(Warehouse.name == "城南仓库"))
+        ).scalar_one_or_none()
+        confirm_res = await _confirm_assistant_action(client, conversation_id)
+    finally:
+        monkeypatch.undo()
+
+    assert first_res.status_code == 200
+    assert first_res.json()["intent"] == "warehouse_delete"
+    assert "还不能删除仓库" in first_res.json()["message"]
+    assert "要删除的仓库" in first_res.json()["message"]
+    assert pending_context is not None
+    assert pending_task_type == "warehouse_delete"
+    assert pending_status == "waiting_for_fields"
+
+    assert second_res.status_code == 200
+    pending_body = second_res.json()
+    assert pending_body["intent"] == "warehouse_delete"
+    assert "操作：删除仓库" in pending_body["message"]
+    assert "仓库：城南仓库" in pending_body["message"]
+    assert "确认后我再提交" in pending_body["message"]
+    assert any(step["action"] == "repair_pending_fields" for step in pending_body["agent_trace"])
+    assert before_confirm is not None
+
+    assert confirm_res.status_code == 200
+    body = confirm_res.json()
+    assert body["intent"] == "warehouse_delete"
+    assert "已删除仓库 城南仓库" in body["message"]
+
+    deleted = (
+        await db_session.execute(select(Warehouse).where(Warehouse.name == "城南仓库"))
+    ).scalar_one_or_none()
+    assert deleted is None
+
+    context = (
+        await db_session.execute(
+            select(AssistantTaskContext).where(AssistantTaskContext.conversation_id == conversation_id)
+        )
+    ).scalar_one_or_none()
+    assert context is None
 
 
 @pytest.mark.asyncio
@@ -4671,6 +5515,108 @@ async def test_main_agent_inventory_unit_transfer_asks_for_missing_fields(client
 
 
 @pytest.mark.asyncio
+async def test_main_agent_resumes_inventory_unit_transfer_when_user_only_supplies_missing_fields(
+    client,
+    db_session,
+):
+    conversation_id = "assistant-inventory-unit-transfer-repair-pending-fields"
+    create_warehouse_res = await client.post(
+        "/api/v1/warehouses",
+        json={
+            "name": "北区仓",
+            "status": "启用",
+            "is_default": False,
+        },
+    )
+    assert create_warehouse_res.status_code == 201
+
+    vehicle = await create_vehicle_with_sku(client)
+    sku_id = vehicle["skus"][0]["id"]
+    frame_number = "AIUNITTRANSFER031"
+    await confirm_stock_in(client, sku_id, [frame_number])
+
+    async def classify(
+        self,
+        *,
+        message,
+        has_images,
+        runtime_context=None,
+        conversation_history=None,
+        active_task_context=None,
+    ):
+        if message == "调拨库存车辆":
+            return _test_main_agent_decision(message=message, has_images=has_images)
+        return MainAgentDecision(intent="general_chat", summary="模型误判为普通闲聊", model="test-model")
+
+    monkeypatch = pytest.MonkeyPatch()
+    monkeypatch.setattr(DashScopeMainAgentClient, "classify", classify)
+    try:
+        first_res = await client.post(
+            "/api/v1/assistant/messages",
+            data={"message": "调拨库存车辆", "conversation_id": conversation_id},
+        )
+        pending_context = (
+            await db_session.execute(
+                select(AssistantTaskContext).where(AssistantTaskContext.conversation_id == conversation_id)
+            )
+        ).scalar_one_or_none()
+        pending_task_type = pending_context.task_type if pending_context is not None else None
+        pending_status = pending_context.status if pending_context is not None else None
+        second_res = await client.post(
+            "/api/v1/assistant/messages",
+            data={
+                "message": f"车架号 {frame_number}，调到北区仓",
+                "conversation_id": conversation_id,
+            },
+        )
+        unit = (
+            await db_session.execute(select(VehicleUnit).where(VehicleUnit.frame_number == frame_number))
+        ).scalar_one()
+        await db_session.refresh(unit)
+        before_warehouse = unit.warehouse_name
+        confirm_res = await _confirm_assistant_action(client, conversation_id)
+    finally:
+        monkeypatch.undo()
+
+    assert first_res.status_code == 200
+    first_body = first_res.json()
+    assert first_body["intent"] == "inventory_unit_transfer"
+    assert "还不能调拨库存车辆" in first_body["message"]
+    assert "要调拨的车架号或车辆线索" in first_body["message"]
+    assert "目标仓库" in first_body["message"]
+    assert pending_context is not None
+    assert pending_task_type == "inventory_unit_transfer"
+    assert pending_status == "waiting_for_fields"
+
+    assert second_res.status_code == 200
+    pending_body = second_res.json()
+    assert pending_body["intent"] == "inventory_unit_transfer"
+    assert "库存车辆调拨" in pending_body["message"]
+    assert f"车辆：{frame_number}" in pending_body["message"]
+    assert "目标仓库：北区仓" in pending_body["message"]
+    assert "确认后我再提交" in pending_body["message"]
+    assert any(step["action"] == "repair_pending_fields" for step in pending_body["agent_trace"])
+    assert before_warehouse == "主仓库"
+
+    assert confirm_res.status_code == 200
+    body = confirm_res.json()
+    assert body["intent"] == "inventory_unit_transfer"
+    assert "已调拨库存车辆" in body["message"]
+    assert "目标仓库：北区仓" in body["message"]
+    assert frame_number in body["message"]
+
+    await db_session.refresh(unit)
+    assert unit.warehouse_name == "北区仓"
+
+    context = (
+        await db_session.execute(
+            select(AssistantTaskContext).where(AssistantTaskContext.conversation_id == conversation_id)
+        )
+    ).scalar_one_or_none()
+    assert context is None
+
+
+@pytest.mark.asyncio
 async def test_main_agent_stocktakes_inventory_after_confirmation(client, db_session):
     vehicle = await create_vehicle_with_sku(client)
     sku_id = vehicle["skus"][0]["id"]
@@ -4851,6 +5797,98 @@ async def test_main_agent_inventory_stocktake_asks_for_missing_fields(client):
 
 
 @pytest.mark.asyncio
+async def test_main_agent_resumes_inventory_stocktake_when_user_only_supplies_missing_fields(
+    client,
+    db_session,
+):
+    conversation_id = "assistant-inventory-stocktake-repair-pending-fields"
+    vehicle = await create_vehicle_with_sku(client)
+    sku_id = vehicle["skus"][0]["id"]
+    await confirm_stock_in(client, sku_id, ["LBUDWDTE2T1888831", "LBUDWDTE2T1888832"])
+
+    async def classify(
+        self,
+        *,
+        message,
+        has_images,
+        runtime_context=None,
+        conversation_history=None,
+        active_task_context=None,
+    ):
+        if message == "盘点库存":
+            return _test_main_agent_decision(message=message, has_images=has_images)
+        return MainAgentDecision(intent="general_chat", summary="模型误判为普通闲聊", model="test-model")
+
+    monkeypatch = pytest.MonkeyPatch()
+    monkeypatch.setattr(DashScopeMainAgentClient, "classify", classify)
+    try:
+        first_res = await client.post(
+            "/api/v1/assistant/messages",
+            data={"message": "盘点库存", "conversation_id": conversation_id},
+        )
+        pending_context = (
+            await db_session.execute(
+                select(AssistantTaskContext).where(AssistantTaskContext.conversation_id == conversation_id)
+            )
+        ).scalar_one_or_none()
+        pending_task_type = pending_context.task_type if pending_context is not None else None
+        pending_status = pending_context.status if pending_context is not None else None
+        second_res = await client.post(
+            "/api/v1/assistant/messages",
+            data={
+                "message": f"{vehicle['model_name']} 灰色实际还有3辆，备注盘盈1台",
+                "conversation_id": conversation_id,
+            },
+        )
+        sku = await db_session.get(VehicleSKU, uuid.UUID(sku_id))
+        assert sku is not None
+        before_stock = sku.stock
+        confirm_res = await _confirm_assistant_action(client, conversation_id)
+    finally:
+        monkeypatch.undo()
+
+    assert first_res.status_code == 200
+    first_body = first_res.json()
+    assert first_body["intent"] == "inventory_stocktake"
+    assert "还不能盘点库存" in first_body["message"]
+    assert "要盘点的车型或商品" in first_body["message"]
+    assert "盘点后的实际库存数量" in first_body["message"]
+    assert pending_context is not None
+    assert pending_task_type == "inventory_stocktake"
+    assert pending_status == "waiting_for_fields"
+
+    assert second_res.status_code == 200
+    pending_body = second_res.json()
+    assert pending_body["intent"] == "inventory_stocktake"
+    assert "库存盘点" in pending_body["message"]
+    assert f"商品：{vehicle['model_name']}" in pending_body["message"]
+    assert "颜色：灰色" in pending_body["message"]
+    assert "盘点后实际库存：3" in pending_body["message"]
+    assert "备注：盘盈1台" in pending_body["message"]
+    assert "确认后我再提交" in pending_body["message"]
+    assert any(step["action"] == "repair_pending_fields" for step in pending_body["agent_trace"])
+    assert before_stock == 2
+
+    assert confirm_res.status_code == 200
+    body = confirm_res.json()
+    assert body["intent"] == "inventory_stocktake"
+    assert "已完成库存盘点" in body["message"]
+    assert "盘点库存：3 辆" in body["message"]
+    assert "库存变化：+1 辆" in body["message"]
+    assert "备注：盘盈1台" in body["message"]
+
+    await db_session.refresh(sku)
+    assert sku.stock == 3
+
+    context = (
+        await db_session.execute(
+            select(AssistantTaskContext).where(AssistantTaskContext.conversation_id == conversation_id)
+        )
+    ).scalar_one_or_none()
+    assert context is None
+
+
+@pytest.mark.asyncio
 async def test_main_agent_returns_capability_help(client):
     async def classify(self, *, message, has_images):
         return _test_main_agent_decision(message=message, has_images=has_images)
@@ -4938,6 +5976,80 @@ async def test_main_agent_greeting_returns_natural_reply_when_model_unavailable(
     body = res.json()
     assert body["intent"] == "unknown"
     assert body["message"] == "AI 助手暂时不能用，请检查大模型 API Key 和模型配置后再试。"
+
+
+@pytest.mark.asyncio
+async def test_main_agent_uses_company_assistant_api_key(client, db_session, monkeypatch):
+    raw_key = "dummy-main-agent-company-key-1234"
+    owner_user_id = uuid.UUID("4d7db27f-1fcb-4a7e-99a8-6a67e3e4c100")
+    settings_item = await ensure_company_settings(db_session, owner_user_id=owner_user_id)
+    settings_item.assistant_api_key_cipher = encrypt_secret_value(raw_key)
+    await db_session.flush()
+
+    seen_api_keys: dict[str, str | None] = {"classify": None, "reply": None}
+
+    async def classify(
+        self,
+        *,
+        message,
+        has_images,
+        runtime_context=None,
+        conversation_history=None,
+        active_task_context=None,
+    ):
+        seen_api_keys["classify"] = getattr(self, "api_key", None)
+        return MainAgentDecision(intent="general_chat", summary="问候", model="test-model")
+
+    async def reply_general(self, *, message, conversation_history=None):
+        seen_api_keys["reply"] = getattr(self, "api_key", None)
+        return "你好，我是金车管 AI 助手。"
+
+    monkeypatch.setattr(main_agent_service.settings, "DASHSCOPE_API_KEY", None)
+    monkeypatch.setattr(DashScopeMainAgentClient, "classify", classify)
+    monkeypatch.setattr(DashScopeMainAgentClient, "reply_general", reply_general)
+
+    res = await client.post("/api/v1/assistant/messages", data={"message": "你好"})
+
+    assert res.status_code == 200
+    body = res.json()
+    assert body["intent"] == "general_chat"
+    assert "金车管 AI 助手" in body["message"]
+    assert seen_api_keys == {"classify": raw_key, "reply": raw_key}
+
+
+@pytest.mark.asyncio
+async def test_main_agent_does_not_use_environment_assistant_api_key(client, db_session, monkeypatch):
+    owner_user_id = uuid.UUID("4d7db27f-1fcb-4a7e-99a8-6a67e3e4c100")
+    settings_item = await ensure_company_settings(db_session, owner_user_id=owner_user_id)
+    settings_item.assistant_api_key_cipher = None
+    await db_session.flush()
+
+    seen_api_keys: dict[str, str | None] = {"classify": "unset", "reply": "unset"}
+
+    async def classify(
+        self,
+        *,
+        message,
+        has_images,
+        runtime_context=None,
+        conversation_history=None,
+        active_task_context=None,
+    ):
+        seen_api_keys["classify"] = getattr(self, "api_key", None)
+        return MainAgentDecision(intent="general_chat", summary="问候", model="test-model")
+
+    async def reply_general(self, *, message, conversation_history=None):
+        seen_api_keys["reply"] = getattr(self, "api_key", None)
+        return "你好，我是金车管 AI 助手。"
+
+    monkeypatch.setattr(main_agent_service.settings, "DASHSCOPE_API_KEY", "dummy-env-key")
+    monkeypatch.setattr(DashScopeMainAgentClient, "classify", classify)
+    monkeypatch.setattr(DashScopeMainAgentClient, "reply_general", reply_general)
+
+    res = await client.post("/api/v1/assistant/messages", data={"message": "你好"})
+
+    assert res.status_code == 200
+    assert seen_api_keys == {"classify": None, "reply": None}
 
 
 @pytest.mark.asyncio
@@ -5243,6 +6355,133 @@ async def test_main_agent_blocks_non_ev_parts_inventory_even_when_model_maps_to_
     assert body["intent"] == "unknown"
     assert "我是金车管的 AI 助手" in body["message"]
     assert "不属于我的业务范围" in body["message"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "message, expected_intent, expected_tool, expected_arguments, expected_item",
+    [
+        (
+            "帮我查辆车",
+            "inventory_query",
+            "vehicle_inventory_lookup",
+            {"scope": "filtered", "query": None},
+            None,
+        ),
+        (
+            "这辆车有红色吗",
+            "inventory_query",
+            "vehicle_inventory_lookup",
+            {"scope": "filtered", "query": None},
+            None,
+        ),
+        (
+            "张三是谁",
+            "counterparty_query",
+            "counterparty_lookup",
+            {"query": "张三", "role": "全部", "include_identity": False},
+            None,
+        ),
+        (
+            "金戈150-409D5 这车多少钱",
+            "product_query",
+            "product_info_lookup",
+            {"query": "金戈150-409D5", "product_type": "全部", "include_cost": False},
+            None,
+        ),
+        (
+            "给张三卖过什么车",
+            "sales_detail_query",
+            "sales_detail_lookup",
+            {
+                "period": "this_month",
+                "document_type": "销售出库",
+                "mode": "detail",
+                "outbound_type": "全部",
+                "query": "张三",
+            },
+            None,
+        ),
+        (
+            "张三尾款还差多少",
+            "receivable_payable_query",
+            "receivable_payable_lookup",
+            {"entry_type": "收入", "counterparty_name": "张三"},
+            None,
+        ),
+        (
+            "张三尾款微信收了",
+            "financial_record_pay",
+            "financial_record_pay",
+            {"entry_type": "收入", "counterparty_name": "张三", "payment_method": "微信", "pay_full": True},
+            None,
+        ),
+        (
+            "帮张三开一单雅迪红色那辆车",
+            "stock_out_draft",
+            "stock_out_draft_create",
+            {"outbound_type": "零售", "customer_name": "张三"},
+            {"product_query": "雅迪", "color": "红色", "quantity": 1},
+        ),
+        (
+            "厂家把订的车送来了",
+            "purchase_order_mark_inbound",
+            "purchase_order_mark_inbound",
+            {"order_no": None, "query": None},
+            None,
+        ),
+    ],
+)
+async def test_main_agent_repairs_obvious_business_intent_when_model_returns_no_tool(
+    client,
+    message,
+    expected_intent,
+    expected_tool,
+    expected_arguments,
+    expected_item,
+):
+    async def classify(
+        self,
+        *,
+        message,
+        has_images,
+        runtime_context=None,
+        conversation_history=None,
+        active_task_context=None,
+    ):
+        return MainAgentDecision(intent="general_chat", summary="模型误判为普通闲聊", model="test-model")
+
+    async def reply_general(self, *, message, conversation_history=None):
+        raise AssertionError("明显业务意图不应进入自由闲聊回复")
+
+    calls: list[dict] = []
+
+    async def execute(self, *, tool_name, arguments, request):
+        calls.append({"tool_name": tool_name, "arguments": arguments})
+        return AssistantToolResult(status="completed", message=f"called {tool_name}")
+
+    monkeypatch = pytest.MonkeyPatch()
+    monkeypatch.setattr(DashScopeMainAgentClient, "classify", classify)
+    monkeypatch.setattr(DashScopeMainAgentClient, "reply_general", reply_general)
+    monkeypatch.setattr(AssistantToolGateway, "execute", execute)
+    try:
+        res = await client.post("/api/v1/assistant/messages", data={"message": message})
+    finally:
+        monkeypatch.undo()
+
+    assert res.status_code == 200
+    body = res.json()
+    assert body["intent"] == expected_intent
+    assert body["message"] == f"called {expected_tool}"
+    assert [call["tool_name"] for call in calls] == [expected_tool]
+    for key, value in expected_arguments.items():
+        assert calls[0]["arguments"].get(key) == value
+    if expected_item is not None:
+        items = calls[0]["arguments"].get("items")
+        assert isinstance(items, list) and items
+        for key, value in expected_item.items():
+            assert items[0].get(key) == value
+    assert any(step["action"] == "repair_business_intent" for step in body["agent_trace"])
 
 
 @pytest.mark.asyncio
@@ -6254,6 +7493,167 @@ async def test_main_agent_knowledge_create_asks_for_missing_content(client):
 
 
 @pytest.mark.asyncio
+async def test_main_agent_resumes_knowledge_create_when_user_only_supplies_missing_fields(
+    client,
+    db_session,
+):
+    conversation_id = "assistant-knowledge-create-repair-pending-fields"
+
+    async def classify(
+        self,
+        *,
+        message,
+        has_images,
+        runtime_context=None,
+        conversation_history=None,
+        active_task_context=None,
+    ):
+        if message == "记一条知识，标题交车 SOP":
+            return _test_main_agent_decision(message=message, has_images=has_images)
+        return MainAgentDecision(intent="general_chat", summary="模型误判为普通闲聊", model="test-model")
+
+    monkeypatch = pytest.MonkeyPatch()
+    monkeypatch.setattr(DashScopeMainAgentClient, "classify", classify)
+    try:
+        first_res = await client.post(
+            "/api/v1/assistant/messages",
+            data={"message": "记一条知识，标题交车 SOP", "conversation_id": conversation_id},
+        )
+        pending_context = (
+            await db_session.execute(
+                select(AssistantTaskContext).where(AssistantTaskContext.conversation_id == conversation_id)
+            )
+        ).scalar_one_or_none()
+        pending_task_type = pending_context.task_type if pending_context is not None else None
+        pending_status = pending_context.status if pending_context is not None else None
+        second_res = await client.post(
+            "/api/v1/assistant/messages",
+            data={"message": "内容交车前必须核对电池编号", "conversation_id": conversation_id},
+        )
+        before_list = await client.get("/api/v1/assistant/knowledge")
+        confirm_res = await _confirm_assistant_action(client, conversation_id)
+    finally:
+        monkeypatch.undo()
+
+    assert first_res.status_code == 200
+    first_body = first_res.json()
+    assert first_body["intent"] == "knowledge_create"
+    assert "还不能保存 AI 知识" in first_body["message"]
+    assert "知识内容" in first_body["message"]
+    assert pending_context is not None
+    assert pending_task_type == "knowledge_create"
+    assert pending_status == "waiting_for_fields"
+
+    assert second_res.status_code == 200
+    pending_body = second_res.json()
+    assert pending_body["intent"] == "knowledge_create"
+    assert "保存 AI 知识" in pending_body["message"]
+    assert "交车 SOP" in pending_body["message"]
+    assert "交车前必须核对电池编号" in pending_body["message"]
+    assert "确认后我再提交" in pending_body["message"]
+    assert any(step["action"] == "repair_pending_fields" for step in pending_body["agent_trace"])
+
+    assert before_list.status_code == 200
+    before_keys = {item["key"] for item in before_list.json()["items"]}
+    assert "交车SOP" not in before_keys
+
+    assert confirm_res.status_code == 200
+    body = confirm_res.json()
+    assert body["intent"] == "knowledge_create"
+    assert "已保存 AI 知识：交车 SOP" in body["message"]
+
+    list_res = await client.get("/api/v1/assistant/knowledge")
+    assert list_res.status_code == 200
+    item = next(item for item in list_res.json()["items"] if item["key"] == "交车SOP")
+    assert item["title"] == "交车 SOP"
+
+
+@pytest.mark.asyncio
+async def test_main_agent_resumes_knowledge_delete_when_user_only_supplies_missing_fields(
+    client,
+    db_session,
+):
+    conversation_id = "assistant-knowledge-delete-repair-pending-fields"
+    create_res = await client.post(
+        "/api/v1/assistant/knowledge",
+        json={
+            "key": "交车SOP",
+            "title": "交车 SOP",
+            "content": "交车前必须核对电池编号。",
+            "tags": ["SOP", "交车"],
+        },
+    )
+    assert create_res.status_code == 200
+
+    async def classify(
+        self,
+        *,
+        message,
+        has_images,
+        runtime_context=None,
+        conversation_history=None,
+        active_task_context=None,
+    ):
+        if message == "删除知识":
+            return _test_main_agent_decision(message=message, has_images=has_images)
+        return MainAgentDecision(intent="general_chat", summary="模型误判为普通闲聊", model="test-model")
+
+    monkeypatch = pytest.MonkeyPatch()
+    monkeypatch.setattr(DashScopeMainAgentClient, "classify", classify)
+    try:
+        first_res = await client.post(
+            "/api/v1/assistant/messages",
+            data={"message": "删除知识", "conversation_id": conversation_id},
+        )
+        pending_context = (
+            await db_session.execute(
+                select(AssistantTaskContext).where(AssistantTaskContext.conversation_id == conversation_id)
+            )
+        ).scalar_one_or_none()
+        pending_task_type = pending_context.task_type if pending_context is not None else None
+        pending_status = pending_context.status if pending_context is not None else None
+        second_res = await client.post(
+            "/api/v1/assistant/messages",
+            data={"message": "交车 SOP", "conversation_id": conversation_id},
+        )
+        before_list = await client.get("/api/v1/assistant/knowledge")
+        confirm_res = await _confirm_assistant_action(client, conversation_id)
+    finally:
+        monkeypatch.undo()
+
+    assert first_res.status_code == 200
+    first_body = first_res.json()
+    assert first_body["intent"] == "knowledge_delete"
+    assert "还不能删除 AI 知识" in first_body["message"]
+    assert "要删除的知识标题或键" in first_body["message"]
+    assert pending_context is not None
+    assert pending_task_type == "knowledge_delete"
+    assert pending_status == "waiting_for_fields"
+
+    assert second_res.status_code == 200
+    pending_body = second_res.json()
+    assert pending_body["intent"] == "knowledge_delete"
+    assert "删除 AI 知识" in pending_body["message"]
+    assert "交车SOP" in pending_body["message"]
+    assert "确认后我再提交" in pending_body["message"]
+    assert any(step["action"] == "repair_pending_fields" for step in pending_body["agent_trace"])
+
+    assert before_list.status_code == 200
+    before_keys = {item["key"] for item in before_list.json()["items"]}
+    assert "交车SOP" in before_keys
+
+    assert confirm_res.status_code == 200
+    body = confirm_res.json()
+    assert body["intent"] == "knowledge_delete"
+    assert "已删除 AI 知识" in body["message"]
+
+    list_res = await client.get("/api/v1/assistant/knowledge")
+    assert list_res.status_code == 200
+    keys = {item["key"] for item in list_res.json()["items"]}
+    assert "交车SOP" not in keys
+
+
+@pytest.mark.asyncio
 async def test_assistant_knowledge_write_requires_business_settings_permission(client):
     warehouse_headers = await _create_staff_headers(
         client,
@@ -6758,6 +8158,107 @@ async def test_main_agent_financial_record_asks_for_missing_fields(client, db_se
 
 
 @pytest.mark.asyncio
+async def test_main_agent_resumes_financial_record_create_when_user_only_supplies_missing_fields(client, db_session):
+    conversation_id = "assistant-financial-record-create-repair-pending-fields"
+
+    async def classify(
+        self,
+        *,
+        message,
+        has_images,
+        runtime_context=None,
+        conversation_history=None,
+        active_task_context=None,
+    ):
+        if "记一笔" in message:
+            return _test_main_agent_decision(message=message, has_images=has_images)
+        return MainAgentDecision(intent="general_chat", summary="模型误判为普通闲聊", model="test-model")
+
+    monkeypatch = pytest.MonkeyPatch()
+    monkeypatch.setattr(DashScopeMainAgentClient, "classify", classify)
+    try:
+        first_res = await client.post(
+            "/api/v1/assistant/messages",
+            data={"message": "记一笔收入", "conversation_id": conversation_id},
+        )
+        pending_context = (
+            await db_session.execute(
+                select(AssistantTaskContext).where(AssistantTaskContext.conversation_id == conversation_id)
+            )
+        ).scalar_one_or_none()
+        pending_task_type = pending_context.task_type if pending_context is not None else None
+        pending_status = pending_context.status if pending_context is not None else None
+        second_res = await client.post(
+            "/api/v1/assistant/messages",
+            data={
+                "message": "零售收款800，张三客户，现金",
+                "conversation_id": conversation_id,
+            },
+        )
+        before_confirm = (
+            await db_session.execute(
+                select(FinancialRecord).where(
+                    FinancialRecord.counterparty_name == "张三客户",
+                    FinancialRecord.category == "零售收款",
+                )
+            )
+        ).scalar_one_or_none()
+        confirm_res = await _confirm_assistant_action(client, conversation_id)
+    finally:
+        monkeypatch.undo()
+
+    assert first_res.status_code == 200
+    assert first_res.json()["intent"] == "financial_record_create"
+    assert "还不能创建财务收支记录" in first_res.json()["message"]
+    assert "收支分类" in first_res.json()["message"]
+    assert "金额" in first_res.json()["message"]
+    assert pending_context is not None
+    assert pending_task_type == "financial_record_create"
+    assert pending_status == "waiting_for_fields"
+
+    assert second_res.status_code == 200
+    pending_body = second_res.json()
+    assert pending_body["intent"] == "financial_record_create"
+    assert "操作：创建财务收支记录" in pending_body["message"]
+    assert "类型：收入" in pending_body["message"]
+    assert "分类：零售收款" in pending_body["message"]
+    assert "金额：800" in pending_body["message"]
+    assert "往来对象：张三客户" in pending_body["message"]
+    assert "支付方式：现金" in pending_body["message"]
+    assert "确认后我再提交" in pending_body["message"]
+    assert any(step["action"] == "repair_pending_fields" for step in pending_body["agent_trace"])
+    assert before_confirm is None
+
+    assert confirm_res.status_code == 200
+    body = confirm_res.json()
+    assert body["intent"] == "financial_record_create"
+    assert "已创建收入记录" in body["message"]
+    assert "分类：零售收款" in body["message"]
+    assert "金额：800.00 元" in body["message"]
+    assert "往来对象：张三客户" in body["message"]
+    assert "支付方式：现金" in body["message"]
+
+    record = (
+        await db_session.execute(
+            select(FinancialRecord).where(
+                FinancialRecord.counterparty_name == "张三客户",
+                FinancialRecord.category == "零售收款",
+            )
+        )
+    ).scalar_one()
+    assert record.entry_type == "收入"
+    assert str(record.amount) == "800.00"
+    assert record.payment_method == "现金"
+
+    context = (
+        await db_session.execute(
+            select(AssistantTaskContext).where(AssistantTaskContext.conversation_id == conversation_id)
+        )
+    ).scalar_one_or_none()
+    assert context is None
+
+
+@pytest.mark.asyncio
 async def test_main_agent_updates_financial_record_after_confirmation(client, db_session):
     create_res = await client.post(
         "/api/v1/financial-records",
@@ -6905,6 +8406,114 @@ async def test_main_agent_financial_record_update_asks_for_missing_fields(client
     assert "要修改的财务记录内容" in body["message"]
     records = (await db_session.execute(select(FinancialRecord))).scalars().all()
     assert not records
+
+
+@pytest.mark.asyncio
+async def test_main_agent_resumes_financial_record_update_when_user_only_supplies_missing_fields(
+    client,
+    db_session,
+):
+    conversation_id = "assistant-financial-record-update-repair-pending-fields"
+    create_res = await client.post(
+        "/api/v1/financial-records",
+        json={
+            "entry_type": "收入",
+            "category": "零售收款",
+            "amount": 2500,
+            "counterparty_name": "张三客户",
+            "payment_method": "现金",
+            "status": "已结清",
+            "remark": "原备注",
+        },
+    )
+    assert create_res.status_code == 201
+    record = create_res.json()
+    record_id = uuid.UUID(record["id"])
+    record_no = record["record_no"]
+
+    async def classify(
+        self,
+        *,
+        message,
+        has_images,
+        runtime_context=None,
+        conversation_history=None,
+        active_task_context=None,
+    ):
+        if record_no in message:
+            return _test_main_agent_decision(message=message, has_images=has_images)
+        return MainAgentDecision(intent="general_chat", summary="模型误判为普通闲聊", model="test-model")
+
+    monkeypatch = pytest.MonkeyPatch()
+    monkeypatch.setattr(DashScopeMainAgentClient, "classify", classify)
+    try:
+        first_res = await client.post(
+            "/api/v1/assistant/messages",
+            data={
+                "message": f"把 {record_no} 那笔财务流水改一下",
+                "conversation_id": conversation_id,
+            },
+        )
+        pending_context = (
+            await db_session.execute(
+                select(AssistantTaskContext).where(AssistantTaskContext.conversation_id == conversation_id)
+            )
+        ).scalar_one_or_none()
+        pending_task_type = pending_context.task_type if pending_context is not None else None
+        pending_status = pending_context.status if pending_context is not None else None
+        second_res = await client.post(
+            "/api/v1/assistant/messages",
+            data={"message": "金额改成2800，备注已核对", "conversation_id": conversation_id},
+        )
+        before_confirm = (
+            await db_session.execute(select(FinancialRecord).where(FinancialRecord.id == record_id))
+        ).scalar_one()
+        before_amount = before_confirm.amount
+        before_remark = before_confirm.remark
+        confirm_res = await _confirm_assistant_action(client, conversation_id)
+    finally:
+        monkeypatch.undo()
+
+    assert first_res.status_code == 200
+    assert first_res.json()["intent"] == "financial_record_update"
+    assert "还不能更新财务收支记录" in first_res.json()["message"]
+    assert "要修改的财务记录内容" in first_res.json()["message"]
+    assert pending_context is not None
+    assert pending_task_type == "financial_record_update"
+    assert pending_status == "waiting_for_fields"
+
+    assert second_res.status_code == 200
+    pending_body = second_res.json()
+    assert pending_body["intent"] == "financial_record_update"
+    assert "操作：更新财务收支记录" in pending_body["message"]
+    assert f"对象/记录：{record_no}" in pending_body["message"]
+    assert "金额改为：2800" in pending_body["message"]
+    assert "备注改为：已核对" in pending_body["message"]
+    assert "确认后我再提交" in pending_body["message"]
+    assert any(step["action"] == "repair_pending_fields" for step in pending_body["agent_trace"])
+
+    assert str(before_amount) == "2500.00"
+    assert before_remark == "原备注"
+
+    assert confirm_res.status_code == 200
+    body = confirm_res.json()
+    assert body["intent"] == "financial_record_update"
+    assert f"已更新财务收支记录 {record_no}" in body["message"]
+    assert "金额：2500.00 -> 2800.00 元" in body["message"]
+    assert "备注：已核对" in body["message"]
+
+    updated = (
+        await db_session.execute(select(FinancialRecord).where(FinancialRecord.id == record_id))
+    ).scalar_one()
+    assert str(updated.amount) == "2800.00"
+    assert updated.remark == "已核对"
+
+    context = (
+        await db_session.execute(
+            select(AssistantTaskContext).where(AssistantTaskContext.conversation_id == conversation_id)
+        )
+    ).scalar_one_or_none()
+    assert context is None
 
 
 @pytest.mark.asyncio
@@ -7099,6 +8708,102 @@ async def test_main_agent_financial_record_delete_asks_for_missing_target(client
     assert "要删除的财务记录" in body["message"]
     records = (await db_session.execute(select(FinancialRecord))).scalars().all()
     assert not records
+
+
+@pytest.mark.asyncio
+async def test_main_agent_resumes_financial_record_delete_when_user_only_supplies_missing_fields(
+    client,
+    db_session,
+):
+    conversation_id = "assistant-financial-record-delete-repair-pending-fields"
+    create_res = await client.post(
+        "/api/v1/financial-records",
+        json={
+            "entry_type": "支出",
+            "category": "运费",
+            "amount": 120,
+            "counterparty_name": "张三客户",
+            "payment_method": "现金",
+            "status": "已结清",
+        },
+    )
+    assert create_res.status_code == 201
+    record = create_res.json()
+    record_id = uuid.UUID(record["id"])
+    record_no = record["record_no"]
+
+    async def classify(
+        self,
+        *,
+        message,
+        has_images,
+        runtime_context=None,
+        conversation_history=None,
+        active_task_context=None,
+    ):
+        if "删" in message or "删除" in message:
+            return _test_main_agent_decision(message=message, has_images=has_images)
+        return MainAgentDecision(intent="general_chat", summary="模型误判为普通闲聊", model="test-model")
+
+    monkeypatch = pytest.MonkeyPatch()
+    monkeypatch.setattr(DashScopeMainAgentClient, "classify", classify)
+    try:
+        first_res = await client.post(
+            "/api/v1/assistant/messages",
+            data={"message": "删掉那笔财务流水", "conversation_id": conversation_id},
+        )
+        pending_context = (
+            await db_session.execute(
+                select(AssistantTaskContext).where(AssistantTaskContext.conversation_id == conversation_id)
+            )
+        ).scalar_one_or_none()
+        pending_task_type = pending_context.task_type if pending_context is not None else None
+        pending_status = pending_context.status if pending_context is not None else None
+
+        second_res = await client.post(
+            "/api/v1/assistant/messages",
+            data={"message": record_no, "conversation_id": conversation_id},
+        )
+        before_confirm = (
+            await db_session.execute(select(FinancialRecord).where(FinancialRecord.id == record_id))
+        ).scalar_one_or_none()
+        confirm_res = await _confirm_assistant_action(client, conversation_id)
+    finally:
+        monkeypatch.undo()
+
+    assert first_res.status_code == 200
+    assert first_res.json()["intent"] == "financial_record_delete"
+    assert "还不能删除财务收支记录" in first_res.json()["message"]
+    assert "要删除的财务记录" in first_res.json()["message"]
+    assert pending_context is not None
+    assert pending_task_type == "financial_record_delete"
+    assert pending_status == "waiting_for_fields"
+
+    assert second_res.status_code == 200
+    pending_body = second_res.json()
+    assert pending_body["intent"] == "financial_record_delete"
+    assert "操作：删除财务收支记录" in pending_body["message"]
+    assert f"对象/记录：{record_no}" in pending_body["message"]
+    assert "确认后我再提交" in pending_body["message"]
+    assert any(step["action"] == "repair_pending_fields" for step in pending_body["agent_trace"])
+    assert before_confirm is not None
+
+    assert confirm_res.status_code == 200
+    body = confirm_res.json()
+    assert body["intent"] == "financial_record_delete"
+    assert f"已删除财务收支记录 {record_no}" in body["message"]
+
+    deleted = (
+        await db_session.execute(select(FinancialRecord).where(FinancialRecord.id == record_id))
+    ).scalar_one_or_none()
+    assert deleted is None
+
+    context = (
+        await db_session.execute(
+            select(AssistantTaskContext).where(AssistantTaskContext.conversation_id == conversation_id)
+        )
+    ).scalar_one_or_none()
+    assert context is None
 
 
 @pytest.mark.asyncio
@@ -7512,6 +9217,107 @@ async def test_main_agent_financial_record_pay_asks_for_missing_fields(client, d
 
 
 @pytest.mark.asyncio
+async def test_main_agent_resumes_financial_record_pay_when_user_only_supplies_missing_fields(client, db_session):
+    conversation_id = "assistant-financial-pay-repair-pending-fields"
+    create_res = await client.post(
+        "/api/v1/financial-records",
+        json={
+            "entry_type": "收入",
+            "category": "零售收款",
+            "amount": 800,
+            "counterparty_name": "张三客户",
+            "status": "未结清",
+        },
+    )
+    assert create_res.status_code == 201
+    record = create_res.json()
+    record_id = uuid.UUID(record["id"])
+
+    async def classify(
+        self,
+        *,
+        message,
+        has_images,
+        runtime_context=None,
+        conversation_history=None,
+        active_task_context=None,
+    ):
+        if "尾款" in message:
+            return _test_main_agent_decision(message=message, has_images=has_images)
+        return MainAgentDecision(intent="general_chat", summary="模型误判为普通闲聊", model="test-model")
+
+    monkeypatch = pytest.MonkeyPatch()
+    monkeypatch.setattr(DashScopeMainAgentClient, "classify", classify)
+    try:
+        first_res = await client.post(
+            "/api/v1/assistant/messages",
+            data={"message": "张三尾款收了", "conversation_id": conversation_id},
+        )
+        pending_context = (
+            await db_session.execute(
+                select(AssistantTaskContext).where(AssistantTaskContext.conversation_id == conversation_id)
+            )
+        ).scalar_one_or_none()
+        pending_task_type = pending_context.task_type if pending_context is not None else None
+        pending_status = pending_context.status if pending_context is not None else None
+        second_res = await client.post(
+            "/api/v1/assistant/messages",
+            data={"message": "微信", "conversation_id": conversation_id},
+        )
+        before_confirm = (
+            await db_session.execute(select(FinancialRecord).where(FinancialRecord.id == record_id))
+        ).scalar_one()
+        before_status = before_confirm.status
+        before_payment_method = before_confirm.payment_method
+        confirm_res = await _confirm_assistant_action(client, conversation_id)
+    finally:
+        monkeypatch.undo()
+
+    assert first_res.status_code == 200
+    assert first_res.json()["intent"] == "financial_record_pay"
+    assert "还不能登记收款" in first_res.json()["message"]
+    assert "支付方式" in first_res.json()["message"]
+    assert pending_context is not None
+    assert pending_task_type == "financial_record_pay"
+    assert pending_status == "waiting_for_fields"
+
+    assert second_res.status_code == 200
+    pending_body = second_res.json()
+    assert pending_body["intent"] == "financial_record_pay"
+    assert "操作：登记收入收款" in pending_body["message"]
+    assert "对象/记录：张三客户" in pending_body["message"]
+    assert "金额：按未结清金额结清" in pending_body["message"]
+    assert "支付方式：微信" in pending_body["message"]
+    assert "确认后我再提交" in pending_body["message"]
+    assert any(step["action"] == "repair_pending_fields" for step in pending_body["agent_trace"])
+
+    assert before_status == "未结清"
+    assert before_payment_method is None
+
+    assert confirm_res.status_code == 200
+    body = confirm_res.json()
+    assert body["intent"] == "financial_record_pay"
+    assert "已登记收款" in body["message"]
+    assert record["record_no"] in body["message"]
+    assert "状态：已结清" in body["message"]
+    assert "支付方式：微信" in body["message"]
+
+    collected = (
+        await db_session.execute(select(FinancialRecord).where(FinancialRecord.id == record_id))
+    ).scalar_one()
+    assert collected.status == "已结清"
+    assert str(collected.amount) == "800.00"
+    assert collected.payment_method == "微信"
+
+    context = (
+        await db_session.execute(
+            select(AssistantTaskContext).where(AssistantTaskContext.conversation_id == conversation_id)
+        )
+    ).scalar_one_or_none()
+    assert context is None
+
+
+@pytest.mark.asyncio
 async def test_main_agent_answers_account_query(client):
     await create_account(client, name="门店微信")
 
@@ -7705,6 +9511,95 @@ async def test_main_agent_account_create_asks_for_missing_fields(client, db_sess
 
 
 @pytest.mark.asyncio
+async def test_main_agent_resumes_account_create_when_user_only_supplies_missing_fields(client, db_session):
+    conversation_id = "assistant-account-create-repair-pending-fields"
+
+    async def classify(
+        self,
+        *,
+        message,
+        has_images,
+        runtime_context=None,
+        conversation_history=None,
+        active_task_context=None,
+    ):
+        if message == "新增账户":
+            return _test_main_agent_decision(message=message, has_images=has_images)
+        return MainAgentDecision(intent="general_chat", summary="模型误判为普通闲聊", model="test-model")
+
+    monkeypatch = pytest.MonkeyPatch()
+    monkeypatch.setattr(DashScopeMainAgentClient, "classify", classify)
+    try:
+        first_res = await client.post(
+            "/api/v1/assistant/messages",
+            data={"message": "新增账户", "conversation_id": conversation_id},
+        )
+        pending_context = (
+            await db_session.execute(
+                select(AssistantTaskContext).where(AssistantTaskContext.conversation_id == conversation_id)
+            )
+        ).scalar_one_or_none()
+        pending_task_type = pending_context.task_type if pending_context is not None else None
+        pending_status = pending_context.status if pending_context is not None else None
+        second_res = await client.post(
+            "/api/v1/assistant/messages",
+            data={
+                "message": "账户名称门店支付宝，类型支付宝，余额200，户名金车管门店",
+                "conversation_id": conversation_id,
+            },
+        )
+        before_confirm = (
+            await db_session.execute(select(Account).where(Account.name == "门店支付宝"))
+        ).scalar_one_or_none()
+        confirm_res = await _confirm_assistant_action(client, conversation_id)
+    finally:
+        monkeypatch.undo()
+
+    assert first_res.status_code == 200
+    assert first_res.json()["intent"] == "account_create"
+    assert "还不能创建资金账户" in first_res.json()["message"]
+    assert "账户名称" in first_res.json()["message"]
+    assert "账户类型" in first_res.json()["message"]
+    assert pending_context is not None
+    assert pending_task_type == "account_create"
+    assert pending_status == "waiting_for_fields"
+
+    assert second_res.status_code == 200
+    pending_body = second_res.json()
+    assert pending_body["intent"] == "account_create"
+    assert "操作：创建资金账户" in pending_body["message"]
+    assert "名称：门店支付宝" in pending_body["message"]
+    assert "类型：支付宝" in pending_body["message"]
+    assert "初始余额：200" in pending_body["message"]
+    assert "户名：金车管门店" in pending_body["message"]
+    assert "确认后我再提交" in pending_body["message"]
+    assert any(step["action"] == "repair_pending_fields" for step in pending_body["agent_trace"])
+    assert before_confirm is None
+
+    assert confirm_res.status_code == 200
+    body = confirm_res.json()
+    assert body["intent"] == "account_create"
+    assert "已创建资金账户 门店支付宝" in body["message"]
+    assert "类型：支付宝" in body["message"]
+    assert "余额：200.00 元" in body["message"]
+    assert "户名：金车管门店" in body["message"]
+
+    account = (
+        await db_session.execute(select(Account).where(Account.name == "门店支付宝"))
+    ).scalar_one()
+    assert account.account_type == "支付宝"
+    assert float(account.balance) == 200
+    assert account.account_holder == "金车管门店"
+
+    context = (
+        await db_session.execute(
+            select(AssistantTaskContext).where(AssistantTaskContext.conversation_id == conversation_id)
+        )
+    ).scalar_one_or_none()
+    assert context is None
+
+
+@pytest.mark.asyncio
 async def test_main_agent_updates_account_after_confirmation(client, db_session):
     account = await create_account(client, name="门店微信")
 
@@ -7876,6 +9771,101 @@ async def test_main_agent_account_update_asks_for_missing_fields(client, db_sess
 
 
 @pytest.mark.asyncio
+async def test_main_agent_resumes_account_update_when_user_only_supplies_missing_fields(client, db_session):
+    conversation_id = "assistant-account-update-repair-pending-fields"
+    account = await create_account(client, name="门店微信")
+
+    async def classify(
+        self,
+        *,
+        message,
+        has_images,
+        runtime_context=None,
+        conversation_history=None,
+        active_task_context=None,
+    ):
+        if "门店微信" in message:
+            return _test_main_agent_decision(message=message, has_images=has_images)
+        return MainAgentDecision(intent="general_chat", summary="模型误判为普通闲聊", model="test-model")
+
+    monkeypatch = pytest.MonkeyPatch()
+    monkeypatch.setattr(DashScopeMainAgentClient, "classify", classify)
+    try:
+        first_res = await client.post(
+            "/api/v1/assistant/messages",
+            data={"message": "改一下门店微信账户", "conversation_id": conversation_id},
+        )
+        pending_context = (
+            await db_session.execute(
+                select(AssistantTaskContext).where(AssistantTaskContext.conversation_id == conversation_id)
+            )
+        ).scalar_one_or_none()
+        pending_task_type = pending_context.task_type if pending_context is not None else None
+        pending_status = pending_context.status if pending_context is not None else None
+        second_res = await client.post(
+            "/api/v1/assistant/messages",
+            data={
+                "message": "户名金车管门店，机构工行，停用",
+                "conversation_id": conversation_id,
+            },
+        )
+        before_confirm = (
+            await db_session.execute(select(Account).where(Account.name == account["name"]))
+        ).scalar_one()
+        before_status = before_confirm.status
+        before_institution_name = before_confirm.institution_name
+        before_account_holder = before_confirm.account_holder
+        confirm_res = await _confirm_assistant_action(client, conversation_id)
+    finally:
+        monkeypatch.undo()
+
+    assert first_res.status_code == 200
+    assert first_res.json()["intent"] == "account_update"
+    assert "还不能更新资金账户" in first_res.json()["message"]
+    assert "要修改的账户资料" in first_res.json()["message"]
+    assert pending_context is not None
+    assert pending_task_type == "account_update"
+    assert pending_status == "waiting_for_fields"
+
+    assert second_res.status_code == 200
+    pending_body = second_res.json()
+    assert pending_body["intent"] == "account_update"
+    assert "操作：更新资金账户" in pending_body["message"]
+    assert "账户：门店微信" in pending_body["message"]
+    assert "机构改为：工行" in pending_body["message"]
+    assert "户名改为：金车管门店" in pending_body["message"]
+    assert "状态改为：停用" in pending_body["message"]
+    assert "确认后我再提交" in pending_body["message"]
+    assert any(step["action"] == "repair_pending_fields" for step in pending_body["agent_trace"])
+
+    assert before_status == "启用"
+    assert before_institution_name is None
+    assert before_account_holder is None
+
+    assert confirm_res.status_code == 200
+    body = confirm_res.json()
+    assert body["intent"] == "account_update"
+    assert "已更新资金账户 门店微信" in body["message"]
+    assert "机构：工行" in body["message"]
+    assert "户名：金车管门店" in body["message"]
+    assert "状态：启用 -> 停用" in body["message"]
+
+    updated = (
+        await db_session.execute(select(Account).where(Account.name == account["name"]))
+    ).scalar_one()
+    assert updated.institution_name == "工行"
+    assert updated.account_holder == "金车管门店"
+    assert updated.status == "停用"
+
+    context = (
+        await db_session.execute(
+            select(AssistantTaskContext).where(AssistantTaskContext.conversation_id == conversation_id)
+        )
+    ).scalar_one_or_none()
+    assert context is None
+
+
+@pytest.mark.asyncio
 async def test_main_agent_adjusts_account_balance_after_confirmation(client, db_session):
     account = await create_account(client, name="门店微信")
 
@@ -7994,6 +9984,94 @@ async def test_main_agent_account_adjust_asks_for_missing_fields(client):
     assert "要调整的资金账户" in body["message"]
     assert "调整方向" in body["message"]
     assert "调整金额" in body["message"]
+
+
+@pytest.mark.asyncio
+async def test_main_agent_resumes_account_adjust_when_user_only_supplies_missing_fields(client, db_session):
+    conversation_id = "assistant-account-adjust-repair-pending-fields"
+    account = await create_account(client, name="门店微信")
+
+    async def classify(
+        self,
+        *,
+        message,
+        has_images,
+        runtime_context=None,
+        conversation_history=None,
+        active_task_context=None,
+    ):
+        if "门店微信" in message:
+            return _test_main_agent_decision(message=message, has_images=has_images)
+        return MainAgentDecision(intent="general_chat", summary="模型误判为普通闲聊", model="test-model")
+
+    monkeypatch = pytest.MonkeyPatch()
+    monkeypatch.setattr(DashScopeMainAgentClient, "classify", classify)
+    try:
+        first_res = await client.post(
+            "/api/v1/assistant/messages",
+            data={"message": "门店微信账户余额调整", "conversation_id": conversation_id},
+        )
+        pending_context = (
+            await db_session.execute(
+                select(AssistantTaskContext).where(AssistantTaskContext.conversation_id == conversation_id)
+            )
+        ).scalar_one_or_none()
+        pending_task_type = pending_context.task_type if pending_context is not None else None
+        pending_status = pending_context.status if pending_context is not None else None
+        second_res = await client.post(
+            "/api/v1/assistant/messages",
+            data={"message": "加100，备注盘点调整", "conversation_id": conversation_id},
+        )
+        before_confirm = (
+            await db_session.execute(select(Account).where(Account.name == account["name"]))
+        ).scalar_one()
+        before_balance = before_confirm.balance
+        confirm_res = await _confirm_assistant_action(client, conversation_id)
+    finally:
+        monkeypatch.undo()
+
+    assert first_res.status_code == 200
+    assert first_res.json()["intent"] == "account_adjust"
+    assert "还不能调整账户余额" in first_res.json()["message"]
+    assert "调整方向" in first_res.json()["message"]
+    assert "调整金额" in first_res.json()["message"]
+    assert pending_context is not None
+    assert pending_task_type == "account_adjust"
+    assert pending_status == "waiting_for_fields"
+
+    assert second_res.status_code == 200
+    pending_body = second_res.json()
+    assert pending_body["intent"] == "account_adjust"
+    assert "操作：调整账户余额" in pending_body["message"]
+    assert "账户：门店微信" in pending_body["message"]
+    assert "方向：收入" in pending_body["message"]
+    assert "金额：100" in pending_body["message"]
+    assert "备注：盘点调整" in pending_body["message"]
+    assert "确认后我再提交" in pending_body["message"]
+    assert any(step["action"] == "repair_pending_fields" for step in pending_body["agent_trace"])
+
+    assert before_balance == 0
+
+    assert confirm_res.status_code == 200
+    body = confirm_res.json()
+    assert body["intent"] == "account_adjust"
+    assert "已调整资金账户 门店微信" in body["message"]
+    assert "方向：收入" in body["message"]
+    assert "金额：100.00 元" in body["message"]
+    assert "余额：0.00 元 -> 100.00 元" in body["message"]
+    assert "备注：盘点调整" in body["message"]
+
+    updated = (
+        await db_session.execute(select(Account).where(Account.name == account["name"]))
+    ).scalar_one()
+    assert str(updated.balance) == "100.00"
+
+    context = (
+        await db_session.execute(
+            select(AssistantTaskContext).where(AssistantTaskContext.conversation_id == conversation_id)
+        )
+    ).scalar_one_or_none()
+    assert context is None
 
 
 @pytest.mark.asyncio
@@ -8136,6 +10214,78 @@ async def test_main_agent_profile_update_asks_for_missing_fields(client):
 
 
 @pytest.mark.asyncio
+async def test_main_agent_resumes_profile_update_when_user_only_supplies_missing_fields(client, db_session):
+    conversation_id = "assistant-profile-update-repair-pending-fields"
+    admin_user = (
+        await db_session.execute(select(User).where(User.username == "admin"))
+    ).scalar_one()
+    assert admin_user.phone != "13900005555"
+
+    async def classify(
+        self,
+        *,
+        message,
+        has_images,
+        runtime_context=None,
+        conversation_history=None,
+        active_task_context=None,
+    ):
+        if message == "改一下我的资料":
+            return _test_main_agent_decision(message=message, has_images=has_images)
+        return MainAgentDecision(intent="general_chat", summary="模型误判为普通闲聊", model="test-model")
+
+    monkeypatch = pytest.MonkeyPatch()
+    monkeypatch.setattr(DashScopeMainAgentClient, "classify", classify)
+    try:
+        first_res = await client.post(
+            "/api/v1/assistant/messages",
+            data={"message": "改一下我的资料", "conversation_id": conversation_id},
+        )
+        pending_context = (
+            await db_session.execute(
+                select(AssistantTaskContext).where(AssistantTaskContext.conversation_id == conversation_id)
+            )
+        ).scalar_one_or_none()
+        pending_task_type = pending_context.task_type if pending_context is not None else None
+        pending_status = pending_context.status if pending_context is not None else None
+        second_res = await client.post(
+            "/api/v1/assistant/messages",
+            data={"message": "手机号改成13900005555", "conversation_id": conversation_id},
+        )
+        await db_session.refresh(admin_user)
+        phone_before_confirm = admin_user.phone
+        confirm_res = await _confirm_assistant_action(client, conversation_id)
+    finally:
+        monkeypatch.undo()
+
+    assert first_res.status_code == 200
+    first_body = first_res.json()
+    assert first_body["intent"] == "profile_update"
+    assert "还不能更新当前账号资料" in first_body["message"]
+    assert "要修改的账号资料" in first_body["message"]
+    assert pending_context is not None
+    assert pending_task_type == "profile_update"
+    assert pending_status == "waiting_for_fields"
+
+    assert second_res.status_code == 200
+    pending_body = second_res.json()
+    assert pending_body["intent"] == "profile_update"
+    assert "更新当前账号资料" in pending_body["message"]
+    assert "手机号改为：13900005555" in pending_body["message"]
+    assert "确认后我再提交" in pending_body["message"]
+    assert any(step["action"] == "repair_pending_fields" for step in pending_body["agent_trace"])
+    assert phone_before_confirm != "13900005555"
+
+    assert confirm_res.status_code == 200
+    body = confirm_res.json()
+    assert body["intent"] == "profile_update"
+    assert "已更新当前账号资料" in body["message"]
+
+    await db_session.refresh(admin_user)
+    assert admin_user.phone == "13900005555"
+
+
+@pytest.mark.asyncio
 async def test_main_agent_updates_current_password_after_confirmation(client, db_session):
     admin_user = (
         await db_session.execute(select(User).where(User.username == "admin"))
@@ -8200,6 +10350,88 @@ async def test_main_agent_profile_password_update_asks_for_missing_fields(client
     assert "还不能修改当前账号密码" in body["message"]
     assert "当前密码" in body["message"]
     assert "新密码" in body["message"]
+
+
+@pytest.mark.asyncio
+async def test_main_agent_resumes_profile_password_update_when_user_only_supplies_missing_fields(
+    client,
+    db_session,
+):
+    conversation_id = "assistant-profile-password-update-repair-pending-fields"
+    admin_user = (
+        await db_session.execute(select(User).where(User.username == "admin"))
+    ).scalar_one()
+    assert verify_password("admin123", admin_user.password_hash or "")
+
+    async def classify(
+        self,
+        *,
+        message,
+        has_images,
+        runtime_context=None,
+        conversation_history=None,
+        active_task_context=None,
+    ):
+        if message == "我想改一下我的密码":
+            return _test_main_agent_decision(message=message, has_images=has_images)
+        return MainAgentDecision(intent="general_chat", summary="模型误判为普通闲聊", model="test-model")
+
+    monkeypatch = pytest.MonkeyPatch()
+    monkeypatch.setattr(DashScopeMainAgentClient, "classify", classify)
+    try:
+        first_res = await client.post(
+            "/api/v1/assistant/messages",
+            data={"message": "我想改一下我的密码", "conversation_id": conversation_id},
+        )
+        pending_context = (
+            await db_session.execute(
+                select(AssistantTaskContext).where(AssistantTaskContext.conversation_id == conversation_id)
+            )
+        ).scalar_one_or_none()
+        pending_task_type = pending_context.task_type if pending_context is not None else None
+        pending_status = pending_context.status if pending_context is not None else None
+        second_res = await client.post(
+            "/api/v1/assistant/messages",
+            data={"message": "当前密码 admin123，新密码 Admin-pass-2026", "conversation_id": conversation_id},
+        )
+        await db_session.refresh(admin_user)
+        old_password_still_valid = verify_password("admin123", admin_user.password_hash or "")
+        confirm_res = await _confirm_assistant_action(client, conversation_id)
+    finally:
+        monkeypatch.undo()
+
+    assert first_res.status_code == 200
+    first_body = first_res.json()
+    assert first_body["intent"] == "profile_password_update"
+    assert "还不能修改当前账号密码" in first_body["message"]
+    assert "当前密码" in first_body["message"]
+    assert "新密码" in first_body["message"]
+    assert pending_context is not None
+    assert pending_task_type == "profile_password_update"
+    assert pending_status == "waiting_for_fields"
+
+    assert second_res.status_code == 200
+    pending_body = second_res.json()
+    assert pending_body["intent"] == "profile_password_update"
+    assert "修改当前账号密码" in pending_body["message"]
+    assert "当前密码：已填写" in pending_body["message"]
+    assert "新密码：已填写" in pending_body["message"]
+    assert "admin123" not in pending_body["message"]
+    assert "Admin-pass-2026" not in pending_body["message"]
+    assert "确认后我再提交" in pending_body["message"]
+    assert any(step["action"] == "repair_pending_fields" for step in pending_body["agent_trace"])
+    assert old_password_still_valid
+
+    assert confirm_res.status_code == 200
+    body = confirm_res.json()
+    assert body["intent"] == "profile_password_update"
+    assert "已修改当前账号密码" in body["message"]
+    assert "admin123" not in body["message"]
+    assert "Admin-pass-2026" not in body["message"]
+
+    await db_session.refresh(admin_user)
+    assert verify_password("Admin-pass-2026", admin_user.password_hash or "")
+    assert not verify_password("admin123", admin_user.password_hash or "")
 
 
 @pytest.mark.asyncio
@@ -9407,6 +11639,92 @@ async def test_main_agent_admin_user_create_asks_for_missing_fields(client, db_s
 
 
 @pytest.mark.asyncio
+async def test_main_agent_resumes_admin_user_create_when_user_only_supplies_missing_fields(client, db_session):
+    conversation_id = "assistant-admin-user-create-repair-pending-fields"
+
+    async def classify(
+        self,
+        *,
+        message,
+        has_images,
+        runtime_context=None,
+        conversation_history=None,
+        active_task_context=None,
+    ):
+        if message == "新增后台账号":
+            return _test_main_agent_decision(message=message, has_images=has_images)
+        return MainAgentDecision(intent="general_chat", summary="模型误判为普通闲聊", model="test-model")
+
+    monkeypatch = pytest.MonkeyPatch()
+    monkeypatch.setattr(DashScopeMainAgentClient, "classify", classify)
+    try:
+        first_res = await client.post(
+            "/api/v1/assistant/messages",
+            data={"message": "新增后台账号", "conversation_id": conversation_id},
+        )
+        pending_context = (
+            await db_session.execute(
+                select(AssistantTaskContext).where(AssistantTaskContext.conversation_id == conversation_id)
+            )
+        ).scalar_one_or_none()
+        pending_task_type = pending_context.task_type if pending_context is not None else None
+        pending_status = pending_context.status if pending_context is not None else None
+        second_res = await client.post(
+            "/api/v1/assistant/messages",
+            data={
+                "message": "用户名 xiaoli_create_repair，姓名小李创建恢复，初始密码 Sales-pass-2024，角色销售，手机号13900006666",
+                "conversation_id": conversation_id,
+            },
+        )
+        before_confirm = (
+            await db_session.execute(select(User).where(User.username == "xiaoli_create_repair"))
+        ).scalar_one_or_none()
+        confirm_res = await _confirm_assistant_action(client, conversation_id)
+    finally:
+        monkeypatch.undo()
+
+    assert first_res.status_code == 200
+    first_body = first_res.json()
+    assert first_body["intent"] == "admin_user_create"
+    assert "还不能创建后台账号" in first_body["message"]
+    assert "登录账号" in first_body["message"]
+    assert "姓名" in first_body["message"]
+    assert "初始密码" in first_body["message"]
+    assert pending_context is not None
+    assert pending_task_type == "admin_user_create"
+    assert pending_status == "waiting_for_fields"
+
+    assert second_res.status_code == 200
+    pending_body = second_res.json()
+    assert pending_body["intent"] == "admin_user_create"
+    assert "创建后台账号" in pending_body["message"]
+    assert "登录账号：xiaoli_create_repair" in pending_body["message"]
+    assert "姓名：小李创建恢复" in pending_body["message"]
+    assert "角色：销售" in pending_body["message"]
+    assert "手机号：13900006666" in pending_body["message"]
+    assert "初始密码：已填写" in pending_body["message"]
+    assert "Sales-pass-2024" not in pending_body["message"]
+    assert "确认后我再提交" in pending_body["message"]
+    assert any(step["action"] == "repair_pending_fields" for step in pending_body["agent_trace"])
+    assert before_confirm is None
+
+    assert confirm_res.status_code == 200
+    body = confirm_res.json()
+    assert body["intent"] == "admin_user_create"
+    assert "已创建后台账号 xiaoli_create_repair" in body["message"]
+    assert "姓名：小李创建恢复" in body["message"]
+    assert "角色：销售" in body["message"]
+    assert "Sales-pass-2024" not in body["message"]
+
+    created = (
+        await db_session.execute(select(User).where(User.username == "xiaoli_create_repair"))
+    ).scalar_one()
+    assert created.real_name == "小李创建恢复"
+    assert created.role == "销售"
+    assert created.phone == "13900006666"
+
+
+@pytest.mark.asyncio
 async def test_main_agent_updates_admin_user_after_confirmation(client, db_session):
     create_res = await client.post(
         "/api/v1/users",
@@ -9540,6 +11858,92 @@ async def test_main_agent_admin_user_update_asks_for_missing_fields(client, db_s
     assert "还不能更新后台账号" in body["message"]
     assert "要修改的后台账号" in body["message"]
     assert "要修改的账号资料" in body["message"]
+
+
+@pytest.mark.asyncio
+async def test_main_agent_resumes_admin_user_update_when_user_only_supplies_missing_fields(client, db_session):
+    conversation_id = "assistant-admin-user-update-repair-pending-fields"
+    create_res = await client.post(
+        "/api/v1/users",
+        json={
+            "username": "xiaoli_update_repair",
+            "password": "Xiaoli-update-2024",
+            "real_name": "小李更新恢复",
+            "role": "销售",
+            "status": "启用",
+        },
+    )
+    assert create_res.status_code == 201
+    user = (
+        await db_session.execute(select(User).where(User.username == "xiaoli_update_repair"))
+    ).scalar_one()
+    assert user.role == "销售"
+
+    async def classify(
+        self,
+        *,
+        message,
+        has_images,
+        runtime_context=None,
+        conversation_history=None,
+        active_task_context=None,
+    ):
+        if message == "改一下账号":
+            return _test_main_agent_decision(message=message, has_images=has_images)
+        return MainAgentDecision(intent="general_chat", summary="模型误判为普通闲聊", model="test-model")
+
+    monkeypatch = pytest.MonkeyPatch()
+    monkeypatch.setattr(DashScopeMainAgentClient, "classify", classify)
+    try:
+        first_res = await client.post(
+            "/api/v1/assistant/messages",
+            data={"message": "改一下账号", "conversation_id": conversation_id},
+        )
+        pending_context = (
+            await db_session.execute(
+                select(AssistantTaskContext).where(AssistantTaskContext.conversation_id == conversation_id)
+            )
+        ).scalar_one_or_none()
+        pending_task_type = pending_context.task_type if pending_context is not None else None
+        pending_status = pending_context.status if pending_context is not None else None
+        second_res = await client.post(
+            "/api/v1/assistant/messages",
+            data={"message": "xiaoli_update_repair 角色改成财务", "conversation_id": conversation_id},
+        )
+        await db_session.refresh(user)
+        role_before_confirm = user.role
+        confirm_res = await _confirm_assistant_action(client, conversation_id)
+    finally:
+        monkeypatch.undo()
+
+    assert first_res.status_code == 200
+    first_body = first_res.json()
+    assert first_body["intent"] == "admin_user_update"
+    assert "还不能更新后台账号" in first_body["message"]
+    assert "要修改的后台账号" in first_body["message"]
+    assert "要修改的账号资料" in first_body["message"]
+    assert pending_context is not None
+    assert pending_task_type == "admin_user_update"
+    assert pending_status == "waiting_for_fields"
+
+    assert second_res.status_code == 200
+    pending_body = second_res.json()
+    assert pending_body["intent"] == "admin_user_update"
+    assert "更新后台账号" in pending_body["message"]
+    assert "账号：xiaoli_update_repair" in pending_body["message"]
+    assert "角色改为：财务" in pending_body["message"]
+    assert "确认后我再提交" in pending_body["message"]
+    assert any(step["action"] == "repair_pending_fields" for step in pending_body["agent_trace"])
+    assert role_before_confirm == "销售"
+
+    assert confirm_res.status_code == 200
+    body = confirm_res.json()
+    assert body["intent"] == "admin_user_update"
+    assert "已更新后台账号 xiaoli_update_repair" in body["message"]
+    assert "角色：销售 -> 财务" in body["message"]
+
+    await db_session.refresh(user)
+    assert user.role == "财务"
 
 
 @pytest.mark.asyncio
@@ -9682,6 +12086,97 @@ async def test_main_agent_admin_user_password_reset_asks_for_missing_fields(clie
     assert "还不能重置后台账号密码" in body["message"]
     assert "要重置密码的后台账号" in body["message"]
     assert "新密码" in body["message"]
+
+
+@pytest.mark.asyncio
+async def test_main_agent_resumes_admin_user_password_reset_when_user_only_supplies_missing_fields(
+    client,
+    db_session,
+):
+    conversation_id = "assistant-admin-user-password-reset-repair-pending-fields"
+    create_res = await client.post(
+        "/api/v1/users",
+        json={
+            "username": "xiaoli_reset_repair",
+            "password": "Xiaoli-reset-2024",
+            "real_name": "小李密码恢复",
+            "role": "销售",
+            "status": "启用",
+        },
+    )
+    assert create_res.status_code == 201
+    user = (
+        await db_session.execute(select(User).where(User.username == "xiaoli_reset_repair"))
+    ).scalar_one()
+    assert verify_password("Xiaoli-reset-2024", user.password_hash or "")
+
+    async def classify(
+        self,
+        *,
+        message,
+        has_images,
+        runtime_context=None,
+        conversation_history=None,
+        active_task_context=None,
+    ):
+        if message == "给账号重置密码":
+            return _test_main_agent_decision(message=message, has_images=has_images)
+        return MainAgentDecision(intent="general_chat", summary="模型误判为普通闲聊", model="test-model")
+
+    monkeypatch = pytest.MonkeyPatch()
+    monkeypatch.setattr(DashScopeMainAgentClient, "classify", classify)
+    try:
+        first_res = await client.post(
+            "/api/v1/assistant/messages",
+            data={"message": "给账号重置密码", "conversation_id": conversation_id},
+        )
+        pending_context = (
+            await db_session.execute(
+                select(AssistantTaskContext).where(AssistantTaskContext.conversation_id == conversation_id)
+            )
+        ).scalar_one_or_none()
+        pending_task_type = pending_context.task_type if pending_context is not None else None
+        pending_status = pending_context.status if pending_context is not None else None
+        second_res = await client.post(
+            "/api/v1/assistant/messages",
+            data={"message": "xiaoli_reset_repair 新密码 Reset-pass-2026", "conversation_id": conversation_id},
+        )
+        await db_session.refresh(user)
+        old_password_still_valid = verify_password("Xiaoli-reset-2024", user.password_hash or "")
+        confirm_res = await _confirm_assistant_action(client, conversation_id)
+    finally:
+        monkeypatch.undo()
+
+    assert first_res.status_code == 200
+    first_body = first_res.json()
+    assert first_body["intent"] == "admin_user_password_reset"
+    assert "还不能重置后台账号密码" in first_body["message"]
+    assert "要重置密码的后台账号" in first_body["message"]
+    assert "新密码" in first_body["message"]
+    assert pending_context is not None
+    assert pending_task_type == "admin_user_password_reset"
+    assert pending_status == "waiting_for_fields"
+
+    assert second_res.status_code == 200
+    pending_body = second_res.json()
+    assert pending_body["intent"] == "admin_user_password_reset"
+    assert "重置后台账号密码" in pending_body["message"]
+    assert "账号：xiaoli_reset_repair" in pending_body["message"]
+    assert "新密码：已填写" in pending_body["message"]
+    assert "Reset-pass-2026" not in pending_body["message"]
+    assert "确认后我再提交" in pending_body["message"]
+    assert any(step["action"] == "repair_pending_fields" for step in pending_body["agent_trace"])
+    assert old_password_still_valid
+
+    assert confirm_res.status_code == 200
+    body = confirm_res.json()
+    assert body["intent"] == "admin_user_password_reset"
+    assert "已重置后台账号 xiaoli_reset_repair 的密码" in body["message"]
+    assert "Reset-pass-2026" not in body["message"]
+
+    await db_session.refresh(user)
+    assert verify_password("Reset-pass-2026", user.password_hash or "")
+    assert not verify_password("Xiaoli-reset-2024", user.password_hash or "")
 
 
 @pytest.mark.asyncio
@@ -9888,6 +12383,102 @@ async def test_main_agent_admin_user_permission_update_asks_for_missing_fields(c
 
 
 @pytest.mark.asyncio
+async def test_main_agent_resumes_admin_user_permission_update_when_user_only_supplies_missing_fields(
+    client,
+    db_session,
+):
+    conversation_id = "assistant-admin-user-permission-update-repair-pending-fields"
+    create_res = await client.post(
+        "/api/v1/users",
+        json={
+            "username": "xiaoli_perm_repair",
+            "password": "Xiaoli-perm-2024",
+            "real_name": "小李权限恢复",
+            "role": "销售",
+            "status": "启用",
+        },
+    )
+    assert create_res.status_code == 201
+    user = (
+        await db_session.execute(select(User).where(User.username == "xiaoli_perm_repair"))
+    ).scalar_one()
+    assert "inventory.manage" not in user.permissions
+
+    async def classify(
+        self,
+        *,
+        message,
+        has_images,
+        runtime_context=None,
+        conversation_history=None,
+        active_task_context=None,
+    ):
+        if message == "给账号改权限":
+            return _test_main_agent_decision(message=message, has_images=has_images)
+        return MainAgentDecision(intent="general_chat", summary="模型误判为普通闲聊", model="test-model")
+
+    monkeypatch = pytest.MonkeyPatch()
+    monkeypatch.setattr(DashScopeMainAgentClient, "classify", classify)
+    try:
+        first_res = await client.post(
+            "/api/v1/assistant/messages",
+            data={"message": "给账号改权限", "conversation_id": conversation_id},
+        )
+        pending_context = (
+            await db_session.execute(
+                select(AssistantTaskContext).where(AssistantTaskContext.conversation_id == conversation_id)
+            )
+        ).scalar_one_or_none()
+        pending_task_type = pending_context.task_type if pending_context is not None else None
+        pending_status = pending_context.status if pending_context is not None else None
+        second_res = await client.post(
+            "/api/v1/assistant/messages",
+            data={"message": "xiaoli_perm_repair 加库存权限", "conversation_id": conversation_id},
+        )
+        await db_session.refresh(user)
+        permissions_before_confirm = list(user.permissions)
+        confirm_res = await _confirm_assistant_action(client, conversation_id)
+    finally:
+        monkeypatch.undo()
+
+    assert first_res.status_code == 200
+    first_body = first_res.json()
+    assert first_body["intent"] == "admin_user_permission_update"
+    assert "还不能更新后台账号权限" in first_body["message"]
+    assert "要调整权限的后台账号" in first_body["message"]
+    assert "权限调整方式" in first_body["message"]
+    assert "要调整的权限" in first_body["message"]
+    assert pending_context is not None
+    assert pending_task_type == "admin_user_permission_update"
+    assert pending_status == "waiting_for_fields"
+
+    assert second_res.status_code == 200
+    pending_body = second_res.json()
+    assert pending_body["intent"] == "admin_user_permission_update"
+    assert "更新后台账号权限" in pending_body["message"]
+    assert "账号：xiaoli_perm_repair" in pending_body["message"]
+    assert "方式：新增权限" in pending_body["message"]
+    assert "权限：库存" in pending_body["message"]
+    assert "确认后我再提交" in pending_body["message"]
+    assert any(step["action"] == "repair_pending_fields" for step in pending_body["agent_trace"])
+    assert "inventory.manage" not in permissions_before_confirm
+
+    assert confirm_res.status_code == 200
+    body = confirm_res.json()
+    assert body["intent"] == "admin_user_permission_update"
+    assert "已更新后台账号 xiaoli_perm_repair 的权限" in body["message"]
+    assert "新增权限：商品库存" in body["message"]
+
+    await db_session.refresh(user)
+    assert "inventory.manage" in user.permissions
+
+    finished_context = (
+        await db_session.execute(select(AssistantTaskContext).where(AssistantTaskContext.conversation_id == conversation_id))
+    ).scalar_one_or_none()
+    assert finished_context is None
+
+
+@pytest.mark.asyncio
 async def test_main_agent_answers_navigation_order_question(client):
     update_res = await client.put(
         "/api/v1/navigation-items",
@@ -9981,6 +12572,79 @@ async def test_main_agent_navigation_order_update_asks_for_missing_order(client)
     assert body["intent"] == "navigation_order_update"
     assert "还不能调整导航顺序" in body["message"]
     assert "新的导航顺序" in body["message"]
+
+
+@pytest.mark.asyncio
+async def test_main_agent_resumes_navigation_order_update_when_user_only_supplies_missing_fields(
+    client,
+    db_session,
+):
+    conversation_id = "assistant-navigation-order-update-repair-pending-fields"
+
+    async def classify(
+        self,
+        *,
+        message,
+        has_images,
+        runtime_context=None,
+        conversation_history=None,
+        active_task_context=None,
+    ):
+        if message == "调整导航顺序":
+            return _test_main_agent_decision(message=message, has_images=has_images)
+        return MainAgentDecision(intent="general_chat", summary="模型误判为普通闲聊", model="test-model")
+
+    monkeypatch = pytest.MonkeyPatch()
+    monkeypatch.setattr(DashScopeMainAgentClient, "classify", classify)
+    try:
+        first_res = await client.post(
+            "/api/v1/assistant/messages",
+            data={"message": "调整导航顺序", "conversation_id": conversation_id},
+        )
+        pending_context = (
+            await db_session.execute(
+                select(AssistantTaskContext).where(AssistantTaskContext.conversation_id == conversation_id)
+            )
+        ).scalar_one_or_none()
+        pending_task_type = pending_context.task_type if pending_context is not None else None
+        pending_status = pending_context.status if pending_context is not None else None
+        second_res = await client.post(
+            "/api/v1/assistant/messages",
+            data={"message": "财务排第一", "conversation_id": conversation_id},
+        )
+        before_res = await client.get("/api/v1/navigation-items")
+        confirm_res = await _confirm_assistant_action(client, conversation_id)
+    finally:
+        monkeypatch.undo()
+
+    assert first_res.status_code == 200
+    first_body = first_res.json()
+    assert first_body["intent"] == "navigation_order_update"
+    assert "还不能调整导航顺序" in first_body["message"]
+    assert "新的导航顺序" in first_body["message"]
+    assert pending_context is not None
+    assert pending_task_type == "navigation_order_update"
+    assert pending_status == "waiting_for_fields"
+
+    assert second_res.status_code == 200
+    pending_body = second_res.json()
+    assert pending_body["intent"] == "navigation_order_update"
+    assert "调整导航顺序" in pending_body["message"]
+    assert "财务 排第 1" in pending_body["message"]
+    assert "不影响业务数据" in pending_body["message"]
+    assert "确认后我再提交" in pending_body["message"]
+    assert any(step["action"] == "repair_pending_fields" for step in pending_body["agent_trace"])
+    assert before_res.status_code == 200
+    assert before_res.json()[0]["key"] != "finance"
+
+    assert confirm_res.status_code == 200
+    body = confirm_res.json()
+    assert body["intent"] == "navigation_order_update"
+    assert "已更新导航顺序" in body["message"]
+
+    list_res = await client.get("/api/v1/navigation-items")
+    assert list_res.status_code == 200
+    assert list_res.json()[0]["key"] == "finance"
 
 
 @pytest.mark.asyncio
@@ -10266,6 +12930,79 @@ async def test_main_agent_business_settings_update_asks_for_missing_fields(clien
     assert body["intent"] == "business_settings_update"
     assert "还不能更新经营参数" in body["message"]
     assert "要修改的经营参数" in body["message"]
+
+
+@pytest.mark.asyncio
+async def test_main_agent_resumes_business_settings_update_when_user_only_supplies_missing_fields(
+    client,
+    db_session,
+):
+    conversation_id = "assistant-business-settings-update-repair-pending-fields"
+
+    async def classify(
+        self,
+        *,
+        message,
+        has_images,
+        runtime_context=None,
+        conversation_history=None,
+        active_task_context=None,
+    ):
+        if message == "改一下经营参数":
+            return _test_main_agent_decision(message=message, has_images=has_images)
+        return MainAgentDecision(intent="general_chat", summary="模型误判为普通闲聊", model="test-model")
+
+    monkeypatch = pytest.MonkeyPatch()
+    monkeypatch.setattr(DashScopeMainAgentClient, "classify", classify)
+    try:
+        first_res = await client.post(
+            "/api/v1/assistant/messages",
+            data={"message": "改一下经营参数", "conversation_id": conversation_id},
+        )
+        pending_context = (
+            await db_session.execute(
+                select(AssistantTaskContext).where(AssistantTaskContext.conversation_id == conversation_id)
+            )
+        ).scalar_one_or_none()
+        pending_task_type = pending_context.task_type if pending_context is not None else None
+        pending_status = pending_context.status if pending_context is not None else None
+        second_res = await client.post(
+            "/api/v1/assistant/messages",
+            data={"message": "库存预警值改成3", "conversation_id": conversation_id},
+        )
+        pending_settings_res = await client.get("/api/v1/company-settings")
+        confirm_res = await _confirm_assistant_action(client, conversation_id)
+    finally:
+        monkeypatch.undo()
+
+    assert first_res.status_code == 200
+    first_body = first_res.json()
+    assert first_body["intent"] == "business_settings_update"
+    assert "还不能更新经营参数" in first_body["message"]
+    assert "要修改的经营参数" in first_body["message"]
+    assert pending_context is not None
+    assert pending_task_type == "business_settings_update"
+    assert pending_status == "waiting_for_fields"
+
+    assert second_res.status_code == 200
+    pending_body = second_res.json()
+    assert pending_body["intent"] == "business_settings_update"
+    assert "更新经营参数" in pending_body["message"]
+    assert "库存预警值改为：3" in pending_body["message"]
+    assert "确认后我再提交" in pending_body["message"]
+    assert any(step["action"] == "repair_pending_fields" for step in pending_body["agent_trace"])
+    assert pending_settings_res.status_code == 200
+    assert pending_settings_res.json()["default_stock_warning"] == 10
+
+    assert confirm_res.status_code == 200
+    body = confirm_res.json()
+    assert body["intent"] == "business_settings_update"
+    assert "已更新经营参数" in body["message"]
+    assert "库存预警值：10 -> 3" in body["message"]
+
+    settings_res = await client.get("/api/v1/company-settings")
+    assert settings_res.status_code == 200
+    assert settings_res.json()["default_stock_warning"] == 3
 
 
 @pytest.mark.asyncio
@@ -10736,6 +13473,84 @@ async def test_main_agent_counterparty_create_asks_for_missing_fields(client, db
 
 
 @pytest.mark.asyncio
+async def test_main_agent_resumes_counterparty_create_when_user_only_supplies_missing_fields(client, db_session):
+    conversation_id = "assistant-counterparty-create-repair-pending-fields"
+
+    async def classify(
+        self,
+        *,
+        message,
+        has_images,
+        runtime_context=None,
+        conversation_history=None,
+        active_task_context=None,
+    ):
+        if "新增客户" in message:
+            return _test_main_agent_decision(message=message, has_images=has_images)
+        return MainAgentDecision(intent="general_chat", summary="模型误判为普通闲聊", model="test-model")
+
+    monkeypatch = pytest.MonkeyPatch()
+    monkeypatch.setattr(DashScopeMainAgentClient, "classify", classify)
+    try:
+        first_res = await client.post(
+            "/api/v1/assistant/messages",
+            data={"message": "帮我新增客户", "conversation_id": conversation_id},
+        )
+        pending_context = (
+            await db_session.execute(
+                select(AssistantTaskContext).where(AssistantTaskContext.conversation_id == conversation_id)
+            )
+        ).scalar_one_or_none()
+        pending_task_type = pending_context.task_type if pending_context is not None else None
+        pending_status = pending_context.status if pending_context is not None else None
+        second_res = await client.post(
+            "/api/v1/assistant/messages",
+            data={"message": "张三，电话13900001888，地址人民路1号", "conversation_id": conversation_id},
+        )
+        confirm_res = await _confirm_assistant_action(client, conversation_id)
+    finally:
+        monkeypatch.undo()
+
+    assert first_res.status_code == 200
+    assert first_res.json()["intent"] == "counterparty_create"
+    assert "还不能创建往来对象" in first_res.json()["message"]
+    assert pending_context is not None
+    assert pending_task_type == "counterparty_create"
+    assert pending_status == "waiting_for_fields"
+
+    assert second_res.status_code == 200
+    pending_body = second_res.json()
+    assert pending_body["intent"] == "counterparty_create"
+    assert "操作：创建往来对象" in pending_body["message"]
+    assert "名称：张三" in pending_body["message"]
+    assert "角色：客户" in pending_body["message"]
+    assert "电话：13900001888" in pending_body["message"]
+    assert "地址：人民路1号" in pending_body["message"]
+    assert "确认后我再提交" in pending_body["message"]
+    assert any(step["action"] == "repair_pending_fields" for step in pending_body["agent_trace"])
+
+    assert confirm_res.status_code == 200
+    body = confirm_res.json()
+    assert body["intent"] == "counterparty_create"
+    assert "已创建客户 张三" in body["message"]
+
+    counterparty = (
+        await db_session.execute(select(Counterparty).where(Counterparty.name == "张三"))
+    ).scalar_one()
+    assert counterparty.subject_type == "个人"
+    assert counterparty.roles == ["客户"]
+    assert counterparty.phone == "13900001888"
+    assert counterparty.address == "人民路1号"
+
+    context = (
+        await db_session.execute(
+            select(AssistantTaskContext).where(AssistantTaskContext.conversation_id == conversation_id)
+        )
+    ).scalar_one_or_none()
+    assert context is None
+
+
+@pytest.mark.asyncio
 async def test_main_agent_updates_counterparty_after_confirmation(client, db_session):
     create_res = await client.post(
         "/api/v1/counterparties",
@@ -11012,6 +13827,112 @@ async def test_main_agent_counterparty_update_asks_for_missing_fields(client, db
 
 
 @pytest.mark.asyncio
+async def test_main_agent_resumes_counterparty_update_when_user_only_supplies_missing_fields(client, db_session):
+    conversation_id = "assistant-counterparty-update-repair-pending-fields"
+    create_res = await client.post(
+        "/api/v1/counterparties",
+        json={
+            "subject_type": "个人",
+            "name": "张三客户",
+            "roles": ["客户"],
+            "contact_name": "张三",
+            "phone": "13900001111",
+            "status": "启用",
+        },
+    )
+    assert create_res.status_code == 201
+
+    async def classify(
+        self,
+        *,
+        message,
+        has_images,
+        runtime_context=None,
+        conversation_history=None,
+        active_task_context=None,
+    ):
+        if "张三客户" in message:
+            return _test_main_agent_decision(message=message, has_images=has_images)
+        return MainAgentDecision(intent="general_chat", summary="模型误判为普通闲聊", model="test-model")
+
+    monkeypatch = pytest.MonkeyPatch()
+    monkeypatch.setattr(DashScopeMainAgentClient, "classify", classify)
+    try:
+        first_res = await client.post(
+            "/api/v1/assistant/messages",
+            data={"message": "改一下张三客户", "conversation_id": conversation_id},
+        )
+        pending_context = (
+            await db_session.execute(
+                select(AssistantTaskContext).where(AssistantTaskContext.conversation_id == conversation_id)
+            )
+        ).scalar_one_or_none()
+        pending_task_type = pending_context.task_type if pending_context is not None else None
+        pending_status = pending_context.status if pending_context is not None else None
+        second_res = await client.post(
+            "/api/v1/assistant/messages",
+            data={
+                "message": "电话改成13900002222，联系人改成李四，地址改成人民路2号",
+                "conversation_id": conversation_id,
+            },
+        )
+        before_confirm = (
+            await db_session.execute(select(Counterparty).where(Counterparty.name == "张三客户"))
+        ).scalar_one()
+        before_phone = before_confirm.phone
+        before_contact_name = before_confirm.contact_name
+        before_address = before_confirm.address
+        confirm_res = await _confirm_assistant_action(client, conversation_id)
+    finally:
+        monkeypatch.undo()
+
+    assert first_res.status_code == 200
+    assert first_res.json()["intent"] == "counterparty_update"
+    assert "还不能更新往来对象" in first_res.json()["message"]
+    assert "要修改的资料内容" in first_res.json()["message"]
+    assert pending_context is not None
+    assert pending_task_type == "counterparty_update"
+    assert pending_status == "waiting_for_fields"
+
+    assert second_res.status_code == 200
+    pending_body = second_res.json()
+    assert pending_body["intent"] == "counterparty_update"
+    assert "操作：更新往来对象" in pending_body["message"]
+    assert "对象：张三客户" in pending_body["message"]
+    assert "电话改为：13900002222" in pending_body["message"]
+    assert "联系人改为：李四" in pending_body["message"]
+    assert "地址改为：人民路2号" in pending_body["message"]
+    assert "确认后我再提交" in pending_body["message"]
+    assert any(step["action"] == "repair_pending_fields" for step in pending_body["agent_trace"])
+
+    assert before_phone == "13900001111"
+    assert before_contact_name == "张三"
+    assert before_address is None
+
+    assert confirm_res.status_code == 200
+    body = confirm_res.json()
+    assert body["intent"] == "counterparty_update"
+    assert "已更新往来对象 张三客户" in body["message"]
+    assert "电话：13900002222" in body["message"]
+    assert "联系人：李四" in body["message"]
+    assert "地址：人民路2号" in body["message"]
+
+    updated = (
+        await db_session.execute(select(Counterparty).where(Counterparty.name == "张三客户"))
+    ).scalar_one()
+    assert updated.phone == "13900002222"
+    assert updated.contact_name == "李四"
+    assert updated.address == "人民路2号"
+
+    context = (
+        await db_session.execute(
+            select(AssistantTaskContext).where(AssistantTaskContext.conversation_id == conversation_id)
+        )
+    ).scalar_one_or_none()
+    assert context is None
+
+
+@pytest.mark.asyncio
 async def test_main_agent_deletes_counterparty_after_confirmation(client, db_session):
     create_res = await client.post(
         "/api/v1/counterparties",
@@ -11146,6 +14067,96 @@ async def test_main_agent_counterparty_delete_asks_for_missing_fields(client):
     assert body["intent"] == "counterparty_delete"
     assert "还不能删除往来对象" in body["message"]
     assert "要删除的往来对象" in body["message"]
+
+
+@pytest.mark.asyncio
+async def test_main_agent_resumes_counterparty_delete_when_user_only_supplies_missing_fields(client, db_session):
+    conversation_id = "assistant-counterparty-delete-repair-pending-fields"
+    create_res = await client.post(
+        "/api/v1/counterparties",
+        json={
+            "subject_type": "个人",
+            "name": "张三客户",
+            "roles": ["客户"],
+            "contact_name": "张三",
+            "phone": "13900001111",
+            "status": "启用",
+        },
+    )
+    assert create_res.status_code == 201
+
+    async def classify(
+        self,
+        *,
+        message,
+        has_images,
+        runtime_context=None,
+        conversation_history=None,
+        active_task_context=None,
+    ):
+        if message == "删除客户":
+            return _test_main_agent_decision(message=message, has_images=has_images)
+        return MainAgentDecision(intent="general_chat", summary="模型误判为普通闲聊", model="test-model")
+
+    monkeypatch = pytest.MonkeyPatch()
+    monkeypatch.setattr(DashScopeMainAgentClient, "classify", classify)
+    try:
+        first_res = await client.post(
+            "/api/v1/assistant/messages",
+            data={"message": "删除客户", "conversation_id": conversation_id},
+        )
+        pending_context = (
+            await db_session.execute(
+                select(AssistantTaskContext).where(AssistantTaskContext.conversation_id == conversation_id)
+            )
+        ).scalar_one_or_none()
+        pending_task_type = pending_context.task_type if pending_context is not None else None
+        pending_status = pending_context.status if pending_context is not None else None
+        second_res = await client.post(
+            "/api/v1/assistant/messages",
+            data={"message": "张三客户", "conversation_id": conversation_id},
+        )
+        before_confirm = (
+            await db_session.execute(select(Counterparty).where(Counterparty.name == "张三客户"))
+        ).scalar_one_or_none()
+        confirm_res = await _confirm_assistant_action(client, conversation_id)
+    finally:
+        monkeypatch.undo()
+
+    assert first_res.status_code == 200
+    assert first_res.json()["intent"] == "counterparty_delete"
+    assert "还不能删除往来对象" in first_res.json()["message"]
+    assert "要删除的往来对象" in first_res.json()["message"]
+    assert pending_context is not None
+    assert pending_task_type == "counterparty_delete"
+    assert pending_status == "waiting_for_fields"
+
+    assert second_res.status_code == 200
+    pending_body = second_res.json()
+    assert pending_body["intent"] == "counterparty_delete"
+    assert "操作：删除往来对象" in pending_body["message"]
+    assert "对象：张三客户" in pending_body["message"]
+    assert "按角色查找：客户" in pending_body["message"]
+    assert "确认后我再提交" in pending_body["message"]
+    assert any(step["action"] == "repair_pending_fields" for step in pending_body["agent_trace"])
+    assert before_confirm is not None
+
+    assert confirm_res.status_code == 200
+    body = confirm_res.json()
+    assert body["intent"] == "counterparty_delete"
+    assert "已删除往来对象 张三客户" in body["message"]
+
+    deleted = (
+        await db_session.execute(select(Counterparty).where(Counterparty.name == "张三客户"))
+    ).scalar_one_or_none()
+    assert deleted is None
+
+    context = (
+        await db_session.execute(
+            select(AssistantTaskContext).where(AssistantTaskContext.conversation_id == conversation_id)
+        )
+    ).scalar_one_or_none()
+    assert context is None
 
 
 @pytest.mark.asyncio
@@ -11733,6 +14744,133 @@ async def test_main_agent_owner_bind_asks_for_missing_fields(client):
 
 
 @pytest.mark.asyncio
+async def test_main_agent_resumes_owner_bind_when_user_only_supplies_missing_fields(
+    client,
+    db_session,
+):
+    conversation_id = "assistant-owner-bind-repair-pending-fields"
+    vehicle = await create_vehicle_with_sku(client)
+    account = await create_account(client, name="AI 车主恢复收款账户")
+    sku_id = vehicle["skus"][0]["id"]
+    frame_number = "L6T00000000991016"
+    await confirm_stock_in(client, sku_id, [frame_number])
+    stock_out_res = await client.post(
+        "/api/v1/stock-out-orders/confirm",
+        json={
+            "outbound_type": "零售",
+            "outbound_at": "2026-04-10T10:00:00Z",
+            "customer_name": "AI 恢复资料客户",
+            "account_id": account["id"],
+            "handler_name": "陈学文",
+            "received_amount": 1000,
+            "items": [
+                {
+                    "sku_id": sku_id,
+                    "quantity": 1,
+                    "unit_price": 4399,
+                    "frame_numbers": [frame_number],
+                    "vehicle_unit_inputs": [{"needs_plate": True, "needs_inspection": False}],
+                }
+            ],
+        },
+    )
+    assert stock_out_res.status_code == 201
+    owner_res = await client.post(
+        "/api/v1/counterparties",
+        json={
+            "subject_type": "个人",
+            "name": "AI 恢复资料客户",
+            "roles": ["客户"],
+            "phone": "13900009916",
+            "status": "启用",
+        },
+    )
+    assert owner_res.status_code == 201
+
+    async def classify(
+        self,
+        *,
+        message,
+        has_images,
+        runtime_context=None,
+        conversation_history=None,
+        active_task_context=None,
+    ):
+        if message == "绑定车主资料":
+            return _test_main_agent_decision(message=message, has_images=has_images)
+        return MainAgentDecision(intent="general_chat", summary="模型误判为普通闲聊", model="test-model")
+
+    monkeypatch = pytest.MonkeyPatch()
+    monkeypatch.setattr(DashScopeMainAgentClient, "classify", classify)
+    try:
+        first_res = await client.post(
+            "/api/v1/assistant/messages",
+            data={"message": "绑定车主资料", "conversation_id": conversation_id},
+        )
+        pending_context = (
+            await db_session.execute(
+                select(AssistantTaskContext).where(AssistantTaskContext.conversation_id == conversation_id)
+            )
+        ).scalar_one_or_none()
+        pending_task_type = pending_context.task_type if pending_context is not None else None
+        pending_status = pending_context.status if pending_context is not None else None
+        second_res = await client.post(
+            "/api/v1/assistant/messages",
+            data={
+                "message": f"车架号 {frame_number}，车主资料绑定AI 恢复资料客户",
+                "conversation_id": conversation_id,
+            },
+        )
+        before_confirm = (
+            await db_session.execute(select(VehicleUnit).where(VehicleUnit.frame_number == frame_number))
+        ).scalar_one()
+        await db_session.refresh(before_confirm)
+        before_owner_id = before_confirm.owner_counterparty_id
+        confirm_res = await _confirm_assistant_action(client, conversation_id)
+    finally:
+        monkeypatch.undo()
+
+    assert first_res.status_code == 200
+    first_body = first_res.json()
+    assert first_body["intent"] == "vehicle_owner_bind"
+    assert "还不能绑定车主资料" in first_body["message"]
+    assert "要绑定车主资料的车辆或车架号" in first_body["message"]
+    assert "客户/车主档案" in first_body["message"]
+    assert pending_context is not None
+    assert pending_task_type == "vehicle_owner_bind"
+    assert pending_status == "waiting_for_fields"
+
+    assert second_res.status_code == 200
+    pending_body = second_res.json()
+    assert pending_body["intent"] == "vehicle_owner_bind"
+    assert "绑定车主资料" in pending_body["message"]
+    assert f"车辆：{frame_number}" in pending_body["message"]
+    assert "车主档案：AI 恢复资料客户" in pending_body["message"]
+    assert "确认后我再提交" in pending_body["message"]
+    assert any(step["action"] == "repair_pending_fields" for step in pending_body["agent_trace"])
+    assert before_owner_id is None
+
+    assert confirm_res.status_code == 200
+    body = confirm_res.json()
+    assert body["intent"] == "vehicle_owner_bind"
+    assert "已绑定车主资料" in body["message"]
+    assert "车主档案：AI 恢复资料客户" in body["message"]
+
+    updated = (
+        await db_session.execute(select(VehicleUnit).where(VehicleUnit.frame_number == frame_number))
+    ).scalar_one()
+    await db_session.refresh(updated)
+    assert str(updated.owner_counterparty_id) == owner_res.json()["id"]
+
+    context = (
+        await db_session.execute(
+            select(AssistantTaskContext).where(AssistantTaskContext.conversation_id == conversation_id)
+        )
+    ).scalar_one_or_none()
+    assert context is None
+
+
+@pytest.mark.asyncio
 async def test_main_agent_updates_and_clears_plate_selection_schedule_after_confirmation(client, db_session):
     vehicle = await create_vehicle_with_sku(client)
     account = await create_account(client, name="AI 选号预约收款账户")
@@ -11846,6 +14984,133 @@ async def test_main_agent_plate_schedule_asks_for_missing_fields(client):
     assert "要设置选号预约的车辆或车架号" in body["message"]
     assert "选号预约时间" in body["message"]
     assert "选号预约检测场" in body["message"]
+
+
+@pytest.mark.asyncio
+async def test_main_agent_resumes_plate_schedule_when_user_only_supplies_missing_fields(
+    client,
+    db_session,
+):
+    conversation_id = "assistant-plate-schedule-repair-pending-fields"
+    vehicle = await create_vehicle_with_sku(client)
+    account = await create_account(client, name="AI 选号恢复收款账户")
+    sku_id = vehicle["skus"][0]["id"]
+    frame_number = "L6T00000000991019"
+    await confirm_stock_in(client, sku_id, [frame_number])
+    stock_out_res = await client.post(
+        "/api/v1/stock-out-orders/confirm",
+        json={
+            "outbound_type": "零售",
+            "outbound_at": "2026-04-10T10:00:00Z",
+            "customer_name": "AI 选号恢复客户",
+            "account_id": account["id"],
+            "handler_name": "陈学文",
+            "received_amount": 1000,
+            "items": [
+                {
+                    "sku_id": sku_id,
+                    "quantity": 1,
+                    "unit_price": 4399,
+                    "frame_numbers": [frame_number],
+                    "vehicle_unit_inputs": [{"needs_plate": True, "needs_inspection": False}],
+                }
+            ],
+        },
+    )
+    assert stock_out_res.status_code == 201
+    site_res = await client.post(
+        "/api/v1/counterparties",
+        json={"subject_type": "企业", "name": "AI 选号恢复检测场", "roles": ["检测场"], "status": "启用"},
+    )
+    assert site_res.status_code == 201
+
+    async def classify(
+        self,
+        *,
+        message,
+        has_images,
+        runtime_context=None,
+        conversation_history=None,
+        active_task_context=None,
+    ):
+        if message == "安排选号预约":
+            return _test_main_agent_decision(message=message, has_images=has_images)
+        return MainAgentDecision(intent="general_chat", summary="模型误判为普通闲聊", model="test-model")
+
+    monkeypatch = pytest.MonkeyPatch()
+    monkeypatch.setattr(DashScopeMainAgentClient, "classify", classify)
+    try:
+        first_res = await client.post(
+            "/api/v1/assistant/messages",
+            data={"message": "安排选号预约", "conversation_id": conversation_id},
+        )
+        pending_context = (
+            await db_session.execute(
+                select(AssistantTaskContext).where(AssistantTaskContext.conversation_id == conversation_id)
+            )
+        ).scalar_one_or_none()
+        pending_task_type = pending_context.task_type if pending_context is not None else None
+        pending_status = pending_context.status if pending_context is not None else None
+        second_res = await client.post(
+            "/api/v1/assistant/messages",
+            data={
+                "message": f"车架号 {frame_number}，预约到AI 选号恢复检测场选号，2026-04-11 09:30",
+                "conversation_id": conversation_id,
+            },
+        )
+        before_confirm = (
+            await db_session.execute(select(VehicleUnit).where(VehicleUnit.frame_number == frame_number))
+        ).scalar_one()
+        await db_session.refresh(before_confirm)
+        before_scheduled_at = before_confirm.plate_selection_scheduled_at
+        before_site_id = before_confirm.plate_selection_site_id
+        confirm_res = await _confirm_assistant_action(client, conversation_id)
+    finally:
+        monkeypatch.undo()
+
+    assert first_res.status_code == 200
+    first_body = first_res.json()
+    assert first_body["intent"] == "vehicle_plate_schedule_update"
+    assert "还不能更新选号预约" in first_body["message"]
+    assert "要设置选号预约的车辆或车架号" in first_body["message"]
+    assert "选号预约时间" in first_body["message"]
+    assert "选号预约检测场" in first_body["message"]
+    assert pending_context is not None
+    assert pending_task_type == "vehicle_plate_schedule_update"
+    assert pending_status == "waiting_for_fields"
+
+    assert second_res.status_code == 200
+    pending_body = second_res.json()
+    assert pending_body["intent"] == "vehicle_plate_schedule_update"
+    assert "设置选号预约" in pending_body["message"]
+    assert f"车辆：{frame_number}" in pending_body["message"]
+    assert "检测场：AI 选号恢复检测场" in pending_body["message"]
+    assert "预约时间：" in pending_body["message"]
+    assert "确认后我再提交" in pending_body["message"]
+    assert any(step["action"] == "repair_pending_fields" for step in pending_body["agent_trace"])
+    assert before_scheduled_at is None
+    assert before_site_id is None
+
+    assert confirm_res.status_code == 200
+    body = confirm_res.json()
+    assert body["intent"] == "vehicle_plate_schedule_update"
+    assert "已更新选号预约" in body["message"]
+    assert "检测场：AI 选号恢复检测场" in body["message"]
+    assert "预约时间：" in body["message"]
+
+    updated = (
+        await db_session.execute(select(VehicleUnit).where(VehicleUnit.frame_number == frame_number))
+    ).scalar_one()
+    await db_session.refresh(updated)
+    assert updated.plate_selection_scheduled_at is not None
+    assert str(updated.plate_selection_site_id) == site_res.json()["id"]
+
+    context = (
+        await db_session.execute(
+            select(AssistantTaskContext).where(AssistantTaskContext.conversation_id == conversation_id)
+        )
+    ).scalar_one_or_none()
+    assert context is None
 
 
 @pytest.mark.asyncio
@@ -12172,6 +15437,141 @@ async def test_main_agent_inspection_task_asks_for_missing_fields(client):
 
 
 @pytest.mark.asyncio
+async def test_main_agent_resumes_inspection_task_create_when_user_only_supplies_missing_fields(
+    client,
+    db_session,
+):
+    conversation_id = "assistant-inspection-task-create-repair-pending-fields"
+    vehicle = await create_vehicle_with_sku(client)
+    account = await create_account(client, name="AI 恢复验车收款账户")
+    sku_id = vehicle["skus"][0]["id"]
+    frame_number = "L6T00000000993005"
+    await confirm_stock_in(client, sku_id, [frame_number])
+    stock_out_res = await client.post(
+        "/api/v1/stock-out-orders/confirm",
+        json={
+            "outbound_type": "零售",
+            "outbound_at": "2026-04-10T10:00:00Z",
+            "customer_name": "AI 恢复验车客户",
+            "account_id": account["id"],
+            "handler_name": "陈学文",
+            "received_amount": 1000,
+            "items": [
+                {
+                    "sku_id": sku_id,
+                    "quantity": 1,
+                    "unit_price": 4399,
+                    "frame_numbers": [frame_number],
+                    "vehicle_unit_inputs": [{"needs_plate": True, "needs_inspection": True}],
+                }
+            ],
+        },
+    )
+    assert stock_out_res.status_code == 201
+    site_res = await client.post(
+        "/api/v1/counterparties",
+        json={"subject_type": "企业", "name": "AI 恢复验车检测场", "roles": ["检测场"], "status": "启用"},
+    )
+    assert site_res.status_code == 201
+    inspector_res = await client.post(
+        "/api/v1/counterparties",
+        json={"subject_type": "个人", "name": "AI 恢复验车检测人", "roles": ["检测人"], "status": "启用"},
+    )
+    assert inspector_res.status_code == 201
+
+    async def classify(
+        self,
+        *,
+        message,
+        has_images,
+        runtime_context=None,
+        conversation_history=None,
+        active_task_context=None,
+    ):
+        if message == "安排验车":
+            return _test_main_agent_decision(message=message, has_images=has_images)
+        return MainAgentDecision(intent="general_chat", summary="模型误判为普通闲聊", model="test-model")
+
+    monkeypatch = pytest.MonkeyPatch()
+    monkeypatch.setattr(DashScopeMainAgentClient, "classify", classify)
+    try:
+        first_res = await client.post(
+            "/api/v1/assistant/messages",
+            data={"message": "安排验车", "conversation_id": conversation_id},
+        )
+        pending_context = (
+            await db_session.execute(
+                select(AssistantTaskContext).where(AssistantTaskContext.conversation_id == conversation_id)
+            )
+        ).scalar_one_or_none()
+        pending_task_type = pending_context.task_type if pending_context is not None else None
+        pending_status = pending_context.status if pending_context is not None else None
+        second_res = await client.post(
+            "/api/v1/assistant/messages",
+            data={
+                "message": f"车架号 {frame_number}，安排到AI 恢复验车检测场，检测人AI 恢复验车检测人，2026-04-11 09:30",
+                "conversation_id": conversation_id,
+            },
+        )
+        before_confirm = (
+            await db_session.execute(select(VehicleUnit).where(VehicleUnit.frame_number == frame_number))
+        ).scalar_one()
+        await db_session.refresh(before_confirm)
+        before_inspection_status = before_confirm.inspection_status
+        before_task_id = before_confirm.current_inspection_task_id
+        confirm_res = await _confirm_assistant_action(client, conversation_id)
+    finally:
+        monkeypatch.undo()
+
+    assert first_res.status_code == 200
+    first_body = first_res.json()
+    assert first_body["intent"] == "vehicle_inspection_task_create"
+    assert "还不能安排验车任务" in first_body["message"]
+    assert "要安排验车的车辆或车架号" in first_body["message"]
+    assert "检测场" in first_body["message"]
+    assert "检测人" in first_body["message"]
+    assert pending_context is not None
+    assert pending_task_type == "vehicle_inspection_task_create"
+    assert pending_status == "waiting_for_fields"
+
+    assert second_res.status_code == 200
+    pending_body = second_res.json()
+    assert pending_body["intent"] == "vehicle_inspection_task_create"
+    assert "安排验车任务" in pending_body["message"]
+    assert frame_number in pending_body["message"]
+    assert "检测场：AI 恢复验车检测场" in pending_body["message"]
+    assert "检测人：AI 恢复验车检测人" in pending_body["message"]
+    assert "预约时间：" in pending_body["message"]
+    assert "确认后我再提交" in pending_body["message"]
+    assert any(step["action"] == "repair_pending_fields" for step in pending_body["agent_trace"])
+    assert before_inspection_status == "pending"
+    assert before_task_id is None
+
+    assert confirm_res.status_code == 200
+    body = confirm_res.json()
+    assert body["intent"] == "vehicle_inspection_task_create"
+    assert "已安排验车任务" in body["message"]
+    assert "车辆数：1 辆" in body["message"]
+    assert "检测场：AI 恢复验车检测场" in body["message"]
+    assert "检测人：AI 恢复验车检测人" in body["message"]
+    assert "预约时间：" in body["message"]
+
+    updated = (
+        await db_session.execute(select(VehicleUnit).where(VehicleUnit.frame_number == frame_number))
+    ).scalar_one()
+    await db_session.refresh(updated)
+    assert updated.inspection_status == "scheduled"
+    assert updated.current_inspection_task_id is not None
+
+    context = (
+        await db_session.execute(
+            select(AssistantTaskContext).where(AssistantTaskContext.conversation_id == conversation_id)
+        )
+    ).scalar_one_or_none()
+    assert context is None
+
+
+@pytest.mark.asyncio
 async def test_main_agent_cancels_inspection_after_confirmation(client, db_session):
     vehicle = await create_vehicle_with_sku(client)
     account = await create_account(client, name="AI 取消验车收款账户")
@@ -12282,6 +15682,144 @@ async def test_main_agent_inspection_cancel_asks_for_missing_vehicle(client):
     assert body["intent"] == "vehicle_inspection_cancel"
     assert "还不能取消验车预约" in body["message"]
     assert "要取消验车预约的车辆或车架号" in body["message"]
+
+
+@pytest.mark.asyncio
+async def test_main_agent_resumes_inspection_cancel_when_user_only_supplies_missing_fields(
+    client,
+    db_session,
+):
+    conversation_id = "assistant-inspection-cancel-repair-pending-fields"
+    vehicle = await create_vehicle_with_sku(client)
+    account = await create_account(client, name="AI 取消验车恢复账户")
+    sku_id = vehicle["skus"][0]["id"]
+    frame_number = "L6T00000000991049"
+    await confirm_stock_in(client, sku_id, [frame_number])
+    stock_out_res = await client.post(
+        "/api/v1/stock-out-orders/confirm",
+        json={
+            "outbound_type": "零售",
+            "outbound_at": "2026-04-10T10:00:00Z",
+            "customer_name": "AI 取消验车恢复客户",
+            "account_id": account["id"],
+            "handler_name": "陈学文",
+            "received_amount": 1000,
+            "items": [
+                {
+                    "sku_id": sku_id,
+                    "quantity": 1,
+                    "unit_price": 4399,
+                    "frame_numbers": [frame_number],
+                    "vehicle_unit_inputs": [{"needs_plate": True, "needs_inspection": True}],
+                }
+            ],
+        },
+    )
+    assert stock_out_res.status_code == 201
+    site_res = await client.post(
+        "/api/v1/counterparties",
+        json={"subject_type": "企业", "name": "AI 取消验车恢复检测场", "roles": ["检测场"], "status": "启用"},
+    )
+    assert site_res.status_code == 201
+    inspector_res = await client.post(
+        "/api/v1/counterparties",
+        json={"subject_type": "个人", "name": "AI 取消验车恢复检测人", "roles": ["检测人"], "status": "启用"},
+    )
+    assert inspector_res.status_code == 201
+    task_res = await client.post(
+        "/api/v1/inspection/tasks",
+        json={
+            "frame_numbers": [frame_number],
+            "inspection_site_id": site_res.json()["id"],
+            "inspector_id": inspector_res.json()["id"],
+            "scheduled_at": "2026-04-11T09:30:00Z",
+        },
+    )
+    assert task_res.status_code == 200
+
+    async def classify(
+        self,
+        *,
+        message,
+        has_images,
+        runtime_context=None,
+        conversation_history=None,
+        active_task_context=None,
+    ):
+        if message == "取消验车预约":
+            return _test_main_agent_decision(message=message, has_images=has_images)
+        return MainAgentDecision(intent="general_chat", summary="模型误判为普通闲聊", model="test-model")
+
+    monkeypatch = pytest.MonkeyPatch()
+    monkeypatch.setattr(DashScopeMainAgentClient, "classify", classify)
+    try:
+        first_res = await client.post(
+            "/api/v1/assistant/messages",
+            data={"message": "取消验车预约", "conversation_id": conversation_id},
+        )
+        pending_context = (
+            await db_session.execute(
+                select(AssistantTaskContext).where(AssistantTaskContext.conversation_id == conversation_id)
+            )
+        ).scalar_one_or_none()
+        pending_task_type = pending_context.task_type if pending_context is not None else None
+        pending_status = pending_context.status if pending_context is not None else None
+        second_res = await client.post(
+            "/api/v1/assistant/messages",
+            data={
+                "message": f"车架号 {frame_number}",
+                "conversation_id": conversation_id,
+            },
+        )
+        before_confirm = (
+            await db_session.execute(select(VehicleUnit).where(VehicleUnit.frame_number == frame_number))
+        ).scalar_one()
+        await db_session.refresh(before_confirm)
+        before_inspection_status = before_confirm.inspection_status
+        before_task_id = before_confirm.current_inspection_task_id
+        confirm_res = await _confirm_assistant_action(client, conversation_id)
+    finally:
+        monkeypatch.undo()
+
+    assert first_res.status_code == 200
+    first_body = first_res.json()
+    assert first_body["intent"] == "vehicle_inspection_cancel"
+    assert "还不能取消验车预约" in first_body["message"]
+    assert "要取消验车预约的车辆或车架号" in first_body["message"]
+    assert pending_context is not None
+    assert pending_task_type == "vehicle_inspection_cancel"
+    assert pending_status == "waiting_for_fields"
+
+    assert second_res.status_code == 200
+    pending_body = second_res.json()
+    assert pending_body["intent"] == "vehicle_inspection_cancel"
+    assert "取消验车预约" in pending_body["message"]
+    assert f"车辆：{frame_number}" in pending_body["message"]
+    assert "确认后我再提交" in pending_body["message"]
+    assert any(step["action"] == "repair_pending_fields" for step in pending_body["agent_trace"])
+    assert before_inspection_status == "scheduled"
+    assert before_task_id is not None
+
+    assert confirm_res.status_code == 200
+    body = confirm_res.json()
+    assert body["intent"] == "vehicle_inspection_cancel"
+    assert "已取消验车预约" in body["message"]
+    assert f"车架号：{frame_number}" in body["message"]
+    assert "验车状态：待安排" in body["message"]
+
+    updated = (
+        await db_session.execute(select(VehicleUnit).where(VehicleUnit.frame_number == frame_number))
+    ).scalar_one()
+    await db_session.refresh(updated)
+    assert updated.inspection_status == "pending"
+    assert updated.current_inspection_task_id is None
+
+    context = (
+        await db_session.execute(
+            select(AssistantTaskContext).where(AssistantTaskContext.conversation_id == conversation_id)
+        )
+    ).scalar_one_or_none()
+    assert context is None
 
 
 @pytest.mark.asyncio
@@ -12592,6 +16130,149 @@ async def test_main_agent_inspection_result_revert_asks_for_missing_vehicle(clie
 
 
 @pytest.mark.asyncio
+async def test_main_agent_resumes_inspection_result_revert_when_user_only_supplies_missing_fields(
+    client,
+    db_session,
+):
+    conversation_id = "assistant-inspection-result-revert-repair-pending-fields"
+    vehicle = await create_vehicle_with_sku(client)
+    account = await create_account(client, name="AI 撤销验车恢复账户")
+    sku_id = vehicle["skus"][0]["id"]
+    frame_number = "L6T00000000991047"
+    await confirm_stock_in(client, sku_id, [frame_number])
+    stock_out_res = await client.post(
+        "/api/v1/stock-out-orders/confirm",
+        json={
+            "outbound_type": "零售",
+            "outbound_at": "2026-04-10T10:00:00Z",
+            "customer_name": "AI 撤销验车恢复客户",
+            "account_id": account["id"],
+            "handler_name": "陈学文",
+            "received_amount": 1000,
+            "items": [
+                {
+                    "sku_id": sku_id,
+                    "quantity": 1,
+                    "unit_price": 4399,
+                    "frame_numbers": [frame_number],
+                    "vehicle_unit_inputs": [{"needs_plate": True, "needs_inspection": True}],
+                }
+            ],
+        },
+    )
+    assert stock_out_res.status_code == 201
+    site_res = await client.post(
+        "/api/v1/counterparties",
+        json={"subject_type": "企业", "name": "AI 撤销验车恢复检测场", "roles": ["检测场"], "status": "启用"},
+    )
+    assert site_res.status_code == 201
+    inspector_res = await client.post(
+        "/api/v1/counterparties",
+        json={"subject_type": "个人", "name": "AI 撤销验车恢复检测人", "roles": ["检测人"], "status": "启用"},
+    )
+    assert inspector_res.status_code == 201
+    task_res = await client.post(
+        "/api/v1/inspection/tasks",
+        json={
+            "frame_numbers": [frame_number],
+            "inspection_site_id": site_res.json()["id"],
+            "inspector_id": inspector_res.json()["id"],
+            "scheduled_at": "2026-04-11T09:30:00Z",
+        },
+    )
+    assert task_res.status_code == 200
+    result_res = await client.post(
+        f"/api/v1/inspection/tasks/{task_res.json()['id']}/results",
+        json={"items": [{"frame_number": frame_number, "result": "passed"}]},
+    )
+    assert result_res.status_code == 200
+
+    async def classify(
+        self,
+        *,
+        message,
+        has_images,
+        runtime_context=None,
+        conversation_history=None,
+        active_task_context=None,
+    ):
+        if message == "撤销验车结果":
+            return _test_main_agent_decision(message=message, has_images=has_images)
+        return MainAgentDecision(intent="general_chat", summary="模型误判为普通闲聊", model="test-model")
+
+    monkeypatch = pytest.MonkeyPatch()
+    monkeypatch.setattr(DashScopeMainAgentClient, "classify", classify)
+    try:
+        first_res = await client.post(
+            "/api/v1/assistant/messages",
+            data={"message": "撤销验车结果", "conversation_id": conversation_id},
+        )
+        pending_context = (
+            await db_session.execute(
+                select(AssistantTaskContext).where(AssistantTaskContext.conversation_id == conversation_id)
+            )
+        ).scalar_one_or_none()
+        pending_task_type = pending_context.task_type if pending_context is not None else None
+        pending_status = pending_context.status if pending_context is not None else None
+        second_res = await client.post(
+            "/api/v1/assistant/messages",
+            data={
+                "message": f"车架号 {frame_number}",
+                "conversation_id": conversation_id,
+            },
+        )
+        before_confirm = (
+            await db_session.execute(select(VehicleUnit).where(VehicleUnit.frame_number == frame_number))
+        ).scalar_one()
+        await db_session.refresh(before_confirm)
+        before_inspection_status = before_confirm.inspection_status
+        before_task_id = before_confirm.current_inspection_task_id
+        confirm_res = await _confirm_assistant_action(client, conversation_id)
+    finally:
+        monkeypatch.undo()
+
+    assert first_res.status_code == 200
+    first_body = first_res.json()
+    assert first_body["intent"] == "vehicle_inspection_result_revert"
+    assert "还不能撤销验车结果" in first_body["message"]
+    assert "要撤销验车结果的车辆或车架号" in first_body["message"]
+    assert pending_context is not None
+    assert pending_task_type == "vehicle_inspection_result_revert"
+    assert pending_status == "waiting_for_fields"
+
+    assert second_res.status_code == 200
+    pending_body = second_res.json()
+    assert pending_body["intent"] == "vehicle_inspection_result_revert"
+    assert "撤销验车结果" in pending_body["message"]
+    assert f"车辆：{frame_number}" in pending_body["message"]
+    assert "确认后我再提交" in pending_body["message"]
+    assert any(step["action"] == "repair_pending_fields" for step in pending_body["agent_trace"])
+    assert before_inspection_status == "passed"
+    assert before_task_id is None
+
+    assert confirm_res.status_code == 200
+    body = confirm_res.json()
+    assert body["intent"] == "vehicle_inspection_result_revert"
+    assert "已撤销验车结果" in body["message"]
+    assert f"车架号：{frame_number}" in body["message"]
+    assert "验车状态：待安排" in body["message"]
+
+    updated = (
+        await db_session.execute(select(VehicleUnit).where(VehicleUnit.frame_number == frame_number))
+    ).scalar_one()
+    await db_session.refresh(updated)
+    assert updated.inspection_status == "pending"
+    assert updated.current_inspection_task_id is None
+
+    context = (
+        await db_session.execute(
+            select(AssistantTaskContext).where(AssistantTaskContext.conversation_id == conversation_id)
+        )
+    ).scalar_one_or_none()
+    assert context is None
+
+
+@pytest.mark.asyncio
 async def test_main_agent_inspection_result_asks_for_missing_vehicle(client):
     async def classify(self, *, message, has_images):
         return _test_main_agent_decision(message=message, has_images=has_images)
@@ -12611,6 +16292,143 @@ async def test_main_agent_inspection_result_asks_for_missing_vehicle(client):
     assert body["intent"] == "vehicle_inspection_result_update"
     assert "还不能提交验车结果" in body["message"]
     assert "要提交验车结果的车辆或车架号" in body["message"]
+
+
+@pytest.mark.asyncio
+async def test_main_agent_resumes_inspection_result_update_when_user_only_supplies_missing_fields(
+    client,
+    db_session,
+):
+    conversation_id = "assistant-inspection-result-update-repair-pending-fields"
+    vehicle = await create_vehicle_with_sku(client)
+    account = await create_account(client, name="AI 验车结果恢复账户")
+    sku_id = vehicle["skus"][0]["id"]
+    frame_number = "L6T00000000991044"
+    await confirm_stock_in(client, sku_id, [frame_number])
+    stock_out_res = await client.post(
+        "/api/v1/stock-out-orders/confirm",
+        json={
+            "outbound_type": "零售",
+            "outbound_at": "2026-04-10T10:00:00Z",
+            "customer_name": "AI 验车结果恢复客户",
+            "account_id": account["id"],
+            "handler_name": "陈学文",
+            "received_amount": 1000,
+            "items": [
+                {
+                    "sku_id": sku_id,
+                    "quantity": 1,
+                    "unit_price": 4399,
+                    "frame_numbers": [frame_number],
+                    "vehicle_unit_inputs": [{"needs_plate": True, "needs_inspection": True}],
+                }
+            ],
+        },
+    )
+    assert stock_out_res.status_code == 201
+    site_res = await client.post(
+        "/api/v1/counterparties",
+        json={"subject_type": "企业", "name": "AI 验车结果恢复检测场", "roles": ["检测场"], "status": "启用"},
+    )
+    assert site_res.status_code == 201
+    inspector_res = await client.post(
+        "/api/v1/counterparties",
+        json={"subject_type": "个人", "name": "AI 验车结果恢复检测人", "roles": ["检测人"], "status": "启用"},
+    )
+    assert inspector_res.status_code == 201
+    task_res = await client.post(
+        "/api/v1/inspection/tasks",
+        json={
+            "frame_numbers": [frame_number],
+            "inspection_site_id": site_res.json()["id"],
+            "inspector_id": inspector_res.json()["id"],
+            "scheduled_at": "2026-04-11T09:30:00Z",
+        },
+    )
+    assert task_res.status_code == 200
+
+    async def classify(
+        self,
+        *,
+        message,
+        has_images,
+        runtime_context=None,
+        conversation_history=None,
+        active_task_context=None,
+    ):
+        if message == "这台车验车通过了":
+            return _test_main_agent_decision(message=message, has_images=has_images)
+        return MainAgentDecision(intent="general_chat", summary="模型误判为普通闲聊", model="test-model")
+
+    monkeypatch = pytest.MonkeyPatch()
+    monkeypatch.setattr(DashScopeMainAgentClient, "classify", classify)
+    try:
+        first_res = await client.post(
+            "/api/v1/assistant/messages",
+            data={"message": "这台车验车通过了", "conversation_id": conversation_id},
+        )
+        pending_context = (
+            await db_session.execute(
+                select(AssistantTaskContext).where(AssistantTaskContext.conversation_id == conversation_id)
+            )
+        ).scalar_one_or_none()
+        pending_task_type = pending_context.task_type if pending_context is not None else None
+        pending_status = pending_context.status if pending_context is not None else None
+        second_res = await client.post(
+            "/api/v1/assistant/messages",
+            data={
+                "message": f"车架号 {frame_number}",
+                "conversation_id": conversation_id,
+            },
+        )
+        before_confirm = (
+            await db_session.execute(select(VehicleUnit).where(VehicleUnit.frame_number == frame_number))
+        ).scalar_one()
+        await db_session.refresh(before_confirm)
+        before_inspection_status = before_confirm.inspection_status
+        before_task_id = before_confirm.current_inspection_task_id
+        confirm_res = await _confirm_assistant_action(client, conversation_id)
+    finally:
+        monkeypatch.undo()
+
+    assert first_res.status_code == 200
+    first_body = first_res.json()
+    assert first_body["intent"] == "vehicle_inspection_result_update"
+    assert "还不能提交验车结果" in first_body["message"]
+    assert "要提交验车结果的车辆或车架号" in first_body["message"]
+    assert pending_context is not None
+    assert pending_task_type == "vehicle_inspection_result_update"
+    assert pending_status == "waiting_for_fields"
+
+    assert second_res.status_code == 200
+    pending_body = second_res.json()
+    assert pending_body["intent"] == "vehicle_inspection_result_update"
+    assert "提交验车结果" in pending_body["message"]
+    assert f"车辆：{frame_number}" in pending_body["message"]
+    assert "结果：通过" in pending_body["message"]
+    assert "确认后我再提交" in pending_body["message"]
+    assert any(step["action"] == "repair_pending_fields" for step in pending_body["agent_trace"])
+    assert before_inspection_status == "scheduled"
+    assert before_task_id is not None
+
+    assert confirm_res.status_code == 200
+    body = confirm_res.json()
+    assert body["intent"] == "vehicle_inspection_result_update"
+    assert "已提交验车结果：通过" in body["message"]
+    assert f"车架号：{frame_number}" in body["message"]
+
+    updated = (
+        await db_session.execute(select(VehicleUnit).where(VehicleUnit.frame_number == frame_number))
+    ).scalar_one()
+    await db_session.refresh(updated)
+    assert updated.inspection_status == "passed"
+
+    context = (
+        await db_session.execute(
+            select(AssistantTaskContext).where(AssistantTaskContext.conversation_id == conversation_id)
+        )
+    ).scalar_one_or_none()
+    assert context is None
 
 
 @pytest.mark.asyncio
@@ -12912,6 +16730,126 @@ async def test_main_agent_plate_update_asks_for_missing_vehicle(client):
 
 
 @pytest.mark.asyncio
+async def test_main_agent_resumes_plate_update_when_user_only_supplies_missing_fields(
+    client,
+    db_session,
+):
+    conversation_id = "assistant-plate-update-repair-pending-fields"
+    vehicle = await create_vehicle_with_sku(client)
+    account = await create_account(client, name="AI 上牌恢复收款账户")
+    sku_id = vehicle["skus"][0]["id"]
+    frame_number = "L6T00000000991036"
+    plate_number = "沪A28812"
+    await confirm_stock_in(client, sku_id, [frame_number])
+    stock_out_res = await client.post(
+        "/api/v1/stock-out-orders/confirm",
+        json={
+            "outbound_type": "零售",
+            "outbound_at": "2026-04-10T10:00:00Z",
+            "customer_name": "AI 上牌恢复客户",
+            "account_id": account["id"],
+            "handler_name": "陈学文",
+            "received_amount": 1000,
+            "items": [
+                {
+                    "sku_id": sku_id,
+                    "quantity": 1,
+                    "unit_price": 4399,
+                    "frame_numbers": [frame_number],
+                    "vehicle_unit_inputs": [{"needs_plate": True, "needs_inspection": False}],
+                }
+            ],
+        },
+    )
+    assert stock_out_res.status_code == 201
+
+    async def classify(
+        self,
+        *,
+        message,
+        has_images,
+        runtime_context=None,
+        conversation_history=None,
+        active_task_context=None,
+    ):
+        if message == "这辆车上牌好了":
+            return _test_main_agent_decision(message=message, has_images=has_images)
+        return MainAgentDecision(intent="general_chat", summary="模型误判为普通闲聊", model="test-model")
+
+    monkeypatch = pytest.MonkeyPatch()
+    monkeypatch.setattr(DashScopeMainAgentClient, "classify", classify)
+    try:
+        first_res = await client.post(
+            "/api/v1/assistant/messages",
+            data={"message": "这辆车上牌好了", "conversation_id": conversation_id},
+        )
+        pending_context = (
+            await db_session.execute(
+                select(AssistantTaskContext).where(AssistantTaskContext.conversation_id == conversation_id)
+            )
+        ).scalar_one_or_none()
+        pending_task_type = pending_context.task_type if pending_context is not None else None
+        pending_status = pending_context.status if pending_context is not None else None
+        second_res = await client.post(
+            "/api/v1/assistant/messages",
+            data={
+                "message": f"车架号 {frame_number}，车牌号{plate_number}",
+                "conversation_id": conversation_id,
+            },
+        )
+        before_confirm = (
+            await db_session.execute(select(VehicleUnit).where(VehicleUnit.frame_number == frame_number))
+        ).scalar_one()
+        await db_session.refresh(before_confirm)
+        before_plate_status = before_confirm.plate_status
+        before_plate_number = before_confirm.plate_number
+        confirm_res = await _confirm_assistant_action(client, conversation_id)
+    finally:
+        monkeypatch.undo()
+
+    assert first_res.status_code == 200
+    first_body = first_res.json()
+    assert first_body["intent"] == "vehicle_plate_update"
+    assert "还不能更新车辆上牌进度" in first_body["message"]
+    assert "要更新上牌进度的车辆或车架号" in first_body["message"]
+    assert pending_context is not None
+    assert pending_task_type == "vehicle_plate_update"
+    assert pending_status == "waiting_for_fields"
+
+    assert second_res.status_code == 200
+    pending_body = second_res.json()
+    assert pending_body["intent"] == "vehicle_plate_update"
+    assert "登记车牌号并标记已上牌" in pending_body["message"]
+    assert f"车辆：{frame_number}" in pending_body["message"]
+    assert f"车牌号：{plate_number}" in pending_body["message"]
+    assert "确认后我再提交" in pending_body["message"]
+    assert any(step["action"] == "repair_pending_fields" for step in pending_body["agent_trace"])
+    assert before_plate_status == "pending"
+    assert before_plate_number is None
+
+    assert confirm_res.status_code == 200
+    body = confirm_res.json()
+    assert body["intent"] == "vehicle_plate_update"
+    assert "已更新车辆上牌进度" in body["message"]
+    assert "上牌状态：已上牌" in body["message"]
+    assert f"车牌号：{plate_number}" in body["message"]
+
+    updated = (
+        await db_session.execute(select(VehicleUnit).where(VehicleUnit.frame_number == frame_number))
+    ).scalar_one()
+    await db_session.refresh(updated)
+    assert updated.plate_status == "plated"
+    assert updated.plate_number == plate_number
+
+    context = (
+        await db_session.execute(
+            select(AssistantTaskContext).where(AssistantTaskContext.conversation_id == conversation_id)
+        )
+    ).scalar_one_or_none()
+    assert context is None
+
+
+@pytest.mark.asyncio
 async def test_main_agent_plate_revert_asks_for_missing_vehicle_and_action(client):
     async def classify(self, *, message, has_images):
         return _test_main_agent_decision(message=message, has_images=has_images)
@@ -12932,6 +16870,134 @@ async def test_main_agent_plate_revert_asks_for_missing_vehicle_and_action(clien
     assert "还不能回退车辆上牌进度" in body["message"]
     assert "要回退上牌进度的车辆或车架号" in body["message"]
     assert "要回退的上牌进度" in body["message"]
+
+
+@pytest.mark.asyncio
+async def test_main_agent_resumes_plate_revert_when_user_only_supplies_missing_fields(
+    client,
+    db_session,
+):
+    conversation_id = "assistant-plate-revert-repair-pending-fields"
+    vehicle = await create_vehicle_with_sku(client)
+    account = await create_account(client, name="AI 回退上牌恢复账户")
+    sku_id = vehicle["skus"][0]["id"]
+    frame_number = "L6T00000000991038"
+    plate_number = "沪A29908"
+    await confirm_stock_in(client, sku_id, [frame_number])
+    stock_out_res = await client.post(
+        "/api/v1/stock-out-orders/confirm",
+        json={
+            "outbound_type": "零售",
+            "outbound_at": "2026-04-10T10:00:00Z",
+            "customer_name": "AI 回退上牌恢复客户",
+            "account_id": account["id"],
+            "handler_name": "陈学文",
+            "received_amount": 1000,
+            "items": [
+                {
+                    "sku_id": sku_id,
+                    "quantity": 1,
+                    "unit_price": 4399,
+                    "frame_numbers": [frame_number],
+                    "vehicle_unit_inputs": [{"needs_plate": True, "needs_inspection": False}],
+                }
+            ],
+        },
+    )
+    assert stock_out_res.status_code == 201
+    plate_res = await client.post(
+        f"/api/v1/inspection/vehicle-units/{frame_number}/plate",
+        json={"plate_number": plate_number},
+    )
+    assert plate_res.status_code == 200
+    ship_res = await client.post(f"/api/v1/inspection/vehicle-units/{frame_number}/ship-plate")
+    assert ship_res.status_code == 200
+    assert ship_res.json()["plate_status"] == "shipped"
+
+    async def classify(
+        self,
+        *,
+        message,
+        has_images,
+        runtime_context=None,
+        conversation_history=None,
+        active_task_context=None,
+    ):
+        if message == "撤销上牌进度":
+            return _test_main_agent_decision(message=message, has_images=has_images)
+        return MainAgentDecision(intent="general_chat", summary="模型误判为普通闲聊", model="test-model")
+
+    monkeypatch = pytest.MonkeyPatch()
+    monkeypatch.setattr(DashScopeMainAgentClient, "classify", classify)
+    try:
+        first_res = await client.post(
+            "/api/v1/assistant/messages",
+            data={"message": "撤销上牌进度", "conversation_id": conversation_id},
+        )
+        pending_context = (
+            await db_session.execute(
+                select(AssistantTaskContext).where(AssistantTaskContext.conversation_id == conversation_id)
+            )
+        ).scalar_one_or_none()
+        pending_task_type = pending_context.task_type if pending_context is not None else None
+        pending_status = pending_context.status if pending_context is not None else None
+        second_res = await client.post(
+            "/api/v1/assistant/messages",
+            data={
+                "message": f"车架号 {frame_number}，撤销号牌邮寄",
+                "conversation_id": conversation_id,
+            },
+        )
+        before_confirm = (
+            await db_session.execute(select(VehicleUnit).where(VehicleUnit.frame_number == frame_number))
+        ).scalar_one()
+        await db_session.refresh(before_confirm)
+        before_plate_status = before_confirm.plate_status
+        before_plate_number = before_confirm.plate_number
+        confirm_res = await _confirm_assistant_action(client, conversation_id)
+    finally:
+        monkeypatch.undo()
+
+    assert first_res.status_code == 200
+    first_body = first_res.json()
+    assert first_body["intent"] == "vehicle_plate_revert"
+    assert "还不能回退车辆上牌进度" in first_body["message"]
+    assert "要回退上牌进度的车辆或车架号" in first_body["message"]
+    assert "要回退的上牌进度" in first_body["message"]
+    assert pending_context is not None
+    assert pending_task_type == "vehicle_plate_revert"
+    assert pending_status == "waiting_for_fields"
+
+    assert second_res.status_code == 200
+    pending_body = second_res.json()
+    assert pending_body["intent"] == "vehicle_plate_revert"
+    assert "撤销号牌邮寄，退回已上牌" in pending_body["message"]
+    assert f"车辆：{frame_number}" in pending_body["message"]
+    assert "确认后我再提交" in pending_body["message"]
+    assert any(step["action"] == "repair_pending_fields" for step in pending_body["agent_trace"])
+    assert before_plate_status == "shipped"
+    assert before_plate_number == plate_number
+
+    assert confirm_res.status_code == 200
+    body = confirm_res.json()
+    assert body["intent"] == "vehicle_plate_revert"
+    assert "已回退车辆上牌进度" in body["message"]
+    assert "上牌状态：已上牌" in body["message"]
+    assert f"车牌号：{plate_number}" in body["message"]
+
+    updated = (
+        await db_session.execute(select(VehicleUnit).where(VehicleUnit.frame_number == frame_number))
+    ).scalar_one()
+    await db_session.refresh(updated)
+    assert updated.plate_status == "plated"
+    assert updated.plate_number == plate_number
+
+    context = (
+        await db_session.execute(
+            select(AssistantTaskContext).where(AssistantTaskContext.conversation_id == conversation_id)
+        )
+    ).scalar_one_or_none()
+    assert context is None
 
 
 @pytest.mark.asyncio
@@ -13201,6 +17267,119 @@ async def test_main_agent_purchase_order_draft_update_asks_for_missing_fields(cl
     assert "还不能更新采购草稿" in body["message"]
     assert "要修改的采购草稿或单号" in body["message"]
     assert "要修改的内容" in body["message"]
+
+
+@pytest.mark.asyncio
+async def test_main_agent_resumes_purchase_order_draft_update_when_user_only_supplies_missing_fields(
+    client,
+    db_session,
+):
+    conversation_id = "assistant-purchase-order-draft-update-repair-pending-fields"
+    vehicle = await _create_vehicle(client)
+    sku_id = vehicle["skus"][0]["id"]
+    purchase_res = await client.post(
+        "/api/v1/purchase-orders",
+        json={
+            "supplier_name": "测试供应商",
+            "items": [
+                {
+                    "sku_id": sku_id,
+                    "quantity": 2,
+                    "unit_cost": 2600,
+                }
+            ],
+        },
+    )
+    assert purchase_res.status_code == 201
+    purchase_order = purchase_res.json()
+
+    async def classify(
+        self,
+        *,
+        message,
+        has_images,
+        runtime_context=None,
+        conversation_history=None,
+        active_task_context=None,
+    ):
+        if message == "修改采购草稿":
+            return _test_main_agent_decision(message=message, has_images=has_images)
+        return MainAgentDecision(intent="general_chat", summary="模型误判为普通闲聊", model="test-model")
+
+    monkeypatch = pytest.MonkeyPatch()
+    monkeypatch.setattr(DashScopeMainAgentClient, "classify", classify)
+    try:
+        first_res = await client.post(
+            "/api/v1/assistant/messages",
+            data={"message": "修改采购草稿", "conversation_id": conversation_id},
+        )
+        pending_context = (
+            await db_session.execute(
+                select(AssistantTaskContext).where(AssistantTaskContext.conversation_id == conversation_id)
+            )
+        ).scalar_one_or_none()
+        pending_task_type = pending_context.task_type if pending_context is not None else None
+        pending_status = pending_context.status if pending_context is not None else None
+        second_res = await client.post(
+            "/api/v1/assistant/messages",
+            data={
+                "message": f"{purchase_order['order_no']}，金戈数量改成3辆",
+                "conversation_id": conversation_id,
+            },
+        )
+        before_confirm_res = await client.get(f"/api/v1/purchase-orders/{purchase_order['id']}")
+        confirm_res = await _confirm_assistant_action(client, conversation_id)
+    finally:
+        monkeypatch.undo()
+
+    assert first_res.status_code == 200
+    first_body = first_res.json()
+    assert first_body["intent"] == "purchase_order_draft_update"
+    assert "还不能更新采购草稿" in first_body["message"]
+    assert "要修改的采购草稿或单号" in first_body["message"]
+    assert "要修改的内容" in first_body["message"]
+    assert pending_context is not None
+    assert pending_task_type == "purchase_order_draft_update"
+    assert pending_status == "waiting_for_fields"
+
+    assert second_res.status_code == 200
+    pending_body = second_res.json()
+    assert pending_body["intent"] == "purchase_order_draft_update"
+    assert "操作：修改采购下单草稿" in pending_body["message"]
+    assert f"单据：{purchase_order['order_no']}" in pending_body["message"]
+    assert "金戈" in pending_body["message"]
+    assert "x 3" in pending_body["message"]
+    assert "只更新草稿" in pending_body["message"]
+    assert "确认后我再提交" in pending_body["message"]
+    assert any(step["action"] == "repair_pending_fields" for step in pending_body["agent_trace"])
+    assert before_confirm_res.status_code == 200
+    assert before_confirm_res.json()["total_quantity"] == 2
+
+    assert confirm_res.status_code == 200
+    body = confirm_res.json()
+    assert body["intent"] == "purchase_order_draft_update"
+    assert "已更新采购下单草稿" in body["message"]
+    assert "不会确认下单" in body["message"]
+
+    detail_res = await client.get(f"/api/v1/purchase-orders/{purchase_order['id']}")
+    assert detail_res.status_code == 200
+    detail = detail_res.json()
+    assert detail["status"] == "草稿"
+    assert detail["total_quantity"] == 3
+    assert float(detail["total_amount"]) == 7800
+    finance_records = (
+        await db_session.execute(
+            select(FinancialRecord).where(FinancialRecord.related_order_no == purchase_order["order_no"])
+        )
+    ).scalars().all()
+    assert finance_records == []
+
+    context = (
+        await db_session.execute(
+            select(AssistantTaskContext).where(AssistantTaskContext.conversation_id == conversation_id)
+        )
+    ).scalar_one_or_none()
+    assert context is None
 
 
 @pytest.mark.asyncio
@@ -13497,6 +17676,108 @@ async def test_main_agent_stock_in_draft_asks_for_missing_fields(client, db_sess
 
 
 @pytest.mark.asyncio
+async def test_main_agent_resumes_stock_in_draft_when_user_only_supplies_missing_fields(client, db_session):
+    conversation_id = "assistant-stock-in-draft-repair-pending-fields"
+    vehicle = await _create_vehicle(client)
+    sku_id = vehicle["skus"][0]["id"]
+    frame_number = "LBUDWDTE2T1778497"
+
+    async def classify(
+        self,
+        *,
+        message,
+        has_images,
+        runtime_context=None,
+        conversation_history=None,
+        active_task_context=None,
+    ):
+        if message == "帮我生成入库草稿":
+            return _test_main_agent_decision(message=message, has_images=has_images)
+        return MainAgentDecision(intent="general_chat", summary="模型误判为普通闲聊", model="test-model")
+
+    monkeypatch = pytest.MonkeyPatch()
+    monkeypatch.setattr(DashScopeMainAgentClient, "classify", classify)
+    try:
+        first_res = await client.post(
+            "/api/v1/assistant/messages",
+            data={"message": "帮我生成入库草稿", "conversation_id": conversation_id},
+        )
+        pending_context = (
+            await db_session.execute(
+                select(AssistantTaskContext).where(AssistantTaskContext.conversation_id == conversation_id)
+            )
+        ).scalar_one_or_none()
+        pending_task_type = pending_context.task_type if pending_context is not None else None
+        pending_status = pending_context.status if pending_context is not None else None
+        second_res = await client.post(
+            "/api/v1/assistant/messages",
+            data={
+                "message": f"测试供应商，仓库主仓库，金戈150-409D5 银白一辆，进价2600，车架号 {frame_number}",
+                "conversation_id": conversation_id,
+            },
+        )
+        before_confirm_sku = await db_session.get(VehicleSKU, uuid.UUID(sku_id))
+        assert before_confirm_sku is not None
+        await db_session.refresh(before_confirm_sku)
+        before_stock = before_confirm_sku.stock
+        confirm_res = await _confirm_assistant_action(client, conversation_id)
+    finally:
+        monkeypatch.undo()
+
+    assert first_res.status_code == 200
+    assert first_res.json()["intent"] == "stock_in_draft"
+    assert "还不能创建入库草稿" in first_res.json()["message"]
+    assert pending_context is not None
+    assert pending_task_type == "stock_in_draft"
+    assert pending_status == "waiting_for_fields"
+
+    assert second_res.status_code == 200
+    pending_body = second_res.json()
+    assert pending_body["intent"] == "stock_in_draft"
+    assert "操作：创建入库草稿" in pending_body["message"]
+    assert "供应商：测试供应商" in pending_body["message"]
+    assert "仓库：主仓库" in pending_body["message"]
+    assert "1. 金戈150-409D5 银白 x 1，进价 2600" in pending_body["message"]
+    assert "只保存草稿" in pending_body["message"]
+    assert "确认后我再提交" in pending_body["message"]
+    assert any(step["action"] == "repair_pending_fields" for step in pending_body["agent_trace"])
+    assert before_stock == 0
+
+    assert confirm_res.status_code == 200
+    body = confirm_res.json()
+    assert body["intent"] == "stock_in_draft"
+    assert "已创建入库草稿" in body["message"]
+    assert "不会增加库存" in body["message"]
+
+    order = (
+        await db_session.execute(
+            select(StockInOrder).where(
+                StockInOrder.supplier_name == "测试供应商",
+                StockInOrder.status == "草稿",
+            )
+        )
+    ).scalar_one()
+    assert order.warehouse_name == "主仓库"
+    assert order.total_quantity == 1
+    assert float(order.total_amount) == 2600
+    sku = await db_session.get(VehicleSKU, uuid.UUID(sku_id))
+    assert sku is not None
+    await db_session.refresh(sku)
+    assert sku.stock == 0
+    unit = (
+        await db_session.execute(select(VehicleUnit).where(VehicleUnit.frame_number == frame_number))
+    ).scalar_one_or_none()
+    assert unit is None
+
+    context = (
+        await db_session.execute(
+            select(AssistantTaskContext).where(AssistantTaskContext.conversation_id == conversation_id)
+        )
+    ).scalar_one_or_none()
+    assert context is None
+
+
+@pytest.mark.asyncio
 async def test_main_agent_updates_stock_in_draft_after_confirmation(client, db_session):
     vehicle = await _create_vehicle(client)
     sku_id = vehicle["skus"][0]["id"]
@@ -13584,6 +17865,123 @@ async def test_main_agent_stock_in_draft_update_asks_for_missing_fields(client, 
     assert "还不能更新入库草稿" in body["message"]
     assert "要修改的入库草稿或单号" in body["message"]
     assert "要修改的内容" in body["message"]
+
+
+@pytest.mark.asyncio
+async def test_main_agent_resumes_stock_in_draft_update_when_user_only_supplies_missing_fields(
+    client,
+    db_session,
+):
+    conversation_id = "assistant-stock-in-draft-update-repair-pending-fields"
+    vehicle = await _create_vehicle(client)
+    sku_id = vehicle["skus"][0]["id"]
+    frame_number = "LBUDWDTE2T1778792"
+    stock_in_res = await client.post(
+        "/api/v1/stock-in-orders",
+        json={
+            "supplier_name": "测试供应商",
+            "warehouse_name": "主仓库",
+            "items": [
+                {
+                    "sku_id": sku_id,
+                    "quantity": 1,
+                    "unit_cost": 2600,
+                    "frame_numbers": [],
+                }
+            ],
+        },
+    )
+    assert stock_in_res.status_code == 201
+    stock_in = stock_in_res.json()
+
+    async def classify(
+        self,
+        *,
+        message,
+        has_images,
+        runtime_context=None,
+        conversation_history=None,
+        active_task_context=None,
+    ):
+        if message == "修改入库草稿":
+            return _test_main_agent_decision(message=message, has_images=has_images)
+        return MainAgentDecision(intent="general_chat", summary="模型误判为普通闲聊", model="test-model")
+
+    monkeypatch = pytest.MonkeyPatch()
+    monkeypatch.setattr(DashScopeMainAgentClient, "classify", classify)
+    try:
+        first_res = await client.post(
+            "/api/v1/assistant/messages",
+            data={"message": "修改入库草稿", "conversation_id": conversation_id},
+        )
+        pending_context = (
+            await db_session.execute(
+                select(AssistantTaskContext).where(AssistantTaskContext.conversation_id == conversation_id)
+            )
+        ).scalar_one_or_none()
+        pending_task_type = pending_context.task_type if pending_context is not None else None
+        pending_status = pending_context.status if pending_context is not None else None
+        second_res = await client.post(
+            "/api/v1/assistant/messages",
+            data={
+                "message": f"{stock_in['order_no']}，补车架号 {frame_number}",
+                "conversation_id": conversation_id,
+            },
+        )
+        before_confirm_res = await client.get(f"/api/v1/stock-in-orders/{stock_in['id']}")
+        confirm_res = await _confirm_assistant_action(client, conversation_id)
+    finally:
+        monkeypatch.undo()
+
+    assert first_res.status_code == 200
+    first_body = first_res.json()
+    assert first_body["intent"] == "stock_in_draft_update"
+    assert "还不能更新入库草稿" in first_body["message"]
+    assert "要修改的入库草稿或单号" in first_body["message"]
+    assert "要修改的内容" in first_body["message"]
+    assert pending_context is not None
+    assert pending_task_type == "stock_in_draft_update"
+    assert pending_status == "waiting_for_fields"
+
+    assert second_res.status_code == 200
+    pending_body = second_res.json()
+    assert pending_body["intent"] == "stock_in_draft_update"
+    assert "操作：修改入库草稿" in pending_body["message"]
+    assert f"单据：{stock_in['order_no']}" in pending_body["message"]
+    assert frame_number in pending_body["message"]
+    assert "只更新草稿" in pending_body["message"]
+    assert "确认后我再提交" in pending_body["message"]
+    assert any(step["action"] == "repair_pending_fields" for step in pending_body["agent_trace"])
+    assert before_confirm_res.status_code == 200
+    assert before_confirm_res.json()["items"][0]["frame_numbers"] == []
+
+    assert confirm_res.status_code == 200
+    body = confirm_res.json()
+    assert body["intent"] == "stock_in_draft_update"
+    assert "已更新入库草稿" in body["message"]
+    assert "不会增加库存" in body["message"]
+
+    detail_res = await client.get(f"/api/v1/stock-in-orders/{stock_in['id']}")
+    assert detail_res.status_code == 200
+    detail = detail_res.json()
+    assert detail["status"] == "草稿"
+    assert detail["items"][0]["frame_numbers"] == [frame_number]
+
+    sku = await db_session.get(VehicleSKU, uuid.UUID(sku_id))
+    assert sku is not None
+    await db_session.refresh(sku)
+    assert sku.stock == 0
+    unit = (
+        await db_session.execute(select(VehicleUnit).where(VehicleUnit.frame_number == frame_number))
+    ).scalar_one_or_none()
+    assert unit is None
+
+    context = (
+        await db_session.execute(
+            select(AssistantTaskContext).where(AssistantTaskContext.conversation_id == conversation_id)
+        )
+    ).scalar_one_or_none()
+    assert context is None
 
 
 @pytest.mark.asyncio
@@ -13751,6 +18149,115 @@ async def test_main_agent_stock_in_confirm_asks_for_missing_fields(client, db_se
     assert body["intent"] == "stock_in_confirm"
     assert "还不能确认入库" in body["message"]
     assert "要确认的入库草稿或单号" in body["message"]
+
+
+@pytest.mark.asyncio
+async def test_main_agent_resumes_stock_in_confirm_when_user_only_supplies_missing_fields(client, db_session):
+    conversation_id = "assistant-stock-in-confirm-repair-pending-fields"
+    vehicle = await _create_vehicle(client)
+    sku_id = vehicle["skus"][0]["id"]
+    frame_number = "LBUDWDTE2T1778595"
+    stock_in_res = await client.post(
+        "/api/v1/stock-in-orders",
+        json={
+            "supplier_name": "补单号入库供应商",
+            "handler_name": "陈学文",
+            "warehouse_name": "主仓库",
+            "items": [
+                {
+                    "sku_id": sku_id,
+                    "quantity": 1,
+                    "unit_cost": 2600,
+                    "frame_numbers": [frame_number],
+                }
+            ],
+        },
+    )
+    assert stock_in_res.status_code == 201
+    stock_in = stock_in_res.json()
+
+    async def classify(
+        self,
+        *,
+        message,
+        has_images,
+        runtime_context=None,
+        conversation_history=None,
+        active_task_context=None,
+    ):
+        if message == "确认入库":
+            return _test_main_agent_decision(message=message, has_images=has_images)
+        return MainAgentDecision(intent="general_chat", summary="模型误判为普通闲聊", model="test-model")
+
+    monkeypatch = pytest.MonkeyPatch()
+    monkeypatch.setattr(DashScopeMainAgentClient, "classify", classify)
+    try:
+        first_res = await client.post(
+            "/api/v1/assistant/messages",
+            data={"message": "确认入库", "conversation_id": conversation_id},
+        )
+        pending_context = (
+            await db_session.execute(
+                select(AssistantTaskContext).where(AssistantTaskContext.conversation_id == conversation_id)
+            )
+        ).scalar_one_or_none()
+        pending_task_type = pending_context.task_type if pending_context is not None else None
+        pending_status = pending_context.status if pending_context is not None else None
+        second_res = await client.post(
+            "/api/v1/assistant/messages",
+            data={"message": stock_in["order_no"], "conversation_id": conversation_id},
+        )
+        before_confirm_sku = await db_session.get(VehicleSKU, uuid.UUID(sku_id))
+        assert before_confirm_sku is not None
+        await db_session.refresh(before_confirm_sku)
+        before_stock = before_confirm_sku.stock
+        confirm_res = await _confirm_assistant_action(client, conversation_id)
+    finally:
+        monkeypatch.undo()
+
+    assert first_res.status_code == 200
+    assert first_res.json()["intent"] == "stock_in_confirm"
+    assert "还不能确认入库" in first_res.json()["message"]
+    assert pending_context is not None
+    assert pending_task_type == "stock_in_confirm"
+    assert pending_status == "waiting_for_fields"
+
+    assert second_res.status_code == 200
+    pending_body = second_res.json()
+    assert pending_body["intent"] == "stock_in_confirm"
+    assert "操作：确认入库" in pending_body["message"]
+    assert f"单据：{stock_in['order_no']}" in pending_body["message"]
+    assert "确认后我再提交" in pending_body["message"]
+    assert any(step["action"] == "repair_pending_fields" for step in pending_body["agent_trace"])
+    assert before_stock == 0
+
+    assert confirm_res.status_code == 200
+    body = confirm_res.json()
+    assert body["intent"] == "stock_in_confirm"
+    assert "已确认入库" in body["message"]
+    assert stock_in["order_no"] in body["message"]
+    assert "状态：已入库" in body["message"]
+
+    order = await db_session.get(StockInOrder, uuid.UUID(stock_in["id"]))
+    assert order is not None
+    await db_session.refresh(order)
+    assert order.status == "已入库"
+    sku = await db_session.get(VehicleSKU, uuid.UUID(sku_id))
+    assert sku is not None
+    await db_session.refresh(sku)
+    assert sku.stock == 1
+    unit = (
+        await db_session.execute(select(VehicleUnit).where(VehicleUnit.frame_number == frame_number))
+    ).scalar_one()
+    assert unit.status == "in_stock"
+    assert unit.order_no == stock_in["order_no"]
+
+    context = (
+        await db_session.execute(
+            select(AssistantTaskContext).where(AssistantTaskContext.conversation_id == conversation_id)
+        )
+    ).scalar_one_or_none()
+    assert context is None
 
 
 @pytest.mark.asyncio
@@ -13958,6 +18465,76 @@ async def test_main_agent_uses_page_resource_id_for_purchase_order_mark_inbound(
 
 
 @pytest.mark.asyncio
+async def test_main_agent_treats_vendor_delivered_phrase_as_purchase_order_mark_inbound(client, db_session):
+    vehicle = await _create_vehicle(client)
+    sku_id = vehicle["skus"][0]["id"]
+    purchase_res = await client.post(
+        "/api/v1/purchase-orders",
+        json={
+            "supplier_name": "口语到货供应商",
+            "items": [
+                {
+                    "sku_id": sku_id,
+                    "quantity": 1,
+                    "unit_cost": 2600,
+                }
+            ],
+        },
+    )
+    assert purchase_res.status_code == 201
+    purchase_order = purchase_res.json()
+    confirm_order_res = await client.post(f"/api/v1/purchase-orders/{purchase_order['id']}/confirm")
+    assert confirm_order_res.status_code == 200
+
+    async def classify(self, *, message, has_images):
+        return _test_main_agent_decision(message=message, has_images=has_images)
+
+    monkeypatch = pytest.MonkeyPatch()
+    monkeypatch.setattr(DashScopeMainAgentClient, "classify", classify)
+    try:
+        res = await client.post(
+            "/api/v1/assistant/messages",
+            data={
+                "message": "厂家把订的车送来了",
+                "context": json.dumps(
+                    {
+                        "current_path": f"/purchase-documents?id={purchase_order['id']}",
+                        "resource_type": "purchase_document",
+                        "resource_id": purchase_order["id"],
+                        "filters": {"id": purchase_order["id"]},
+                    }
+                ),
+            },
+        )
+        confirm_res = await _confirm_assistant_action(client, res.json().get("conversation_id"))
+    finally:
+        monkeypatch.undo()
+
+    assert res.status_code == 200
+    pending_body = res.json()
+    assert pending_body["intent"] == "purchase_order_mark_inbound"
+    assert "标记采购单已入库" in pending_body["message"]
+    assert purchase_order["order_no"] in pending_body["message"]
+    assert "不增加库存" in pending_body["message"]
+    assert "确认后我再提交" in pending_body["message"]
+
+    assert confirm_res.status_code == 200
+    body = confirm_res.json()
+    assert body["intent"] == "purchase_order_mark_inbound"
+    assert "已标记采购单" in body["message"]
+    assert "状态：已入库" in body["message"]
+
+    order = await db_session.get(PurchaseOrder, uuid.UUID(purchase_order["id"]))
+    assert order is not None
+    await db_session.refresh(order)
+    assert order.status == "已入库"
+    sku = await db_session.get(VehicleSKU, uuid.UUID(sku_id))
+    assert sku is not None
+    await db_session.refresh(sku)
+    assert sku.stock == 0
+
+
+@pytest.mark.asyncio
 async def test_main_agent_purchase_order_mark_inbound_asks_for_missing_fields(client, db_session):
     async def classify(self, *, message, has_images):
         return _test_main_agent_decision(message=message, has_images=has_images)
@@ -13999,6 +18576,117 @@ async def test_main_agent_purchase_order_confirm_asks_for_missing_fields(client,
     assert body["intent"] == "purchase_order_confirm"
     assert "还不能确认采购下单" in body["message"]
     assert "要确认的采购下单草稿或单号" in body["message"]
+
+
+@pytest.mark.asyncio
+async def test_main_agent_resumes_purchase_order_confirm_when_user_only_supplies_missing_fields(
+    client,
+    db_session,
+):
+    conversation_id = "assistant-purchase-order-confirm-repair-pending-fields"
+    vehicle = await _create_vehicle(client)
+    sku_id = vehicle["skus"][0]["id"]
+    purchase_res = await client.post(
+        "/api/v1/purchase-orders",
+        json={
+            "supplier_name": "补单号采购供应商",
+            "items": [
+                {
+                    "sku_id": sku_id,
+                    "quantity": 2,
+                    "unit_cost": 2600,
+                }
+            ],
+        },
+    )
+    assert purchase_res.status_code == 201
+    purchase_order = purchase_res.json()
+
+    async def classify(
+        self,
+        *,
+        message,
+        has_images,
+        runtime_context=None,
+        conversation_history=None,
+        active_task_context=None,
+    ):
+        if message == "确认采购下单":
+            return _test_main_agent_decision(message=message, has_images=has_images)
+        return MainAgentDecision(intent="general_chat", summary="模型误判为普通闲聊", model="test-model")
+
+    monkeypatch = pytest.MonkeyPatch()
+    monkeypatch.setattr(DashScopeMainAgentClient, "classify", classify)
+    try:
+        first_res = await client.post(
+            "/api/v1/assistant/messages",
+            data={"message": "确认采购下单", "conversation_id": conversation_id},
+        )
+        pending_context = (
+            await db_session.execute(
+                select(AssistantTaskContext).where(AssistantTaskContext.conversation_id == conversation_id)
+            )
+        ).scalar_one_or_none()
+        pending_task_type = pending_context.task_type if pending_context is not None else None
+        pending_status = pending_context.status if pending_context is not None else None
+        second_res = await client.post(
+            "/api/v1/assistant/messages",
+            data={"message": purchase_order["order_no"], "conversation_id": conversation_id},
+        )
+        before_confirm_order = await db_session.get(PurchaseOrder, uuid.UUID(purchase_order["id"]))
+        assert before_confirm_order is not None
+        await db_session.refresh(before_confirm_order)
+        before_status = before_confirm_order.status
+        confirm_res = await _confirm_assistant_action(client, conversation_id)
+    finally:
+        monkeypatch.undo()
+
+    assert first_res.status_code == 200
+    assert first_res.json()["intent"] == "purchase_order_confirm"
+    assert "还不能确认采购下单" in first_res.json()["message"]
+    assert pending_context is not None
+    assert pending_task_type == "purchase_order_confirm"
+    assert pending_status == "waiting_for_fields"
+
+    assert second_res.status_code == 200
+    pending_body = second_res.json()
+    assert pending_body["intent"] == "purchase_order_confirm"
+    assert "操作：确认采购下单" in pending_body["message"]
+    assert f"单据：{purchase_order['order_no']}" in pending_body["message"]
+    assert "生成未结清应付记录" in pending_body["message"]
+    assert "确认后我再提交" in pending_body["message"]
+    assert any(step["action"] == "repair_pending_fields" for step in pending_body["agent_trace"])
+    assert before_status == "草稿"
+
+    assert confirm_res.status_code == 200
+    body = confirm_res.json()
+    assert body["intent"] == "purchase_order_confirm"
+    assert "已确认采购下单" in body["message"]
+    assert purchase_order["order_no"] in body["message"]
+    assert "状态：已下单" in body["message"]
+
+    order = await db_session.get(PurchaseOrder, uuid.UUID(purchase_order["id"]))
+    assert order is not None
+    await db_session.refresh(order)
+    assert order.status == "已下单"
+    finance_record = (
+        await db_session.execute(
+            select(FinancialRecord).where(
+                FinancialRecord.related_order_no == purchase_order["order_no"],
+                FinancialRecord.related_order_type == "采购下单",
+            )
+        )
+    ).scalar_one()
+    assert finance_record.entry_type == "支出"
+    assert finance_record.status == "未结清"
+    assert float(finance_record.reference_amount) == 5200
+
+    context = (
+        await db_session.execute(
+            select(AssistantTaskContext).where(AssistantTaskContext.conversation_id == conversation_id)
+        )
+    ).scalar_one_or_none()
+    assert context is None
 
 
 @pytest.mark.asyncio
@@ -14062,6 +18750,101 @@ async def test_main_agent_purchase_order_draft_asks_for_missing_fields(client, d
     assert "采购明细" in body["message"]
     count = (await db_session.execute(select(PurchaseOrder))).scalars().all()
     assert not count
+
+
+@pytest.mark.asyncio
+async def test_main_agent_resumes_purchase_order_draft_when_user_only_supplies_missing_fields(
+    client,
+    db_session,
+):
+    conversation_id = "assistant-purchase-order-draft-repair-pending-fields"
+    await _create_vehicle(client)
+
+    async def classify(
+        self,
+        *,
+        message,
+        has_images,
+        runtime_context=None,
+        conversation_history=None,
+        active_task_context=None,
+    ):
+        if message == "帮我生成采购草稿":
+            return _test_main_agent_decision(message=message, has_images=has_images)
+        return MainAgentDecision(intent="general_chat", summary="模型误判为普通闲聊", model="test-model")
+
+    monkeypatch = pytest.MonkeyPatch()
+    monkeypatch.setattr(DashScopeMainAgentClient, "classify", classify)
+    try:
+        first_res = await client.post(
+            "/api/v1/assistant/messages",
+            data={"message": "帮我生成采购草稿", "conversation_id": conversation_id},
+        )
+        pending_context = (
+            await db_session.execute(
+                select(AssistantTaskContext).where(AssistantTaskContext.conversation_id == conversation_id)
+            )
+        ).scalar_one_or_none()
+        pending_task_type = pending_context.task_type if pending_context is not None else None
+        pending_status = pending_context.status if pending_context is not None else None
+        second_res = await client.post(
+            "/api/v1/assistant/messages",
+            data={
+                "message": "补字段采购供应商，金戈150-409D5 银白两辆，进价2600",
+                "conversation_id": conversation_id,
+            },
+        )
+        before_confirm_orders = (await db_session.execute(select(PurchaseOrder))).scalars().all()
+        confirm_res = await _confirm_assistant_action(client, conversation_id)
+    finally:
+        monkeypatch.undo()
+
+    assert first_res.status_code == 200
+    assert first_res.json()["intent"] == "purchase_order_draft"
+    assert "还不能创建采购草稿" in first_res.json()["message"]
+    assert pending_context is not None
+    assert pending_task_type == "purchase_order_draft"
+    assert pending_status == "waiting_for_fields"
+
+    assert second_res.status_code == 200
+    pending_body = second_res.json()
+    assert pending_body["intent"] == "purchase_order_draft"
+    assert "操作：创建采购下单草稿" in pending_body["message"]
+    assert "供应商：补字段采购供应商" in pending_body["message"]
+    assert "1. 金戈150-409D5 银白 x 2，进价 2600" in pending_body["message"]
+    assert "确认后我再提交" in pending_body["message"]
+    assert any(step["action"] == "repair_pending_fields" for step in pending_body["agent_trace"])
+    assert before_confirm_orders == []
+
+    assert confirm_res.status_code == 200
+    body = confirm_res.json()
+    assert body["intent"] == "purchase_order_draft"
+    assert "已创建采购下单草稿" in body["message"]
+    assert "供应商：补字段采购供应商" in body["message"]
+
+    order = (
+        await db_session.execute(
+            select(PurchaseOrder).where(
+                PurchaseOrder.supplier_name == "补字段采购供应商",
+                PurchaseOrder.status == "草稿",
+            )
+        )
+    ).scalar_one()
+    assert order.total_quantity == 2
+    assert float(order.total_amount) == 5200
+    finance_records = (
+        await db_session.execute(
+            select(FinancialRecord).where(FinancialRecord.related_order_no == order.order_no)
+        )
+    ).scalars().all()
+    assert finance_records == []
+
+    context = (
+        await db_session.execute(
+            select(AssistantTaskContext).where(AssistantTaskContext.conversation_id == conversation_id)
+        )
+    ).scalar_one_or_none()
+    assert context is None
 
 
 @pytest.mark.asyncio
@@ -14339,6 +19122,124 @@ async def test_main_agent_purchase_return_draft_update_asks_for_missing_fields(c
 
 
 @pytest.mark.asyncio
+async def test_main_agent_resumes_purchase_return_draft_update_when_user_only_supplies_missing_fields(
+    client,
+    db_session,
+):
+    conversation_id = "assistant-purchase-return-draft-update-repair-pending-fields"
+    vehicle = await _create_vehicle(client)
+    sku_id = vehicle["skus"][0]["id"]
+    purchase_return_res = await client.post(
+        "/api/v1/purchase-return-orders",
+        json={
+            "supplier_name": "退货供应商",
+            "warehouse_name": "主仓库",
+            "items": [
+                {
+                    "sku_id": sku_id,
+                    "quantity": 1,
+                    "unit_cost": 2600,
+                }
+            ],
+        },
+    )
+    assert purchase_return_res.status_code == 201
+    purchase_return = purchase_return_res.json()
+
+    async def classify(
+        self,
+        *,
+        message,
+        has_images,
+        runtime_context=None,
+        conversation_history=None,
+        active_task_context=None,
+    ):
+        if message == "修改采购退货草稿":
+            return _test_main_agent_decision(message=message, has_images=has_images)
+        return MainAgentDecision(intent="general_chat", summary="模型误判为普通闲聊", model="test-model")
+
+    monkeypatch = pytest.MonkeyPatch()
+    monkeypatch.setattr(DashScopeMainAgentClient, "classify", classify)
+    try:
+        first_res = await client.post(
+            "/api/v1/assistant/messages",
+            data={"message": "修改采购退货草稿", "conversation_id": conversation_id},
+        )
+        pending_context = (
+            await db_session.execute(
+                select(AssistantTaskContext).where(AssistantTaskContext.conversation_id == conversation_id)
+            )
+        ).scalar_one_or_none()
+        pending_task_type = pending_context.task_type if pending_context is not None else None
+        pending_status = pending_context.status if pending_context is not None else None
+        second_res = await client.post(
+            "/api/v1/assistant/messages",
+            data={
+                "message": f"{purchase_return['order_no']}，金戈数量改成2辆",
+                "conversation_id": conversation_id,
+            },
+        )
+        before_confirm_res = await client.get(f"/api/v1/purchase-return-orders/{purchase_return['id']}")
+        confirm_res = await _confirm_assistant_action(client, conversation_id)
+    finally:
+        monkeypatch.undo()
+
+    assert first_res.status_code == 200
+    first_body = first_res.json()
+    assert first_body["intent"] == "purchase_return_draft_update"
+    assert "还不能更新采购退货草稿" in first_body["message"]
+    assert "要修改的采购退货草稿或单号" in first_body["message"]
+    assert "要修改的内容" in first_body["message"]
+    assert pending_context is not None
+    assert pending_task_type == "purchase_return_draft_update"
+    assert pending_status == "waiting_for_fields"
+
+    assert second_res.status_code == 200
+    pending_body = second_res.json()
+    assert pending_body["intent"] == "purchase_return_draft_update"
+    assert "操作：修改采购退货草稿" in pending_body["message"]
+    assert f"单据：{purchase_return['order_no']}" in pending_body["message"]
+    assert "金戈" in pending_body["message"]
+    assert "x 2" in pending_body["message"]
+    assert "只更新草稿" in pending_body["message"]
+    assert "确认后我再提交" in pending_body["message"]
+    assert any(step["action"] == "repair_pending_fields" for step in pending_body["agent_trace"])
+    assert before_confirm_res.status_code == 200
+    assert before_confirm_res.json()["total_quantity"] == 1
+
+    assert confirm_res.status_code == 200
+    body = confirm_res.json()
+    assert body["intent"] == "purchase_return_draft_update"
+    assert "已更新采购退货草稿" in body["message"]
+    assert "不会确认退货" in body["message"]
+
+    detail_res = await client.get(f"/api/v1/purchase-return-orders/{purchase_return['id']}")
+    assert detail_res.status_code == 200
+    detail = detail_res.json()
+    assert detail["status"] == "草稿"
+    assert detail["total_quantity"] == 2
+    assert float(detail["total_amount"]) == 5200
+    sku = await db_session.get(VehicleSKU, uuid.UUID(sku_id))
+    assert sku is not None
+    await db_session.refresh(sku)
+    assert sku.stock == 0
+    finance_records = (
+        await db_session.execute(
+            select(FinancialRecord).where(FinancialRecord.related_order_no == purchase_return["order_no"])
+        )
+    ).scalars().all()
+    assert finance_records == []
+
+    context = (
+        await db_session.execute(
+            select(AssistantTaskContext).where(AssistantTaskContext.conversation_id == conversation_id)
+        )
+    ).scalar_one_or_none()
+    assert context is None
+
+
+@pytest.mark.asyncio
 async def test_main_agent_confirms_purchase_return_draft_after_confirmation(client, db_session):
     vehicle = await _create_vehicle(client)
     sku_id = vehicle["skus"][0]["id"]
@@ -14571,6 +19472,131 @@ async def test_main_agent_purchase_return_draft_asks_for_missing_fields(client, 
 
 
 @pytest.mark.asyncio
+async def test_main_agent_resumes_purchase_return_draft_when_user_only_supplies_missing_fields(
+    client,
+    db_session,
+):
+    conversation_id = "assistant-purchase-return-draft-repair-pending-fields"
+    vehicle = await _create_vehicle(client)
+    sku_id = vehicle["skus"][0]["id"]
+    frame_number = "LBUDWDTE2T1778397"
+    stock_in_res = await client.post(
+        "/api/v1/stock-in-orders/confirm",
+        json={
+            "supplier_name": "历史供应商",
+            "warehouse_name": "主仓库",
+            "items": [
+                {
+                    "sku_id": sku_id,
+                    "quantity": 1,
+                    "unit_cost": 2600,
+                    "frame_numbers": [frame_number],
+                }
+            ],
+        },
+    )
+    assert stock_in_res.status_code == 201
+
+    async def classify(
+        self,
+        *,
+        message,
+        has_images,
+        runtime_context=None,
+        conversation_history=None,
+        active_task_context=None,
+    ):
+        if message == "帮我做采购退货":
+            return _test_main_agent_decision(message=message, has_images=has_images)
+        return MainAgentDecision(intent="general_chat", summary="模型误判为普通闲聊", model="test-model")
+
+    monkeypatch = pytest.MonkeyPatch()
+    monkeypatch.setattr(DashScopeMainAgentClient, "classify", classify)
+    try:
+        first_res = await client.post(
+            "/api/v1/assistant/messages",
+            data={"message": "帮我做采购退货", "conversation_id": conversation_id},
+        )
+        pending_context = (
+            await db_session.execute(
+                select(AssistantTaskContext).where(AssistantTaskContext.conversation_id == conversation_id)
+            )
+        ).scalar_one_or_none()
+        pending_task_type = pending_context.task_type if pending_context is not None else None
+        pending_status = pending_context.status if pending_context is not None else None
+        second_res = await client.post(
+            "/api/v1/assistant/messages",
+            data={
+                "message": f"退货供应商，仓库主仓库，金戈150-409D5 银白一辆，进价2600，车架号 {frame_number}",
+                "conversation_id": conversation_id,
+            },
+        )
+        before_confirm_sku = await db_session.get(VehicleSKU, uuid.UUID(sku_id))
+        assert before_confirm_sku is not None
+        await db_session.refresh(before_confirm_sku)
+        before_stock = before_confirm_sku.stock
+        confirm_res = await _confirm_assistant_action(client, conversation_id)
+    finally:
+        monkeypatch.undo()
+
+    assert first_res.status_code == 200
+    assert first_res.json()["intent"] == "purchase_return_draft"
+    assert "还不能创建采购退货草稿" in first_res.json()["message"]
+    assert pending_context is not None
+    assert pending_task_type == "purchase_return_draft"
+    assert pending_status == "waiting_for_fields"
+
+    assert second_res.status_code == 200
+    pending_body = second_res.json()
+    assert pending_body["intent"] == "purchase_return_draft"
+    assert "操作：创建采购退货草稿" in pending_body["message"]
+    assert "供应商：退货供应商" in pending_body["message"]
+    assert "1. 金戈150-409D5 银白 x 1，进价 2600" in pending_body["message"]
+    assert "确认后我再提交" in pending_body["message"]
+    assert any(step["action"] == "repair_pending_fields" for step in pending_body["agent_trace"])
+    assert before_stock == 1
+
+    assert confirm_res.status_code == 200
+    body = confirm_res.json()
+    assert body["intent"] == "purchase_return_draft"
+    assert "已创建采购退货草稿" in body["message"]
+    assert "可以告诉我确认这张采购退货草稿" in body["message"]
+
+    order = (
+        await db_session.execute(
+            select(PurchaseReturnOrder).where(
+                PurchaseReturnOrder.supplier_name == "退货供应商",
+                PurchaseReturnOrder.status == "草稿",
+            )
+        )
+    ).scalar_one()
+    assert order.warehouse_name == "主仓库"
+    assert order.total_quantity == 1
+    assert float(order.total_amount) == 2600
+    sku = await db_session.get(VehicleSKU, uuid.UUID(sku_id))
+    assert sku is not None
+    await db_session.refresh(sku)
+    assert sku.stock == 1
+    unit = (
+        await db_session.execute(select(VehicleUnit).where(VehicleUnit.frame_number == frame_number))
+    ).scalar_one()
+    assert unit.status == "in_stock"
+    finance_records = (
+        await db_session.execute(
+            select(FinancialRecord).where(FinancialRecord.related_order_no == order.order_no)
+        )
+    ).scalars().all()
+    assert finance_records == []
+
+    context = (
+        await db_session.execute(
+            select(AssistantTaskContext).where(AssistantTaskContext.conversation_id == conversation_id)
+        )
+    ).scalar_one_or_none()
+    assert context is None
+
+
+@pytest.mark.asyncio
 async def test_main_agent_creates_purchase_exchange_draft_after_confirmation(client, db_session):
     await _create_vehicle(client)
     await _create_second_vehicle(client)
@@ -14798,6 +19824,130 @@ async def test_main_agent_purchase_exchange_draft_update_asks_for_missing_fields
     assert "还不能更新采购换货草稿" in body["message"]
     assert "要修改的采购换货草稿或单号" in body["message"]
     assert "要改供应商、仓库、数量、差额、换出车型还是换入车型" in body["message"]
+
+
+@pytest.mark.asyncio
+async def test_main_agent_resumes_purchase_exchange_draft_update_when_user_only_supplies_missing_fields(
+    client,
+    db_session,
+):
+    conversation_id = "assistant-purchase-exchange-draft-update-repair-pending-fields"
+    first_vehicle = await _create_vehicle(client)
+    second_vehicle = await _create_second_vehicle(client)
+    from_sku_id = first_vehicle["skus"][0]["id"]
+    to_sku_id = second_vehicle["skus"][0]["id"]
+    purchase_exchange_res = await client.post(
+        "/api/v1/purchase-exchange-orders",
+        json={
+            "supplier_name": "换货供应商",
+            "warehouse_name": "主仓库",
+            "items": [
+                {
+                    "from_sku_id": from_sku_id,
+                    "to_sku_id": to_sku_id,
+                    "quantity": 1,
+                    "difference_amount": 200,
+                }
+            ],
+        },
+    )
+    assert purchase_exchange_res.status_code == 201
+    purchase_exchange = purchase_exchange_res.json()
+
+    async def classify(
+        self,
+        *,
+        message,
+        has_images,
+        runtime_context=None,
+        conversation_history=None,
+        active_task_context=None,
+    ):
+        if message == "修改采购换货草稿":
+            return _test_main_agent_decision(message=message, has_images=has_images)
+        return MainAgentDecision(intent="general_chat", summary="模型误判为普通闲聊", model="test-model")
+
+    monkeypatch = pytest.MonkeyPatch()
+    monkeypatch.setattr(DashScopeMainAgentClient, "classify", classify)
+    try:
+        first_res = await client.post(
+            "/api/v1/assistant/messages",
+            data={"message": "修改采购换货草稿", "conversation_id": conversation_id},
+        )
+        pending_context = (
+            await db_session.execute(
+                select(AssistantTaskContext).where(AssistantTaskContext.conversation_id == conversation_id)
+            )
+        ).scalar_one_or_none()
+        pending_task_type = pending_context.task_type if pending_context is not None else None
+        pending_status = pending_context.status if pending_context is not None else None
+        second_res = await client.post(
+            "/api/v1/assistant/messages",
+            data={
+                "message": f"{purchase_exchange['order_no']}，差额改成300",
+                "conversation_id": conversation_id,
+            },
+        )
+        before_confirm_res = await client.get(f"/api/v1/purchase-exchange-orders/{purchase_exchange['id']}")
+        confirm_res = await _confirm_assistant_action(client, conversation_id)
+    finally:
+        monkeypatch.undo()
+
+    assert first_res.status_code == 200
+    first_body = first_res.json()
+    assert first_body["intent"] == "purchase_exchange_draft_update"
+    assert "还不能更新采购换货草稿" in first_body["message"]
+    assert "要修改的采购换货草稿或单号" in first_body["message"]
+    assert "要修改的内容" in first_body["message"]
+    assert pending_context is not None
+    assert pending_task_type == "purchase_exchange_draft_update"
+    assert pending_status == "waiting_for_fields"
+
+    assert second_res.status_code == 200
+    pending_body = second_res.json()
+    assert pending_body["intent"] == "purchase_exchange_draft_update"
+    assert "操作：修改采购换货草稿" in pending_body["message"]
+    assert f"单据：{purchase_exchange['order_no']}" in pending_body["message"]
+    assert "差额 300" in pending_body["message"]
+    assert "只更新草稿" in pending_body["message"]
+    assert "确认后我再提交" in pending_body["message"]
+    assert any(step["action"] == "repair_pending_fields" for step in pending_body["agent_trace"])
+    assert before_confirm_res.status_code == 200
+    assert float(before_confirm_res.json()["total_difference_amount"]) == 200
+
+    assert confirm_res.status_code == 200
+    body = confirm_res.json()
+    assert body["intent"] == "purchase_exchange_draft_update"
+    assert "已更新采购换货草稿" in body["message"]
+    assert "不会确认换货" in body["message"]
+
+    detail_res = await client.get(f"/api/v1/purchase-exchange-orders/{purchase_exchange['id']}")
+    assert detail_res.status_code == 200
+    detail = detail_res.json()
+    assert detail["status"] == "草稿"
+    assert detail["total_quantity"] == 1
+    assert float(detail["total_difference_amount"]) == 300
+    from_sku = await db_session.get(VehicleSKU, uuid.UUID(from_sku_id))
+    to_sku = await db_session.get(VehicleSKU, uuid.UUID(to_sku_id))
+    assert from_sku is not None
+    assert to_sku is not None
+    await db_session.refresh(from_sku)
+    await db_session.refresh(to_sku)
+    assert from_sku.stock == 0
+    assert to_sku.stock == 0
+    finance_records = (
+        await db_session.execute(
+            select(FinancialRecord).where(FinancialRecord.related_order_no == purchase_exchange["order_no"])
+        )
+    ).scalars().all()
+    assert finance_records == []
+
+    context = (
+        await db_session.execute(
+            select(AssistantTaskContext).where(AssistantTaskContext.conversation_id == conversation_id)
+        )
+    ).scalar_one_or_none()
+    assert context is None
 
 
 @pytest.mark.asyncio
@@ -15040,6 +20190,122 @@ async def test_main_agent_purchase_exchange_draft_asks_for_missing_fields(client
     assert "换货明细" in body["message"]
     orders = (await db_session.execute(select(PurchaseExchangeOrder))).scalars().all()
     assert not orders
+
+
+@pytest.mark.asyncio
+async def test_main_agent_resumes_purchase_exchange_draft_when_user_only_supplies_missing_fields(
+    client,
+    db_session,
+):
+    conversation_id = "assistant-purchase-exchange-draft-repair-pending-fields"
+    first_vehicle = await _create_vehicle(client)
+    second_vehicle = await _create_second_vehicle(client)
+    from_sku_id = first_vehicle["skus"][0]["id"]
+    to_sku_id = second_vehicle["skus"][0]["id"]
+
+    async def classify(
+        self,
+        *,
+        message,
+        has_images,
+        runtime_context=None,
+        conversation_history=None,
+        active_task_context=None,
+    ):
+        if message == "帮我做采购换货":
+            return _test_main_agent_decision(message=message, has_images=has_images)
+        return MainAgentDecision(intent="general_chat", summary="模型误判为普通闲聊", model="test-model")
+
+    monkeypatch = pytest.MonkeyPatch()
+    monkeypatch.setattr(DashScopeMainAgentClient, "classify", classify)
+    try:
+        first_res = await client.post(
+            "/api/v1/assistant/messages",
+            data={"message": "帮我做采购换货", "conversation_id": conversation_id},
+        )
+        pending_context = (
+            await db_session.execute(
+                select(AssistantTaskContext).where(AssistantTaskContext.conversation_id == conversation_id)
+            )
+        ).scalar_one_or_none()
+        pending_task_type = pending_context.task_type if pending_context is not None else None
+        pending_status = pending_context.status if pending_context is not None else None
+        second_res = await client.post(
+            "/api/v1/assistant/messages",
+            data={
+                "message": "换货供应商，仓库主仓库，把金戈150-409D5 银白一辆换成劲客100 红色，差额200",
+                "conversation_id": conversation_id,
+            },
+        )
+        before_from_sku = await db_session.get(VehicleSKU, uuid.UUID(from_sku_id))
+        before_to_sku = await db_session.get(VehicleSKU, uuid.UUID(to_sku_id))
+        assert before_from_sku is not None
+        assert before_to_sku is not None
+        await db_session.refresh(before_from_sku)
+        await db_session.refresh(before_to_sku)
+        before_from_stock = before_from_sku.stock
+        before_to_stock = before_to_sku.stock
+        confirm_res = await _confirm_assistant_action(client, conversation_id)
+    finally:
+        monkeypatch.undo()
+
+    assert first_res.status_code == 200
+    assert first_res.json()["intent"] == "purchase_exchange_draft"
+    assert "还不能创建采购换货草稿" in first_res.json()["message"]
+    assert pending_context is not None
+    assert pending_task_type == "purchase_exchange_draft"
+    assert pending_status == "waiting_for_fields"
+
+    assert second_res.status_code == 200
+    pending_body = second_res.json()
+    assert pending_body["intent"] == "purchase_exchange_draft"
+    assert "操作：创建采购换货草稿" in pending_body["message"]
+    assert "供应商：换货供应商" in pending_body["message"]
+    assert "仓库：主仓库" in pending_body["message"]
+    assert "换出 金戈150-409D5 银白 -> 换入 劲客100 红色 x 1，差额 200" in pending_body["message"]
+    assert "确认后我再提交" in pending_body["message"]
+    assert any(step["action"] == "repair_pending_fields" for step in pending_body["agent_trace"])
+    assert before_from_stock == 0
+    assert before_to_stock == 0
+
+    assert confirm_res.status_code == 200
+    body = confirm_res.json()
+    assert body["intent"] == "purchase_exchange_draft"
+    assert "已创建采购换货草稿" in body["message"]
+    assert "可以告诉我确认这张采购换货草稿" in body["message"]
+
+    order = (
+        await db_session.execute(
+            select(PurchaseExchangeOrder).where(
+                PurchaseExchangeOrder.supplier_name == "换货供应商",
+                PurchaseExchangeOrder.status == "草稿",
+            )
+        )
+    ).scalar_one()
+    assert order.warehouse_name == "主仓库"
+    assert order.total_quantity == 1
+    assert float(order.total_difference_amount) == 200
+    from_sku = await db_session.get(VehicleSKU, uuid.UUID(from_sku_id))
+    to_sku = await db_session.get(VehicleSKU, uuid.UUID(to_sku_id))
+    assert from_sku is not None
+    assert to_sku is not None
+    await db_session.refresh(from_sku)
+    await db_session.refresh(to_sku)
+    assert from_sku.stock == 0
+    assert to_sku.stock == 0
+    finance_records = (
+        await db_session.execute(
+            select(FinancialRecord).where(FinancialRecord.related_order_no == order.order_no)
+        )
+    ).scalars().all()
+    assert finance_records == []
+
+    context = (
+        await db_session.execute(
+            select(AssistantTaskContext).where(AssistantTaskContext.conversation_id == conversation_id)
+        )
+    ).scalar_one_or_none()
+    assert context is None
 
 
 @pytest.mark.asyncio
@@ -15968,6 +21234,175 @@ async def test_main_agent_sales_return_draft_update_asks_for_missing_fields(clie
 
 
 @pytest.mark.asyncio
+async def test_main_agent_resumes_sales_return_draft_update_when_user_only_supplies_missing_fields(
+    client,
+    db_session,
+):
+    conversation_id = "assistant-sales-return-draft-update-repair-pending-fields"
+    vehicle = await _create_vehicle(client)
+    account = await create_account(client, name="AI 销售退货修改恢复账户")
+    sku_id = vehicle["skus"][0]["id"]
+    frame_number = "LBUDWDTE2T1778600"
+    stock_in_res = await client.post(
+        "/api/v1/stock-in-orders/confirm",
+        json={
+            "supplier_name": "历史供应商",
+            "warehouse_name": "主仓库",
+            "items": [
+                {
+                    "sku_id": sku_id,
+                    "quantity": 1,
+                    "unit_cost": 2600,
+                    "frame_numbers": [frame_number],
+                }
+            ],
+        },
+    )
+    assert stock_in_res.status_code == 201
+    stock_out_res = await client.post(
+        "/api/v1/stock-out-orders/confirm",
+        json={
+            "outbound_type": "零售",
+            "customer_name": "张三",
+            "account_id": account["id"],
+            "handler_name": "陈学文",
+            "warehouse_name": "主仓库",
+            "received_amount": 0,
+            "items": [
+                {
+                    "sku_id": sku_id,
+                    "quantity": 1,
+                    "unit_price": 3200,
+                    "frame_numbers": [frame_number],
+                    "vehicle_unit_inputs": self_plate_inputs([frame_number]),
+                }
+            ],
+        },
+    )
+    assert stock_out_res.status_code == 201
+    stock_out = stock_out_res.json()
+    sales_return_res = await client.post(
+        "/api/v1/sales-return-orders",
+        json={
+            "business_type": "零售",
+            "source_stock_out_order_id": stock_out["id"],
+            "source_stock_out_order_no": stock_out["order_no"],
+            "customer_name": "张三",
+            "warehouse_name": "主仓库",
+            "items": [
+                {
+                    "sku_id": sku_id,
+                    "quantity": 1,
+                    "unit_price": 3200,
+                    "frame_numbers": [frame_number],
+                }
+            ],
+        },
+    )
+    assert sales_return_res.status_code == 201
+    sales_return = sales_return_res.json()
+
+    async def classify(
+        self,
+        *,
+        message,
+        has_images,
+        runtime_context=None,
+        conversation_history=None,
+        active_task_context=None,
+    ):
+        if message == "修改销售退货草稿":
+            return _test_main_agent_decision(message=message, has_images=has_images)
+        return MainAgentDecision(intent="general_chat", summary="模型误判为普通闲聊", model="test-model")
+
+    monkeypatch = pytest.MonkeyPatch()
+    monkeypatch.setattr(DashScopeMainAgentClient, "classify", classify)
+    try:
+        first_res = await client.post(
+            "/api/v1/assistant/messages",
+            data={"message": "修改销售退货草稿", "conversation_id": conversation_id},
+        )
+        pending_context = (
+            await db_session.execute(
+                select(AssistantTaskContext).where(AssistantTaskContext.conversation_id == conversation_id)
+            )
+        ).scalar_one_or_none()
+        pending_task_type = pending_context.task_type if pending_context is not None else None
+        pending_status = pending_context.status if pending_context is not None else None
+        second_res = await client.post(
+            "/api/v1/assistant/messages",
+            data={
+                "message": f"{sales_return['order_no']}，金戈售价改成3300",
+                "conversation_id": conversation_id,
+            },
+        )
+        before_confirm_res = await client.get(f"/api/v1/sales-return-orders/{sales_return['id']}")
+        sku_before = await db_session.get(VehicleSKU, uuid.UUID(sku_id))
+        assert sku_before is not None
+        await db_session.refresh(sku_before)
+        before_stock = sku_before.stock
+        confirm_res = await _confirm_assistant_action(client, conversation_id)
+    finally:
+        monkeypatch.undo()
+
+    assert first_res.status_code == 200
+    first_body = first_res.json()
+    assert first_body["intent"] == "sales_return_draft_update"
+    assert "还不能更新销售退货草稿" in first_body["message"]
+    assert "要修改的销售退货草稿或单号" in first_body["message"]
+    assert "要修改的内容" in first_body["message"]
+    assert pending_context is not None
+    assert pending_task_type == "sales_return_draft_update"
+    assert pending_status == "waiting_for_fields"
+
+    assert second_res.status_code == 200
+    pending_body = second_res.json()
+    assert pending_body["intent"] == "sales_return_draft_update"
+    assert "操作：修改销售退货草稿" in pending_body["message"]
+    assert f"单据：{sales_return['order_no']}" in pending_body["message"]
+    assert "金戈" in pending_body["message"]
+    assert "售价 3300" in pending_body["message"]
+    assert "只更新草稿" in pending_body["message"]
+    assert "确认后我再提交" in pending_body["message"]
+    assert any(step["action"] == "repair_pending_fields" for step in pending_body["agent_trace"])
+    assert before_confirm_res.status_code == 200
+    assert float(before_confirm_res.json()["total_amount"]) == 3200
+    assert before_stock == 0
+
+    assert confirm_res.status_code == 200
+    body = confirm_res.json()
+    assert body["intent"] == "sales_return_draft_update"
+    assert "已更新销售退货草稿" in body["message"]
+    assert sales_return["order_no"] in body["message"]
+    assert "不会确认退货" in body["message"]
+    assert "不回库存" in body["message"]
+
+    detail_res = await client.get(f"/api/v1/sales-return-orders/{sales_return['id']}")
+    assert detail_res.status_code == 200
+    detail = detail_res.json()
+    assert detail["status"] == "草稿"
+    assert detail["total_quantity"] == 1
+    assert float(detail["total_amount"]) == 3300
+    assert detail["items"][0]["frame_numbers"] == [frame_number]
+
+    sku = await db_session.get(VehicleSKU, uuid.UUID(sku_id))
+    assert sku is not None
+    await db_session.refresh(sku)
+    assert sku.stock == 0
+    finance_records = (
+        await db_session.execute(select(FinancialRecord).where(FinancialRecord.related_order_no == sales_return["order_no"]))
+    ).scalars().all()
+    assert finance_records == []
+
+    context = (
+        await db_session.execute(
+            select(AssistantTaskContext).where(AssistantTaskContext.conversation_id == conversation_id)
+        )
+    ).scalar_one_or_none()
+    assert context is None
+
+
+@pytest.mark.asyncio
 async def test_main_agent_sales_return_draft_asks_for_missing_fields(client, db_session):
     async def classify(self, *, message, has_images):
         return _test_main_agent_decision(message=message, has_images=has_images)
@@ -15990,6 +21425,167 @@ async def test_main_agent_sales_return_draft_asks_for_missing_fields(client, db_
     assert "退货明细" in body["message"]
     orders = (await db_session.execute(select(SalesReturnOrder))).scalars().all()
     assert not orders
+
+
+@pytest.mark.asyncio
+async def test_main_agent_resumes_sales_return_draft_when_user_only_supplies_missing_fields(
+    client,
+    db_session,
+):
+    conversation_id = "assistant-sales-return-draft-repair-pending-fields"
+    vehicle = await _create_vehicle(client)
+    account = await create_account(client, name="AI 销售退货恢复账户")
+    sku_id = vehicle["skus"][0]["id"]
+    frame_number = "LBUDWDTE2T1778496"
+    stock_in_res = await client.post(
+        "/api/v1/stock-in-orders/confirm",
+        json={
+            "supplier_name": "历史供应商",
+            "warehouse_name": "主仓库",
+            "items": [
+                {
+                    "sku_id": sku_id,
+                    "quantity": 1,
+                    "unit_cost": 2600,
+                    "frame_numbers": [frame_number],
+                }
+            ],
+        },
+    )
+    assert stock_in_res.status_code == 201
+    stock_out_res = await client.post(
+        "/api/v1/stock-out-orders/confirm",
+        json={
+            "outbound_type": "零售",
+            "customer_name": "张三",
+            "account_id": account["id"],
+            "handler_name": "陈学文",
+            "warehouse_name": "主仓库",
+            "received_amount": 0,
+            "items": [
+                {
+                    "sku_id": sku_id,
+                    "quantity": 1,
+                    "unit_price": 3200,
+                    "frame_numbers": [frame_number],
+                    "vehicle_unit_inputs": self_plate_inputs([frame_number]),
+                }
+            ],
+        },
+    )
+    assert stock_out_res.status_code == 201
+    stock_out = stock_out_res.json()
+
+    async def classify(
+        self,
+        *,
+        message,
+        has_images,
+        runtime_context=None,
+        conversation_history=None,
+        active_task_context=None,
+    ):
+        if message == "帮我做销售退货":
+            return _test_main_agent_decision(message=message, has_images=has_images)
+        return MainAgentDecision(intent="general_chat", summary="模型误判为普通闲聊", model="test-model")
+
+    monkeypatch = pytest.MonkeyPatch()
+    monkeypatch.setattr(DashScopeMainAgentClient, "classify", classify)
+    try:
+        first_res = await client.post(
+            "/api/v1/assistant/messages",
+            data={"message": "帮我做销售退货", "conversation_id": conversation_id},
+        )
+        pending_context = (
+            await db_session.execute(
+                select(AssistantTaskContext).where(AssistantTaskContext.conversation_id == conversation_id)
+            )
+        ).scalar_one_or_none()
+        pending_task_type = pending_context.task_type if pending_context is not None else None
+        pending_status = pending_context.status if pending_context is not None else None
+        second_res = await client.post(
+            "/api/v1/assistant/messages",
+            data={
+                "message": f"张三，原出库单 {stock_out['order_no']}，金戈150-409D5 银白一辆，售价3200，车架号 {frame_number}",
+                "conversation_id": conversation_id,
+            },
+        )
+        before_sku = await db_session.get(VehicleSKU, uuid.UUID(sku_id))
+        before_unit = (
+            await db_session.execute(select(VehicleUnit).where(VehicleUnit.frame_number == frame_number))
+        ).scalar_one()
+        assert before_sku is not None
+        await db_session.refresh(before_sku)
+        await db_session.refresh(before_unit)
+        before_stock = before_sku.stock
+        before_unit_status = before_unit.status
+        confirm_res = await _confirm_assistant_action(client, conversation_id)
+    finally:
+        monkeypatch.undo()
+
+    assert first_res.status_code == 200
+    first_body = first_res.json()
+    assert first_body["intent"] == "sales_return_draft"
+    assert "还不能创建销售退货草稿" in first_body["message"]
+    assert "客户" in first_body["message"]
+    assert "退货明细" in first_body["message"]
+    assert pending_context is not None
+    assert pending_task_type == "sales_return_draft"
+    assert pending_status == "waiting_for_fields"
+
+    assert second_res.status_code == 200
+    pending_body = second_res.json()
+    assert pending_body["intent"] == "sales_return_draft"
+    assert "操作：创建销售退货草稿" in pending_body["message"]
+    assert "客户：张三" in pending_body["message"]
+    assert f"原出库单：{stock_out['order_no']}" in pending_body["message"]
+    assert "金戈150-409D5 银白 x 1" in pending_body["message"]
+    assert "售价 3200" in pending_body["message"]
+    assert "确认后我再提交" in pending_body["message"]
+    assert any(step["action"] == "repair_pending_fields" for step in pending_body["agent_trace"])
+    assert before_stock == 0
+    assert before_unit_status == "out_stock"
+
+    assert confirm_res.status_code == 200
+    body = confirm_res.json()
+    assert body["intent"] == "sales_return_draft"
+    assert "已创建销售退货草稿" in body["message"]
+    assert f"原出库单：{stock_out['order_no']}" in body["message"]
+    assert "可以告诉我确认这张销售退货草稿" in body["message"]
+
+    order = (
+        await db_session.execute(
+            select(SalesReturnOrder).where(
+                SalesReturnOrder.customer_name == "张三",
+                SalesReturnOrder.status == "草稿",
+            )
+        )
+    ).scalar_one()
+    assert order.business_type == "零售"
+    assert str(order.source_stock_out_order_id) == stock_out["id"]
+    assert order.source_stock_out_order_no == stock_out["order_no"]
+    assert order.total_quantity == 1
+    assert float(order.total_amount) == 3200
+    assert order.items[0].frame_numbers == [frame_number]
+
+    sku = await db_session.get(VehicleSKU, uuid.UUID(sku_id))
+    unit = (await db_session.execute(select(VehicleUnit).where(VehicleUnit.frame_number == frame_number))).scalar_one()
+    assert sku is not None
+    await db_session.refresh(sku)
+    await db_session.refresh(unit)
+    assert sku.stock == 0
+    assert unit.status == "out_stock"
+    finance_records = (
+        await db_session.execute(select(FinancialRecord).where(FinancialRecord.related_order_no == order.order_no))
+    ).scalars().all()
+    assert finance_records == []
+
+    context = (
+        await db_session.execute(
+            select(AssistantTaskContext).where(AssistantTaskContext.conversation_id == conversation_id)
+        )
+    ).scalar_one_or_none()
+    assert context is None
 
 
 @pytest.mark.asyncio
@@ -16730,6 +22326,195 @@ async def test_main_agent_sales_exchange_draft_update_asks_for_missing_fields(cl
 
 
 @pytest.mark.asyncio
+async def test_main_agent_resumes_sales_exchange_draft_update_when_user_only_supplies_missing_fields(
+    client,
+    db_session,
+):
+    conversation_id = "assistant-sales-exchange-draft-update-repair-pending-fields"
+    source_vehicle = await _create_vehicle(client)
+    replacement_vehicle = await _create_second_vehicle(client)
+    account = await create_account(client, name="AI 销售换货修改恢复账户")
+    source_sku_id = source_vehicle["skus"][0]["id"]
+    replacement_sku_id = replacement_vehicle["skus"][0]["id"]
+    source_frame = "LBUDWDTE2T1778701"
+    replacement_frame = "LBUDWDTE2T1778702"
+    stock_in_res = await client.post(
+        "/api/v1/stock-in-orders/confirm",
+        json={
+            "supplier_name": "历史供应商",
+            "warehouse_name": "主仓库",
+            "items": [
+                {
+                    "sku_id": source_sku_id,
+                    "quantity": 1,
+                    "unit_cost": 2600,
+                    "frame_numbers": [source_frame],
+                },
+                {
+                    "sku_id": replacement_sku_id,
+                    "quantity": 1,
+                    "unit_cost": 1800,
+                    "frame_numbers": [replacement_frame],
+                },
+            ],
+        },
+    )
+    assert stock_in_res.status_code == 201
+    stock_out_res = await client.post(
+        "/api/v1/stock-out-orders/confirm",
+        json={
+            "outbound_type": "零售",
+            "customer_name": "张三",
+            "account_id": account["id"],
+            "handler_name": "陈学文",
+            "warehouse_name": "主仓库",
+            "received_amount": 0,
+            "items": [
+                {
+                    "sku_id": source_sku_id,
+                    "quantity": 1,
+                    "unit_price": 3200,
+                    "frame_numbers": [source_frame],
+                    "vehicle_unit_inputs": self_plate_inputs([source_frame]),
+                }
+            ],
+        },
+    )
+    assert stock_out_res.status_code == 201
+    stock_out = stock_out_res.json()
+    sales_exchange_res = await client.post(
+        "/api/v1/sales-exchange-orders",
+        json={
+            "business_type": "零售",
+            "source_stock_out_order_id": stock_out["id"],
+            "source_stock_out_order_no": stock_out["order_no"],
+            "customer_name": "张三",
+            "warehouse_name": "主仓库",
+            "items": [
+                {
+                    "from_sku_id": source_sku_id,
+                    "to_sku_id": replacement_sku_id,
+                    "quantity": 1,
+                    "frame_numbers": [source_frame],
+                    "to_frame_numbers": [replacement_frame],
+                    "difference_amount": 200,
+                }
+            ],
+        },
+    )
+    assert sales_exchange_res.status_code == 201
+    sales_exchange = sales_exchange_res.json()
+
+    async def classify(
+        self,
+        *,
+        message,
+        has_images,
+        runtime_context=None,
+        conversation_history=None,
+        active_task_context=None,
+    ):
+        if message == "修改销售换货草稿":
+            return _test_main_agent_decision(message=message, has_images=has_images)
+        return MainAgentDecision(intent="general_chat", summary="模型误判为普通闲聊", model="test-model")
+
+    monkeypatch = pytest.MonkeyPatch()
+    monkeypatch.setattr(DashScopeMainAgentClient, "classify", classify)
+    try:
+        first_res = await client.post(
+            "/api/v1/assistant/messages",
+            data={"message": "修改销售换货草稿", "conversation_id": conversation_id},
+        )
+        pending_context = (
+            await db_session.execute(
+                select(AssistantTaskContext).where(AssistantTaskContext.conversation_id == conversation_id)
+            )
+        ).scalar_one_or_none()
+        pending_task_type = pending_context.task_type if pending_context is not None else None
+        pending_status = pending_context.status if pending_context is not None else None
+        second_res = await client.post(
+            "/api/v1/assistant/messages",
+            data={
+                "message": f"{sales_exchange['order_no']}，差额改成300",
+                "conversation_id": conversation_id,
+            },
+        )
+        before_confirm_res = await client.get(f"/api/v1/sales-exchange-orders/{sales_exchange['id']}")
+        source_sku_before = await db_session.get(VehicleSKU, uuid.UUID(source_sku_id))
+        replacement_sku_before = await db_session.get(VehicleSKU, uuid.UUID(replacement_sku_id))
+        assert source_sku_before is not None
+        assert replacement_sku_before is not None
+        await db_session.refresh(source_sku_before)
+        await db_session.refresh(replacement_sku_before)
+        before_source_stock = source_sku_before.stock
+        before_replacement_stock = replacement_sku_before.stock
+        confirm_res = await _confirm_assistant_action(client, conversation_id)
+    finally:
+        monkeypatch.undo()
+
+    assert first_res.status_code == 200
+    first_body = first_res.json()
+    assert first_body["intent"] == "sales_exchange_draft_update"
+    assert "还不能更新销售换货草稿" in first_body["message"]
+    assert "要修改的销售换货草稿或单号" in first_body["message"]
+    assert "要修改的内容" in first_body["message"]
+    assert pending_context is not None
+    assert pending_task_type == "sales_exchange_draft_update"
+    assert pending_status == "waiting_for_fields"
+
+    assert second_res.status_code == 200
+    pending_body = second_res.json()
+    assert pending_body["intent"] == "sales_exchange_draft_update"
+    assert "操作：修改销售换货草稿" in pending_body["message"]
+    assert f"单据：{sales_exchange['order_no']}" in pending_body["message"]
+    assert "差额 300" in pending_body["message"]
+    assert "只更新草稿" in pending_body["message"]
+    assert "确认后我再提交" in pending_body["message"]
+    assert any(step["action"] == "repair_pending_fields" for step in pending_body["agent_trace"])
+    assert before_confirm_res.status_code == 200
+    assert float(before_confirm_res.json()["total_difference_amount"]) == 200
+    assert before_source_stock == 0
+    assert before_replacement_stock == 1
+
+    assert confirm_res.status_code == 200
+    body = confirm_res.json()
+    assert body["intent"] == "sales_exchange_draft_update"
+    assert "已更新销售换货草稿" in body["message"]
+    assert sales_exchange["order_no"] in body["message"]
+    assert "不会确认换货" in body["message"]
+    assert "不调整库存" in body["message"]
+
+    detail_after_res = await client.get(f"/api/v1/sales-exchange-orders/{sales_exchange['id']}")
+    assert detail_after_res.status_code == 200
+    detail_after = detail_after_res.json()
+    assert detail_after["status"] == "草稿"
+    assert detail_after["total_quantity"] == 1
+    assert float(detail_after["total_difference_amount"]) == 300
+    assert detail_after["items"][0]["frame_numbers"] == [source_frame]
+    assert detail_after["items"][0]["to_frame_numbers"] == [replacement_frame]
+
+    source_sku = await db_session.get(VehicleSKU, uuid.UUID(source_sku_id))
+    replacement_sku = await db_session.get(VehicleSKU, uuid.UUID(replacement_sku_id))
+    assert source_sku is not None
+    assert replacement_sku is not None
+    await db_session.refresh(source_sku)
+    await db_session.refresh(replacement_sku)
+    assert source_sku.stock == 0
+    assert replacement_sku.stock == 1
+    finance_records = (
+        await db_session.execute(select(FinancialRecord).where(FinancialRecord.related_order_no == sales_exchange["order_no"]))
+    ).scalars().all()
+    assert finance_records == []
+
+    context = (
+        await db_session.execute(
+            select(AssistantTaskContext).where(AssistantTaskContext.conversation_id == conversation_id)
+        )
+    ).scalar_one_or_none()
+    assert context is None
+
+
+@pytest.mark.asyncio
 async def test_main_agent_sales_exchange_draft_asks_for_missing_fields(client, db_session):
     async def classify(self, *, message, has_images):
         return _test_main_agent_decision(message=message, has_images=has_images)
@@ -16752,6 +22537,199 @@ async def test_main_agent_sales_exchange_draft_asks_for_missing_fields(client, d
     assert "换货明细" in body["message"]
     orders = (await db_session.execute(select(SalesExchangeOrder))).scalars().all()
     assert not orders
+
+
+@pytest.mark.asyncio
+async def test_main_agent_resumes_sales_exchange_draft_when_user_only_supplies_missing_fields(
+    client,
+    db_session,
+):
+    conversation_id = "assistant-sales-exchange-draft-repair-pending-fields"
+    source_vehicle = await _create_vehicle(client)
+    replacement_vehicle = await _create_second_vehicle(client)
+    account = await create_account(client, name="AI 销售换货恢复账户")
+    source_sku_id = source_vehicle["skus"][0]["id"]
+    replacement_sku_id = replacement_vehicle["skus"][0]["id"]
+    source_frame = "LBUDWDTE2T1778597"
+    replacement_frame = "LBUDWDTE2T1778598"
+    stock_in_res = await client.post(
+        "/api/v1/stock-in-orders/confirm",
+        json={
+            "supplier_name": "历史供应商",
+            "warehouse_name": "主仓库",
+            "items": [
+                {
+                    "sku_id": source_sku_id,
+                    "quantity": 1,
+                    "unit_cost": 2600,
+                    "frame_numbers": [source_frame],
+                },
+                {
+                    "sku_id": replacement_sku_id,
+                    "quantity": 1,
+                    "unit_cost": 1800,
+                    "frame_numbers": [replacement_frame],
+                },
+            ],
+        },
+    )
+    assert stock_in_res.status_code == 201
+    stock_out_res = await client.post(
+        "/api/v1/stock-out-orders/confirm",
+        json={
+            "outbound_type": "零售",
+            "customer_name": "张三",
+            "account_id": account["id"],
+            "handler_name": "陈学文",
+            "warehouse_name": "主仓库",
+            "received_amount": 0,
+            "items": [
+                {
+                    "sku_id": source_sku_id,
+                    "quantity": 1,
+                    "unit_price": 3200,
+                    "frame_numbers": [source_frame],
+                    "vehicle_unit_inputs": self_plate_inputs([source_frame]),
+                }
+            ],
+        },
+    )
+    assert stock_out_res.status_code == 201
+    stock_out = stock_out_res.json()
+
+    async def classify(
+        self,
+        *,
+        message,
+        has_images,
+        runtime_context=None,
+        conversation_history=None,
+        active_task_context=None,
+    ):
+        if message == "帮我做销售换货":
+            return _test_main_agent_decision(message=message, has_images=has_images)
+        return MainAgentDecision(intent="general_chat", summary="模型误判为普通闲聊", model="test-model")
+
+    monkeypatch = pytest.MonkeyPatch()
+    monkeypatch.setattr(DashScopeMainAgentClient, "classify", classify)
+    try:
+        first_res = await client.post(
+            "/api/v1/assistant/messages",
+            data={"message": "帮我做销售换货", "conversation_id": conversation_id},
+        )
+        pending_context = (
+            await db_session.execute(
+                select(AssistantTaskContext).where(AssistantTaskContext.conversation_id == conversation_id)
+            )
+        ).scalar_one_or_none()
+        pending_task_type = pending_context.task_type if pending_context is not None else None
+        pending_status = pending_context.status if pending_context is not None else None
+        second_res = await client.post(
+            "/api/v1/assistant/messages",
+            data={
+                "message": f"张三，原出库单 {stock_out['order_no']}，把金戈150-409D5 银白一辆换成劲客100 红色，差额200",
+                "conversation_id": conversation_id,
+            },
+        )
+        before_source_sku = await db_session.get(VehicleSKU, uuid.UUID(source_sku_id))
+        before_replacement_sku = await db_session.get(VehicleSKU, uuid.UUID(replacement_sku_id))
+        source_unit = (
+            await db_session.execute(select(VehicleUnit).where(VehicleUnit.frame_number == source_frame))
+        ).scalar_one()
+        replacement_unit = (
+            await db_session.execute(select(VehicleUnit).where(VehicleUnit.frame_number == replacement_frame))
+        ).scalar_one()
+        assert before_source_sku is not None
+        assert before_replacement_sku is not None
+        await db_session.refresh(before_source_sku)
+        await db_session.refresh(before_replacement_sku)
+        await db_session.refresh(source_unit)
+        await db_session.refresh(replacement_unit)
+        before_source_stock = before_source_sku.stock
+        before_replacement_stock = before_replacement_sku.stock
+        before_source_status = source_unit.status
+        before_replacement_status = replacement_unit.status
+        confirm_res = await _confirm_assistant_action(client, conversation_id)
+    finally:
+        monkeypatch.undo()
+
+    assert first_res.status_code == 200
+    first_body = first_res.json()
+    assert first_body["intent"] == "sales_exchange_draft"
+    assert "还不能创建销售换货草稿" in first_body["message"]
+    assert "客户" in first_body["message"]
+    assert "换货明细" in first_body["message"]
+    assert pending_context is not None
+    assert pending_task_type == "sales_exchange_draft"
+    assert pending_status == "waiting_for_fields"
+
+    assert second_res.status_code == 200
+    pending_body = second_res.json()
+    assert pending_body["intent"] == "sales_exchange_draft"
+    assert "操作：创建销售换货草稿" in pending_body["message"]
+    assert "客户：张三" in pending_body["message"]
+    assert f"原出库单：{stock_out['order_no']}" in pending_body["message"]
+    assert "换出 金戈150-409D5 银白 -> 换入 劲客100 红色 x 1" in pending_body["message"]
+    assert "差额 200" in pending_body["message"]
+    assert "确认后我再提交" in pending_body["message"]
+    assert any(step["action"] == "repair_pending_fields" for step in pending_body["agent_trace"])
+    assert before_source_stock == 0
+    assert before_replacement_stock == 1
+    assert before_source_status == "out_stock"
+    assert before_replacement_status == "in_stock"
+
+    assert confirm_res.status_code == 200
+    body = confirm_res.json()
+    assert body["intent"] == "sales_exchange_draft"
+    assert "已创建销售换货草稿" in body["message"]
+    assert f"原出库单：{stock_out['order_no']}" in body["message"]
+    assert "可以告诉我确认这张销售换货草稿" in body["message"]
+
+    order = (
+        await db_session.execute(
+            select(SalesExchangeOrder).where(
+                SalesExchangeOrder.customer_name == "张三",
+                SalesExchangeOrder.status == "草稿",
+            )
+        )
+    ).scalar_one()
+    assert order.business_type == "零售"
+    assert str(order.source_stock_out_order_id) == stock_out["id"]
+    assert order.source_stock_out_order_no == stock_out["order_no"]
+    assert order.total_quantity == 1
+    assert float(order.total_difference_amount) == 200
+    assert order.items[0].frame_numbers == [source_frame]
+    assert order.items[0].to_frame_numbers == [replacement_frame]
+
+    source_sku = await db_session.get(VehicleSKU, uuid.UUID(source_sku_id))
+    replacement_sku = await db_session.get(VehicleSKU, uuid.UUID(replacement_sku_id))
+    source_unit = (
+        await db_session.execute(select(VehicleUnit).where(VehicleUnit.frame_number == source_frame))
+    ).scalar_one()
+    replacement_unit = (
+        await db_session.execute(select(VehicleUnit).where(VehicleUnit.frame_number == replacement_frame))
+    ).scalar_one()
+    assert source_sku is not None
+    assert replacement_sku is not None
+    await db_session.refresh(source_sku)
+    await db_session.refresh(replacement_sku)
+    await db_session.refresh(source_unit)
+    await db_session.refresh(replacement_unit)
+    assert source_sku.stock == 0
+    assert replacement_sku.stock == 1
+    assert source_unit.status == "out_stock"
+    assert replacement_unit.status == "in_stock"
+    finance_records = (
+        await db_session.execute(select(FinancialRecord).where(FinancialRecord.related_order_no == order.order_no))
+    ).scalars().all()
+    assert finance_records == []
+
+    context = (
+        await db_session.execute(
+            select(AssistantTaskContext).where(AssistantTaskContext.conversation_id == conversation_id)
+        )
+    ).scalar_one_or_none()
+    assert context is None
 
 
 @pytest.mark.asyncio
@@ -16787,6 +22765,7 @@ async def test_main_agent_sales_exchange_draft_asks_for_source_order_when_not_ex
 
 @pytest.mark.asyncio
 async def test_main_agent_creates_stock_out_draft_after_confirmation(client, db_session):
+    conversation_id = "assistant-stock-out-confirmation-langgraph-trace"
     vehicle = await _create_vehicle(client)
     sku_id = vehicle["skus"][0]["id"]
     stock_in_res = await client.post(
@@ -16816,17 +22795,27 @@ async def test_main_agent_creates_stock_out_draft_after_confirmation(client, db_
             "/api/v1/assistant/messages",
             data={
                 "message": "帮我生成销售出库草稿，客户是张三，金戈150-409D5 银白 1 辆，售价3200",
+                "conversation_id": conversation_id,
             },
         )
-        confirm_res = await _confirm_assistant_action(client, res.json().get("conversation_id"))
+        assert res.status_code == 200
+        pending_body = res.json()
+        assert pending_body["intent"] == "stock_out_draft"
+        assert "我准备执行这个操作" in pending_body["message"]
+        assert "创建销售出库草稿" in pending_body["message"]
+        pre_confirm_order = (
+            await db_session.execute(
+                select(StockOutOrder).where(
+                    StockOutOrder.customer_name == "张三",
+                    StockOutOrder.status == "草稿",
+                )
+            )
+        ).scalar_one_or_none()
+        assert pre_confirm_order is None
+        confirm_res = await _confirm_assistant_action(client, conversation_id)
     finally:
         monkeypatch.undo()
 
-    assert res.status_code == 200
-    pending_body = res.json()
-    assert pending_body["intent"] == "stock_out_draft"
-    assert "我准备执行这个操作" in pending_body["message"]
-    assert "创建销售出库草稿" in pending_body["message"]
     assert confirm_res.status_code == 200
     body = confirm_res.json()
     assert body["intent"] == "stock_out_draft"
@@ -16849,6 +22838,56 @@ async def test_main_agent_creates_stock_out_draft_after_confirmation(client, db_
     assert sku.stock == 2
     movements = (await db_session.execute(select(StockOutMovement))).scalars().all()
     assert movements == []
+
+    result = await db_session.execute(
+        select(AuditLog).where(AuditLog.resource_type.in_(["assistant_run", "assistant_tool"]))
+    )
+    logs = list(result.scalars().all())
+    run_logs = [
+        item
+        for item in logs
+        if item.resource_type == "assistant_run"
+        and item.detail["request"]["conversation_id"] == conversation_id
+    ]
+    tool_logs = [
+        item
+        for item in logs
+        if item.resource_type == "assistant_tool"
+        and item.detail["conversation_id"] == conversation_id
+    ]
+    pending_run_log = next(
+        item
+        for item in run_logs
+        if item.detail["request"]["message"] == "帮我生成销售出库草稿，客户是张三，金戈150-409D5 银白 1 辆，售价3200"
+    )
+    confirmed_run_log = next(item for item in run_logs if item.detail["request"]["message"] == "确认")
+    pending_tool_log = next(item for item in tool_logs if item.detail["status"] == "needs_confirmation")
+    confirmed_tool_log = next(item for item in tool_logs if item.detail["status"] == "completed")
+
+    assert pending_run_log.detail["decision"]["tool_name"] == "stock_out_draft_create"
+    assert pending_run_log.detail["graph"]["tool_result"]["status"] == "needs_confirmation"
+    assert pending_run_log.detail["graph"]["tool_result"]["tool_name"] == "stock_out_draft_create"
+    pending_graph_nodes = [step["node"] for step in pending_run_log.detail["graph"]["trace"]]
+    assert "confirmation_gate" in pending_graph_nodes
+    assert "tool_execute" in pending_graph_nodes
+    assert "result_formatter" in pending_graph_nodes
+    assert "record_trace" in pending_graph_nodes
+
+    assert confirmed_run_log.detail["decision"]["tool_name"] == "stock_out_draft_create"
+    assert confirmed_run_log.detail["graph"]["tool_result"]["status"] == "completed"
+    assert confirmed_run_log.detail["graph"]["tool_result"]["tool_name"] == "stock_out_draft_create"
+    confirmed_graph_nodes = [step["node"] for step in confirmed_run_log.detail["graph"]["trace"]]
+    assert "confirmation_gate" in confirmed_graph_nodes
+    assert "tool_execute" in confirmed_graph_nodes
+    assert "result_formatter" in confirmed_graph_nodes
+    assert "record_trace" in confirmed_graph_nodes
+
+    assert pending_tool_log.detail["tool_name"] == "stock_out_draft_create"
+    assert pending_tool_log.detail["write"] is True
+    assert pending_tool_log.detail["risk_level"] == "L3"
+    assert confirmed_tool_log.detail["tool_name"] == "stock_out_draft_create"
+    assert confirmed_tool_log.detail["write"] is True
+    assert confirmed_tool_log.detail["risk_level"] == "L3"
 
 
 @pytest.mark.asyncio
@@ -17006,6 +23045,123 @@ async def test_main_agent_stock_out_draft_update_asks_for_missing_fields(client,
     assert "还不能更新销售出库草稿" in body["message"]
     assert "要修改的销售出库草稿或单号" in body["message"]
     assert "要改客户、类型、数量、售价、车架号还是出库明细" in body["message"]
+
+
+@pytest.mark.asyncio
+async def test_main_agent_resumes_stock_out_draft_update_when_user_only_supplies_missing_fields(
+    client,
+    db_session,
+):
+    conversation_id = "assistant-stock-out-draft-update-repair-pending-fields"
+    vehicle = await _create_vehicle(client)
+    sku_id = vehicle["skus"][0]["id"]
+    stock_out_res = await client.post(
+        "/api/v1/stock-out-orders",
+        json={
+            "outbound_type": "零售",
+            "customer_name": "张三",
+            "warehouse_name": "主仓库",
+            "items": [
+                {
+                    "sku_id": sku_id,
+                    "quantity": 1,
+                    "unit_price": 3200,
+                }
+            ],
+        },
+    )
+    assert stock_out_res.status_code == 201
+    stock_out = stock_out_res.json()
+
+    async def classify(
+        self,
+        *,
+        message,
+        has_images,
+        runtime_context=None,
+        conversation_history=None,
+        active_task_context=None,
+    ):
+        if message == "修改销售出库草稿":
+            return _test_main_agent_decision(message=message, has_images=has_images)
+        return MainAgentDecision(intent="general_chat", summary="模型误判为普通闲聊", model="test-model")
+
+    monkeypatch = pytest.MonkeyPatch()
+    monkeypatch.setattr(DashScopeMainAgentClient, "classify", classify)
+    try:
+        first_res = await client.post(
+            "/api/v1/assistant/messages",
+            data={"message": "修改销售出库草稿", "conversation_id": conversation_id},
+        )
+        pending_context = (
+            await db_session.execute(
+                select(AssistantTaskContext).where(AssistantTaskContext.conversation_id == conversation_id)
+            )
+        ).scalar_one_or_none()
+        pending_task_type = pending_context.task_type if pending_context is not None else None
+        pending_status = pending_context.status if pending_context is not None else None
+        second_res = await client.post(
+            "/api/v1/assistant/messages",
+            data={
+                "message": f"{stock_out['order_no']}，金戈售价改成3300",
+                "conversation_id": conversation_id,
+            },
+        )
+        before_confirm_res = await client.get(f"/api/v1/stock-out-orders/{stock_out['id']}")
+        confirm_res = await _confirm_assistant_action(client, conversation_id)
+    finally:
+        monkeypatch.undo()
+
+    assert first_res.status_code == 200
+    first_body = first_res.json()
+    assert first_body["intent"] == "stock_out_draft_update"
+    assert "还不能更新销售出库草稿" in first_body["message"]
+    assert "要修改的销售出库草稿或单号" in first_body["message"]
+    assert "要修改的内容" in first_body["message"]
+    assert pending_context is not None
+    assert pending_task_type == "stock_out_draft_update"
+    assert pending_status == "waiting_for_fields"
+
+    assert second_res.status_code == 200
+    pending_body = second_res.json()
+    assert pending_body["intent"] == "stock_out_draft_update"
+    assert "操作：修改销售出库草稿" in pending_body["message"]
+    assert f"单据：{stock_out['order_no']}" in pending_body["message"]
+    assert "金戈" in pending_body["message"]
+    assert "售价 3300" in pending_body["message"]
+    assert "只更新草稿" in pending_body["message"]
+    assert "确认后我再提交" in pending_body["message"]
+    assert any(step["action"] == "repair_pending_fields" for step in pending_body["agent_trace"])
+    assert before_confirm_res.status_code == 200
+    assert float(before_confirm_res.json()["total_amount"]) == 3200
+
+    assert confirm_res.status_code == 200
+    body = confirm_res.json()
+    assert body["intent"] == "stock_out_draft_update"
+    assert "已更新销售出库草稿" in body["message"]
+    assert "不会确认出库" in body["message"]
+
+    detail_res = await client.get(f"/api/v1/stock-out-orders/{stock_out['id']}")
+    assert detail_res.status_code == 200
+    detail = detail_res.json()
+    assert detail["status"] == "草稿"
+    assert detail["total_quantity"] == 1
+    assert float(detail["total_amount"]) == 3300
+    movements = (
+        await db_session.execute(select(StockOutMovement).where(StockOutMovement.order_no == stock_out["order_no"]))
+    ).scalars().all()
+    assert movements == []
+    finance_records = (
+        await db_session.execute(select(FinancialRecord).where(FinancialRecord.related_order_no == stock_out["order_no"]))
+    ).scalars().all()
+    assert finance_records == []
+
+    context = (
+        await db_session.execute(
+            select(AssistantTaskContext).where(AssistantTaskContext.conversation_id == conversation_id)
+        )
+    ).scalar_one_or_none()
+    assert context is None
 
 
 @pytest.mark.asyncio
@@ -17745,6 +23901,89 @@ async def test_main_agent_sales_order_phrase_asks_for_missing_fields(client, db_
 
 
 @pytest.mark.asyncio
+async def test_main_agent_resumes_stock_out_draft_when_user_only_supplies_missing_fields(client, db_session):
+    vehicle = await _create_vehicle(client)
+    sku_id = vehicle["skus"][0]["id"]
+
+    async def classify(
+        self,
+        *,
+        message,
+        has_images,
+        runtime_context=None,
+        conversation_history=None,
+        active_task_context=None,
+    ):
+        if "开单" in message:
+            return _test_main_agent_decision(message=message, has_images=has_images)
+        return MainAgentDecision(intent="general_chat", summary="模型误判为普通闲聊", model="test-model")
+
+    monkeypatch = pytest.MonkeyPatch()
+    monkeypatch.setattr(DashScopeMainAgentClient, "classify", classify)
+    try:
+        ask_res = await client.post(
+            "/api/v1/assistant/messages",
+            data={"message": "帮我开单"},
+        )
+        assert ask_res.status_code == 200
+        ask_body = ask_res.json()
+        conversation_id = ask_body["conversation_id"]
+
+        pending_context = (
+            await db_session.execute(
+                select(AssistantTaskContext).where(AssistantTaskContext.conversation_id == conversation_id)
+            )
+        ).scalar_one_or_none()
+        assert pending_context is not None
+        assert pending_context.task_type == "stock_out_draft"
+        assert pending_context.status == "waiting_for_fields"
+
+        fill_res = await client.post(
+            "/api/v1/assistant/messages",
+            data={
+                "message": "张三，金戈150-409D5 银白一辆，售价3200",
+                "conversation_id": conversation_id,
+            },
+        )
+        assert fill_res.status_code == 200
+        confirm_res = await _confirm_assistant_action(client, conversation_id)
+    finally:
+        monkeypatch.undo()
+
+    assert ask_body["intent"] == "stock_out_draft"
+    assert "还不能创建销售出库草稿" in ask_body["message"]
+    assert "客户" in ask_body["message"]
+    assert "出库明细" in ask_body["message"]
+
+    fill_body = fill_res.json()
+    assert fill_body["intent"] == "stock_out_draft"
+    assert "创建销售出库草稿" in fill_body["message"]
+    assert "客户：张三" in fill_body["message"]
+    assert "金戈150-409D5 银白 x 1" in fill_body["message"]
+    assert "售价 3200" in fill_body["message"]
+    assert "确认后我再提交" in fill_body["message"]
+    assert any(step["action"] == "repair_pending_fields" for step in fill_body["agent_trace"])
+
+    assert confirm_res.status_code == 200
+    confirm_body = confirm_res.json()
+    assert confirm_body["intent"] == "stock_out_draft"
+    assert "已创建销售出库草稿" in confirm_body["message"]
+
+    order = (
+        await db_session.execute(
+            select(StockOutOrder).where(
+                StockOutOrder.customer_name == "张三",
+                StockOutOrder.status == "草稿",
+            )
+        )
+    ).scalar_one()
+    assert order.outbound_type == "零售"
+    assert order.total_quantity == 1
+    assert float(order.total_amount) == 3200
+    assert [item.sku_id for item in order.items] == [uuid.UUID(sku_id)]
+
+
+@pytest.mark.asyncio
 async def test_assistant_entry_uses_tool_level_permissions(client):
     finance_headers = await _create_staff_headers(client, username="assistant_finance_user", role="财务")
 
@@ -17769,8 +24008,9 @@ async def test_assistant_entry_uses_tool_level_permissions(client):
 
 
 @pytest.mark.asyncio
-async def test_assistant_tool_gateway_denies_missing_tool_permission(client):
+async def test_assistant_tool_gateway_denies_missing_tool_permission(client, db_session):
     warehouse_headers = await _create_staff_headers(client, username="assistant_warehouse_user", role="仓管")
+    conversation_id = "assistant-permission-denied-langgraph-trace"
 
     async def classify(self, *, message, has_images):
         return _test_main_agent_decision(message=message, has_images=has_images)
@@ -17781,7 +24021,7 @@ async def test_assistant_tool_gateway_denies_missing_tool_permission(client):
         res = await client.post(
             "/api/v1/assistant/messages",
             headers=warehouse_headers,
-            data={"message": "这个月赚了多少钱？"},
+            data={"message": "这个月赚了多少钱？", "conversation_id": conversation_id},
         )
     finally:
         monkeypatch.undo()
@@ -17791,6 +24031,38 @@ async def test_assistant_tool_gateway_denies_missing_tool_permission(client):
     assert body["intent"] == "finance_query"
     assert "没有权限" in body["message"]
     assert "finance.manage" in body["message"]
+
+    result = await db_session.execute(
+        select(AuditLog).where(
+            AuditLog.resource_type.in_(["assistant_run", "assistant_tool"]),
+        )
+    )
+    logs = list(result.scalars().all())
+    run_log = next(
+        item
+        for item in logs
+        if item.resource_type == "assistant_run"
+        and item.detail["request"]["conversation_id"] == conversation_id
+    )
+    tool_log = next(
+        item
+        for item in logs
+        if item.resource_type == "assistant_tool"
+        and item.detail["conversation_id"] == conversation_id
+    )
+    assert run_log.detail["decision"]["tool_name"] == "financial_summary_lookup"
+    assert run_log.detail["graph"]["tool_result"]["status"] == "denied"
+    assert run_log.detail["graph"]["tool_result"]["tool_name"] == "financial_summary_lookup"
+    graph_nodes = [step["node"] for step in run_log.detail["graph"]["trace"]]
+    assert "business_subgraph_router" in graph_nodes
+    assert "confirmation_gate" in graph_nodes
+    assert "tool_execute" in graph_nodes
+    assert "result_formatter" in graph_nodes
+    assert "record_trace" in graph_nodes
+    assert tool_log.detail["tool_name"] == "financial_summary_lookup"
+    assert tool_log.detail["status"] == "denied"
+    assert tool_log.detail["risk_level"] == "L1"
+    assert "finance.manage" in tool_log.summary
 
 
 @pytest.mark.asyncio
@@ -18193,6 +24465,283 @@ async def test_main_agent_platform_company_create_asks_for_missing_fields(client
 
 
 @pytest.mark.asyncio
+async def test_main_agent_resumes_platform_company_create_when_user_only_supplies_missing_fields(
+    client,
+    db_session,
+):
+    conversation_id = "assistant-platform-company-create-repair-pending-fields"
+
+    async def classify(
+        self,
+        *,
+        message,
+        has_images,
+        runtime_context=None,
+        conversation_history=None,
+        active_task_context=None,
+    ):
+        if message == "开通客户公司":
+            return _test_main_agent_decision(message=message, has_images=has_images)
+        return MainAgentDecision(intent="general_chat", summary="模型误判为普通闲聊", model="test-model")
+
+    monkeypatch = pytest.MonkeyPatch()
+    monkeypatch.setattr(DashScopeMainAgentClient, "classify", classify)
+    try:
+        first_res = await client.post(
+            "/api/v1/assistant/messages",
+            data={"message": "开通客户公司", "conversation_id": conversation_id},
+        )
+        pending_context = (
+            await db_session.execute(
+                select(AssistantTaskContext).where(AssistantTaskContext.conversation_id == conversation_id)
+            )
+        ).scalar_one_or_none()
+        pending_task_type = pending_context.task_type if pending_context is not None else None
+        pending_status = pending_context.status if pending_context is not None else None
+        second_res = await client.post(
+            "/api/v1/assistant/messages",
+            data={
+                "message": (
+                    "公司名称 AI平台恢复公司，联系人 平台恢复管理员，账号 ai-platform-repair@example.com，"
+                    "手机号13900009103，初始密码 Platform-repair-2026，试用14天"
+                ),
+                "conversation_id": conversation_id,
+            },
+        )
+        before_confirm = (
+            await db_session.execute(select(User).where(User.company_name == "AI平台恢复公司"))
+        ).scalar_one_or_none()
+        confirm_res = await _confirm_assistant_action(client, conversation_id)
+    finally:
+        monkeypatch.undo()
+
+    assert first_res.status_code == 200
+    first_body = first_res.json()
+    assert first_body["intent"] == "platform_company_create"
+    assert "还不能开通客户公司" in first_body["message"]
+    assert "公司名称" in first_body["message"]
+    assert "联系人" in first_body["message"]
+    assert "初始密码" in first_body["message"]
+    assert pending_context is not None
+    assert pending_task_type == "platform_company_create"
+    assert pending_status == "waiting_for_fields"
+
+    assert second_res.status_code == 200
+    pending_body = second_res.json()
+    assert pending_body["intent"] == "platform_company_create"
+    assert "开通客户公司" in pending_body["message"]
+    assert "公司名称：AI平台恢复公司" in pending_body["message"]
+    assert "管理员账号：ai-platform-repair@example.com" in pending_body["message"]
+    assert "联系人：平台恢复管理员" in pending_body["message"]
+    assert "手机号：13900009103" in pending_body["message"]
+    assert "试用天数：14" in pending_body["message"]
+    assert "初始密码：已填写" in pending_body["message"]
+    assert "Platform-repair-2026" not in pending_body["message"]
+    assert "确认后我再提交" in pending_body["message"]
+    assert any(step["action"] == "repair_pending_fields" for step in pending_body["agent_trace"])
+    assert before_confirm is None
+
+    assert confirm_res.status_code == 200
+    body = confirm_res.json()
+    assert body["intent"] == "platform_company_create"
+    assert "已开通客户公司 AI平台恢复公司" in body["message"]
+    assert "管理员账号：ai-platform-repair@example.com" in body["message"]
+    assert "Platform-repair-2026" not in body["message"]
+
+    created = (
+        await db_session.execute(select(User).where(User.username == "ai-platform-repair@example.com"))
+    ).scalar_one()
+    assert created.company_name == "AI平台恢复公司"
+    assert created.real_name == "平台恢复管理员"
+    assert created.phone == "13900009103"
+
+
+@pytest.mark.asyncio
+async def test_main_agent_resumes_platform_company_update_when_user_only_supplies_missing_fields(
+    client,
+    db_session,
+):
+    conversation_id = "assistant-platform-company-update-repair-pending-fields"
+    create_res = await client.post(
+        "/api/v1/platform/companies",
+        json={
+            "company_name": "AI平台恢复更新公司",
+            "username": "ai-platform-update-repair@example.com",
+            "password": "Platform-update-2026",
+            "real_name": "平台更新管理员",
+            "access_status": "试用",
+            "trial_days": 14,
+        },
+    )
+    assert create_res.status_code == 201
+
+    async def classify(
+        self,
+        *,
+        message,
+        has_images,
+        runtime_context=None,
+        conversation_history=None,
+        active_task_context=None,
+    ):
+        if message == "把客户公司转正式":
+            return _test_main_agent_decision(message=message, has_images=has_images)
+        return MainAgentDecision(intent="general_chat", summary="模型误判为普通闲聊", model="test-model")
+
+    monkeypatch = pytest.MonkeyPatch()
+    monkeypatch.setattr(DashScopeMainAgentClient, "classify", classify)
+    try:
+        first_res = await client.post(
+            "/api/v1/assistant/messages",
+            data={"message": "把客户公司转正式", "conversation_id": conversation_id},
+        )
+        pending_context = (
+            await db_session.execute(
+                select(AssistantTaskContext).where(AssistantTaskContext.conversation_id == conversation_id)
+            )
+        ).scalar_one_or_none()
+        pending_task_type = pending_context.task_type if pending_context is not None else None
+        pending_status = pending_context.status if pending_context is not None else None
+        second_res = await client.post(
+            "/api/v1/assistant/messages",
+            data={"message": "AI平台恢复更新公司 备注已付款", "conversation_id": conversation_id},
+        )
+        before_list = await client.get("/api/v1/platform/companies", params={"search": "AI平台恢复更新公司"})
+        confirm_res = await _confirm_assistant_action(client, conversation_id)
+    finally:
+        monkeypatch.undo()
+
+    assert first_res.status_code == 200
+    first_body = first_res.json()
+    assert first_body["intent"] == "platform_company_update"
+    assert "还不能更新客户公司" in first_body["message"]
+    assert "要修改的客户公司" in first_body["message"]
+    assert pending_context is not None
+    assert pending_task_type == "platform_company_update"
+    assert pending_status == "waiting_for_fields"
+
+    assert second_res.status_code == 200
+    pending_body = second_res.json()
+    assert pending_body["intent"] == "platform_company_update"
+    assert "更新客户公司" in pending_body["message"]
+    assert "客户公司：AI平台恢复更新公司" in pending_body["message"]
+    assert "开通状态改为：正式" in pending_body["message"]
+    assert "备注改为：已付款" in pending_body["message"]
+    assert "确认后我再提交" in pending_body["message"]
+    assert any(step["action"] == "repair_pending_fields" for step in pending_body["agent_trace"])
+
+    assert before_list.status_code == 200
+    before_item = before_list.json()["items"][0]
+    assert before_item["access"]["status"] == "试用"
+    assert before_item["access"].get("note") in (None, "")
+
+    assert confirm_res.status_code == 200
+    body = confirm_res.json()
+    assert body["intent"] == "platform_company_update"
+    assert "已更新客户公司 AI平台恢复更新公司" in body["message"]
+    assert "开通状态：试用 -> 正式" in body["message"]
+    assert "备注：未设置 -> 已付款" in body["message"]
+
+    list_res = await client.get("/api/v1/platform/companies", params={"search": "AI平台恢复更新公司"})
+    assert list_res.status_code == 200
+    item = list_res.json()["items"][0]
+    assert item["access"]["status"] == "正式"
+    assert item["access"]["note"] == "已付款"
+
+
+@pytest.mark.asyncio
+async def test_main_agent_resumes_platform_company_admin_password_reset_when_user_only_supplies_missing_fields(
+    client,
+    db_session,
+):
+    conversation_id = "assistant-platform-company-admin-password-reset-repair-pending-fields"
+    create_res = await client.post(
+        "/api/v1/platform/companies",
+        json={
+            "company_name": "AI平台恢复重置公司",
+            "username": "ai-platform-reset-repair@example.com",
+            "password": "Platform-reset-old-2026",
+            "real_name": "平台重置管理员",
+            "access_status": "试用",
+            "trial_days": 14,
+        },
+    )
+    assert create_res.status_code == 201
+    user = (
+        await db_session.execute(select(User).where(User.username == "ai-platform-reset-repair@example.com"))
+    ).scalar_one()
+    assert verify_password("Platform-reset-old-2026", user.password_hash or "")
+
+    async def classify(
+        self,
+        *,
+        message,
+        has_images,
+        runtime_context=None,
+        conversation_history=None,
+        active_task_context=None,
+    ):
+        if message == "重置客户公司管理员密码":
+            return _test_main_agent_decision(message=message, has_images=has_images)
+        return MainAgentDecision(intent="general_chat", summary="模型误判为普通闲聊", model="test-model")
+
+    monkeypatch = pytest.MonkeyPatch()
+    monkeypatch.setattr(DashScopeMainAgentClient, "classify", classify)
+    try:
+        first_res = await client.post(
+            "/api/v1/assistant/messages",
+            data={"message": "重置客户公司管理员密码", "conversation_id": conversation_id},
+        )
+        pending_context = (
+            await db_session.execute(
+                select(AssistantTaskContext).where(AssistantTaskContext.conversation_id == conversation_id)
+            )
+        ).scalar_one_or_none()
+        pending_task_type = pending_context.task_type if pending_context is not None else None
+        pending_status = pending_context.status if pending_context is not None else None
+        second_res = await client.post(
+            "/api/v1/assistant/messages",
+            data={"message": "AI平台恢复重置公司 新密码 Reset-platform-2026", "conversation_id": conversation_id},
+        )
+        await db_session.refresh(user)
+        old_password_still_valid = verify_password("Platform-reset-old-2026", user.password_hash or "")
+        confirm_res = await _confirm_assistant_action(client, conversation_id)
+    finally:
+        monkeypatch.undo()
+
+    assert first_res.status_code == 200
+    first_body = first_res.json()
+    assert first_body["intent"] == "platform_company_admin_password_reset"
+    assert "还不能重置客户公司管理员密码" in first_body["message"]
+    assert "要重置密码的客户公司" in first_body["message"]
+    assert "新密码" in first_body["message"]
+    assert pending_context is not None
+    assert pending_task_type == "platform_company_admin_password_reset"
+    assert pending_status == "waiting_for_fields"
+
+    assert second_res.status_code == 200
+    pending_body = second_res.json()
+    assert pending_body["intent"] == "platform_company_admin_password_reset"
+    assert "重置客户公司管理员密码" in pending_body["message"]
+    assert "客户公司：AI平台恢复重置公司" in pending_body["message"]
+    assert "新密码：已填写" in pending_body["message"]
+    assert "Reset-platform-2026" not in pending_body["message"]
+    assert "确认后我再提交" in pending_body["message"]
+    assert any(step["action"] == "repair_pending_fields" for step in pending_body["agent_trace"])
+    assert old_password_still_valid
+
+    assert confirm_res.status_code == 200
+    body = confirm_res.json()
+    assert body["intent"] == "platform_company_admin_password_reset"
+    assert "已重置客户公司 AI平台恢复重置公司 的管理员密码" in body["message"]
+    assert "Reset-platform-2026" not in body["message"]
+
+    await db_session.refresh(user)
+    assert verify_password("Reset-platform-2026", user.password_hash or "")
+    assert not verify_password("Platform-reset-old-2026", user.password_hash or "")
+
+
+@pytest.mark.asyncio
 async def test_assistant_counterparty_create_respects_tool_permission(client, db_session):
     warehouse_headers = await _create_staff_headers(
         client,
@@ -18270,6 +24819,10 @@ async def test_assistant_audits_context_plan_and_tool_call(client, db_session):
     assert run_log.detail["decision"]["tool_name"] == "financial_summary_lookup"
     assert run_log.detail["decision"]["prompt_versions"]["main_agent"].startswith("main-agent-")
     assert run_log.detail["context"]["page"]["current_path"] == "/finance?status=unpaid"
+    assert run_log.detail["graph"]["tool_result"]["tool_name"] == "financial_summary_lookup"
+    assert run_log.detail["graph"]["tool_result"]["status"] == "completed"
+    assert any(step["node"] == "tool_execute" for step in run_log.detail["graph"]["trace"])
+    assert any(step["node"] == "result_formatter" for step in run_log.detail["graph"]["trace"])
     assert tool_log.detail["tool_name"] == "financial_summary_lookup"
     assert tool_log.detail["status"] == "completed"
 
@@ -18304,6 +24857,11 @@ async def test_assistant_replay_lists_runs_and_tool_calls(client):
     assert item["message"] == "这个月赚了多少钱？"
     assert item["intent"] == "finance_query"
     assert item["tool_name"] == "financial_summary_lookup"
+    assert item["tool_result"]["tool_name"] == "financial_summary_lookup"
+    assert item["tool_result"]["status"] == "completed"
+    assert any(step["node"] == "tool_execute" for step in item["graph_trace"])
+    assert any(step["node"] == "result_formatter" for step in item["graph_trace"])
+    assert any(step["node"] == "record_trace" for step in item["graph_trace"])
     assert item["tool_calls"][0]["tool_name"] == "financial_summary_lookup"
     assert item["tool_calls"][0]["status"] == "completed"
 
@@ -19160,10 +25718,9 @@ async def test_visual_assist_merges_partial_result_with_aliyun_ocr(monkeypatch):
     monkeypatch.setattr(stock_in_agent_service, "_extract_label_with_aliyun_ocr", fake_aliyun_extract)
     monkeypatch.setattr(stock_in_agent_service.httpx, "AsyncClient", FakeAsyncClient)
     monkeypatch.setattr(stock_in_agent_service.settings, "VIN_OCR_ASSIST_ENABLED", True)
-    monkeypatch.setattr(stock_in_agent_service.settings, "DASHSCOPE_API_KEY", "test-key")
     monkeypatch.setattr(stock_in_agent_service.settings, "VIN_OCR_ASSIST_MODEL", "qwen3-vl-plus")
 
-    extraction = await DashScopeVehicleLabelClient().extract(
+    extraction = await DashScopeVehicleLabelClient(api_key="test-key").extract(
         UploadedAssistantImage(
             file_name="label.jpg",
             content_type="image/jpeg",

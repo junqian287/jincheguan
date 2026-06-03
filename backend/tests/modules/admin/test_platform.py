@@ -1,15 +1,96 @@
 import uuid
 from datetime import datetime, timedelta, timezone
 
+import httpx
 import pytest
 from httpx import AsyncClient
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.modules.admin.domain.company_access import CompanyAccess
+from app.modules.admin.domain.company_settings import CompanySettings
 from app.modules.audit.domain.audit_log import AuditLog
+from app.modules.identity.application.auth_providers import SupabaseAuthProvider, SupabaseAuthUser
 from app.modules.identity.domain.user import User
-from app.shared.security.security import create_access_token
+from app.shared.config.settings import settings
+from app.shared.security.security import create_access_token, decode_access_token
+from app.shared.security.secret_crypto import decrypt_secret_value, is_encrypted_secret_value
+
+DEFAULT_ADMIN_ID = uuid.UUID("4d7db27f-1fcb-4a7e-99a8-6a67e3e4c100")
+
+
+def patch_dashscope_connectivity_client(
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    status_code: int = 200,
+) -> list[dict[str, object]]:
+    captured: list[dict[str, object]] = []
+
+    class FakeAsyncClient:
+        def __init__(self, *, timeout: httpx.Timeout) -> None:
+            self.timeout = timeout
+
+        async def __aenter__(self) -> "FakeAsyncClient":
+            return self
+
+        async def __aexit__(self, *_: object) -> None:
+            return None
+
+        async def post(
+            self,
+            endpoint: str,
+            *,
+            json: dict[str, object],
+            headers: dict[str, str],
+        ) -> httpx.Response:
+            captured.append({"endpoint": endpoint, "json": json, "headers": headers})
+            return httpx.Response(
+                status_code,
+                json={"id": "connectivity-test"},
+                request=httpx.Request("POST", endpoint),
+            )
+
+    monkeypatch.setattr(
+        "app.modules.admin.application.platform_service.httpx.AsyncClient",
+        FakeAsyncClient,
+    )
+    return captured
+
+
+async def enable_supabase_platform_admin_session(
+    db_session: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
+) -> uuid.UUID:
+    admin_auth_user_id = uuid.uuid4()
+    admin = await db_session.get(User, DEFAULT_ADMIN_ID)
+    assert admin is not None
+    admin.auth_user_id = admin_auth_user_id
+    await db_session.flush()
+
+    async def get_user_for_access_token(
+        self,
+        access_token: str,
+    ) -> SupabaseAuthUser:
+        payload = decode_access_token(access_token)
+        assert payload["sub"] == str(DEFAULT_ADMIN_ID)
+        return SupabaseAuthUser(id=admin_auth_user_id, email="admin@example.com")
+
+    monkeypatch.setattr(
+        SupabaseAuthProvider,
+        "get_user_for_access_token",
+        get_user_for_access_token,
+    )
+    return admin_auth_user_id
+
+
+@pytest.mark.asyncio
+async def test_platform_admin_itself_is_not_listed_as_customer_company(client: AsyncClient):
+    res = await client.get("/api/v1/platform/companies")
+
+    assert res.status_code == 200
+    body = res.json()
+    assert body["total"] == 0
+    assert body["items"] == []
 
 
 @pytest.mark.asyncio
@@ -149,6 +230,26 @@ async def test_expired_trial_blocks_business_api_but_allows_me(
     assert business_res.status_code == 403
     assert "试用已结束" in business_res.json()["detail"]
 
+    profile_res = await client.put(
+        "/api/v1/auth/profile",
+        headers={"Authorization": f"Bearer {token}"},
+        json={"real_name": "过期后修改"},
+    )
+    assert profile_res.status_code == 403
+    assert "试用已结束" in profile_res.json()["detail"]
+
+    password_res = await client.put(
+        "/api/v1/auth/password",
+        headers={"Authorization": f"Bearer {token}"},
+        json={"current_password": "Expired-owner-2026", "new_password": "Expired-owner-9876"},
+    )
+    assert password_res.status_code == 403
+    assert "试用已结束" in password_res.json()["detail"]
+
+    user = await db_session.get(User, company_id)
+    assert user is not None
+    assert user.real_name == "过期管理员"
+
 
 @pytest.mark.asyncio
 async def test_platform_can_convert_trial_to_active(client: AsyncClient, db_session: AsyncSession):
@@ -244,3 +345,395 @@ async def test_platform_can_reset_company_admin_password(
     audit_log = audit_result.scalar_one()
     assert audit_log.summary == "重置客户公司管理员密码 重置密码公司"
     assert audit_log.detail["username"] == "reset-owner@example.com"
+
+
+@pytest.mark.asyncio
+async def test_platform_supabase_reset_company_admin_password_updates_auth_user(
+    client: AsyncClient,
+    db_session: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    create_res = await client.post(
+        "/api/v1/platform/companies",
+        json={
+            "company_name": "Supabase 重置密码公司",
+            "username": "supabase-reset-owner@example.com",
+            "password": "Supabase-reset-owner-2026",
+            "real_name": "Supabase 重置管理员",
+            "access_status": "正式",
+        },
+    )
+    assert create_res.status_code == 201
+    company_id = uuid.UUID(create_res.json()["id"])
+    auth_user_id = uuid.uuid4()
+    user = await db_session.get(User, company_id)
+    assert user is not None
+    user.auth_user_id = auth_user_id
+    await db_session.flush()
+
+    calls: list[tuple[uuid.UUID, str]] = []
+
+    async def update_user_password(
+        self,
+        next_auth_user_id: uuid.UUID,
+        password: str,
+    ) -> SupabaseAuthUser:
+        calls.append((next_auth_user_id, password))
+        return SupabaseAuthUser(id=next_auth_user_id, email="supabase-reset-owner@example.com")
+
+    monkeypatch.setattr(settings, "AUTH_PROVIDER", "supabase")
+    await enable_supabase_platform_admin_session(db_session, monkeypatch)
+    monkeypatch.setattr(SupabaseAuthProvider, "update_user_password", update_user_password)
+
+    reset_res = await client.put(
+        f"/api/v1/platform/companies/{company_id}/admin-password",
+        json={"password": "Supabase-reset-owner-9876"},
+    )
+
+    assert reset_res.status_code == 204
+    assert calls == [(auth_user_id, "Supabase-reset-owner-9876")]
+    await db_session.refresh(user)
+    assert user.password_hash is None
+    assert user.auth_version == 1
+
+
+@pytest.mark.asyncio
+async def test_platform_supabase_reset_company_admin_password_creates_missing_auth_user(
+    client: AsyncClient,
+    db_session: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    create_res = await client.post(
+        "/api/v1/platform/companies",
+        json={
+            "company_name": "Supabase 未迁移公司",
+            "username": "supabase-missing-owner@example.com",
+            "phone": "13900009009",
+            "password": "Supabase-missing-owner-2026",
+            "real_name": "Supabase 未迁移管理员",
+            "access_status": "正式",
+        },
+    )
+    assert create_res.status_code == 201
+    company_id = uuid.UUID(create_res.json()["id"])
+    user = await db_session.get(User, company_id)
+    assert user is not None
+    assert user.auth_user_id is None
+
+    created_auth_user_id = uuid.uuid4()
+    calls: list[dict[str, object]] = []
+
+    async def create_user(self, **kwargs) -> SupabaseAuthUser:
+        calls.append(kwargs)
+        return SupabaseAuthUser(id=created_auth_user_id, email=str(kwargs["email"]))
+
+    monkeypatch.setattr(settings, "AUTH_PROVIDER", "supabase")
+    await enable_supabase_platform_admin_session(db_session, monkeypatch)
+    monkeypatch.setattr(SupabaseAuthProvider, "create_user", create_user)
+
+    reset_res = await client.put(
+        f"/api/v1/platform/companies/{company_id}/admin-password",
+        json={"password": "Supabase-missing-owner-9876"},
+    )
+
+    assert reset_res.status_code == 204
+    assert len(calls) == 1
+    assert calls[0]["password"] == "Supabase-missing-owner-9876"
+    assert calls[0]["phone"] == "13900009009"
+    assert calls[0]["metadata"] == {
+        "local_user_id": str(company_id),
+        "username": "supabase-missing-owner@example.com",
+        "phone": "13900009009",
+        "real_name": "Supabase 未迁移管理员",
+        "tenant_id": str(company_id),
+        "role": "超级管理员",
+    }
+    await db_session.refresh(user)
+    assert user.auth_user_id == created_auth_user_id
+    assert user.password_hash is None
+    assert user.auth_version == 1
+
+
+@pytest.mark.asyncio
+async def test_platform_admin_can_manage_company_assistant_key(
+    client: AsyncClient,
+    db_session: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    monkeypatch.setattr(settings, "DASHSCOPE_API_KEY", None)
+    create_res = await client.post(
+        "/api/v1/platform/companies",
+        json={
+            "company_name": "Agent Key 公司",
+            "username": "agent-key-owner@example.com",
+            "password": "Agent-key-owner-2026",
+            "real_name": "Key 管理员",
+            "access_status": "正式",
+        },
+    )
+    assert create_res.status_code == 201
+    company_id = uuid.UUID(create_res.json()["id"])
+    raw_key = "dummy-platform-company-key-1234"
+
+    default_res = await client.get(f"/api/v1/platform/companies/{company_id}/assistant-key")
+    assert default_res.status_code == 200
+    assert default_res.json() == {"configured": False, "preview": None, "source": "none"}
+
+    update_res = await client.put(
+        f"/api/v1/platform/companies/{company_id}/assistant-key",
+        json={"assistant_api_key": raw_key},
+    )
+    assert update_res.status_code == 200
+    updated = update_res.json()
+    assert updated == {
+        "configured": True,
+        "preview": "***1234",
+        "source": "company_settings",
+    }
+    assert raw_key not in str(updated)
+
+    item = await db_session.get(CompanySettings, company_id)
+    assert item is not None
+    assert item.assistant_api_key_cipher != raw_key
+    assert is_encrypted_secret_value(item.assistant_api_key_cipher)
+    assert decrypt_secret_value(item.assistant_api_key_cipher) == raw_key
+
+    clear_res = await client.put(
+        f"/api/v1/platform/companies/{company_id}/assistant-key",
+        json={"clear_assistant_api_key": True},
+    )
+    assert clear_res.status_code == 200
+    assert clear_res.json() == {"configured": False, "preview": None, "source": "none"}
+
+    audit_result = await db_session.execute(
+        select(AuditLog)
+        .where(
+            AuditLog.resource_type == "platform_company_assistant_key",
+            AuditLog.action == "update_assistant_key",
+            AuditLog.resource_id == company_id,
+        )
+        .order_by(AuditLog.created_at.desc())
+    )
+    audit_logs = audit_result.scalars().all()
+    assert len(audit_logs) == 2
+    assert raw_key not in str([log.detail for log in audit_logs])
+    assert "***1234" not in str([log.detail for log in audit_logs])
+
+
+@pytest.mark.asyncio
+async def test_platform_assistant_key_ignores_environment_fallback(
+    client: AsyncClient,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    monkeypatch.setattr(settings, "DASHSCOPE_API_KEY", "dummy-env-should-not-be-used-1234")
+    create_res = await client.post(
+        "/api/v1/platform/companies",
+        json={
+            "company_name": "未配置 Key 公司",
+            "username": "no-key-owner@example.com",
+            "password": "Env-key-owner-2026",
+            "real_name": "未配置 Key 管理员",
+            "access_status": "正式",
+        },
+    )
+    assert create_res.status_code == 201
+    company_id = uuid.UUID(create_res.json()["id"])
+
+    res = await client.get(f"/api/v1/platform/companies/{company_id}/assistant-key")
+
+    assert res.status_code == 200
+    body = res.json()
+    assert body == {"configured": False, "preview": None, "source": "none"}
+    assert "dummy-env-should-not-be-used-1234" not in str(body)
+
+
+@pytest.mark.asyncio
+async def test_platform_admin_can_test_new_company_assistant_key_without_storing_it(
+    client: AsyncClient,
+    db_session: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    captured = patch_dashscope_connectivity_client(monkeypatch)
+    create_res = await client.post(
+        "/api/v1/platform/companies",
+        json={
+            "company_name": "测试新 Key 公司",
+            "username": "test-new-key-owner@example.com",
+            "password": "Test-new-key-owner-2026",
+            "real_name": "测试新 Key 管理员",
+            "access_status": "正式",
+        },
+    )
+    assert create_res.status_code == 201
+    company_id = uuid.UUID(create_res.json()["id"])
+    raw_key = "dummy-new-connectivity-key-1234"
+
+    res = await client.post(
+        f"/api/v1/platform/companies/{company_id}/assistant-key/test",
+        json={"assistant_api_key": raw_key},
+    )
+
+    assert res.status_code == 200
+    body = res.json()
+    assert body == {"ok": True, "message": "连通性测试通过"}
+    assert raw_key not in str(body)
+    assert captured[0]["headers"]["Authorization"] == f"Bearer {raw_key}"
+    assert captured[0]["json"]["model"] == settings.ASSISTANT_MAIN_AGENT_MODEL
+    item = await db_session.get(CompanySettings, company_id)
+    assert item is not None
+    assert item.assistant_api_key_cipher is None
+
+
+@pytest.mark.asyncio
+async def test_platform_admin_can_test_saved_company_assistant_key(
+    client: AsyncClient,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    captured = patch_dashscope_connectivity_client(monkeypatch)
+    create_res = await client.post(
+        "/api/v1/platform/companies",
+        json={
+            "company_name": "测试已保存 Key 公司",
+            "username": "test-saved-key-owner@example.com",
+            "password": "Test-saved-key-owner-2026",
+            "real_name": "测试已保存 Key 管理员",
+            "access_status": "正式",
+        },
+    )
+    assert create_res.status_code == 201
+    company_id = create_res.json()["id"]
+    raw_key = "dummy-saved-connectivity-key-1234"
+    update_res = await client.put(
+        f"/api/v1/platform/companies/{company_id}/assistant-key",
+        json={"assistant_api_key": raw_key},
+    )
+    assert update_res.status_code == 200
+
+    res = await client.post(
+        f"/api/v1/platform/companies/{company_id}/assistant-key/test",
+        json={"use_saved_key": True},
+    )
+
+    assert res.status_code == 200
+    assert res.json() == {"ok": True, "message": "连通性测试通过"}
+    assert captured[0]["headers"]["Authorization"] == f"Bearer {raw_key}"
+
+
+@pytest.mark.asyncio
+async def test_platform_admin_assistant_key_connectivity_handles_invalid_key(
+    client: AsyncClient,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    patch_dashscope_connectivity_client(monkeypatch, status_code=401)
+    create_res = await client.post(
+        "/api/v1/platform/companies",
+        json={
+            "company_name": "测试无效 Key 公司",
+            "username": "invalid-key-owner@example.com",
+            "password": "Invalid-key-owner-2026",
+            "real_name": "测试无效 Key 管理员",
+            "access_status": "正式",
+        },
+    )
+    assert create_res.status_code == 201
+    company_id = create_res.json()["id"]
+    raw_key = "dummy-invalid-connectivity-key-1234"
+
+    res = await client.post(
+        f"/api/v1/platform/companies/{company_id}/assistant-key/test",
+        json={"assistant_api_key": raw_key},
+    )
+
+    assert res.status_code == 200
+    body = res.json()
+    assert body == {"ok": False, "message": "Key 无效或没有权限"}
+    assert raw_key not in str(body)
+
+
+@pytest.mark.asyncio
+async def test_non_platform_admin_cannot_manage_company_assistant_key(
+    client: AsyncClient,
+):
+    create_res = await client.post(
+        "/api/v1/platform/companies",
+        json={
+            "company_name": "Key 权限公司",
+            "username": "forbidden-key-owner@example.com",
+            "password": "Forbidden-key-owner-2026",
+            "real_name": "Key 权限管理员",
+            "access_status": "正式",
+        },
+    )
+    assert create_res.status_code == 201
+    company_id = create_res.json()["id"]
+
+    create_user_res = await client.post(
+        "/api/v1/users",
+        json={
+            "username": "normal_key_admin",
+            "password": "Normal-key-2026",
+            "real_name": "普通 Key 管理员",
+            "role": "超级管理员",
+            "status": "启用",
+        },
+    )
+    assert create_user_res.status_code == 201
+    normal_admin = create_user_res.json()
+    headers = {"Authorization": f"Bearer {create_access_token(normal_admin['id'])}"}
+
+    res = await client.put(
+        f"/api/v1/platform/companies/{company_id}/assistant-key",
+        headers=headers,
+        json={"assistant_api_key": "dummy-forbidden-key-1234"},
+    )
+
+    assert res.status_code == 400
+    assert "平台管理员" in res.json()["detail"]
+
+    test_res = await client.post(
+        f"/api/v1/platform/companies/{company_id}/assistant-key/test",
+        headers=headers,
+        json={"assistant_api_key": "dummy-forbidden-key-1234"},
+    )
+
+    assert test_res.status_code == 400
+    assert "平台管理员" in test_res.json()["detail"]
+
+
+@pytest.mark.asyncio
+async def test_platform_audit_logs_only_return_platform_resources(client: AsyncClient):
+    create_res = await client.post(
+        "/api/v1/platform/companies",
+        json={
+            "company_name": "平台审计公司",
+            "username": "platform-audit-owner@example.com",
+            "password": "Platform-audit-owner-2026",
+            "real_name": "平台审计管理员",
+            "access_status": "正式",
+        },
+    )
+    assert create_res.status_code == 201
+    company_id = create_res.json()["id"]
+    update_res = await client.put(
+        f"/api/v1/platform/companies/{company_id}/assistant-key",
+        json={"assistant_api_key": "dummy-platform-audit-key-1234"},
+    )
+    assert update_res.status_code == 200
+    settings_res = await client.put(
+        "/api/v1/company-settings",
+        json={
+            "default_stock_warning": 3,
+            "finance_income_categories": ["门店收款"],
+            "finance_expense_categories": ["进货付款"],
+            "finance_payment_methods": ["微信"],
+        },
+    )
+    assert settings_res.status_code == 200
+
+    res = await client.get("/api/v1/platform/audit-logs")
+
+    assert res.status_code == 200
+    resource_types = {item["resource_type"] for item in res.json()["items"]}
+    assert "platform_company" in resource_types
+    assert "platform_company_assistant_key" in resource_types
+    assert "company_settings" not in resource_types

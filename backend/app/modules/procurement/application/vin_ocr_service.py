@@ -13,6 +13,7 @@ from fastapi import HTTPException, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.modules.admin.application.company_settings_service import get_effective_assistant_api_key
 from app.modules.identity.domain.user import User
 from app.modules.procurement.contracts.vin_ocr import (
     StockInVinOcrAssistResult,
@@ -114,6 +115,9 @@ class AliyunVinOcrClient:
 
 
 class DashScopeVinAssistantClient:
+    def __init__(self, api_key: str | None = None) -> None:
+        self.api_key = api_key
+
     async def review(
         self,
         *,
@@ -124,7 +128,8 @@ class DashScopeVinAssistantClient:
         ocr_confidence: float | None,
         ocr_warnings: list[str],
     ) -> VinOcrAssistantProviderResult:
-        if not settings.DASHSCOPE_API_KEY:
+        api_key = self.api_key
+        if not api_key:
             raise BadRequestError("AI 复核服务尚未配置 API Key")
 
         image_url = _image_bytes_to_data_url(image_bytes, content_type)
@@ -156,7 +161,7 @@ class DashScopeVinAssistantClient:
                 response = await client.post(
                     endpoint,
                     headers={
-                        "Authorization": f"Bearer {settings.DASHSCOPE_API_KEY}",
+                        "Authorization": f"Bearer {api_key}",
                         "Content-Type": "application/json",
                     },
                     json=payload,
@@ -235,19 +240,18 @@ class StockInVinOcrService:
             return None
 
         stmt = (
-            select(VehicleUnit, StockInOrder.owner_user_id)
+            select(VehicleUnit)
             .join(StockInOrder, StockInOrder.id == VehicleUnit.order_id)
-            .where(VehicleUnit.frame_number == frame_number)
+            .where(
+                VehicleUnit.frame_number == frame_number,
+                StockInOrder.owner_user_id == self.owner_user_id,
+            )
         )
         result = await self.db.execute(stmt)
-        row = result.first()
-        if row is None:
+        unit = result.scalar_one_or_none()
+        if unit is None:
             return None
-
-        unit, owner_user_id = row
-        if owner_user_id == self.owner_user_id:
-            return unit.order_no
-        return ""
+        return unit.order_no
 
     async def _review_with_assistant_if_needed(
         self,
@@ -260,10 +264,14 @@ class StockInVinOcrService:
         warnings: list[str],
         can_apply: bool,
     ) -> StockInVinOcrAssistResult | None:
-        if can_apply or not settings.VIN_OCR_ASSIST_ENABLED or not settings.DASHSCOPE_API_KEY:
+        if can_apply or not settings.VIN_OCR_ASSIST_ENABLED:
             return None
         if not _has_visual_review_warning(warnings):
             return None
+        api_key = await get_effective_assistant_api_key(self.db, owner_user_id=self.owner_user_id)
+        if not api_key:
+            return None
+        setattr(self.assistant_client, "api_key", api_key)
 
         try:
             provider_result = await self.assistant_client.review(

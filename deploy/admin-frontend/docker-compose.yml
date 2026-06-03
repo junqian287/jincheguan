@@ -1,0 +1,18 @@
+services:
+  admin-frontend:
+    build:
+      context: ../../admin-frontend
+      dockerfile: Dockerfile
+      args:
+        NODE_IMAGE: ${NODE_IMAGE:-public.ecr.aws/docker/library/node:20-alpine}
+        NPM_REGISTRY: ${NPM_REGISTRY:-https://registry.npmmirror.com/}
+        # 生产默认走后台域名同源 /api，由 Nginx 反代到主系统 API。
+        NEXT_PUBLIC_API_BASE_URL: ${ADMIN_NEXT_PUBLIC_API_BASE_URL:-}
+        NEXT_PUBLIC_ASSET_BASE_URL: ${NEXT_PUBLIC_ASSET_BASE_URL:-https://jincheguan-assets.oss-cn-beijing.aliyuncs.com}
+    restart: unless-stopped
+    environment:
+      NODE_ENV: production
+      NEXT_PUBLIC_API_BASE_URL: ${ADMIN_NEXT_PUBLIC_API_BASE_URL:-}
+      NEXT_PUBLIC_ASSET_BASE_URL: ${NEXT_PUBLIC_ASSET_BASE_URL:-https://jincheguan-assets.oss-cn-beijing.aliyuncs.com}
+    ports:
+      - "${ADMIN_FRONTEND_HOST_PORT:-127.0.0.1:3200}:3000"

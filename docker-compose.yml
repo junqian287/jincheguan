@@ -161,6 +161,7 @@ services:
       NODE_OPTIONS: ${FRONTEND_DEV_NODE_OPTIONS:---max-old-space-size=3072}
       # 开发容器默认走同源 /api 代理，避免 localhost / 127.0.0.1 cookie 域名不一致。
       NEXT_PUBLIC_API_BASE_URL: ${FRONTEND_DEV_PUBLIC_API_BASE_URL:-}
+      ADMIN_FRONTEND_URL: ${ADMIN_FRONTEND_URL:-}
       DEV_API_PROXY_TARGET: ${FRONTEND_DEV_API_PROXY_TARGET:-http://backend-dev:8000}
       INTERNAL_API_BASE_URL: ${FRONTEND_DEV_INTERNAL_API_BASE_URL:-http://backend-dev:8000}
       NEXT_PUBLIC_ASSET_BASE_URL: ${NEXT_PUBLIC_ASSET_BASE_URL:-http://localhost:9002}
@@ -286,6 +287,7 @@ services:
     environment:
       NODE_ENV: production
       NEXT_PUBLIC_API_BASE_URL: ${NEXT_PUBLIC_API_BASE_URL:-http://localhost:8001}
+      ADMIN_FRONTEND_URL: ${ADMIN_FRONTEND_URL:-}
       # 前端服务端渲染时访问后端容器内部地址。
       INTERNAL_API_BASE_URL: http://backend:8000
       NEXT_PUBLIC_ASSET_BASE_URL: ${NEXT_PUBLIC_ASSET_BASE_URL:-http://localhost:9002}

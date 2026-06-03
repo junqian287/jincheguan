@@ -971,6 +971,19 @@ class AssistantToolResult:
     stock_in_auto: AssistantAutoStockInOut | None = None
 
 
+@dataclass(frozen=True)
+class AssistantToolMissingFieldInspection:
+    tool_name: str | None
+    intent: str | None
+    write: bool
+    risk_level: str | None
+    policy_allowed: bool
+    arguments_valid: bool
+    missing_fields: list[str]
+    message: str | None
+    arguments: dict[str, Any]
+
+
 ToolHandler = Callable[[dict[str, Any], AssistantToolExecutionRequest], Awaitable[AssistantToolResult]]
 
 
@@ -1013,6 +1026,80 @@ class AssistantToolGateway:
     @property
     def tools(self) -> dict[str, AssistantToolSpec]:
         return self._tools
+
+    def inspect_missing_fields(
+        self,
+        *,
+        tool_name: str | None,
+        arguments: dict[str, Any],
+    ) -> AssistantToolMissingFieldInspection:
+        spec = self._tools.get(tool_name or "")
+        if spec is None:
+            return AssistantToolMissingFieldInspection(
+                tool_name=tool_name,
+                intent=None,
+                write=False,
+                risk_level=None,
+                policy_allowed=True,
+                arguments_valid=False,
+                missing_fields=[],
+                message=None,
+                arguments=arguments,
+            )
+
+        validated_arguments = self._validate_arguments(spec, arguments)
+        if validated_arguments is None:
+            return AssistantToolMissingFieldInspection(
+                tool_name=spec.name,
+                intent=spec.intent,
+                write=spec.policy.write,
+                risk_level=spec.policy.risk_level,
+                policy_allowed=True,
+                arguments_valid=False,
+                missing_fields=[],
+                message=None,
+                arguments=arguments,
+            )
+
+        policy_decision = self.policy_engine.evaluate(current_user=self.current_user, policy=spec.policy)
+        if not policy_decision.allowed:
+            return AssistantToolMissingFieldInspection(
+                tool_name=spec.name,
+                intent=spec.intent,
+                write=spec.policy.write,
+                risk_level=spec.policy.risk_level,
+                policy_allowed=False,
+                arguments_valid=True,
+                missing_fields=[],
+                message=None,
+                arguments=validated_arguments,
+            )
+
+        missing_fields = (
+            _obvious_missing_write_fields(spec, validated_arguments)
+            if _requires_write_confirmation(spec)
+            else []
+        )
+        message = (
+            _format_missing_fields_message(
+                spec=spec,
+                arguments=validated_arguments,
+                missing_fields=missing_fields,
+            )
+            if missing_fields
+            else None
+        )
+        return AssistantToolMissingFieldInspection(
+            tool_name=spec.name,
+            intent=spec.intent,
+            write=spec.policy.write,
+            risk_level=spec.policy.risk_level,
+            policy_allowed=True,
+            arguments_valid=True,
+            missing_fields=missing_fields,
+            message=message,
+            arguments=validated_arguments,
+        )
 
     async def execute(
         self,
@@ -3697,6 +3784,104 @@ def _same_arguments(left: dict[str, Any], right: dict[str, Any]) -> bool:
     )
 
 
+MISSING_FIELD_MESSAGE_HEADINGS_BY_TOOL: dict[str, str] = {
+    "knowledge_article_create": "还不能保存 AI 知识。",
+    "knowledge_article_delete": "还不能删除 AI 知识。",
+    "product_create": "还不能创建商品资料。",
+    "product_update": "还不能更新商品资料。",
+    "product_delete": "还不能删除商品资料。",
+    "vehicle_type_order_update": "还不能调整车型分类顺序。",
+    "color_group_create": "还不能创建颜色组。",
+    "color_group_update": "还不能更新颜色组。",
+    "color_group_delete": "还不能删除颜色组。",
+    "counterparty_create": "还不能创建往来对象。",
+    "counterparty_update": "还不能更新往来对象。",
+    "counterparty_delete": "还不能删除往来对象。",
+    "purchase_order_draft_create": "还不能创建采购草稿。",
+    "purchase_order_draft_update": "还不能更新采购草稿。",
+    "purchase_order_confirm": "还不能确认采购下单。",
+    "stock_in_draft_create": "还不能创建入库草稿。",
+    "stock_in_draft_update": "还不能更新入库草稿。",
+    "stock_in_confirm": "还不能确认入库。",
+    "purchase_order_mark_inbound": "还不能标记采购单已入库。",
+    "purchase_return_draft_create": "还不能创建采购退货草稿。",
+    "purchase_return_draft_update": "还不能更新采购退货草稿。",
+    "purchase_return_confirm": "还不能确认采购退货。",
+    "purchase_exchange_draft_create": "还不能创建采购换货草稿。",
+    "purchase_exchange_draft_update": "还不能更新采购换货草稿。",
+    "purchase_exchange_confirm": "还不能确认采购换货。",
+    "stock_out_draft_create": "还不能创建销售出库草稿。",
+    "stock_out_draft_update": "还不能更新销售出库草稿。",
+    "stock_out_confirm": "还不能确认销售出库。",
+    "sales_return_draft_create": "还不能创建销售退货草稿。",
+    "sales_return_draft_update": "还不能更新销售退货草稿。",
+    "sales_return_confirm": "还不能确认销售退货。",
+    "sales_exchange_draft_create": "还不能创建销售换货草稿。",
+    "sales_exchange_draft_update": "还不能更新销售换货草稿。",
+    "sales_exchange_confirm": "还不能确认销售换货。",
+    "document_draft_delete": "还不能删除业务草稿单。",
+    "financial_record_create": "还不能创建财务收支记录。",
+    "financial_record_update": "还不能更新财务收支记录。",
+    "financial_record_delete": "还不能删除财务收支记录。",
+    "account_create": "还不能创建资金账户。",
+    "account_update": "还不能更新资金账户。",
+    "account_adjust": "还不能调整账户余额。",
+    "profile_update": "还不能更新当前账号资料。",
+    "profile_password_update": "还不能修改当前账号密码。",
+    "admin_user_create": "还不能创建后台账号。",
+    "admin_user_update": "还不能更新后台账号。",
+    "admin_user_password_reset": "还不能重置后台账号密码。",
+    "admin_user_permission_update": "还不能更新后台账号权限。",
+    "platform_company_create": "还不能开通客户公司。",
+    "platform_company_update": "还不能更新客户公司。",
+    "platform_company_admin_password_reset": "还不能重置客户公司管理员密码。",
+    "warehouse_create": "还不能创建仓库。",
+    "warehouse_update": "还不能更新仓库。",
+    "warehouse_delete": "还不能删除仓库。",
+    "inventory_unit_transfer": "还不能调拨库存车辆。",
+    "inventory_stocktake": "还不能盘点库存。",
+    "business_settings_update": "还不能更新经营参数。",
+    "navigation_order_update": "还不能调整导航顺序。",
+    "vehicle_inspection_task_create": "还不能安排验车任务。",
+    "vehicle_inspection_cancel": "还不能取消验车预约。",
+    "vehicle_owner_bind": "还不能绑定车主资料。",
+    "vehicle_plate_update": "还不能更新车辆上牌进度。",
+    "vehicle_plate_schedule_update": "还不能更新选号预约。",
+    "vehicle_plate_revert": "还不能回退车辆上牌进度。",
+    "vehicle_inspection_result_update": "还不能提交验车结果。",
+    "vehicle_inspection_result_revert": "还不能撤销验车结果。",
+}
+
+
+MISSING_FIELD_FOLLOWUP_BY_TOOL: dict[str, str] = {
+    "vehicle_type_order_update": "请告诉我新的顺序，例如“休闲排第一”。",
+    "purchase_return_draft_update": "请告诉我要改供应商、仓库、数量、进价、车架号还是退货明细。",
+    "purchase_exchange_draft_update": "请告诉我要改供应商、仓库、数量、差额、换出车型还是换入车型。",
+    "sales_return_draft_update": "请告诉我要改客户、类型、原出库单、数量、售价、车架号还是退货明细。",
+    "sales_exchange_draft_update": "请告诉我要改客户、类型、原出库单、数量、差额、车架号还是换货明细。",
+    "stock_out_draft_update": "请告诉我要改客户、类型、数量、售价、车架号还是出库明细。",
+}
+
+
+def _format_missing_fields_message(
+    *,
+    spec: AssistantToolSpec,
+    arguments: dict[str, Any],
+    missing_fields: list[str],
+) -> str:
+    heading = MISSING_FIELD_MESSAGE_HEADINGS_BY_TOOL.get(spec.name, "还不能执行这个操作。")
+    if spec.name == "financial_record_pay":
+        heading = "还不能登记收款。" if arguments.get("entry_type") == "收入" else "还不能登记付款。"
+    missing_text = "、".join(dict.fromkeys(str(item) for item in missing_fields if str(item).strip()))
+    return "\n".join(
+        [
+            heading,
+            f"缺少或无法确认：{missing_text}",
+            MISSING_FIELD_FOLLOWUP_BY_TOOL.get(spec.name, "请补充后我再继续处理。"),
+        ]
+    )
+
+
 def _obvious_missing_write_fields(spec: AssistantToolSpec, arguments: dict[str, Any]) -> list[str]:
     if spec.name == "knowledge_article_create":
         missing = []
@@ -5549,7 +5734,9 @@ def _format_draft_items(raw_items: Any, *, price_label: str) -> list[str]:
         quantity = item.get("quantity") or "未填数量"
         price = item.get("unit_cost") if price_label == "进价" else item.get("unit_price")
         price_text = f"，{price_label} {price}" if price is not None else ""
-        lines.append(f"{index}. {product}{color} x {quantity}{price_text}")
+        frame_numbers = item.get("frame_numbers") if isinstance(item.get("frame_numbers"), list) else []
+        frame_text = f"，车架号 {'、'.join(str(frame) for frame in frame_numbers)}" if frame_numbers else ""
+        lines.append(f"{index}. {product}{color} x {quantity}{price_text}{frame_text}")
     if len(raw_items) > 5:
         lines.append(f"另有 {len(raw_items) - 5} 条明细未展开。")
     return lines

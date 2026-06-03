@@ -1,7 +1,8 @@
 import uuid
 from datetime import datetime
+from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from app.modules.identity.contracts.user import CompanyAccessStatus, CompanyAccessSummary, UserStatus
 
@@ -42,6 +43,43 @@ class PlatformAdminPasswordReset(BaseModel):
     password: str = Field(..., min_length=6, max_length=64)
 
 
+class PlatformCompanyAssistantKeyUpdate(BaseModel):
+    assistant_api_key: str | None = Field(default=None, max_length=500)
+    clear_assistant_api_key: bool = False
+
+    @field_validator("assistant_api_key")
+    @classmethod
+    def normalize_assistant_api_key(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        stripped = value.strip()
+        return stripped or None
+
+
+class PlatformCompanyAssistantKeyTest(BaseModel):
+    assistant_api_key: str | None = Field(default=None, max_length=500)
+    use_saved_key: bool = False
+
+    @field_validator("assistant_api_key")
+    @classmethod
+    def normalize_assistant_api_key(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        stripped = value.strip()
+        return stripped or None
+
+
+class PlatformCompanyAssistantKeyTestOut(BaseModel):
+    ok: bool
+    message: str
+
+
+class PlatformCompanyAssistantKeyOut(BaseModel):
+    configured: bool = False
+    preview: str | None = None
+    source: Literal["company_settings", "none"] = "none"
+
+
 class PlatformCompanyOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
@@ -53,6 +91,9 @@ class PlatformCompanyOut(BaseModel):
     real_name: str
     user_status: UserStatus
     access: CompanyAccessSummary
+    assistant_key: PlatformCompanyAssistantKeyOut = Field(
+        default_factory=PlatformCompanyAssistantKeyOut
+    )
     created_at: datetime
     last_login_at: datetime | None = None
 

@@ -11,9 +11,9 @@ from app.modules.assistant.application.stock_in_agent_service import (
     UploadedAssistantImage,
 )
 from app.modules.assistant.application.main_agent_service import (
-    MainAgentService,
     _extract_stock_in_context_override,
 )
+from app.modules.assistant.application.graph import AssistantLangGraphService
 from app.modules.assistant.application.replay_service import AssistantReplayService
 from app.modules.assistant.contracts.main_agent import (
     AssistantMainMessageOut,
@@ -45,8 +45,8 @@ def get_service(db: DbDep, current_user: ManagePurchasesDep) -> AssistantStockIn
     return AssistantStockInAgentService(db, current_user)
 
 
-def get_main_service(db: DbDep, current_user: CurrentActiveUserDep) -> MainAgentService:
-    return MainAgentService(db, current_user)
+def get_main_service(db: DbDep, current_user: CurrentActiveUserDep) -> AssistantLangGraphService:
+    return AssistantLangGraphService(db, current_user)
 
 
 def get_replay_service(db: DbDep, current_user: ViewAuditLogsDep) -> AssistantReplayService:
@@ -62,7 +62,7 @@ def get_knowledge_manage_service(db: DbDep, current_user: ManageBusinessSettings
 
 
 ServiceDep = Annotated[AssistantStockInAgentService, Depends(get_service)]
-MainServiceDep = Annotated[MainAgentService, Depends(get_main_service)]
+MainServiceDep = Annotated[AssistantLangGraphService, Depends(get_main_service)]
 ReplayServiceDep = Annotated[AssistantReplayService, Depends(get_replay_service)]
 KnowledgeServiceDep = Annotated[AssistantKnowledgeService, Depends(get_knowledge_service)]
 KnowledgeManageServiceDep = Annotated[AssistantKnowledgeService, Depends(get_knowledge_manage_service)]

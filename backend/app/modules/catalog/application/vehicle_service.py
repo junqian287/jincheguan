@@ -546,6 +546,8 @@ class VehicleService:
             vehicle.sale_price = data.sale_price
         if data.wholesale_price is not None:
             vehicle.wholesale_price = data.wholesale_price
+        if data.stock_warning is not None:
+            vehicle.stock_warning = data.stock_warning
         if data.image_url is not None:
             vehicle.image_url = self._normalize_asset_reference(data.image_url)
         if data.status is not None:

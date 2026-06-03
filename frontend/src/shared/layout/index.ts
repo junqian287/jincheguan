@@ -1,6 +1,5 @@
 export { AppShell } from "@/shared/layout/AppShell";
 export { NavigationOrderDialog } from "@/shared/layout/NavigationOrderDialog";
-export { PlatformShell } from "@/shared/layout/PlatformShell";
 export { Providers } from "@/shared/layout/Providers";
 export { Sidebar } from "@/shared/layout/Sidebar";
 export {

@@ -41,6 +41,9 @@ class AssistantReplayService:
             decision = detail.get("decision") if isinstance(detail.get("decision"), dict) else {}
             request = detail.get("request") if isinstance(detail.get("request"), dict) else {}
             context = detail.get("context") if isinstance(detail.get("context"), dict) else {}
+            graph = detail.get("graph") if isinstance(detail.get("graph"), dict) else {}
+            graph_trace = graph.get("trace") if isinstance(graph.get("trace"), list) else []
+            tool_result = graph.get("tool_result") if isinstance(graph.get("tool_result"), dict) else None
             items.append(
                 AssistantReplayRunOut(
                     id=run.id,
@@ -53,6 +56,8 @@ class AssistantReplayService:
                     decision_summary=decision.get("summary"),
                     response_summary=run.summary,
                     context=context,
+                    graph_trace=graph_trace,
+                    tool_result=tool_result,
                     tool_calls=tools_by_conversation.get(run_conversation_id or "", []),
                     created_at=run.created_at,
                 )

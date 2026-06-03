@@ -53,6 +53,7 @@ def _production_kwargs(**overrides) -> dict:
         CORS_ORIGINS=["https://erp.example.com"],
         S3_ACCESS_KEY="prod-access",
         S3_SECRET_KEY="x" * 32,
+        S3_PUBLIC_ENDPOINT_URL="https://files.example.com",
         DATABASE_URL="postgresql+asyncpg://erp:strong-prod-password@db:5432/erp_db",
         PII_FERNET_KEYS=_PROD_PII_FERNET,
         AUTH_PROVIDER="supabase",
@@ -83,6 +84,26 @@ def test_production_rejects_default_database_password():
                 DATABASE_URL="postgresql+asyncpg://erp:erp_secret@db:5432/erp_db"
             )
         )
+
+
+@pytest.mark.parametrize(
+    ("field_name", "field_value"),
+    [
+        ("DATABASE_URL", "postgresql+asyncpg://erp:{{POSTGRES_PASSWORD}}@db:5432/erp_db"),
+        ("S3_ACCESS_KEY", "{{MINIO_ROOT_USER}}"),
+        ("S3_SECRET_KEY", "{{MINIO_ROOT_PASSWORD}}"),
+        ("SUPABASE_ANON_KEY", "{{SUPABASE_ANON_KEY}}"),
+        ("SUPABASE_SERVICE_ROLE_KEY", "{{SUPABASE_SERVICE_ROLE_KEY}}"),
+    ],
+)
+def test_production_rejects_template_placeholders(field_name: str, field_value: str):
+    with pytest.raises(ValidationError, match=field_name):
+        Settings(**_production_kwargs(**{field_name: field_value}))
+
+
+def test_production_requires_https_public_s3_endpoint():
+    with pytest.raises(ValidationError, match="S3_PUBLIC_ENDPOINT_URL"):
+        Settings(**_production_kwargs(S3_PUBLIC_ENDPOINT_URL="http://files.example.com"))
 
 
 def test_production_accepts_strong_configuration():

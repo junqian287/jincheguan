@@ -3,12 +3,14 @@ import uuid
 
 import pytest
 
+from app.modules.admin.application.company_settings_service import ensure_company_settings
 from app.modules.procurement.application import vin_ocr_service
 from app.modules.procurement.application.vin_ocr_service import (
     VinOcrAssistantProviderResult,
     VinOcrProviderResult,
 )
 from app.modules.procurement.domain.stock_in import StockInOrder, VehicleUnit
+from app.shared.security.secret_crypto import encrypt_secret_value
 
 
 def _fake_recognize(raw_vin: str | None, *, confidence: float | None = 96.0):
@@ -109,6 +111,68 @@ async def test_stock_in_vin_ocr_flags_existing_frame_number(client, db_session, 
 
 
 @pytest.mark.asyncio
+async def test_stock_in_vin_ocr_does_not_reveal_other_tenant_frame_number(
+    client,
+    db_session,
+    monkeypatch,
+):
+    frame_number = "L6J00000000000005"
+    order_id = uuid.uuid4()
+    db_session.add(
+        StockInOrder(
+            id=order_id,
+            owner_user_id=uuid.uuid4(),
+            order_no="RK202605200099",
+            status="已入库",
+            inbound_at=datetime.now(timezone.utc),
+            supplier_name="其他租户供应商",
+            handler_name="其他租户经办人",
+            warehouse_name="其他租户仓库",
+            total_vehicle_types=1,
+            total_quantity=1,
+            total_amount=3200,
+            confirmed_at=datetime.now(timezone.utc),
+        )
+    )
+    db_session.add(
+        VehicleUnit(
+            frame_number=frame_number,
+            vehicle_id=uuid.uuid4(),
+            sku_id=uuid.uuid4(),
+            order_id=order_id,
+            order_no="RK202605200099",
+            vehicle_name="其他租户车型",
+            sku_color="白色",
+            supplier_name="其他租户供应商",
+            handler_name="其他租户经办人",
+            warehouse_name="其他租户仓库",
+            inbound_at=datetime.now(timezone.utc),
+            status="in_stock",
+        )
+    )
+    await db_session.commit()
+
+    monkeypatch.setattr(
+        vin_ocr_service.AliyunVinOcrClient,
+        "recognize",
+        _fake_recognize(frame_number),
+    )
+
+    res = await client.post(
+        "/api/v1/stock-in-orders/vin-ocr/recognize",
+        files={"file": ("vin.png", b"image-bytes", "image/png")},
+    )
+
+    assert res.status_code == 200
+    body = res.json()
+    assert body["normalized_vin"] == frame_number
+    assert body["is_duplicate"] is False
+    assert body["duplicate_order_no"] is None
+    assert body["can_apply"] is True
+    assert body["warnings"] == []
+
+
+@pytest.mark.asyncio
 async def test_stock_in_vin_ocr_rejects_non_image(client, monkeypatch):
     monkeypatch.setattr(
         vin_ocr_service.AliyunVinOcrClient,
@@ -149,7 +213,7 @@ async def test_stock_in_vin_ocr_flags_missing_result(client, monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_stock_in_vin_ocr_uses_assistant_for_visual_review(client, monkeypatch):
+async def test_stock_in_vin_ocr_uses_assistant_for_visual_review(client, db_session, monkeypatch):
     async def review(self, **kwargs) -> VinOcrAssistantProviderResult:
         assert kwargs["ocr_warnings"] == ["未识别到车架号"]
         return VinOcrAssistantProviderResult(
@@ -160,7 +224,11 @@ async def test_stock_in_vin_ocr_uses_assistant_for_visual_review(client, monkeyp
             warnings=[],
         )
 
-    monkeypatch.setattr(vin_ocr_service.settings, "DASHSCOPE_API_KEY", "test-key")
+    owner_user_id = uuid.UUID("4d7db27f-1fcb-4a7e-99a8-6a67e3e4c100")
+    settings_item = await ensure_company_settings(db_session, owner_user_id=owner_user_id)
+    settings_item.assistant_api_key_cipher = encrypt_secret_value("test-key")
+    await db_session.flush()
+
     monkeypatch.setattr(vin_ocr_service.settings, "VIN_OCR_ASSIST_ENABLED", True)
     monkeypatch.setattr(vin_ocr_service.settings, "VIN_OCR_ASSIST_MODEL", "qwen3-vl-plus")
     monkeypatch.setattr(

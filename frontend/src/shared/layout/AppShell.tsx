@@ -4,7 +4,6 @@ import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import {
   Bell,
-  Building2,
   ChevronDown,
   ChevronRight,
   CircleHelp,
@@ -17,11 +16,9 @@ import {
 import { usePathname, useSearchParams } from "next/navigation";
 import { UserAvatar, useAuth } from "@/shared/auth";
 import { AssistantFloatingEntry } from "@/shared/layout/AssistantFloatingEntry";
-import { PlatformShell } from "@/shared/layout/PlatformShell";
 import { Sidebar } from "@/shared/layout/Sidebar";
 import { PRICING_PATH } from "@/shared/auth";
 import { canAccessPath } from "@/shared/auth/permissions";
-import { isPlatformRoute } from "@/shared/platform/routing";
 import { ProductLogo } from "@/shared/ui/ProductLogo";
 
 const SCROLL_STATE_PREFIX = "jincheguan.pageScroll.v1";
@@ -64,10 +61,6 @@ const ROUTE_BREADCRUMBS: Array<{ path: string; items: BreadcrumbItem[] }> = [
   { path: "/settings", items: [{ label: "设置" }] },
   { path: "/system-users", items: [{ label: "设置" }, { label: "系统账号" }] },
   { path: "/audit-logs", items: [{ label: "设置" }, { label: "操作审计" }] },
-  { path: "/platform/companies", items: [{ label: "平台后台" }, { label: "客户公司管理" }] },
-  { path: "/platform/audit", items: [{ label: "平台后台" }, { label: "操作审计" }] },
-  { path: "/platform/settings", items: [{ label: "平台后台" }, { label: "平台设置" }] },
-  { path: "/platform", items: [{ label: "平台后台" }] },
   { path: "/profile", items: [{ label: "个人中心" }] },
 ];
 
@@ -113,7 +106,6 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       : null;
   const currentHref = searchParams.toString() ? `${pathname}?${searchParams.toString()}` : pathname;
   const isSettingsWorkspace = pathname === "/settings" || pathname.startsWith("/settings/");
-  const isPlatformWorkspace = isPlatformRoute(pathname);
   const isAssistantWorkspace = pathname === "/assistant" || pathname.startsWith("/assistant/");
   const showAssistant = Boolean(user) && !companyAccessBlocked && !isAssistantWorkspace;
 
@@ -170,27 +162,6 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       scrollRoot.removeEventListener("scroll", storeScrollPosition);
     };
   }, [currentHref]);
-
-  if (isPlatformWorkspace) {
-    if (!canAccess) {
-      return (
-        <div className="relative h-screen overflow-hidden bg-[var(--color-canvas)]">
-          <main ref={mainRef} className="h-full min-w-0 overflow-hidden">
-            <NoAccessState
-              title="无权访问平台后台"
-              description="当前账号不是平台管理员，不能访问平台后台功能。"
-            />
-          </main>
-        </div>
-      );
-    }
-
-    return (
-      <PlatformShell>
-        {children}
-      </PlatformShell>
-    );
-  }
 
   if (isSettingsWorkspace) {
     return (
@@ -449,11 +420,6 @@ function TopBar({
                   <UserMenuLink href="/settings" icon={<Settings size={16} />}>
                     设置
                   </UserMenuLink>
-                  {user?.is_platform_admin ? (
-                    <UserMenuLink href="/platform/companies" icon={<Building2 size={16} />}>
-                      平台后台
-                    </UserMenuLink>
-                  ) : null}
                 </div>
 
                 <div className="border-t border-[var(--color-hairline)] py-1">

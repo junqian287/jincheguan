@@ -180,6 +180,27 @@ class Settings(BaseSettings):
             raise ValueError("S3_ACCESS_KEY must be replaced in production")
         if "erp_secret" in self.DATABASE_URL or "minioadmin" in self.DATABASE_URL:
             raise ValueError("DATABASE_URL must use a non-default password in production")
+        placeholder_fields = {
+            "DATABASE_URL": self.DATABASE_URL,
+            "S3_ENDPOINT_URL": self.S3_ENDPOINT_URL,
+            "S3_PUBLIC_ENDPOINT_URL": self.S3_PUBLIC_ENDPOINT_URL,
+            "S3_ACCESS_KEY": self.S3_ACCESS_KEY,
+            "S3_SECRET_KEY": self.S3_SECRET_KEY,
+            "SECRET_KEY": self.SECRET_KEY,
+            "PII_FERNET_KEYS": self.PII_FERNET_KEYS,
+            "SUPABASE_API_URL": self.SUPABASE_API_URL,
+            "SUPABASE_AUTH_URL": self.SUPABASE_AUTH_URL,
+            "SUPABASE_ANON_KEY": self.SUPABASE_ANON_KEY,
+            "SUPABASE_SERVICE_ROLE_KEY": self.SUPABASE_SERVICE_ROLE_KEY,
+            "ALIYUN_OCR_ACCESS_KEY_ID": self.ALIYUN_OCR_ACCESS_KEY_ID,
+            "ALIYUN_OCR_ACCESS_KEY_SECRET": self.ALIYUN_OCR_ACCESS_KEY_SECRET,
+            "DASHSCOPE_API_KEY": self.DASHSCOPE_API_KEY,
+        }
+        for field_name, field_value in placeholder_fields.items():
+            if _has_template_placeholder(field_value):
+                raise ValueError(f"{field_name} must not contain template placeholders in production")
+        if not self.S3_PUBLIC_ENDPOINT_URL.startswith("https://"):
+            raise ValueError("S3_PUBLIC_ENDPOINT_URL must use HTTPS in production")
         if not (self.PII_FERNET_KEYS or "").strip():
             raise ValueError(
                 "PII_FERNET_KEYS must be set in production (Fernet key(s) for id card encryption)"
@@ -222,6 +243,13 @@ def _parse_uuid_list(raw: str) -> set[uuid.UUID]:
     else:
         parts = [part.strip() for part in stripped.split(",")]
     return {uuid.UUID(part) for part in parts if part}
+
+
+def _has_template_placeholder(value: object) -> bool:
+    if value is None:
+        return False
+    text = str(value)
+    return "{{" in text or "}}" in text
 
 
 settings = Settings()

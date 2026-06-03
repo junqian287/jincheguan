@@ -1,6 +1,12 @@
 import { redirect } from "next/navigation";
-import { PLATFORM_HOME_PATH } from "@/shared/platform/routing";
+import { getPlatformAdminUrl, PlatformMovedPage } from "@/features/admin/pages/PlatformMovedPage";
+
+export const dynamic = "force-dynamic";
 
 export default function PlatformHomePage() {
-  redirect(PLATFORM_HOME_PATH);
+  const adminUrl = getPlatformAdminUrl();
+  if (adminUrl) {
+    redirect(adminUrl);
+  }
+  return <PlatformMovedPage />;
 }

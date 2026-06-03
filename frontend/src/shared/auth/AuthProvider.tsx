@@ -11,7 +11,6 @@ import {
   DEFAULT_AUTHENTICATED_PATH,
   LOGIN_PATH,
 } from "@/shared/auth/constants";
-import { isPlatformHostname, PLATFORM_HOME_PATH } from "@/shared/platform/routing";
 import type { LoginPayload } from "@/shared/auth/types/auth";
 import type { User } from "@/shared/auth/types/user";
 
@@ -27,15 +26,9 @@ interface AuthContextValue {
 
 const AuthContext = createContext<AuthContextValue | null>(null);
 
-function resolveRedirectPath(redirectTo?: string, user?: Pick<User, "is_platform_admin"> | null) {
+function resolveRedirectPath(redirectTo?: string) {
   if (redirectTo && redirectTo.startsWith("/") && !redirectTo.startsWith("//")) {
     return redirectTo;
-  }
-  if (typeof window !== "undefined" && isPlatformHostname(window.location.hostname)) {
-    return PLATFORM_HOME_PATH;
-  }
-  if (user?.is_platform_admin) {
-    return PLATFORM_HOME_PATH;
   }
   return DEFAULT_AUTHENTICATED_PATH;
 }
@@ -74,7 +67,7 @@ export function AuthProvider({
     }
     const result = await loginRequest(payload);
     setUser(result.user);
-    router.replace(resolveRedirectPath(redirectTo, result.user));
+    router.replace(resolveRedirectPath(redirectTo));
   }, [router]);
 
   const logout = useCallback(async () => {

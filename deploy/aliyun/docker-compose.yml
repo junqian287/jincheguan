@@ -41,13 +41,15 @@ services:
       args:
         NODE_IMAGE: ${NODE_IMAGE:-public.ecr.aws/docker/library/node:20-alpine}
         NPM_REGISTRY: ${NPM_REGISTRY:-https://registry.npmmirror.com/}
-        NEXT_PUBLIC_API_BASE_URL: ${NEXT_PUBLIC_API_BASE_URL:-http://39.106.213.161}
+        # 生产默认走同源 /api，由 Nginx 反代到 backend；跨域 API 必须在 .env 显式配置 HTTPS。
+        NEXT_PUBLIC_API_BASE_URL: ${NEXT_PUBLIC_API_BASE_URL:-}
         NEXT_PUBLIC_ASSET_BASE_URL: ${NEXT_PUBLIC_ASSET_BASE_URL:-https://jincheguan-assets.oss-cn-beijing.aliyuncs.com}
     restart: unless-stopped
     environment:
       NODE_ENV: production
       INTERNAL_API_BASE_URL: http://backend:8000
-      NEXT_PUBLIC_API_BASE_URL: ${NEXT_PUBLIC_API_BASE_URL:-http://39.106.213.161}
+      NEXT_PUBLIC_API_BASE_URL: ${NEXT_PUBLIC_API_BASE_URL:-}
+      ADMIN_FRONTEND_URL: ${ADMIN_FRONTEND_URL:-}
       NEXT_PUBLIC_ASSET_BASE_URL: ${NEXT_PUBLIC_ASSET_BASE_URL:-https://jincheguan-assets.oss-cn-beijing.aliyuncs.com}
     ports:
       - "${FRONTEND_HOST_PORT:-127.0.0.1:3100}:3000"

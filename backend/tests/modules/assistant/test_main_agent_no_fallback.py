@@ -3,6 +3,7 @@ from types import SimpleNamespace
 import pytest
 
 from app.modules.assistant.application import main_agent_service
+from app.modules.assistant.application.capability_registry import ASSISTANT_CAPABILITIES
 from app.modules.assistant.application.main_agent_service import (
     MainAgentDecision,
     MainAgentDecisionContractError,
@@ -10,6 +11,7 @@ from app.modules.assistant.application.main_agent_service import (
     _build_main_agent_messages,
     _ensure_decision_contract,
     _format_main_agent_tool_contracts,
+    _tool_name_for_intent,
 )
 from app.modules.assistant.application.tool_gateway import (
     AssistantToolGateway,
@@ -87,6 +89,39 @@ def test_write_tools_require_confirmation_by_default():
         message = _format_write_confirmation_message(spec=spec, arguments={})
         assert "确认后我再提交" in message, spec.name
         assert "请回复“确认”执行，或回复“取消”" in message, spec.name
+
+
+def test_main_agent_contract_covers_all_registered_tools():
+    current_user = SimpleNamespace(id=1, scope_owner_user_id=1, permissions=[], role="超级管理员")
+    gateway = AssistantToolGateway(db=None, current_user=current_user)
+    contracts = _format_main_agent_tool_contracts()
+
+    missing_tools = sorted(name for name in gateway.tools if name not in contracts)
+
+    assert missing_tools == []
+
+
+def test_capability_registry_covers_all_registered_tool_intents():
+    current_user = SimpleNamespace(id=1, scope_owner_user_id=1, permissions=[], role="超级管理员")
+    gateway = AssistantToolGateway(db=None, current_user=current_user)
+    tool_intents = {spec.intent for spec in gateway.tools.values()}
+    capability_intents = {capability.intent for capability in ASSISTANT_CAPABILITIES}
+
+    assert sorted(tool_intents - capability_intents) == []
+    assert sorted(capability_intents - tool_intents) == []
+
+
+def test_main_agent_intent_tool_mapping_matches_gateway_registry():
+    current_user = SimpleNamespace(id=1, scope_owner_user_id=1, permissions=[], role="超级管理员")
+    gateway = AssistantToolGateway(db=None, current_user=current_user)
+
+    mismatches = [
+        (spec.intent, spec.name, _tool_name_for_intent(spec.intent))
+        for spec in gateway.tools.values()
+        if _tool_name_for_intent(spec.intent) != spec.name
+    ]
+
+    assert mismatches == []
 
 
 def test_main_agent_prompt_contains_intent_driven_goal_and_boundaries():
@@ -276,6 +311,9 @@ def test_main_agent_prompt_contains_intent_driven_goal_and_boundaries():
     assert "stock_in_confirm" in user_prompt
     assert "采购单到货了" in user_prompt
     assert "这张采购单到货了" in user_prompt
+    assert "厂家送来了" in user_prompt
+    assert "订的车到了" in user_prompt
+    assert "这批货收到了" in user_prompt
     assert "purchase_order_mark_inbound" in user_prompt
     assert "采购退货" in user_prompt
     assert "当前采购退货页面保存成草稿" in user_prompt
@@ -333,7 +371,7 @@ def test_main_agent_tool_contract_has_loose_language_examples():
     assert "查个车" in contracts
     assert "金戈银白还有货吗" in contracts
     assert "有现车吗" in contracts
-    assert "这辆车/那辆车有红色吗" in contracts
+    assert "这辆车有红色吗" in contracts
     assert "这个颜色库存多少" in contracts
     assert "哪些车快没了" in contracts
     assert "有没有断货的车" in contracts
@@ -490,6 +528,9 @@ def test_main_agent_tool_contract_has_loose_language_examples():
     assert "stock_in_confirm" in contracts
     assert "采购单到货了" in contracts
     assert "这张采购单到货了" in contracts
+    assert "厂家送来了" in contracts
+    assert "订的车到了" in contracts
+    assert "这批货收到了" in contracts
     assert "purchase_order_mark_inbound" in contracts
     assert "供应商退货" in contracts
     assert "当前采购退货页面保存成草稿" in contracts

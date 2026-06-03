@@ -15,6 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.modules.assistant.application.memory_service import AssistantMemoryService
+from app.modules.admin.application.company_settings_service import get_effective_assistant_api_key
 from app.modules.assistant.contracts.stock_in_agent import (
     AssistantAutoStockInIssue,
     AssistantAutoStockInOut,
@@ -90,11 +91,15 @@ class UnitCostRequirement:
 
 
 class DashScopeVehicleLabelClient:
+    def __init__(self, api_key: str | None = None) -> None:
+        self.api_key = api_key
+
     async def extract(self, image: UploadedAssistantImage) -> VehicleLabelExtraction:
         ocr_extraction = await asyncio.to_thread(_extract_label_with_aliyun_ocr, image)
+        api_key = self.api_key
         if _has_required_label_fields(ocr_extraction):
             return ocr_extraction
-        if not settings.VIN_OCR_ASSIST_ENABLED or not settings.DASHSCOPE_API_KEY:
+        if not settings.VIN_OCR_ASSIST_ENABLED or not api_key:
             return ocr_extraction
 
         image_url = _image_bytes_to_data_url(image.image_bytes, image.content_type)
@@ -120,7 +125,7 @@ class DashScopeVehicleLabelClient:
                 response = await client.post(
                     endpoint,
                     headers={
-                        "Authorization": f"Bearer {settings.DASHSCOPE_API_KEY}",
+                        "Authorization": f"Bearer {api_key}",
                         "Content-Type": "application/json",
                     },
                     json=payload,
@@ -198,6 +203,7 @@ class AssistantStockInAgentService:
         if not images:
             raise BadRequestError("请至少上传一张车辆标签图片")
 
+        await self._configure_label_client()
         rows: list[AssistantStockInPreparedRow] = []
         seen_frame_numbers: set[str] = set()
         vehicles = await self._load_vehicle_catalog()
@@ -650,6 +656,10 @@ class AssistantStockInAgentService:
             supplier_name=supplier_name,
             warehouse_name=warehouse_name,
         )
+
+    async def _configure_label_client(self) -> None:
+        api_key = await get_effective_assistant_api_key(self.db, owner_user_id=self.owner_user_id)
+        setattr(self.label_client, "api_key", api_key)
 
     async def _build_prepared_row(
         self,

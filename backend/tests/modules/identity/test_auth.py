@@ -1,4 +1,5 @@
 import uuid
+from datetime import datetime, timedelta, timezone
 
 import pytest
 from httpx import AsyncClient
@@ -12,6 +13,7 @@ from app.modules.identity.application.auth_providers import (
     SupabaseAuthProvider,
     SupabaseAuthUser,
 )
+from app.modules.admin.domain.company_access import CompanyAccess
 from app.modules.identity.domain.user import User
 
 DEFAULT_ADMIN_ID = uuid.UUID("4d7db27f-1fcb-4a7e-99a8-6a67e3e4c100")
@@ -45,7 +47,7 @@ async def test_default_admin_can_login_and_get_me(unauth_client: AsyncClient):
 
 
 @pytest.mark.asyncio
-async def test_supabase_login_binds_existing_user_without_local_fallback(
+async def test_supabase_login_does_not_bind_unmigrated_local_user(
     unauth_client: AsyncClient,
     db_session: AsyncSession,
     monkeypatch: pytest.MonkeyPatch,
@@ -88,16 +90,16 @@ async def test_supabase_login_binds_existing_user_without_local_fallback(
         "/api/v1/auth/login",
         json={"username": "legacy_supabase_admin", "password": "Legacy-pass-2024"},
     )
-    assert res.status_code == 200
-    assert res.json()["access_token"] == "supabase-access-token"
-    assert "ev_erp_refresh_token=" in res.headers.get("set-cookie", "")
+    assert res.status_code == 400
+    assert res.json()["detail"] == "账号或密码错误"
+    assert "ev_erp_refresh_token=" not in res.headers.get("set-cookie", "")
 
     result = await db_session.execute(
         select(User).where(User.username == "legacy_supabase_admin")
     )
-    migrated_user = result.scalar_one()
-    assert migrated_user.auth_user_id == auth_user_id
-    assert migrated_user.password_hash is None
+    unmigrated_user = result.scalar_one()
+    assert unmigrated_user.auth_user_id is None
+    assert unmigrated_user.password_hash is not None
 
 
 @pytest.mark.asyncio
@@ -180,6 +182,54 @@ async def test_supabase_refresh_cookie_issues_new_session(
     set_cookie = res.headers.get("set-cookie", "")
     assert "ev_erp_access_token=new-access-token" in set_cookie
     assert "ev_erp_refresh_token=new-refresh-token" in set_cookie
+
+
+@pytest.mark.asyncio
+async def test_supabase_refresh_denies_expired_company(
+    unauth_client: AsyncClient,
+    db_session: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    auth_user_id = uuid.uuid4()
+    company_id = uuid.uuid4()
+    local_user = User(
+        id=company_id,
+        auth_user_id=auth_user_id,
+        username="supabase_expired_refresh_user",
+        password_hash=None,
+        real_name="过期 Refresh 用户",
+        role="超级管理员",
+        status="启用",
+    )
+    db_session.add(local_user)
+    db_session.add(
+        CompanyAccess(
+            owner_user_id=company_id,
+            status="试用",
+            trial_started_at=datetime.now(timezone.utc) - timedelta(days=2),
+            trial_ends_at=datetime.now(timezone.utc) - timedelta(days=1),
+        )
+    )
+    await db_session.commit()
+
+    async def refresh_session(self, refresh_token: str) -> SupabaseAuthSession:
+        assert refresh_token == "old-refresh-token"
+        return SupabaseAuthSession(
+            access_token="new-access-token",
+            refresh_token="new-refresh-token",
+            expires_in=3600,
+            token_type="bearer",
+            user=SupabaseAuthUser(id=auth_user_id, email="refresh@example.com"),
+        )
+
+    monkeypatch.setattr(settings, "AUTH_PROVIDER", "supabase")
+    monkeypatch.setattr(SupabaseAuthProvider, "refresh_session", refresh_session)
+    unauth_client.cookies.set("ev_erp_refresh_token", "old-refresh-token")
+
+    res = await unauth_client.post("/api/v1/auth/refresh")
+    assert res.status_code == 403
+    assert "试用已结束" in res.json()["detail"]
+    assert "new-access-token" not in res.headers.get("set-cookie", "")
 
 
 @pytest.mark.asyncio

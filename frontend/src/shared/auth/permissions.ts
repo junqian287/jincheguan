@@ -147,9 +147,6 @@ export function canAccessNavKey(
   user: Pick<User, "permissions" | "is_platform_admin"> | null | undefined,
   key: string
 ): boolean {
-  if (key === "platform-companies") {
-    return Boolean(user?.is_platform_admin);
-  }
   if (key === "reference") {
     return hasAnyPermission(user, ["inventory.manage", "counterparties.manage"]);
   }

@@ -5,14 +5,19 @@ import { toast } from "sonner";
 import {
   createPlatformCompany,
   fetchPlatformCompanies,
+  fetchPlatformCompanyAssistantKey,
   resetPlatformCompanyAdminPassword,
+  testPlatformCompanyAssistantKey,
+  updatePlatformCompanyAssistantKey,
   updatePlatformCompany,
-} from "@/features/admin/api/platform";
+} from "@/features/platform/api";
 import type {
   PlatformCompanyAdminPasswordResetPayload,
+  PlatformCompanyAssistantKeyPayload,
+  PlatformCompanyAssistantKeyTestPayload,
   PlatformCompanyCreatePayload,
   PlatformCompanyUpdatePayload,
-} from "@/features/admin/types/platform";
+} from "@/features/platform/types";
 
 export const PLATFORM_COMPANIES_KEY = "platformCompanies";
 
@@ -67,5 +72,43 @@ export function useResetPlatformCompanyAdminPassword() {
     }) => resetPlatformCompanyAdminPassword(id, payload),
     onSuccess: () => toast.success("管理员密码已重置"),
     onError: (err: Error) => toast.error(err.message),
+  });
+}
+
+export function usePlatformCompanyAssistantKey(id?: string, enabled = true) {
+  return useQuery({
+    queryKey: [PLATFORM_COMPANIES_KEY, id, "assistantKey"],
+    queryFn: () => fetchPlatformCompanyAssistantKey(id ?? ""),
+    enabled: Boolean(id) && enabled,
+  });
+}
+
+export function useUpdatePlatformCompanyAssistantKey() {
+  const invalidate = useInvalidatePlatformCompanies();
+  return useMutation({
+    mutationFn: ({
+      id,
+      payload,
+    }: {
+      id: string;
+      payload: PlatformCompanyAssistantKeyPayload;
+    }) => updatePlatformCompanyAssistantKey(id, payload),
+    onSuccess: () => {
+      invalidate();
+      toast.success("Agent Key 已更新");
+    },
+    onError: (err: Error) => toast.error(err.message),
+  });
+}
+
+export function useTestPlatformCompanyAssistantKey() {
+  return useMutation({
+    mutationFn: ({
+      id,
+      payload,
+    }: {
+      id: string;
+      payload: PlatformCompanyAssistantKeyTestPayload;
+    }) => testPlatformCompanyAssistantKey(id, payload),
   });
 }

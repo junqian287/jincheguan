@@ -1,5 +1,12 @@
-import { PlatformPlaceholderPage } from "@/features/admin/pages/PlatformPlaceholderPage";
+import { redirect } from "next/navigation";
+import { getPlatformAdminUrl, PlatformMovedPage } from "@/features/admin/pages/PlatformMovedPage";
+
+export const dynamic = "force-dynamic";
 
 export default function PlatformSettingsPage() {
-  return <PlatformPlaceholderPage title="平台设置" status="预留" />;
+  const adminUrl = getPlatformAdminUrl("/companies");
+  if (adminUrl) {
+    redirect(adminUrl);
+  }
+  return <PlatformMovedPage />;
 }

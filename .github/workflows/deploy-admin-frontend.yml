@@ -1,0 +1,188 @@
+name: Deploy Admin Frontend
+
+on:
+  workflow_dispatch:
+  workflow_run:
+    workflows:
+      - CI
+    branches:
+      - main
+    types:
+      - completed
+
+permissions:
+  contents: read
+
+concurrency:
+  group: admin-frontend-production
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: deploy admin frontend
+    runs-on: ubuntu-latest
+    environment: production
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.event == 'push')
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || github.ref }}
+
+      - name: Resolve deployment settings
+        id: deploy-settings
+        shell: bash
+        env:
+          ADMIN_ECS_HOST: ${{ secrets.ADMIN_ECS_HOST }}
+          ADMIN_ECS_USER: ${{ secrets.ADMIN_ECS_USER }}
+          ADMIN_ECS_SSH_PRIVATE_KEY: ${{ secrets.ADMIN_ECS_SSH_PRIVATE_KEY }}
+          ADMIN_ECS_PORT: ${{ secrets.ADMIN_ECS_PORT }}
+          ADMIN_DEPLOY_PATH: ${{ secrets.ADMIN_DEPLOY_PATH }}
+          ADMIN_PUBLIC_BASE_URL: ${{ secrets.ADMIN_PUBLIC_BASE_URL }}
+        run: |
+          set -euo pipefail
+
+          missing=0
+          for name in ADMIN_ECS_HOST ADMIN_ECS_USER ADMIN_ECS_SSH_PRIVATE_KEY; do
+            if [ -z "${!name:-}" ]; then
+              echo "::error title=Missing GitHub Secret::${name} is required for admin frontend deployment."
+              missing=1
+            fi
+          done
+
+          if [ "$missing" -ne 0 ]; then
+            exit 1
+          fi
+
+          deploy_port="${ADMIN_ECS_PORT:-22}"
+          deploy_path="${ADMIN_DEPLOY_PATH:-/opt/jincheguan-admin}"
+          public_base_url="${ADMIN_PUBLIC_BASE_URL:-}"
+
+          {
+            echo "deploy_port=${deploy_port}"
+            echo "deploy_path=${deploy_path}"
+            echo "public_base_url=${public_base_url}"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Prepare SSH
+        shell: bash
+        env:
+          ADMIN_ECS_HOST: ${{ secrets.ADMIN_ECS_HOST }}
+          ADMIN_ECS_SSH_PRIVATE_KEY: ${{ secrets.ADMIN_ECS_SSH_PRIVATE_KEY }}
+          DEPLOY_PORT: ${{ steps.deploy-settings.outputs.deploy_port }}
+        run: |
+          set -euo pipefail
+
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$ADMIN_ECS_SSH_PRIVATE_KEY" | tr -d '\r' > ~/.ssh/admin_ecs_key
+          chmod 600 ~/.ssh/admin_ecs_key
+          ssh-keyscan -p "$DEPLOY_PORT" -H "$ADMIN_ECS_HOST" >> ~/.ssh/known_hosts
+
+      - name: Install rsync
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y rsync
+
+      - name: Ensure deployment directory exists
+        shell: bash
+        env:
+          ADMIN_ECS_HOST: ${{ secrets.ADMIN_ECS_HOST }}
+          ADMIN_ECS_USER: ${{ secrets.ADMIN_ECS_USER }}
+          DEPLOY_PORT: ${{ steps.deploy-settings.outputs.deploy_port }}
+          DEPLOY_PATH: ${{ steps.deploy-settings.outputs.deploy_path }}
+        run: |
+          set -euo pipefail
+
+          ssh -i ~/.ssh/admin_ecs_key -p "$DEPLOY_PORT" \
+            "$ADMIN_ECS_USER@$ADMIN_ECS_HOST" \
+            "mkdir -p '$DEPLOY_PATH'"
+
+      - name: Sync admin frontend to ECS
+        shell: bash
+        env:
+          ADMIN_ECS_HOST: ${{ secrets.ADMIN_ECS_HOST }}
+          ADMIN_ECS_USER: ${{ secrets.ADMIN_ECS_USER }}
+          DEPLOY_PORT: ${{ steps.deploy-settings.outputs.deploy_port }}
+          DEPLOY_PATH: ${{ steps.deploy-settings.outputs.deploy_path }}
+        run: |
+          set -euo pipefail
+
+          rsync -az --delete \
+            -e "ssh -i ~/.ssh/admin_ecs_key -p ${DEPLOY_PORT}" \
+            --include='/admin-frontend/***' \
+            --include='/deploy/' \
+            --include='/deploy/admin-frontend/***' \
+            --exclude='*' \
+            ./ "$ADMIN_ECS_USER@$ADMIN_ECS_HOST:$DEPLOY_PATH/"
+
+      - name: Rebuild and restart admin frontend
+        shell: bash
+        env:
+          ADMIN_ECS_HOST: ${{ secrets.ADMIN_ECS_HOST }}
+          ADMIN_ECS_USER: ${{ secrets.ADMIN_ECS_USER }}
+          DEPLOY_PORT: ${{ steps.deploy-settings.outputs.deploy_port }}
+          DEPLOY_PATH: ${{ steps.deploy-settings.outputs.deploy_path }}
+        run: |
+          set -euo pipefail
+
+          ssh -i ~/.ssh/admin_ecs_key -p "$DEPLOY_PORT" \
+            "$ADMIN_ECS_USER@$ADMIN_ECS_HOST" \
+            "DEPLOY_PATH='$DEPLOY_PATH' bash -s" <<'REMOTE'
+          set -euo pipefail
+
+          cd "$DEPLOY_PATH"
+          if [ ! -f .env ]; then
+            cp deploy/admin-frontend/env.example .env
+          fi
+
+          docker compose --env-file .env -f deploy/admin-frontend/docker-compose.yml up -d --build
+          docker compose --env-file .env -f deploy/admin-frontend/docker-compose.yml ps
+          REMOTE
+
+      - name: Verify admin frontend local service
+        shell: bash
+        env:
+          ADMIN_ECS_HOST: ${{ secrets.ADMIN_ECS_HOST }}
+          ADMIN_ECS_USER: ${{ secrets.ADMIN_ECS_USER }}
+          DEPLOY_PORT: ${{ steps.deploy-settings.outputs.deploy_port }}
+        run: |
+          set -euo pipefail
+
+          ssh -i ~/.ssh/admin_ecs_key -p "$DEPLOY_PORT" \
+            "$ADMIN_ECS_USER@$ADMIN_ECS_HOST" \
+            "bash -s" <<'REMOTE'
+          set -euo pipefail
+
+          ready=0
+          for attempt in {1..12}; do
+            if curl -fsSI http://127.0.0.1:3200 >/dev/null; then
+              ready=1
+              break
+            fi
+            sleep 5
+          done
+
+          if [ "$ready" -ne 1 ]; then
+            echo "Admin frontend health check failed after waiting."
+            exit 1
+          fi
+
+          curl -fsSI http://127.0.0.1:3200 | sed -n '1,12p'
+          REMOTE
+
+      - name: Verify admin public endpoint
+        if: ${{ steps.deploy-settings.outputs.public_base_url != '' }}
+        shell: bash
+        env:
+          PUBLIC_BASE_URL: ${{ steps.deploy-settings.outputs.public_base_url }}
+        run: |
+          set -euo pipefail
+
+          base_url="${PUBLIC_BASE_URL%/}"
+          curl -fsSI "$base_url" | sed -n '1,12p'

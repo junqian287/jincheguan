@@ -34,6 +34,23 @@ async def test_company_settings_defaults_and_update(client: AsyncClient):
 
 
 @pytest.mark.asyncio
+async def test_company_settings_rejects_assistant_api_key_fields(client: AsyncClient):
+    res = await client.put(
+        "/api/v1/company-settings",
+        json={
+            "default_stock_warning": 3,
+            "finance_income_categories": ["门店收款", "批发收款"],
+            "finance_expense_categories": ["进货付款", "门店租金"],
+            "finance_payment_methods": ["现金", "对公转账"],
+            "assistant_api_key": "dummy-admin-configured-key-1234",
+        },
+    )
+
+    assert res.status_code == 422
+    assert "assistant_api_key" in str(res.json())
+
+
+@pytest.mark.asyncio
 async def test_company_settings_require_business_settings_permission(client: AsyncClient):
     create_user_res = await client.post(
         "/api/v1/users",

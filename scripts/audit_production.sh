@@ -6,8 +6,28 @@ PROJECT_ROOT="$(CDPATH= cd -- "$SCRIPT_DIR/.." && pwd)"
 
 cd "$PROJECT_ROOT"
 
+AUDIT_DEPLOYMENT_MODE="${AUDIT_DEPLOYMENT_MODE:-${1:-aliyun}}"
 errors=0
 warnings=0
+
+case "$AUDIT_DEPLOYMENT_MODE" in
+  aliyun)
+    SERVICES="redis backend frontend"
+    LOCAL_BACKUP_CHECKS="false"
+    ;;
+  self-hosted)
+    SERVICES="db redis minio backend frontend"
+    LOCAL_BACKUP_CHECKS="true"
+    ;;
+  admin-frontend)
+    SERVICES="admin-frontend"
+    LOCAL_BACKUP_CHECKS="false"
+    ;;
+  *)
+    printf 'usage: AUDIT_DEPLOYMENT_MODE=aliyun|self-hosted|admin-frontend %s\n' "$0" >&2
+    exit 2
+    ;;
+esac
 
 ok() {
   printf 'OK: %s\n' "$*"
@@ -21,6 +41,16 @@ warn() {
 fail() {
   errors=$((errors + 1))
   printf 'ERROR: %s\n' "$*" >&2
+}
+
+docker_compose() {
+  if [ "$AUDIT_DEPLOYMENT_MODE" = "aliyun" ]; then
+    docker compose --env-file "$PROJECT_ROOT/.env" -f "$PROJECT_ROOT/deploy/aliyun/docker-compose.yml" "$@"
+  elif [ "$AUDIT_DEPLOYMENT_MODE" = "admin-frontend" ]; then
+    docker compose --env-file "$PROJECT_ROOT/.env" -f "$PROJECT_ROOT/deploy/admin-frontend/docker-compose.yml" "$@"
+  else
+    docker compose "$@"
+  fi
 }
 
 is_loopback_host() {
@@ -135,11 +165,14 @@ check_env_value() {
   fi
 
   case "${NEXT_PUBLIC_API_BASE_URL:-}" in
+    "")
+      ok "NEXT_PUBLIC_API_BASE_URL is empty; frontend will use same-origin /api"
+      ;;
     https://*)
       ok "NEXT_PUBLIC_API_BASE_URL uses HTTPS"
       ;;
     *)
-      warn "NEXT_PUBLIC_API_BASE_URL should be the production HTTPS domain"
+      fail "NEXT_PUBLIC_API_BASE_URL must be empty or an HTTPS production API origin"
       ;;
   esac
 
@@ -148,38 +181,76 @@ check_env_value() {
       ok "S3_PUBLIC_ENDPOINT_URL uses HTTPS"
       ;;
     *)
-      warn "S3_PUBLIC_ENDPOINT_URL should be the production HTTPS domain"
+      fail "S3_PUBLIC_ENDPOINT_URL should be the production HTTPS domain"
       ;;
   esac
 }
 
 check_secret_value() {
-  if is_placeholder_value "${POSTGRES_PASSWORD:-}"; then
-    fail "POSTGRES_PASSWORD still contains a template placeholder"
-  elif [ "${POSTGRES_PASSWORD:-erp_secret}" = "erp_secret" ]; then
-    fail "POSTGRES_PASSWORD still uses the default value"
-  elif [ "${#POSTGRES_PASSWORD}" -lt 24 ]; then
-    warn "POSTGRES_PASSWORD is shorter than 24 characters"
-  else
-    ok "POSTGRES_PASSWORD is not the default"
-  fi
+  if [ "$AUDIT_DEPLOYMENT_MODE" = "self-hosted" ]; then
+    if is_placeholder_value "${POSTGRES_PASSWORD:-}"; then
+      fail "POSTGRES_PASSWORD still contains a template placeholder"
+    elif [ "${POSTGRES_PASSWORD:-erp_secret}" = "erp_secret" ]; then
+      fail "POSTGRES_PASSWORD still uses the default value"
+    elif [ "${#POSTGRES_PASSWORD}" -lt 24 ]; then
+      warn "POSTGRES_PASSWORD is shorter than 24 characters"
+    else
+      ok "POSTGRES_PASSWORD is not the default"
+    fi
 
-  if is_placeholder_value "${MINIO_ROOT_USER:-}"; then
-    fail "MINIO_ROOT_USER still contains a template placeholder"
-  elif [ "${MINIO_ROOT_USER:-minioadmin}" = "minioadmin" ]; then
-    fail "MINIO_ROOT_USER still uses the default value"
-  else
-    ok "MINIO_ROOT_USER is not the default"
-  fi
+    if is_placeholder_value "${MINIO_ROOT_USER:-}"; then
+      fail "MINIO_ROOT_USER still contains a template placeholder"
+    elif [ "${MINIO_ROOT_USER:-minioadmin}" = "minioadmin" ]; then
+      fail "MINIO_ROOT_USER still uses the default value"
+    else
+      ok "MINIO_ROOT_USER is not the default"
+    fi
 
-  if is_placeholder_value "${MINIO_ROOT_PASSWORD:-}"; then
-    fail "MINIO_ROOT_PASSWORD still contains a template placeholder"
-  elif [ "${MINIO_ROOT_PASSWORD:-minioadmin}" = "minioadmin" ]; then
-    fail "MINIO_ROOT_PASSWORD still uses the default value"
-  elif [ "${#MINIO_ROOT_PASSWORD}" -lt 24 ]; then
-    warn "MINIO_ROOT_PASSWORD is shorter than 24 characters"
+    if is_placeholder_value "${MINIO_ROOT_PASSWORD:-}"; then
+      fail "MINIO_ROOT_PASSWORD still contains a template placeholder"
+    elif [ "${MINIO_ROOT_PASSWORD:-minioadmin}" = "minioadmin" ]; then
+      fail "MINIO_ROOT_PASSWORD still uses the default value"
+    elif [ "${#MINIO_ROOT_PASSWORD}" -lt 24 ]; then
+      warn "MINIO_ROOT_PASSWORD is shorter than 24 characters"
+    else
+      ok "MINIO_ROOT_PASSWORD is not the default"
+    fi
   else
-    ok "MINIO_ROOT_PASSWORD is not the default"
+    if is_placeholder_value "${DATABASE_URL:-}"; then
+      fail "DATABASE_URL still contains a template placeholder"
+    elif [ -z "${DATABASE_URL:-}" ]; then
+      fail "DATABASE_URL is required for Aliyun RDS/Supabase PostgreSQL"
+    elif printf '%s' "$DATABASE_URL" | grep -Eq 'erp_secret|minioadmin|localhost|127\.0\.0\.1'; then
+      fail "DATABASE_URL must use production RDS/Supabase PostgreSQL, not local/default credentials"
+    else
+      ok "DATABASE_URL looks production-scoped"
+    fi
+
+    if is_placeholder_value "${S3_ENDPOINT_URL:-}" || is_placeholder_value "${S3_PUBLIC_ENDPOINT_URL:-}"; then
+      fail "S3 endpoint URL still contains a template placeholder"
+    elif [ -z "${S3_ENDPOINT_URL:-}" ]; then
+      fail "S3_ENDPOINT_URL is required for Aliyun OSS"
+    else
+      ok "S3_ENDPOINT_URL is configured"
+    fi
+
+    if is_placeholder_value "${S3_ACCESS_KEY:-}"; then
+      fail "S3_ACCESS_KEY still contains a template placeholder"
+    elif [ -z "${S3_ACCESS_KEY:-}" ] || [ "${S3_ACCESS_KEY:-minioadmin}" = "minioadmin" ]; then
+      fail "S3_ACCESS_KEY must be set to OSS credentials"
+    else
+      ok "S3_ACCESS_KEY is configured"
+    fi
+
+    if is_placeholder_value "${S3_SECRET_KEY:-}"; then
+      fail "S3_SECRET_KEY still contains a template placeholder"
+    elif [ -z "${S3_SECRET_KEY:-}" ] || [ "${S3_SECRET_KEY:-minioadmin}" = "minioadmin" ]; then
+      fail "S3_SECRET_KEY must be set to OSS credentials"
+    elif [ "${#S3_SECRET_KEY}" -lt 16 ]; then
+      fail "S3_SECRET_KEY is shorter than 16 characters"
+    else
+      ok "S3_SECRET_KEY is configured"
+    fi
   fi
 
   if is_placeholder_value "${SECRET_KEY:-}"; then
@@ -223,9 +294,56 @@ check_secret_value() {
   fi
 }
 
+check_admin_frontend_env_value() {
+  case "${ADMIN_NEXT_PUBLIC_API_BASE_URL:-}" in
+    "")
+      ok "ADMIN_NEXT_PUBLIC_API_BASE_URL is empty; admin frontend will use same-origin /api"
+      ;;
+    https://*)
+      ok "ADMIN_NEXT_PUBLIC_API_BASE_URL uses HTTPS"
+      ;;
+    *)
+      fail "ADMIN_NEXT_PUBLIC_API_BASE_URL must be empty or an HTTPS production API origin"
+      ;;
+  esac
+
+  case "${NEXT_PUBLIC_ASSET_BASE_URL:-}" in
+    https://*)
+      ok "NEXT_PUBLIC_ASSET_BASE_URL uses HTTPS"
+      ;;
+    "")
+      warn "NEXT_PUBLIC_ASSET_BASE_URL is empty"
+      ;;
+    *)
+      fail "NEXT_PUBLIC_ASSET_BASE_URL should use HTTPS"
+      ;;
+  esac
+
+  case "${ADMIN_FRONTEND_HOST_PORT:-127.0.0.1:3200}" in
+    127.0.0.1:*|localhost:*|::1:*)
+      ok "ADMIN_FRONTEND_HOST_PORT is loopback-scoped"
+      ;;
+    *)
+      fail "ADMIN_FRONTEND_HOST_PORT should bind to 127.0.0.1 behind Nginx"
+      ;;
+  esac
+
+  case "${ADMIN_PUBLIC_BASE_URL:-}" in
+    "")
+      warn "ADMIN_PUBLIC_BASE_URL is not set; run an external HTTPS smoke check manually"
+      ;;
+    https://*)
+      ok "ADMIN_PUBLIC_BASE_URL uses HTTPS"
+      ;;
+    *)
+      fail "ADMIN_PUBLIC_BASE_URL should use HTTPS"
+      ;;
+  esac
+}
+
 check_service_state() {
   service="$1"
-  cid="$(docker compose ps -a -q "$service" 2>/dev/null || true)"
+  cid="$(docker_compose ps -a -q "$service" 2>/dev/null || true)"
   if [ -z "$cid" ]; then
     fail "compose service '$service' has no container"
     return
@@ -247,7 +365,7 @@ check_service_state() {
 
 check_port_bindings() {
   service="$1"
-  cid="$(docker compose ps -a -q "$service" 2>/dev/null || true)"
+  cid="$(docker_compose ps -a -q "$service" 2>/dev/null || true)"
   if [ -z "$cid" ]; then
     return
   fi
@@ -308,20 +426,34 @@ check_backup_cron() {
 }
 
 check_required_env_file
-check_env_value
-check_secret_value
+ok "deployment audit mode: $AUDIT_DEPLOYMENT_MODE"
+if [ "$AUDIT_DEPLOYMENT_MODE" = "admin-frontend" ]; then
+  check_admin_frontend_env_value
+else
+  check_env_value
+  check_secret_value
+fi
 
-for service in db redis minio backend frontend; do
+for service in $SERVICES; do
   check_service_state "$service"
 done
 
-for service in db redis minio backend frontend; do
+for service in $SERVICES; do
   check_port_bindings "$service"
 done
 
-check_recent_backup 'postgres-*.sql.gz' "PostgreSQL"
-check_recent_backup 'minio-*.tar.gz' "MinIO"
-check_backup_cron
+if [ "$LOCAL_BACKUP_CHECKS" = "true" ]; then
+  check_recent_backup 'postgres-*.sql.gz' "PostgreSQL"
+  check_recent_backup 'minio-*.tar.gz' "MinIO"
+  check_backup_cron
+else
+  if [ "$AUDIT_DEPLOYMENT_MODE" = "aliyun" ]; then
+    warn "Aliyun mode: verify RDS PostgreSQL backups/snapshots in the cloud console"
+    warn "Aliyun mode: verify OSS versioning/lifecycle/backup policy in the cloud console"
+  else
+    warn "Admin frontend mode: verify Nginx HTTPS certificate and /api proxy to the main app"
+  fi
+fi
 
 printf '\nsummary: errors=%s warnings=%s\n' "$errors" "$warnings"
 

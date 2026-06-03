@@ -22,6 +22,7 @@
 - `sales`：出库、销售退货、销售换货
 - `finance`：资金账户、财务记录、对账方向
 - `files`：带认证的上传 API，底层使用共享对象存储
+- `assistant`：AI 助手入口、LangGraph 编排、工具调用、审计回放
 - `reporting`：Dashboard 和聚合视图
 - `audit`：审计日志写入和查询
 
@@ -39,6 +40,7 @@
 ## 相关文档
 
 - [docs/architecture/module-boundaries.md](docs/architecture/module-boundaries.md)
+- [docs/architecture/assistant-langgraph.md](docs/architecture/assistant-langgraph.md)
 - [docs/architecture/gitflow-branching.md](docs/architecture/gitflow-branching.md)
 - [docs/PRODUCT_RULES.md](docs/PRODUCT_RULES.md)
 - [docs/TECH_DEBT.md](docs/TECH_DEBT.md)

@@ -9,8 +9,15 @@ export interface PlatformCompany {
   real_name: string;
   user_status: UserStatus;
   access: CompanyAccessSummary;
+  assistant_key: PlatformCompanyAssistantKey;
   created_at: string;
   last_login_at: string | null;
+}
+
+export interface PlatformCompanyAssistantKey {
+  configured: boolean;
+  preview: string | null;
+  source: "company_settings" | "none";
 }
 
 export interface PlatformCompanyListResponse {
@@ -39,4 +46,19 @@ export interface PlatformCompanyUpdatePayload {
 
 export interface PlatformCompanyAdminPasswordResetPayload {
   password: string;
+}
+
+export interface PlatformCompanyAssistantKeyPayload {
+  assistant_api_key?: string | null;
+  clear_assistant_api_key?: boolean;
+}
+
+export interface PlatformCompanyAssistantKeyTestPayload {
+  assistant_api_key?: string | null;
+  use_saved_key?: boolean;
+}
+
+export interface PlatformCompanyAssistantKeyTestResult {
+  ok: boolean;
+  message: string;
 }

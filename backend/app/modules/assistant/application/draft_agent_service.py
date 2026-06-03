@@ -1031,26 +1031,34 @@ class AssistantDraftAgentService:
                 ]
             )
 
+        before_entry_type = resolved.entry_type
+        before_category = resolved.category
         before_amount = Decimal(str(resolved.amount or 0))
         before_account_id = resolved.account_id
+        before_account_name = resolved.account_name
         before_counterparty_id = resolved.counterparty_id
+        before_counterparty_name = resolved.counterparty_name
+        before_handler_name = resolved.handler_name
+        before_payment_method = resolved.payment_method
+        before_status = resolved.status
+        before_remark = resolved.remark
         payload = FinancialRecordUpsert(
-            entry_type=entry_type or resolved.entry_type,
-            category=category or resolved.category,
+            entry_type=entry_type or before_entry_type,
+            category=category or before_category,
             amount=amount if amount is not None else before_amount,
             occurred_at=resolved.occurred_at,
             account_id=account_id if account_name else before_account_id,
             account_name=(
-                None if account_name and account_id is not None else (account_name or resolved.account_name)
+                None if account_name and account_id is not None else (account_name or before_account_name)
             ),
             counterparty_id=None if counterparty_name else before_counterparty_id,
-            counterparty_name=counterparty_name or resolved.counterparty_name,
-            handler_name=handler_name or resolved.handler_name,
-            payment_method=payment_method or resolved.payment_method,
-            status=status or resolved.status,
+            counterparty_name=counterparty_name or before_counterparty_name,
+            handler_name=handler_name or before_handler_name,
+            payment_method=payment_method or before_payment_method,
+            status=status or before_status,
             related_order_type=resolved.related_order_type,
             related_order_id=resolved.related_order_id,
-            remark=remark or resolved.remark,
+            remark=remark or before_remark,
             attachments=[
                 FinancialAttachment.model_validate(attachment)
                 for attachment in (resolved.attachments or [])
@@ -1063,23 +1071,23 @@ class AssistantDraftAgentService:
             return f"更新财务收支记录失败：{exc.detail}"
 
         lines = [f"已更新财务收支记录 {item.record_no}。"]
-        if resolved.entry_type != item.entry_type:
-            lines.append(f"类型：{resolved.entry_type} -> {item.entry_type}")
-        if resolved.category != item.category:
-            lines.append(f"分类：{resolved.category} -> {item.category}")
+        if before_entry_type != item.entry_type:
+            lines.append(f"类型：{before_entry_type} -> {item.entry_type}")
+        if before_category != item.category:
+            lines.append(f"分类：{before_category} -> {item.category}")
         if before_amount != item.amount:
             lines.append(f"金额：{_format_money(before_amount)} -> {_format_money(item.amount)} 元")
-        if resolved.account_name != item.account_name:
+        if before_account_name != item.account_name:
             lines.append(f"账户：{item.account_name or '未填写'}")
-        if resolved.counterparty_name != item.counterparty_name:
+        if before_counterparty_name != item.counterparty_name:
             lines.append(f"往来对象：{item.counterparty_name or '未填写'}")
-        if resolved.handler_name != item.handler_name:
+        if before_handler_name != item.handler_name:
             lines.append(f"经办人：{item.handler_name or '未填写'}")
-        if resolved.payment_method != item.payment_method:
+        if before_payment_method != item.payment_method:
             lines.append(f"支付方式：{item.payment_method or '未填写'}")
-        if resolved.status != item.status:
-            lines.append(f"状态：{resolved.status} -> {item.status}")
-        if resolved.remark != item.remark:
+        if before_status != item.status:
+            lines.append(f"状态：{before_status} -> {item.status}")
+        if before_remark != item.remark:
             lines.append(f"备注：{item.remark or '未填写'}")
         if len(lines) == 1:
             lines.append("这次提交后财务记录没有发生变化。")

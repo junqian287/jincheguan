@@ -93,7 +93,7 @@ export default function SettingsPage({
         ? {
             key: "business",
             title: "经营参数",
-            description: "库存预警、收支分类、付款方式。",
+            description: "库存预警、收支分类、付款方式、AI Key。",
             icon: SlidersHorizontal,
             content: <BusinessSettingsPage embedded />,
           }

@@ -90,6 +90,7 @@ class AuthService:
     async def update_profile(self, user_id: uuid.UUID, data: ProfileUpdate) -> UserOut:
         user = await self._get_user_or_404(user_id)
         await self._ensure_company_scope(user)
+        await self._ensure_auth_mutation_allowed(user)
         old_phone = user.phone
         if data.real_name is not None:
             user.real_name = data.real_name.strip()
@@ -121,6 +122,8 @@ class AuthService:
 
     async def update_password(self, user_id: uuid.UUID, data: PasswordUpdate) -> None:
         user = await self._get_user_or_404(user_id)
+        await self._ensure_company_scope(user)
+        await self._ensure_auth_mutation_allowed(user)
         assert_password_strength(
             data.new_password,
             username=user.username,
@@ -157,6 +160,7 @@ class AuthService:
         if user.status != "启用":
             raise BadRequestError("该账号已停用")
         await set_rls_context_for_user(self.db, user)
+        await self._ensure_auth_mutation_allowed(user)
         result = LoginOut(
             access_token=session.access_token,
             token_type=session.token_type,
@@ -207,42 +211,9 @@ class AuthService:
         await set_rls_context(self.db, auth_user_id=session.user.id)
         user = await self._get_user_by_auth_user_id(session.user.id)
         if user is None:
-            await set_rls_context(self.db, auth_user_id=session.user.id, bypass=True)
-            user = await self._find_user_for_supabase_binding(identifier, session.user)
-            if user is not None:
-                await self._bind_supabase_user(user, session.user)
-                await self.db.flush()
-        if user is None:
             raise BadRequestError("账号或密码错误")
         await set_rls_context_for_user(self.db, user)
         return session, user
-
-    async def _find_user_for_supabase_binding(
-        self,
-        identifier: str,
-        supabase_user: SupabaseAuthUser,
-    ) -> User | None:
-        metadata = supabase_user.metadata or {}
-        local_user_id = metadata.get("local_user_id")
-        if local_user_id:
-            try:
-                parsed_user_id = uuid.UUID(str(local_user_id))
-            except (TypeError, ValueError):
-                parsed_user_id = None
-            if parsed_user_id is not None:
-                result = await self.db.execute(select(User).where(User.id == parsed_user_id))
-                user = result.scalar_one_or_none()
-                if user is not None:
-                    return user
-
-        username = metadata.get("username")
-        phone = metadata.get("phone")
-        candidates = [value for value in (username, phone, identifier) if isinstance(value, str) and value.strip()]
-        for value in candidates:
-            user = await self._find_user_by_identifier(value)
-            if user is not None:
-                return user
-        return None
 
     async def _bind_supabase_user(self, user: User, supabase_user: SupabaseAuthUser) -> None:
         if user.auth_user_id is not None and user.auth_user_id != supabase_user.id:
@@ -336,6 +307,16 @@ class AuthService:
         if user.permission_codes is None:
             user.permission_codes = normalize_permission_codes(user.role)
             await self.db.flush()
+
+    async def _ensure_auth_mutation_allowed(self, user: User) -> None:
+        if user.is_platform_admin:
+            return
+        access = await ensure_company_access_for_user(self.db, user)
+        if not is_company_access_allowed(access):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail=company_access_denial_reason(access),
+            )
 
     async def _build_user_out(self, user: User) -> UserOut:
         access = await ensure_company_access_for_user(self.db, user)

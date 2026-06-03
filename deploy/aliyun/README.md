@@ -8,7 +8,7 @@
 - `frontend` 和 `backend` 只绑定到 `127.0.0.1`，公网流量由 Nginx 的 `80` 端口转发。
 - Docker Hub 在国内 ECS 上可能超时，本部署默认使用 `public.ecr.aws/docker/library/*` 基础镜像。
 
-首次公网 IP 测试使用 `ENVIRONMENT=staging` 和 HTTP。等域名完成阿里云接入备案、DNS、HTTPS 证书后，再切换为 `ENVIRONMENT=production`、`AUTH_COOKIE_SECURE=true` 和 HTTPS 域名。
+首次公网 IP 测试只能用于 `ENVIRONMENT=staging`。生产环境必须等域名完成阿里云接入备案、DNS、HTTPS 证书后，再切换为 `ENVIRONMENT=production`、`AUTH_COOKIE_SECURE=true` 和 HTTPS 域名。
 
 ## 服务文件
 
@@ -34,11 +34,17 @@ curl -f http://127.0.0.1:8001/health
 curl -f http://127.0.0.1:3100
 ```
 
+上线前审计使用仓库脚本的阿里云模式：
+
+```bash
+AUDIT_DEPLOYMENT_MODE=aliyun ./scripts/audit_production.sh
+```
+
 公网验证：
 
 ```bash
-curl -I http://39.106.213.161
-curl -f http://39.106.213.161/health
+curl -I https://app.example.com
+curl -f https://app.example.com/health
 ```
 
 ## GitHub Actions 自动部署
@@ -60,7 +66,7 @@ curl -f http://39.106.213.161/health
 
 - `ALIYUN_ECS_PORT`：SSH 端口，默认 `22`。
 - `ALIYUN_DEPLOY_PATH`：服务器部署目录，默认 `/opt/jincheguan`。
-- `ALIYUN_PUBLIC_BASE_URL`：公网健康检查地址，默认 `http://ALIYUN_ECS_HOST`。
+- `ALIYUN_PUBLIC_BASE_URL`：生产公网健康检查地址，必须是 HTTPS 域名，例如 `https://app.example.com`。
 
 本机已登录 `gh` 时，可以用下面的命令写入 Secrets：
 
@@ -69,7 +75,7 @@ gh secret set ALIYUN_ECS_HOST --body "39.106.213.161"
 gh secret set ALIYUN_ECS_USER --body "ecs-user"
 gh secret set ALIYUN_ECS_SSH_PRIVATE_KEY < /Users/qianqian/Downloads/jincheguan-app-01-key.pem
 gh secret set ALIYUN_DEPLOY_PATH --body "/opt/jincheguan"
-gh secret set ALIYUN_PUBLIC_BASE_URL --body "http://39.106.213.161"
+gh secret set ALIYUN_PUBLIC_BASE_URL --body "https://app.example.com"
 ```
 
 服务器上的 `/opt/jincheguan/.env` 仍然只保存在 ECS，不会被 GitHub Actions 覆盖或删除。

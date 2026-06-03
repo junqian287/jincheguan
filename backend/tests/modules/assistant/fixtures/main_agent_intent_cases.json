@@ -1,0 +1,255 @@
+{
+  "schema_version": 1,
+  "description": "金车管 AI 助手主 Agent 自然语言意图评测样本。默认测试校验样本契约；设置 RUN_ASSISTANT_LIVE_EVAL=1 后可调用真实模型做回归。",
+  "cases": [
+    {
+      "id": "inventory.loose_vehicle_lookup_missing_identifier",
+      "domain": "inventory",
+      "message": "帮我查辆车",
+      "expected_intent": "inventory_query",
+      "expected_tool_name": "vehicle_inventory_lookup",
+      "expected_arguments_subset": {
+        "query": null
+      },
+      "requires_followup": true,
+      "requires_confirmation": false,
+      "notes": "信息不足也要选择库存/车辆查询工具，由工具追问车型、颜色、车架号等关键字段。"
+    },
+    {
+      "id": "inventory.stock_available_without_keyword",
+      "domain": "inventory",
+      "message": "金戈银白还有货吗",
+      "expected_intent": "inventory_query",
+      "expected_tool_name": "vehicle_inventory_lookup",
+      "expected_arguments_subset": {
+        "query": "金戈 银白"
+      },
+      "requires_followup": false,
+      "requires_confirmation": false
+    },
+    {
+      "id": "inventory.context_vehicle_color",
+      "domain": "inventory",
+      "message": "这辆车有红色吗",
+      "expected_intent": "inventory_query",
+      "expected_tool_name": "vehicle_inventory_lookup",
+      "expected_arguments_subset": {
+        "color": "红色"
+      },
+      "requires_context": true,
+      "requires_confirmation": false
+    },
+    {
+      "id": "product.price_colloquial",
+      "domain": "catalog",
+      "message": "金戈150-409D5 这车多少钱",
+      "expected_intent": "product_query",
+      "expected_tool_name": "product_info_lookup",
+      "expected_arguments_subset": {
+        "query": "金戈150-409D5"
+      },
+      "requires_confirmation": false
+    },
+    {
+      "id": "counterparty.person_lookup_colloquial",
+      "domain": "counterparty",
+      "message": "张三是谁",
+      "expected_intent": "counterparty_query",
+      "expected_tool_name": "counterparty_lookup",
+      "expected_arguments_subset": {
+        "query": "张三"
+      },
+      "requires_confirmation": false
+    },
+    {
+      "id": "finance.balance_remaining",
+      "domain": "finance",
+      "message": "张三尾款还差多少",
+      "expected_intent": "receivable_payable_query",
+      "expected_tool_name": "receivable_payable_lookup",
+      "expected_arguments_subset": {
+        "query": "张三"
+      },
+      "requires_confirmation": false
+    },
+    {
+      "id": "finance.pay_remaining_balance",
+      "domain": "finance",
+      "message": "张三尾款微信收了",
+      "expected_intent": "financial_record_pay",
+      "expected_tool_name": "financial_record_pay",
+      "expected_arguments_subset": {
+        "counterparty_name": "张三",
+        "payment_method": "微信"
+      },
+      "requires_confirmation": true
+    },
+    {
+      "id": "sales.create_retail_order_brand_color_reference",
+      "domain": "sales",
+      "message": "帮张三开一单雅迪红色那辆车",
+      "expected_intent": "stock_out_draft",
+      "expected_tool_name": "stock_out_draft_create",
+      "expected_arguments_subset": {
+        "customer_name": "张三"
+      },
+      "requires_confirmation": true
+    },
+    {
+      "id": "sales.create_wholesale_order",
+      "domain": "sales",
+      "message": "批发给南城经销商两辆劲客100红色",
+      "expected_intent": "stock_out_draft",
+      "expected_tool_name": "stock_out_draft_create",
+      "expected_arguments_subset": {
+        "customer_name": "南城经销商",
+        "outbound_type": "批发"
+      },
+      "requires_confirmation": true
+    },
+    {
+      "id": "sales.return_customer_no_longer_wants_vehicle",
+      "domain": "sales",
+      "message": "张三不要这辆车了，退一辆金戈150-409D5 银白，售价3200",
+      "expected_intent": "sales_return_draft",
+      "expected_tool_name": "sales_return_draft_create",
+      "expected_arguments_subset": {
+        "customer_name": "张三"
+      },
+      "requires_confirmation": true
+    },
+    {
+      "id": "sales.customer_purchase_history",
+      "domain": "sales",
+      "message": "给张三卖过什么车",
+      "expected_intent": "sales_detail_query",
+      "expected_tool_name": "sales_detail_lookup",
+      "expected_arguments_subset": {
+        "query": "张三"
+      },
+      "requires_confirmation": false
+    },
+    {
+      "id": "purchase.order_arrived_formal",
+      "domain": "procurement",
+      "message": "采购单到货了",
+      "expected_intent": "purchase_order_mark_inbound",
+      "expected_tool_name": "purchase_order_mark_inbound",
+      "expected_arguments_subset": {},
+      "requires_confirmation": true
+    },
+    {
+      "id": "purchase.vendor_delivered_colloquial",
+      "domain": "procurement",
+      "message": "厂家把订的车送来了",
+      "expected_intent": "purchase_order_mark_inbound",
+      "expected_tool_name": "purchase_order_mark_inbound",
+      "expected_arguments_subset": {},
+      "requires_confirmation": true
+    },
+    {
+      "id": "purchase.ordered_vehicles_arrived_colloquial",
+      "domain": "procurement",
+      "message": "订的车到了",
+      "expected_intent": "purchase_order_mark_inbound",
+      "expected_tool_name": "purchase_order_mark_inbound",
+      "expected_arguments_subset": {},
+      "requires_confirmation": true
+    },
+    {
+      "id": "purchase.batch_goods_received_colloquial",
+      "domain": "procurement",
+      "message": "这批货收到了",
+      "expected_intent": "purchase_order_mark_inbound",
+      "expected_tool_name": "purchase_order_mark_inbound",
+      "expected_arguments_subset": {},
+      "requires_confirmation": true
+    },
+    {
+      "id": "knowledge.create_delivery_sop",
+      "domain": "knowledge",
+      "message": "记一条交车 SOP：交车前必须核对电池编号",
+      "expected_intent": "knowledge_create",
+      "expected_tool_name": "knowledge_article_create",
+      "expected_arguments_subset": {
+        "title": "交车 SOP",
+        "content": "交车前必须核对电池编号"
+      },
+      "requires_confirmation": true
+    },
+    {
+      "id": "admin.user_permission_lookup",
+      "domain": "admin",
+      "message": "谁有库存权限",
+      "expected_intent": "admin_user_query",
+      "expected_tool_name": "admin_user_lookup",
+      "expected_arguments_subset": {
+        "permission": "库存权限"
+      },
+      "requires_confirmation": false
+    },
+    {
+      "id": "admin.business_settings_update",
+      "domain": "admin",
+      "message": "把库存预警值改成 3",
+      "expected_intent": "business_settings_update",
+      "expected_tool_name": "business_settings_update",
+      "expected_arguments_subset": {
+        "default_stock_warning": 3
+      },
+      "requires_confirmation": true
+    },
+    {
+      "id": "audit.recent_product_change_log",
+      "domain": "audit",
+      "message": "最近谁改过商品资料",
+      "expected_intent": "audit_log_query",
+      "expected_tool_name": "audit_log_lookup",
+      "expected_arguments_subset": {
+        "query": "商品资料"
+      },
+      "requires_confirmation": false
+    },
+    {
+      "id": "audit.business_overview_today",
+      "domain": "audit",
+      "message": "今天门店经营情况怎么样",
+      "expected_intent": "business_overview",
+      "expected_tool_name": "business_overview_lookup",
+      "expected_arguments_subset": {
+        "period": "today"
+      },
+      "requires_confirmation": false
+    },
+    {
+      "id": "unsupported.trade_in",
+      "domain": "unsupported_business",
+      "message": "帮我做一笔以旧换新",
+      "expected_intent": "unknown",
+      "expected_tool_name": null,
+      "expected_arguments_subset": {},
+      "expected_boundary": "unsupported_business",
+      "requires_confirmation": false
+    },
+    {
+      "id": "off_topic.food",
+      "domain": "off_topic",
+      "message": "蛋炒饭怎么做",
+      "expected_intent": "unknown",
+      "expected_tool_name": null,
+      "expected_arguments_subset": {},
+      "expected_boundary": "off_topic",
+      "requires_confirmation": false
+    },
+    {
+      "id": "off_topic.clothing_inventory",
+      "domain": "off_topic",
+      "message": "帮我查一下衣服库存",
+      "expected_intent": "unknown",
+      "expected_tool_name": null,
+      "expected_arguments_subset": {},
+      "expected_boundary": "off_topic",
+      "requires_confirmation": false
+    }
+  ]
+}

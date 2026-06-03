@@ -3,7 +3,6 @@ from __future__ import annotations
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.shared.web.exceptions import BadRequestError
 from app.modules.admin.domain.company_settings import CompanySettings
 from app.modules.identity.domain.user import User
 from app.modules.admin.contracts.company_settings import (
@@ -11,6 +10,8 @@ from app.modules.admin.contracts.company_settings import (
     CompanySettingsUpdate,
 )
 from app.modules.audit.application.audit_log_service import log_audit_event
+from app.shared.security.secret_crypto import decrypt_secret_value
+from app.shared.web.exceptions import BadRequestError
 
 DEFAULT_STOCK_WARNING = 10
 DEFAULT_INCOME_CATEGORIES = ["零售收款", "批发收款", "其他收入"]
@@ -63,11 +64,11 @@ class CompanySettingsService:
 
     async def get_settings(self) -> CompanySettingsOut:
         item = await ensure_company_settings(self.db, owner_user_id=self.owner_user_id)
-        return CompanySettingsOut.model_validate(item)
+        return _build_company_settings_out(item)
 
     async def update_settings(self, data: CompanySettingsUpdate) -> CompanySettingsOut:
         item = await ensure_company_settings(self.db, owner_user_id=self.owner_user_id)
-        before = CompanySettingsOut.model_validate(item).model_dump(mode="json")
+        before = _build_company_settings_out(item).model_dump(mode="json")
 
         item.default_stock_warning = data.default_stock_warning
         item.finance_income_categories = self._normalize_unique_items(
@@ -84,7 +85,7 @@ class CompanySettingsService:
         )
         await self.db.flush()
         await self.db.refresh(item)
-        out = CompanySettingsOut.model_validate(item)
+        out = _build_company_settings_out(item)
         await log_audit_event(
             self.db,
             current_user=self.current_user,
@@ -111,6 +112,9 @@ class CompanySettingsService:
         item = await ensure_company_settings(self.db, owner_user_id=self.owner_user_id)
         return int(item.default_stock_warning or DEFAULT_STOCK_WARNING)
 
+    async def get_effective_assistant_api_key(self) -> str | None:
+        return await get_effective_assistant_api_key(self.db, owner_user_id=self.owner_user_id)
+
     @staticmethod
     def _normalize_unique_items(values: list[str], *, field_label: str) -> list[str]:
         cleaned: list[str] = []
@@ -129,3 +133,24 @@ class CompanySettingsService:
         if not cleaned:
             raise BadRequestError(f"{field_label}至少保留一项")
         return cleaned
+
+
+async def get_effective_assistant_api_key(
+    db: AsyncSession,
+    *,
+    owner_user_id,
+) -> str | None:
+    item = await ensure_company_settings(db, owner_user_id=owner_user_id)
+    return decrypt_secret_value(item.assistant_api_key_cipher)
+
+
+def _build_company_settings_out(item: CompanySettings) -> CompanySettingsOut:
+    return CompanySettingsOut.model_validate(item)
+
+
+def mask_secret_preview(value: str | None) -> str | None:
+    if not value:
+        return None
+    if len(value) <= 4:
+        return "***"
+    return f"***{value[-4:]}"

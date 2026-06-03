@@ -4,7 +4,6 @@ import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
-  Building2,
   ChevronRight,
   Settings,
   X,
@@ -160,7 +159,6 @@ export function Sidebar({
   const childRowClass =
     "group relative flex min-h-8 items-center gap-2.5 rounded-md px-2.5 py-[7px] text-[13px] font-medium transition-colors duration-[var(--duration-fast)]";
   const settingsActive = isPathActive("/settings");
-  const platformActive = isPathActive("/platform");
 
   return (
     <aside
@@ -327,26 +325,6 @@ export function Sidebar({
       ) : null}
 
       <div className="space-y-1 px-3 pb-3 pt-1">
-        {user?.is_platform_admin ? (
-          <Link
-            href="/platform/companies"
-            onClick={onNavigate}
-            className={cn(
-              collapsed && !mobile ? collapsedNavRowClass : navRowClass,
-              platformActive ? activeRowClass : inactiveRowClass
-            )}
-            aria-label="打开平台后台"
-            title={collapsed && !mobile ? "平台后台" : undefined}
-          >
-            <Building2
-              size={16}
-              className={platformActive ? activeIconClass : inactiveIconClass}
-            />
-            {collapsed && !mobile ? null : (
-              <span className="min-w-0 flex-1 truncate text-left">平台后台</span>
-            )}
-          </Link>
-        ) : null}
         <Link
           href="/settings"
           onClick={onNavigate}

@@ -6,13 +6,14 @@ from decimal import Decimal
 from enum import Enum
 from typing import Any
 
-from sqlalchemy import or_, select
+from sqlalchemy import false, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.modules.audit.domain.audit_log import AuditLog
 from app.modules.identity.domain.user import User
 from app.modules.audit.contracts.audit_log import AuditLogListResponse, AuditLogOut
 from app.shared.db.query_utils import count_rows, paginate_scalars
+from app.shared.db.rls import set_rls_context
 
 
 _REDACTED = "***"
@@ -26,6 +27,9 @@ _DROP_FIELDS = frozenset(
         "password_hash",
         "secret",
         "token",
+        "api_key",
+        "assistant_api_key",
+        "dashscope_api_key",
         "access_token",
         "refresh_token",
     }
@@ -59,6 +63,7 @@ _ATTACHMENT_FIELDS = frozenset(
 
 _PHONE_PATTERN = re.compile(r"^1\d{10}$")
 _ID_CARD_PATTERN = re.compile(r"^\d{17}[\dXx]$")
+_PLATFORM_RESOURCE_TYPES = ("platform_company", "platform_company_assistant_key")
 
 
 def _json_default(value: Any) -> Any:
@@ -196,6 +201,48 @@ class AuditLogService:
             stmt = stmt.where(AuditLog.action == action)
         if resource_type and resource_type != "全部":
             stmt = stmt.where(AuditLog.resource_type == resource_type)
+        if search and search.strip():
+            like = f"%{search.strip()}%"
+            stmt = stmt.where(
+                or_(
+                    AuditLog.actor_name.ilike(like),
+                    AuditLog.resource_no.ilike(like),
+                    AuditLog.resource_name.ilike(like),
+                    AuditLog.summary.ilike(like),
+                )
+            )
+        if start_at is not None:
+            stmt = stmt.where(AuditLog.created_at >= start_at)
+        if end_at is not None:
+            stmt = stmt.where(AuditLog.created_at <= end_at)
+
+        total = await count_rows(self.db, stmt)
+        rows = await paginate_scalars(self.db, stmt, skip=skip, limit=limit)
+        return AuditLogListResponse(total=total, items=[AuditLogOut.model_validate(item) for item in rows])
+
+    async def list_platform_logs(
+        self,
+        action: str | None = None,
+        resource_type: str | None = None,
+        search: str | None = None,
+        start_at: datetime | None = None,
+        end_at: datetime | None = None,
+        skip: int = 0,
+        limit: int = 100,
+    ) -> AuditLogListResponse:
+        await set_rls_context(self.db, bypass=True)
+        stmt = (
+            select(AuditLog)
+            .where(AuditLog.resource_type.in_(_PLATFORM_RESOURCE_TYPES))
+            .order_by(AuditLog.created_at.desc(), AuditLog.id.desc())
+        )
+        if action and action != "全部":
+            stmt = stmt.where(AuditLog.action == action)
+        if resource_type and resource_type != "全部":
+            if resource_type not in _PLATFORM_RESOURCE_TYPES:
+                stmt = stmt.where(false())
+            else:
+                stmt = stmt.where(AuditLog.resource_type == resource_type)
         if search and search.strip():
             like = f"%{search.strip()}%"
             stmt = stmt.where(

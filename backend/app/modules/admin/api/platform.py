@@ -7,6 +7,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.modules.admin.application.platform_service import PlatformService
 from app.modules.admin.contracts.platform import (
     PlatformAdminPasswordReset,
+    PlatformCompanyAssistantKeyOut,
+    PlatformCompanyAssistantKeyTest,
+    PlatformCompanyAssistantKeyTestOut,
+    PlatformCompanyAssistantKeyUpdate,
     PlatformCompanyCreate,
     PlatformCompanyListResponse,
     PlatformCompanyOut,
@@ -65,3 +69,35 @@ async def reset_company_admin_password(
     service: ServiceDep,
 ) -> None:
     await service.reset_admin_password(company_id, data)
+
+
+@router.get("/{company_id}/assistant-key", response_model=PlatformCompanyAssistantKeyOut)
+async def get_company_assistant_key(
+    company_id: uuid.UUID,
+    _: PlatformAdminDep,
+    service: ServiceDep,
+) -> PlatformCompanyAssistantKeyOut:
+    return await service.get_company_assistant_key(company_id)
+
+
+@router.post(
+    "/{company_id}/assistant-key/test",
+    response_model=PlatformCompanyAssistantKeyTestOut,
+)
+async def test_company_assistant_key(
+    company_id: uuid.UUID,
+    data: PlatformCompanyAssistantKeyTest,
+    _: PlatformAdminDep,
+    service: ServiceDep,
+) -> PlatformCompanyAssistantKeyTestOut:
+    return await service.test_company_assistant_key(company_id, data)
+
+
+@router.put("/{company_id}/assistant-key", response_model=PlatformCompanyAssistantKeyOut)
+async def update_company_assistant_key(
+    company_id: uuid.UUID,
+    data: PlatformCompanyAssistantKeyUpdate,
+    _: PlatformAdminDep,
+    service: ServiceDep,
+) -> PlatformCompanyAssistantKeyOut:
+    return await service.update_company_assistant_key(company_id, data)
