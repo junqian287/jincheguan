@@ -8,7 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.modules.identity.application.auth_providers import SupabaseAuthProvider, SupabaseAuthUser
 from app.modules.identity.domain.user import User
 from app.shared.config.settings import settings
-from app.shared.security.security import create_access_token
+from app.shared.security.security import create_access_token, decode_access_token
 from app.shared.security.permissions import get_permissions_for_role
 from tests.helpers import with_color_group
 
@@ -30,7 +30,9 @@ async def _enable_supabase_admin_session(
         self,
         access_token: str,
     ) -> SupabaseAuthUser:
-        assert access_token == create_access_token(str(DEFAULT_ADMIN_ID))
+        payload = decode_access_token(access_token)
+        assert payload["sub"] == str(DEFAULT_ADMIN_ID)
+        assert payload["ver"] == 0
         return SupabaseAuthUser(id=admin_auth_user_id, email="admin@example.com")
 
     monkeypatch.setattr(SupabaseAuthProvider, "get_user_for_access_token", get_user_for_access_token)

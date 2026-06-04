@@ -7,7 +7,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.shared.config.settings import settings
-from app.shared.security.security import create_access_token, get_password_hash
+from app.shared.security.security import create_access_token, decode_access_token, get_password_hash
 from app.modules.identity.application.auth_providers import (
     SupabaseAuthSession,
     SupabaseAuthProvider,
@@ -246,7 +246,9 @@ async def test_supabase_profile_update_syncs_phone_and_metadata(
     await db_session.flush()
 
     async def get_user_for_access_token(self, access_token: str) -> SupabaseAuthUser:
-        assert access_token == create_access_token(str(DEFAULT_ADMIN_ID))
+        payload = decode_access_token(access_token)
+        assert payload["sub"] == str(DEFAULT_ADMIN_ID)
+        assert payload["ver"] == 0
         return SupabaseAuthUser(id=auth_user_id, email="admin@example.com")
 
     calls: list[dict[str, object]] = []
