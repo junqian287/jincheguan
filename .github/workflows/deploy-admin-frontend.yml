@@ -250,27 +250,25 @@ jobs:
           ADMIN_ECS_HOST: ${{ secrets.ADMIN_ECS_HOST }}
           ADMIN_ECS_USER: ${{ secrets.ADMIN_ECS_USER }}
           DEPLOY_PORT: ${{ steps.deploy-settings.outputs.deploy_port }}
-          PUBLIC_BASE_URL: ${{ steps.deploy-settings.outputs.public_base_url }}
         run: |
           set -euo pipefail
 
-          admin_domain="${PUBLIC_BASE_URL#http://}"
-          admin_domain="${admin_domain#https://}"
-          admin_domain="${admin_domain%%/*}"
-          admin_domain="${admin_domain%%:*}"
-          admin_domain="${admin_domain:-$ADMIN_ECS_HOST}"
-
           ssh -i ~/.ssh/admin_ecs_key -p "$DEPLOY_PORT" \
             "$ADMIN_ECS_USER@$ADMIN_ECS_HOST" \
-            "ADMIN_DOMAIN='$admin_domain' bash -s" <<'REMOTE'
+            "bash -s" <<'REMOTE'
           set -euo pipefail
 
+          admin_domain="$(
+            awk '/server_name/ {print $2; exit}' /etc/nginx/sites-available/jincheguan-admin \
+              | tr -d ';'
+          )"
           api_url="http://127.0.0.1/api/v1/auth/me"
           curl_args=()
-          if sudo test -f "/etc/letsencrypt/live/${ADMIN_DOMAIN}/fullchain.pem" \
-            && sudo test -f "/etc/letsencrypt/live/${ADMIN_DOMAIN}/privkey.pem"; then
-            api_url="https://${ADMIN_DOMAIN}/api/v1/auth/me"
-            curl_args=(--resolve "${ADMIN_DOMAIN}:443:127.0.0.1")
+          if [ -n "$admin_domain" ] \
+            && sudo test -f "/etc/letsencrypt/live/${admin_domain}/fullchain.pem" \
+            && sudo test -f "/etc/letsencrypt/live/${admin_domain}/privkey.pem"; then
+            api_url="https://${admin_domain}/api/v1/auth/me"
+            curl_args=(--resolve "${admin_domain}:443:127.0.0.1")
           fi
 
           body_file="$(mktemp)"
