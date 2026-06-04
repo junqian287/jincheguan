@@ -1345,12 +1345,16 @@ def _find_scoped_text_for_group(message: str, group: MissingVehicleGroup) -> str
 
 
 def _parse_vehicle_info_from_text(text: str) -> VehicleInfoInput:
+    vehicle_type = _extract_vehicle_type(text)
+    vehicle_category = _extract_vehicle_category(text)
+    if vehicle_category is None and vehicle_type is not None:
+        vehicle_category = "三轮车"
     return VehicleInfoInput(
-        brand=_extract_labeled_text(text, labels=("品牌",)),
+        brand=_extract_labeled_text(text, labels=("品牌",)) or _extract_unlabeled_common_brand(text),
         model_name=_extract_labeled_text(text, labels=("车型", "车型名称")),
         color=_extract_labeled_text(text, labels=("颜色",)),
-        vehicle_category=_extract_vehicle_category(text),
-        vehicle_type=_extract_vehicle_type(text),
+        vehicle_category=vehicle_category,
+        vehicle_type=vehicle_type,
     )
 
 
@@ -1381,6 +1385,43 @@ def _extract_vehicle_type(text: str) -> str | None:
         if vehicle_type in text:
             return vehicle_type
     return None
+
+
+def _extract_unlabeled_common_brand(text: str) -> str | None:
+    if not text:
+        return None
+    segments = [
+        segment.strip()
+        for segment in re.split(r"(?:然后|而且|并且|还有|另外)|[\s，,。；;、/]+", text)
+        if segment.strip()
+    ]
+    for segment in segments:
+        match = re.fullmatch(
+            r"(?:都是|都为|均是|均为|全部是|全部为|全是|全为|都|均)([^\s，,。；;、/]+)",
+            segment,
+        )
+        if not match:
+            continue
+        value = match.group(1).strip()
+        if _looks_like_vehicle_info_keyword(value):
+            continue
+        return value
+    return None
+
+
+def _looks_like_vehicle_info_keyword(value: str) -> bool:
+    return value in {
+        "三轮",
+        "三轮车",
+        "两轮",
+        "两轮车",
+        "电摩",
+        "电自",
+        "三开",
+        "休闲",
+        "半棚",
+        "全棚",
+    }
 
 
 def _missing_vehicle_input_fields(

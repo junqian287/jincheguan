@@ -25318,28 +25318,18 @@ async def test_main_agent_resumes_stock_in_vehicle_info_when_main_model_unavaila
 
         partial_res = await client.post(
             "/api/v1/assistant/messages",
-            data={"message": "品牌都是金彭 车型是三开", "conversation_id": conversation_id},
+            data={"message": "都是金彭 然后都是三开", "conversation_id": conversation_id},
         )
         assert partial_res.status_code == 200
         partial_body = partial_res.json()
-        assert partial_body["stock_in_auto"]["status"] == "waiting_for_vehicle_info"
+        assert partial_body["stock_in_auto"]["status"] == "waiting_for_confirmation"
         assert main_agent_service.MAIN_AGENT_UNAVAILABLE_MESSAGE not in partial_body["message"]
-        assert "车辆类别" in partial_body["message"]
-
-        confirm_res = await client.post(
-            "/api/v1/assistant/messages",
-            data={
-                "message": "品牌金彭，三轮车，三开，供应商是测试供应商，进价2600",
-                "conversation_id": conversation_id,
-            },
-        )
+        assert "品牌：金彭" in partial_body["message"]
+        assert "车辆大类：三轮车" in partial_body["message"]
+        assert "车型分类：三开" in partial_body["message"]
     finally:
         monkeypatch.undo()
 
-    assert confirm_res.status_code == 200
-    confirm_body = confirm_res.json()
-    assert confirm_body["stock_in_auto"]["status"] == "waiting_for_confirmation"
-    assert main_agent_service.MAIN_AGENT_UNAVAILABLE_MESSAGE not in confirm_body["message"]
     assert classify_calls == [("帮我把这些车入一下库", True)]
 
 
