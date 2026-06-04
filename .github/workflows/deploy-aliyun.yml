@@ -171,6 +171,7 @@ jobs:
             exit 1
           fi
 
+          export NPM_REGISTRY=https://registry.npmjs.org/
           docker compose --env-file .env -f deploy/aliyun/docker-compose.yml up -d --build
           docker compose --env-file .env -f deploy/aliyun/docker-compose.yml ps
           REMOTE

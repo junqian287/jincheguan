@@ -40,7 +40,7 @@ services:
       dockerfile: Dockerfile
       args:
         NODE_IMAGE: ${NODE_IMAGE:-public.ecr.aws/docker/library/node:20-alpine}
-        NPM_REGISTRY: ${NPM_REGISTRY:-https://registry.npmmirror.com/}
+        NPM_REGISTRY: ${NPM_REGISTRY:-https://registry.npmjs.org/}
         # 生产默认走同源 /api，由 Nginx 反代到 backend；跨域 API 必须在 .env 显式配置 HTTPS。
         NEXT_PUBLIC_API_BASE_URL: ${NEXT_PUBLIC_API_BASE_URL:-}
         NEXT_PUBLIC_ASSET_BASE_URL: ${NEXT_PUBLIC_ASSET_BASE_URL:-https://jincheguan-assets.oss-cn-beijing.aliyuncs.com}
