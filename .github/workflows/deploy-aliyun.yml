@@ -157,12 +157,14 @@ jobs:
           ALIYUN_ECS_USER: ${{ secrets.ALIYUN_ECS_USER }}
           DEPLOY_PORT: ${{ steps.deploy-settings.outputs.deploy_port }}
           DEPLOY_PATH: ${{ steps.deploy-settings.outputs.deploy_path }}
+          ALIYUN_OCR_ACCESS_KEY_ID: ${{ secrets.ALIYUN_OCR_ACCESS_KEY_ID }}
+          ALIYUN_OCR_ACCESS_KEY_SECRET: ${{ secrets.ALIYUN_OCR_ACCESS_KEY_SECRET }}
         run: |
           set -euo pipefail
 
           ssh -i ~/.ssh/aliyun_ecs_key -p "$DEPLOY_PORT" \
             "$ALIYUN_ECS_USER@$ALIYUN_ECS_HOST" \
-            "DEPLOY_PATH='$DEPLOY_PATH' bash -s" <<'REMOTE'
+            "DEPLOY_PATH='$DEPLOY_PATH' ALIYUN_OCR_ACCESS_KEY_ID='$ALIYUN_OCR_ACCESS_KEY_ID' ALIYUN_OCR_ACCESS_KEY_SECRET='$ALIYUN_OCR_ACCESS_KEY_SECRET' bash -s" <<'REMOTE'
           set -euo pipefail
 
           cd "$DEPLOY_PATH"
@@ -170,6 +172,30 @@ jobs:
             echo "Missing $DEPLOY_PATH/.env on ECS. Create it before deploying."
             exit 1
           fi
+
+          upsert_env_var() {
+            key="$1"
+            value="$2"
+            if [ -z "$value" ]; then
+              return 0
+            fi
+            tmp_file="$(mktemp)"
+            if grep -q "^${key}=" .env; then
+              awk -v key="$key" -v value="$value" '
+                BEGIN { prefix = key "=" }
+                index($0, prefix) == 1 { $0 = prefix value }
+                { print }
+              ' .env > "$tmp_file"
+            else
+              cp .env "$tmp_file"
+              printf '\n%s=%s\n' "$key" "$value" >> "$tmp_file"
+            fi
+            install -m 600 "$tmp_file" .env
+            rm -f "$tmp_file"
+          }
+
+          upsert_env_var ALIYUN_OCR_ACCESS_KEY_ID "${ALIYUN_OCR_ACCESS_KEY_ID:-}"
+          upsert_env_var ALIYUN_OCR_ACCESS_KEY_SECRET "${ALIYUN_OCR_ACCESS_KEY_SECRET:-}"
 
           export NPM_REGISTRY=https://registry.npmjs.org/
           docker compose --env-file .env -f deploy/aliyun/docker-compose.yml up -d --build
