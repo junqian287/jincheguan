@@ -108,6 +108,20 @@ jobs:
             "$ALIYUN_ECS_USER@$ALIYUN_ECS_HOST" \
             "mkdir -p '$DEPLOY_PATH'"
 
+      - name: Normalize deployment directory ownership
+        shell: bash
+        env:
+          ALIYUN_ECS_HOST: ${{ secrets.ALIYUN_ECS_HOST }}
+          ALIYUN_ECS_USER: ${{ secrets.ALIYUN_ECS_USER }}
+          DEPLOY_PORT: ${{ steps.deploy-settings.outputs.deploy_port }}
+          DEPLOY_PATH: ${{ steps.deploy-settings.outputs.deploy_path }}
+        run: |
+          set -euo pipefail
+
+          ssh -i ~/.ssh/aliyun_ecs_key -p "$DEPLOY_PORT" \
+            "$ALIYUN_ECS_USER@$ALIYUN_ECS_HOST" \
+            "sudo chown -R '$ALIYUN_ECS_USER:$ALIYUN_ECS_USER' '$DEPLOY_PATH'"
+
       - name: Sync repository to ECS
         shell: bash
         env:
