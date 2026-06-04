@@ -12,6 +12,13 @@ from app.modules.admin.contracts.company_settings import (
 from app.modules.audit.application.audit_log_service import log_audit_event
 from app.shared.security.secret_crypto import decrypt_secret_value
 from app.shared.web.exceptions import BadRequestError
+from app.shared.llm import (
+    AssistantModelConfig,
+    assistant_provider_protocol,
+    default_assistant_provider_base_url,
+    default_assistant_provider_model,
+    normalize_assistant_provider,
+)
 
 DEFAULT_STOCK_WARNING = 10
 DEFAULT_INCOME_CATEGORIES = ["零售收款", "批发收款", "其他收入"]
@@ -115,6 +122,9 @@ class CompanySettingsService:
     async def get_effective_assistant_api_key(self) -> str | None:
         return await get_effective_assistant_api_key(self.db, owner_user_id=self.owner_user_id)
 
+    async def get_effective_assistant_model_config(self) -> AssistantModelConfig:
+        return await get_effective_assistant_model_config(self.db, owner_user_id=self.owner_user_id)
+
     @staticmethod
     def _normalize_unique_items(values: list[str], *, field_label: str) -> list[str]:
         cleaned: list[str] = []
@@ -142,6 +152,24 @@ async def get_effective_assistant_api_key(
 ) -> str | None:
     item = await ensure_company_settings(db, owner_user_id=owner_user_id)
     return decrypt_secret_value(item.assistant_api_key_cipher)
+
+
+async def get_effective_assistant_model_config(
+    db: AsyncSession,
+    *,
+    owner_user_id,
+) -> AssistantModelConfig:
+    item = await ensure_company_settings(db, owner_user_id=owner_user_id)
+    provider = normalize_assistant_provider(item.assistant_provider)
+    base_url = (item.assistant_base_url or "").strip() or default_assistant_provider_base_url(provider)
+    model = (item.assistant_model or "").strip() or default_assistant_provider_model(provider)
+    return AssistantModelConfig(
+        api_key=decrypt_secret_value(item.assistant_api_key_cipher),
+        provider=provider,
+        base_url=base_url,
+        model=model,
+        protocol=assistant_provider_protocol(provider),
+    )
 
 
 def _build_company_settings_out(item: CompanySettings) -> CompanySettingsOut:

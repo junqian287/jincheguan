@@ -8,6 +8,7 @@ from httpx import AsyncClient
 from sqlalchemy import select
 
 from app.modules.admin.application.company_settings_service import ensure_company_settings
+from app.modules.admin.domain.company_settings import CompanySettings
 from app.modules.assistant.domain.memory import AssistantConversationMessage, AssistantMemory, AssistantTaskContext
 from app.modules.assistant.application import main_agent_service, stock_in_agent_service
 from app.modules.assistant.application.main_agent_service import DashScopeMainAgentClient, MainAgentDecision
@@ -33,7 +34,7 @@ from app.modules.assistant.application.stock_in_agent_service import (
 )
 from app.modules.identity.domain.user import User
 from app.modules.partners.domain.counterparty import Counterparty
-from app.shared.security.secret_crypto import encrypt_secret_value
+from app.shared.security.secret_crypto import decrypt_secret_value, encrypt_secret_value
 from app.shared.security.security import create_access_token, verify_password
 from tests.helpers import with_color_group
 from tests.modules.sales.test_stock_out import (
@@ -6015,6 +6016,86 @@ async def test_main_agent_uses_company_assistant_api_key(client, db_session, mon
     assert body["intent"] == "general_chat"
     assert "金车管 AI 助手" in body["message"]
     assert seen_api_keys == {"classify": raw_key, "reply": raw_key}
+
+
+@pytest.mark.asyncio
+async def test_main_agent_uses_platform_configured_tenant_assistant_api_key(client, db_session, monkeypatch):
+    create_res = await client.post(
+        "/api/v1/platform/companies",
+        json={
+            "company_name": "AI 独立 Key 公司",
+            "username": "tenant-agent-key-owner@example.com",
+            "password": "Tenant-agent-key-2026",
+            "real_name": "租户 AI 管理员",
+            "access_status": "正式",
+        },
+    )
+    assert create_res.status_code == 201
+    company_id = uuid.UUID(create_res.json()["id"])
+    tenant_key = "dummy-tenant-agent-key-1234"
+    env_key = "dummy-env-key-should-not-be-used"
+    update_res = await client.put(
+        f"/api/v1/platform/companies/{company_id}/assistant-key",
+        json={
+            "assistant_api_key": tenant_key,
+            "assistant_provider": "kimi",
+            "assistant_model": "kimi-k2.5",
+        },
+    )
+    assert update_res.status_code == 200
+    settings_item = await db_session.get(CompanySettings, company_id)
+    assert settings_item is not None
+    assert decrypt_secret_value(settings_item.assistant_api_key_cipher) == tenant_key
+
+    seen_api_keys: dict[str, str | None] = {"classify": None, "reply": None}
+    seen_model_config: dict[str, str | None] = {
+        "provider": None,
+        "base_url": None,
+        "model": None,
+        "protocol": None,
+    }
+
+    async def classify(
+        self,
+        *,
+        message,
+        has_images,
+        runtime_context=None,
+        conversation_history=None,
+        active_task_context=None,
+    ):
+        seen_api_keys["classify"] = getattr(self, "api_key", None)
+        config = getattr(self, "config", None)
+        seen_model_config["provider"] = getattr(config, "provider", None)
+        seen_model_config["base_url"] = getattr(config, "base_url", None)
+        seen_model_config["model"] = getattr(config, "model", None)
+        seen_model_config["protocol"] = getattr(config, "protocol", None)
+        return MainAgentDecision(intent="general_chat", summary="问候", model="test-model")
+
+    async def reply_general(self, *, message, conversation_history=None):
+        seen_api_keys["reply"] = getattr(self, "api_key", None)
+        return "你好，我是金车管 AI 助手。"
+
+    monkeypatch.setattr(main_agent_service.settings, "DASHSCOPE_API_KEY", env_key)
+    monkeypatch.setattr(DashScopeMainAgentClient, "classify", classify)
+    monkeypatch.setattr(DashScopeMainAgentClient, "reply_general", reply_general)
+
+    res = await client.post(
+        "/api/v1/assistant/messages",
+        headers={"Authorization": f"Bearer {create_access_token(str(company_id))}"},
+        data={"message": "你好"},
+    )
+
+    assert res.status_code == 200
+    assert res.json()["intent"] == "general_chat"
+    assert seen_api_keys == {"classify": tenant_key, "reply": tenant_key}
+    assert seen_model_config == {
+        "provider": "kimi",
+        "base_url": "https://api.moonshot.cn/v1",
+        "model": "kimi-k2.5",
+        "protocol": "openai_compatible",
+    }
+    assert env_key not in seen_api_keys.values()
 
 
 @pytest.mark.asyncio

@@ -61,6 +61,15 @@ async def update_company(
     return await service.update_company(company_id, data)
 
 
+@router.delete("/{company_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_company(
+    company_id: uuid.UUID,
+    _: PlatformAdminDep,
+    service: ServiceDep,
+) -> None:
+    await service.delete_company(company_id)
+
+
 @router.put("/{company_id}/admin-password", status_code=status.HTTP_204_NO_CONTENT)
 async def reset_company_admin_password(
     company_id: uuid.UUID,

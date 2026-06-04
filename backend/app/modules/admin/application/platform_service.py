@@ -2,7 +2,7 @@ import uuid
 from datetime import datetime, timedelta, timezone
 
 import httpx
-from sqlalchemy import and_, func, or_, select
+from sqlalchemy import and_, delete, func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -21,7 +21,19 @@ from app.modules.admin.contracts.platform import (
     PlatformCompanyUpdate,
 )
 from app.modules.admin.domain.company_access import CompanyAccess
+from app.modules.admin.domain.company_settings import CompanySettings
+from app.modules.admin.domain.navigation import NavigationItemOrder
+from app.modules.assistant.domain.memory import (
+    AssistantConversationMessage,
+    AssistantMemory,
+    AssistantTaskContext,
+)
 from app.modules.audit.application.audit_log_service import log_audit_event
+from app.modules.audit.domain.audit_log import AuditLog
+from app.modules.catalog.domain.color_group import ColorGroup
+from app.modules.catalog.domain.vehicle import Vehicle, VehicleTypeOrder
+from app.modules.finance.domain.account import Account
+from app.modules.finance.domain.finance import FinancialRecord
 from app.modules.identity.application.auth_providers import (
     AuthProviderError,
     SupabaseAuthProvider,
@@ -30,8 +42,28 @@ from app.modules.identity.application.auth_providers import (
 )
 from app.modules.identity.contracts.user import CompanyAccessSummary
 from app.modules.identity.domain.user import User
+from app.modules.inspection.domain.vehicle_inspection_task import VehicleInspectionTask
+from app.modules.inventory.domain.warehouse import Warehouse
+from app.modules.partners.domain.counterparty import Counterparty
+from app.modules.procurement.domain.purchase_exchange import PurchaseExchangeOrder
+from app.modules.procurement.domain.purchase_order import PurchaseOrder
+from app.modules.procurement.domain.purchase_return import PurchaseReturnOrder
+from app.modules.procurement.domain.stock_in import StockInOrder
+from app.modules.sales.domain.sales_exchange import SalesExchangeOrder
+from app.modules.sales.domain.sales_return import SalesReturnOrder
+from app.modules.sales.domain.stock_out import StockOutOrder
 from app.shared.config.settings import settings
 from app.shared.db.rls import set_rls_context
+from app.shared.llm import (
+    AssistantModelConfig,
+    anthropic_messages_endpoint,
+    assistant_provider_protocol,
+    chat_completions_endpoint,
+    default_assistant_provider_base_url,
+    default_assistant_provider_model,
+    normalize_assistant_provider,
+)
+from app.shared.idempotency.request_model import IdempotencyRequest
 from app.shared.security.permissions import normalize_permission_codes
 from app.shared.security.security import assert_password_strength, get_password_hash
 from app.shared.security.secret_crypto import decrypt_secret_value, encrypt_secret_value
@@ -80,7 +112,7 @@ class PlatformService:
                 self._to_out(
                     user,
                     access,
-                    assistant_key_cipher=settings_item.assistant_api_key_cipher,
+                    assistant_settings=settings_item,
                 )
             )
         return PlatformCompanyListResponse(total=total, items=items)
@@ -174,7 +206,7 @@ class PlatformService:
         out = self._to_out(
             user,
             access,
-            assistant_key_cipher=settings_item.assistant_api_key_cipher,
+            assistant_settings=settings_item,
         )
         await log_audit_event(
             self.db,
@@ -203,7 +235,7 @@ class PlatformService:
         before = self._to_out(
             user,
             access,
-            assistant_key_cipher=settings_item.assistant_api_key_cipher,
+            assistant_settings=settings_item,
         ).model_dump(mode="json")
 
         if data.company_name is not None:
@@ -246,7 +278,7 @@ class PlatformService:
         out = self._to_out(
             user,
             access,
-            assistant_key_cipher=settings_item.assistant_api_key_cipher,
+            assistant_settings=settings_item,
         )
         await log_audit_event(
             self.db,
@@ -263,6 +295,50 @@ class PlatformService:
             },
         )
         return out
+
+    async def delete_company(self, company_id: uuid.UUID) -> None:
+        await set_rls_context(self.db, bypass=True)
+        user = await self._get_company_admin_or_404(company_id)
+        company_owner_id = user.company_id
+        await self._ensure_company_deletable(company_owner_id)
+
+        user_rows = (
+            await self.db.execute(
+                select(User).where(
+                    or_(User.id == company_owner_id, User.tenant_id == company_owner_id)
+                )
+            )
+        ).scalars().all()
+        user_ids = [item.id for item in user_rows]
+        auth_user_ids = [item.auth_user_id for item in user_rows if item.auth_user_id is not None]
+
+        await log_audit_event(
+            self.db,
+            current_user=self.current_user,
+            action="delete",
+            resource_type="platform_company",
+            resource_id=company_owner_id,
+            resource_name=user.company_name,
+            summary=f"删除客户公司 {user.company_name}",
+            owner_user_id=self.current_user.scope_owner_user_id,
+            detail={
+                "company_id": str(company_owner_id),
+                "admin_user_id": str(user.id),
+                "company_name": user.company_name,
+                "username": user.username,
+                "user_count": len(user_rows),
+            },
+        )
+        await self._delete_company_safe_rows(company_owner_id, user_ids)
+        await self.db.execute(
+            delete(User).where(or_(User.id == company_owner_id, User.tenant_id == company_owner_id))
+        )
+        await self.db.flush()
+
+        if settings.AUTH_PROVIDER == "supabase" and auth_user_ids:
+            provider = SupabaseAuthProvider()
+            for auth_user_id in auth_user_ids:
+                await self._try_delete_supabase_user(provider, auth_user_id)
 
     async def reset_admin_password(
         self,
@@ -305,7 +381,7 @@ class PlatformService:
         await set_rls_context(self.db, bypass=True)
         user = await self._get_company_admin_or_404(company_id)
         item = await ensure_company_settings(self.db, owner_user_id=user.company_id)
-        return self._to_assistant_key_out(item.assistant_api_key_cipher)
+        return self._to_assistant_key_out(item)
 
     async def update_company_assistant_key(
         self,
@@ -316,7 +392,7 @@ class PlatformService:
         user = await self._get_company_admin_or_404(company_id)
         item = await ensure_company_settings(self.db, owner_user_id=user.company_id)
         before = self._audit_assistant_key_state(
-            self._to_assistant_key_out(item.assistant_api_key_cipher)
+            self._to_assistant_key_out(item)
         )
 
         if data.clear_assistant_api_key:
@@ -325,10 +401,17 @@ class PlatformService:
             if len(data.assistant_api_key) < 8:
                 raise BadRequestError("AI Agent Key 长度不能少于 8 个字符")
             item.assistant_api_key_cipher = encrypt_secret_value(data.assistant_api_key)
+        fields_set = data.model_fields_set
+        if "assistant_provider" in fields_set:
+            item.assistant_provider = data.assistant_provider
+        if "assistant_base_url" in fields_set:
+            item.assistant_base_url = data.assistant_base_url
+        if "assistant_model" in fields_set:
+            item.assistant_model = data.assistant_model
 
         await self.db.flush()
         await self.db.refresh(item)
-        out = self._to_assistant_key_out(item.assistant_api_key_cipher)
+        out = self._to_assistant_key_out(item)
         await log_audit_event(
             self.db,
             current_user=self.current_user,
@@ -363,10 +446,17 @@ class PlatformService:
             raise BadRequestError("请先填写 Agent Key")
         if len(raw_key) < 8:
             raise BadRequestError("AI Agent Key 长度不能少于 8 个字符")
-        if not settings.ASSISTANT_MAIN_AGENT_MODEL:
+        config = self._assistant_model_config_from_settings(
+            item,
+            api_key=raw_key,
+            provider=data.assistant_provider,
+            base_url=data.assistant_base_url,
+            model=data.assistant_model,
+        )
+        if not config.model:
             raise BadRequestError("请先配置大模型名称")
 
-        return await self._test_dashscope_chat_completion(raw_key)
+        return await self._test_main_agent_chat_completion(config)
 
     async def _get_company_admin_or_404(self, company_id: uuid.UUID) -> User:
         result = await self.db.execute(
@@ -395,6 +485,98 @@ class PlatformService:
         result = await self.db.execute(stmt)
         if any(True for _ in result.scalars().all()):
             raise BadRequestError("账号信息无法使用，请更换后重试")
+
+    async def _ensure_company_deletable(self, company_id: uuid.UUID) -> None:
+        checks = (
+            ("员工账号", select(User.id).where(User.tenant_id == company_id, User.id != company_id)),
+            (
+                "非默认仓库",
+                select(Warehouse.id).where(
+                    Warehouse.owner_user_id == company_id,
+                    Warehouse.is_default.is_(False),
+                ),
+            ),
+            ("资金账户", select(Account.id).where(Account.owner_user_id == company_id)),
+            ("商品资料", select(Vehicle.id).where(Vehicle.owner_user_id == company_id)),
+            ("颜色组", select(ColorGroup.id).where(ColorGroup.owner_user_id == company_id)),
+            ("往来对象", select(Counterparty.id).where(Counterparty.owner_user_id == company_id)),
+            ("采购订单", select(PurchaseOrder.id).where(PurchaseOrder.owner_user_id == company_id)),
+            ("入库单", select(StockInOrder.id).where(StockInOrder.owner_user_id == company_id)),
+            (
+                "采购退货单",
+                select(PurchaseReturnOrder.id).where(PurchaseReturnOrder.owner_user_id == company_id),
+            ),
+            (
+                "采购换货单",
+                select(PurchaseExchangeOrder.id).where(
+                    PurchaseExchangeOrder.owner_user_id == company_id
+                ),
+            ),
+            ("销售出库单", select(StockOutOrder.id).where(StockOutOrder.owner_user_id == company_id)),
+            (
+                "销售退货单",
+                select(SalesReturnOrder.id).where(SalesReturnOrder.owner_user_id == company_id),
+            ),
+            (
+                "销售换货单",
+                select(SalesExchangeOrder.id).where(SalesExchangeOrder.owner_user_id == company_id),
+            ),
+            ("财务记录", select(FinancialRecord.id).where(FinancialRecord.owner_user_id == company_id)),
+            (
+                "验车任务",
+                select(VehicleInspectionTask.id).where(
+                    VehicleInspectionTask.owner_user_id == company_id
+                ),
+            ),
+            (
+                "AI 记忆",
+                select(AssistantMemory.id).where(AssistantMemory.owner_user_id == company_id),
+            ),
+            (
+                "AI 任务上下文",
+                select(AssistantTaskContext.id).where(
+                    AssistantTaskContext.owner_user_id == company_id
+                ),
+            ),
+            (
+                "AI 对话记录",
+                select(AssistantConversationMessage.id).where(
+                    AssistantConversationMessage.owner_user_id == company_id
+                ),
+            ),
+        )
+        blockers: list[str] = []
+        for label, stmt in checks:
+            exists = (await self.db.execute(stmt.limit(1))).first() is not None
+            if exists:
+                blockers.append(label)
+        if blockers:
+            preview = "、".join(blockers[:3])
+            suffix = "等业务数据" if len(blockers) > 3 else "业务数据"
+            raise BadRequestError(f"该客户公司已有{preview}{suffix}，不能删除，请改为停用")
+
+    async def _delete_company_safe_rows(
+        self,
+        company_id: uuid.UUID,
+        user_ids: list[uuid.UUID],
+    ) -> None:
+        await self.db.execute(
+            delete(AuditLog).where(
+                or_(
+                    AuditLog.owner_user_id == company_id,
+                    AuditLog.actor_user_id.in_(user_ids),
+                )
+            )
+        )
+        for model in (
+            IdempotencyRequest,
+            NavigationItemOrder,
+            VehicleTypeOrder,
+            Warehouse,
+            CompanySettings,
+            CompanyAccess,
+        ):
+            await self.db.execute(delete(model).where(model.owner_user_id == company_id))
 
     async def _update_company_name_for_scope(
         self,
@@ -437,7 +619,7 @@ class PlatformService:
         user: User,
         access: CompanyAccess,
         *,
-        assistant_key_cipher: str | None = None,
+        assistant_settings: CompanySettings | None = None,
     ) -> PlatformCompanyOut:
         return PlatformCompanyOut(
             id=user.company_id,
@@ -448,19 +630,61 @@ class PlatformService:
             real_name=user.real_name,
             user_status=user.status,
             access=CompanyAccessSummary.model_validate(access),
-            assistant_key=PlatformService._to_assistant_key_out(assistant_key_cipher),
+            assistant_key=PlatformService._to_assistant_key_out(assistant_settings),
             created_at=user.created_at,
             last_login_at=user.last_login_at,
         )
 
     @staticmethod
-    def _to_assistant_key_out(ciphertext: str | None) -> PlatformCompanyAssistantKeyOut:
-        saved_key = decrypt_secret_value(ciphertext)
+    def _to_assistant_key_out(item: CompanySettings | None) -> PlatformCompanyAssistantKeyOut:
+        saved_key = decrypt_secret_value(item.assistant_api_key_cipher if item is not None else None)
+        provider = normalize_assistant_provider(item.assistant_provider if item is not None else None)
+        base_url = (
+            (item.assistant_base_url or "").strip()
+            if item is not None
+            else ""
+        ) or default_assistant_provider_base_url(provider)
+        model = (
+            (item.assistant_model or "").strip()
+            if item is not None
+            else ""
+        ) or default_assistant_provider_model(provider)
         source = "company_settings" if saved_key else "none"
         return PlatformCompanyAssistantKeyOut(
             configured=bool(saved_key),
             preview=mask_secret_preview(saved_key),
+            provider=provider,
+            base_url=base_url,
+            model=model,
             source=source,
+        )
+
+    @staticmethod
+    def _assistant_model_config_from_settings(
+        item: CompanySettings,
+        *,
+        api_key: str | None,
+        provider: str | None = None,
+        base_url: str | None = None,
+        model: str | None = None,
+    ) -> AssistantModelConfig:
+        effective_provider = normalize_assistant_provider(provider or item.assistant_provider)
+        effective_base_url = (
+            (base_url or "").strip()
+            or (item.assistant_base_url or "").strip()
+            or default_assistant_provider_base_url(effective_provider)
+        )
+        effective_model = (
+            (model or "").strip()
+            or (item.assistant_model or "").strip()
+            or default_assistant_provider_model(effective_provider)
+        )
+        return AssistantModelConfig(
+            api_key=api_key,
+            provider=effective_provider,
+            base_url=effective_base_url,
+            model=effective_model,
+            protocol=assistant_provider_protocol(effective_provider),
         )
 
     @staticmethod
@@ -473,35 +697,49 @@ class PlatformService:
         return state
 
     @staticmethod
-    async def _test_dashscope_chat_completion(
-        api_key: str,
+    async def _test_main_agent_chat_completion(
+        config: AssistantModelConfig,
     ) -> PlatformCompanyAssistantKeyTestOut:
-        endpoint = settings.DASHSCOPE_BASE_URL.rstrip("/") + "/chat/completions"
         timeout_seconds = max(
             1.0,
             min(float(settings.ASSISTANT_MAIN_AGENT_TIMEOUT_SECONDS or 10.0), 10.0),
         )
-        payload = {
-            "model": settings.ASSISTANT_MAIN_AGENT_MODEL,
-            "messages": [
-                {
-                    "role": "user",
-                    "content": "请只回复 OK，用于连通性测试。",
-                }
-            ],
-            "temperature": 0,
-            "max_tokens": 8,
-        }
         try:
             async with httpx.AsyncClient(timeout=httpx.Timeout(timeout_seconds)) as client:
-                response = await client.post(
-                    endpoint,
-                    json=payload,
-                    headers={
-                        "Authorization": f"Bearer {api_key}",
-                        "Content-Type": "application/json",
-                    },
-                )
+                if config.protocol == "anthropic":
+                    response = await client.post(
+                        anthropic_messages_endpoint(config.base_url),
+                        json={
+                            "model": config.model,
+                            "messages": [{"role": "user", "content": "请只回复 OK，用于连通性测试。"}],
+                            "temperature": 0,
+                            "max_tokens": 8,
+                        },
+                        headers={
+                            "x-api-key": config.api_key or "",
+                            "anthropic-version": "2023-06-01",
+                            "Content-Type": "application/json",
+                        },
+                    )
+                else:
+                    response = await client.post(
+                        chat_completions_endpoint(config.base_url),
+                        json={
+                            "model": config.model,
+                            "messages": [
+                                {
+                                    "role": "user",
+                                    "content": "请只回复 OK，用于连通性测试。",
+                                }
+                            ],
+                            "temperature": 0,
+                            "max_tokens": 8,
+                        },
+                        headers={
+                            "Authorization": f"Bearer {config.api_key}",
+                            "Content-Type": "application/json",
+                        },
+                    )
                 response.raise_for_status()
         except httpx.TimeoutException:
             return PlatformCompanyAssistantKeyTestOut(
@@ -564,4 +802,16 @@ class PlatformService:
         try:
             await provider.update_user_password(user.auth_user_id, password)
         except AuthProviderError as exc:
+            if exc.status_code == 404:
+                try:
+                    supabase_user = await provider.create_user(
+                        email=build_supabase_auth_email(user.username),
+                        password=password,
+                        phone=user.phone,
+                        metadata=build_supabase_user_metadata(user),
+                    )
+                except AuthProviderError as create_exc:
+                    raise BadRequestError("密码更新失败，请稍后重试") from create_exc
+                user.auth_user_id = supabase_user.id
+                return
             raise BadRequestError("密码更新失败，请稍后重试") from exc

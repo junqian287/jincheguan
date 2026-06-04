@@ -10,13 +10,29 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.modules.admin.domain.company_access import CompanyAccess
 from app.modules.admin.domain.company_settings import CompanySettings
 from app.modules.audit.domain.audit_log import AuditLog
-from app.modules.identity.application.auth_providers import SupabaseAuthProvider, SupabaseAuthUser
+from app.modules.finance.domain.account import Account
+from app.modules.identity.application.auth_providers import (
+    AuthProviderError,
+    SupabaseAuthProvider,
+    SupabaseAuthUser,
+)
 from app.modules.identity.domain.user import User
 from app.shared.config.settings import settings
 from app.shared.security.security import create_access_token, decode_access_token
 from app.shared.security.secret_crypto import decrypt_secret_value, is_encrypted_secret_value
 
 DEFAULT_ADMIN_ID = uuid.UUID("4d7db27f-1fcb-4a7e-99a8-6a67e3e4c100")
+
+
+def default_assistant_key_state(*, configured: bool = False, preview: str | None = None):
+    return {
+        "configured": configured,
+        "preview": preview,
+        "provider": "dashscope",
+        "base_url": settings.DASHSCOPE_BASE_URL,
+        "model": settings.ASSISTANT_MAIN_AGENT_MODEL,
+        "source": "company_settings" if configured else "none",
+    }
 
 
 def patch_dashscope_connectivity_client(
@@ -150,6 +166,80 @@ async def test_platform_company_defaults_login_account_to_company_name(client: A
     )
     assert login_res.status_code == 200
     assert login_res.json()["user"]["company_name"] == "默认账号电动车行"
+
+
+@pytest.mark.asyncio
+async def test_platform_admin_can_delete_empty_company(
+    client: AsyncClient,
+    db_session: AsyncSession,
+):
+    create_res = await client.post(
+        "/api/v1/platform/companies",
+        json={
+            "company_name": "待删除空客户",
+            "username": "delete-empty-owner",
+            "password": "Delete-empty-2026",
+            "real_name": "空客户管理员",
+            "access_status": "正式",
+        },
+    )
+    assert create_res.status_code == 201
+    company_id = uuid.UUID(create_res.json()["id"])
+
+    res = await client.delete(f"/api/v1/platform/companies/{company_id}")
+
+    assert res.status_code == 204
+    assert await db_session.get(User, company_id) is None
+    assert await db_session.get(CompanyAccess, company_id) is None
+    assert await db_session.get(CompanySettings, company_id) is None
+
+    audit = (
+        await db_session.execute(
+            select(AuditLog).where(
+                AuditLog.action == "delete",
+                AuditLog.resource_type == "platform_company",
+                AuditLog.resource_id == company_id,
+            )
+        )
+    ).scalar_one()
+    assert audit.owner_user_id == DEFAULT_ADMIN_ID
+    assert audit.detail["company_id"] == str(company_id)
+
+
+@pytest.mark.asyncio
+async def test_platform_admin_cannot_delete_company_with_business_data(
+    client: AsyncClient,
+    db_session: AsyncSession,
+):
+    create_res = await client.post(
+        "/api/v1/platform/companies",
+        json={
+            "company_name": "已有业务客户",
+            "username": "delete-block-owner",
+            "password": "Delete-block-2026",
+            "real_name": "业务客户管理员",
+            "access_status": "正式",
+        },
+    )
+    assert create_res.status_code == 201
+    company_id = uuid.UUID(create_res.json()["id"])
+    db_session.add(
+        Account(
+            owner_user_id=company_id,
+            account_no="ACCT-DELETE-BLOCK",
+            name="现金账户",
+            account_type="现金",
+            balance=0,
+            status="启用",
+        )
+    )
+    await db_session.flush()
+
+    res = await client.delete(f"/api/v1/platform/companies/{company_id}")
+
+    assert res.status_code == 400
+    assert "资金账户" in res.json()["detail"]
+    assert await db_session.get(User, company_id) is not None
 
 
 @pytest.mark.asyncio
@@ -455,6 +545,69 @@ async def test_platform_supabase_reset_company_admin_password_creates_missing_au
 
 
 @pytest.mark.asyncio
+async def test_platform_supabase_reset_company_admin_password_recreates_stale_auth_user(
+    client: AsyncClient,
+    db_session: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    create_res = await client.post(
+        "/api/v1/platform/companies",
+        json={
+            "company_name": "Supabase 失效 Auth 公司",
+            "username": "supabase-stale-owner@example.com",
+            "phone": "13900009010",
+            "password": "Supabase-stale-owner-2026",
+            "real_name": "Supabase 失效管理员",
+            "access_status": "正式",
+        },
+    )
+    assert create_res.status_code == 201
+    company_id = uuid.UUID(create_res.json()["id"])
+    stale_auth_user_id = uuid.uuid4()
+    user = await db_session.get(User, company_id)
+    assert user is not None
+    user.auth_user_id = stale_auth_user_id
+    user.password_hash = None
+    await db_session.flush()
+
+    replacement_auth_user_id = uuid.uuid4()
+    update_calls: list[uuid.UUID] = []
+    create_calls: list[dict[str, object]] = []
+
+    async def update_user_password(
+        self,
+        next_auth_user_id: uuid.UUID,
+        password: str,
+    ) -> SupabaseAuthUser:
+        update_calls.append(next_auth_user_id)
+        raise AuthProviderError("Supabase Auth rejected the request", status_code=404)
+
+    async def create_user(self, **kwargs) -> SupabaseAuthUser:
+        create_calls.append(kwargs)
+        return SupabaseAuthUser(id=replacement_auth_user_id, email=str(kwargs["email"]))
+
+    monkeypatch.setattr(settings, "AUTH_PROVIDER", "supabase")
+    await enable_supabase_platform_admin_session(db_session, monkeypatch)
+    monkeypatch.setattr(SupabaseAuthProvider, "update_user_password", update_user_password)
+    monkeypatch.setattr(SupabaseAuthProvider, "create_user", create_user)
+
+    reset_res = await client.put(
+        f"/api/v1/platform/companies/{company_id}/admin-password",
+        json={"password": "Supabase-stale-owner-9876"},
+    )
+
+    assert reset_res.status_code == 204
+    assert update_calls == [stale_auth_user_id]
+    assert len(create_calls) == 1
+    assert create_calls[0]["password"] == "Supabase-stale-owner-9876"
+    assert create_calls[0]["phone"] == "13900009010"
+    await db_session.refresh(user)
+    assert user.auth_user_id == replacement_auth_user_id
+    assert user.password_hash is None
+    assert user.auth_version == 1
+
+
+@pytest.mark.asyncio
 async def test_platform_admin_can_manage_company_assistant_key(
     client: AsyncClient,
     db_session: AsyncSession,
@@ -477,7 +630,7 @@ async def test_platform_admin_can_manage_company_assistant_key(
 
     default_res = await client.get(f"/api/v1/platform/companies/{company_id}/assistant-key")
     assert default_res.status_code == 200
-    assert default_res.json() == {"configured": False, "preview": None, "source": "none"}
+    assert default_res.json() == default_assistant_key_state()
 
     update_res = await client.put(
         f"/api/v1/platform/companies/{company_id}/assistant-key",
@@ -485,11 +638,7 @@ async def test_platform_admin_can_manage_company_assistant_key(
     )
     assert update_res.status_code == 200
     updated = update_res.json()
-    assert updated == {
-        "configured": True,
-        "preview": "***1234",
-        "source": "company_settings",
-    }
+    assert updated == default_assistant_key_state(configured=True, preview="***1234")
     assert raw_key not in str(updated)
 
     item = await db_session.get(CompanySettings, company_id)
@@ -503,7 +652,7 @@ async def test_platform_admin_can_manage_company_assistant_key(
         json={"clear_assistant_api_key": True},
     )
     assert clear_res.status_code == 200
-    assert clear_res.json() == {"configured": False, "preview": None, "source": "none"}
+    assert clear_res.json() == default_assistant_key_state()
 
     audit_result = await db_session.execute(
         select(AuditLog)
@@ -518,6 +667,54 @@ async def test_platform_admin_can_manage_company_assistant_key(
     assert len(audit_logs) == 2
     assert raw_key not in str([log.detail for log in audit_logs])
     assert "***1234" not in str([log.detail for log in audit_logs])
+
+
+@pytest.mark.asyncio
+async def test_platform_admin_can_clear_saved_assistant_model_overrides(
+    client: AsyncClient,
+    db_session: AsyncSession,
+):
+    create_res = await client.post(
+        "/api/v1/platform/companies",
+        json={
+            "company_name": "模型覆盖公司",
+            "username": "model-override-owner@example.com",
+            "password": "Model-override-owner-2026",
+            "real_name": "模型管理员",
+            "access_status": "正式",
+        },
+    )
+    assert create_res.status_code == 201
+    company_id = uuid.UUID(create_res.json()["id"])
+
+    update_res = await client.put(
+        f"/api/v1/platform/companies/{company_id}/assistant-key",
+        json={
+            "assistant_provider": "custom_openai",
+            "assistant_base_url": "https://llm.example.com/v1",
+            "assistant_model": "tenant-custom-model",
+        },
+    )
+    assert update_res.status_code == 200
+    assert update_res.json()["base_url"] == "https://llm.example.com/v1"
+    assert update_res.json()["model"] == "tenant-custom-model"
+
+    reset_res = await client.put(
+        f"/api/v1/platform/companies/{company_id}/assistant-key",
+        json={
+            "assistant_provider": "dashscope",
+            "assistant_base_url": None,
+            "assistant_model": None,
+        },
+    )
+    assert reset_res.status_code == 200
+    assert reset_res.json() == default_assistant_key_state()
+
+    item = await db_session.get(CompanySettings, company_id)
+    assert item is not None
+    assert item.assistant_provider == "dashscope"
+    assert item.assistant_base_url is None
+    assert item.assistant_model is None
 
 
 @pytest.mark.asyncio
@@ -543,7 +740,7 @@ async def test_platform_assistant_key_ignores_environment_fallback(
 
     assert res.status_code == 200
     body = res.json()
-    assert body == {"configured": False, "preview": None, "source": "none"}
+    assert body == default_assistant_key_state()
     assert "dummy-env-should-not-be-used-1234" not in str(body)
 
 
@@ -553,6 +750,8 @@ async def test_platform_admin_can_test_new_company_assistant_key_without_storing
     db_session: AsyncSession,
     monkeypatch: pytest.MonkeyPatch,
 ):
+    monkeypatch.setattr(settings, "ASSISTANT_MAIN_AGENT_BASE_URL", "https://api.deepseek.com")
+    monkeypatch.setattr(settings, "ASSISTANT_MAIN_AGENT_MODEL", "deepseek-v4-flash")
     captured = patch_dashscope_connectivity_client(monkeypatch)
     create_res = await client.post(
         "/api/v1/platform/companies",
@@ -577,11 +776,70 @@ async def test_platform_admin_can_test_new_company_assistant_key_without_storing
     body = res.json()
     assert body == {"ok": True, "message": "连通性测试通过"}
     assert raw_key not in str(body)
+    assert captured[0]["endpoint"] == "https://api.deepseek.com/chat/completions"
     assert captured[0]["headers"]["Authorization"] == f"Bearer {raw_key}"
-    assert captured[0]["json"]["model"] == settings.ASSISTANT_MAIN_AGENT_MODEL
+    assert captured[0]["json"]["model"] == "deepseek-v4-flash"
     item = await db_session.get(CompanySettings, company_id)
     assert item is not None
     assert item.assistant_api_key_cipher is None
+
+
+@pytest.mark.asyncio
+async def test_platform_admin_can_configure_and_test_claude_company_assistant_key(
+    client: AsyncClient,
+    db_session: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    captured = patch_dashscope_connectivity_client(monkeypatch)
+    create_res = await client.post(
+        "/api/v1/platform/companies",
+        json={
+            "company_name": "Claude Key 公司",
+            "username": "claude-key-owner@example.com",
+            "password": "Claude-key-owner-2026",
+            "real_name": "Claude 管理员",
+            "access_status": "正式",
+        },
+    )
+    assert create_res.status_code == 201
+    company_id = uuid.UUID(create_res.json()["id"])
+    raw_key = "dummy-claude-connectivity-key-1234"
+
+    update_res = await client.put(
+        f"/api/v1/platform/companies/{company_id}/assistant-key",
+        json={
+            "assistant_api_key": raw_key,
+            "assistant_provider": "claude",
+            "assistant_model": "claude-sonnet-4-6",
+        },
+    )
+    assert update_res.status_code == 200
+    assert update_res.json() == {
+        "configured": True,
+        "preview": "***1234",
+        "provider": "claude",
+        "base_url": "https://api.anthropic.com",
+        "model": "claude-sonnet-4-6",
+        "source": "company_settings",
+    }
+    item = await db_session.get(CompanySettings, company_id)
+    assert item is not None
+    assert item.assistant_provider == "claude"
+    assert item.assistant_base_url is None
+    assert item.assistant_model == "claude-sonnet-4-6"
+
+    test_res = await client.post(
+        f"/api/v1/platform/companies/{company_id}/assistant-key/test",
+        json={"use_saved_key": True},
+    )
+
+    assert test_res.status_code == 200
+    assert test_res.json() == {"ok": True, "message": "连通性测试通过"}
+    assert captured[0]["endpoint"] == "https://api.anthropic.com/v1/messages"
+    assert captured[0]["headers"]["x-api-key"] == raw_key
+    assert captured[0]["headers"]["anthropic-version"] == "2023-06-01"
+    assert "Authorization" not in captured[0]["headers"]
+    assert captured[0]["json"]["model"] == "claude-sonnet-4-6"
 
 
 @pytest.mark.asyncio

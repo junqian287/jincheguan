@@ -17,8 +17,13 @@ export interface PlatformCompany {
 export interface PlatformCompanyAssistantKey {
   configured: boolean;
   preview: string | null;
+  provider: AssistantProvider;
+  base_url: string | null;
+  model: string | null;
   source: "company_settings" | "none";
 }
+
+export type AssistantProvider = "dashscope" | "deepseek" | "kimi" | "claude" | "custom_openai";
 
 export interface PlatformCompanyListResponse {
   total: number;
@@ -50,11 +55,17 @@ export interface PlatformCompanyAdminPasswordResetPayload {
 
 export interface PlatformCompanyAssistantKeyPayload {
   assistant_api_key?: string | null;
+  assistant_provider?: AssistantProvider | null;
+  assistant_base_url?: string | null;
+  assistant_model?: string | null;
   clear_assistant_api_key?: boolean;
 }
 
 export interface PlatformCompanyAssistantKeyTestPayload {
   assistant_api_key?: string | null;
+  assistant_provider?: AssistantProvider | null;
+  assistant_base_url?: string | null;
+  assistant_model?: string | null;
   use_saved_key?: boolean;
 }
 

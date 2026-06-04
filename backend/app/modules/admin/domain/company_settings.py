@@ -41,6 +41,9 @@ class CompanySettings(Base):
         server_default="[]",
     )
     assistant_api_key_cipher: Mapped[str | None] = mapped_column(String(1000), nullable=True)
+    assistant_provider: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    assistant_base_url: Mapped[str | None] = mapped_column(String(300), nullable=True)
+    assistant_model: Mapped[str | None] = mapped_column(String(120), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         nullable=False,

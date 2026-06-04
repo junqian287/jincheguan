@@ -281,6 +281,31 @@ async def test_supabase_profile_update_syncs_phone_and_metadata(
 
 
 @pytest.mark.asyncio
+async def test_supabase_admin_user_update_and_delete_use_plural_path(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    auth_user_id = uuid.uuid4()
+    calls: list[dict[str, object]] = []
+
+    async def request(self, method: str, path: str, **kwargs) -> dict[str, object]:
+        calls.append({"method": method, "path": path, **kwargs})
+        return {"id": str(auth_user_id), "email": "admin-user@example.com"}
+
+    monkeypatch.setattr(settings, "SUPABASE_AUTH_URL", "http://supabase-auth/auth/v1")
+    monkeypatch.setattr(settings, "SUPABASE_SERVICE_ROLE_KEY", "service-role-key")
+    monkeypatch.setattr(SupabaseAuthProvider, "_request", request)
+
+    provider = SupabaseAuthProvider()
+    await provider.update_user_password(auth_user_id, "Next-password-2026")
+    await provider.delete_user(auth_user_id)
+
+    assert calls[0]["method"] == "PUT"
+    assert calls[0]["path"] == f"/admin/users/{auth_user_id}"
+    assert calls[1]["method"] == "DELETE"
+    assert calls[1]["path"] == f"/admin/users/{auth_user_id}"
+
+
+@pytest.mark.asyncio
 async def test_public_register_route_is_not_available(unauth_client: AsyncClient):
     res = await unauth_client.post(
         "/api/v1/auth/register",

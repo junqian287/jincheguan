@@ -35,6 +35,10 @@ export async function updatePlatformCompany(
   return res.data;
 }
 
+export async function deletePlatformCompany(id: string): Promise<void> {
+  await apiClient.delete(`${BASE}/${id}`);
+}
+
 export async function resetPlatformCompanyAdminPassword(
   id: string,
   payload: PlatformCompanyAdminPasswordResetPayload

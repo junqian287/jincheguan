@@ -4,6 +4,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import {
   createPlatformCompany,
+  deletePlatformCompany,
   fetchPlatformCompanies,
   fetchPlatformCompanyAssistantKey,
   resetPlatformCompanyAdminPassword,
@@ -56,6 +57,18 @@ export function useUpdatePlatformCompany() {
     onSuccess: () => {
       invalidate();
       toast.success("开通状态已更新");
+    },
+    onError: (err: Error) => toast.error(err.message),
+  });
+}
+
+export function useDeletePlatformCompany() {
+  const invalidate = useInvalidatePlatformCompanies();
+  return useMutation({
+    mutationFn: (id: string) => deletePlatformCompany(id),
+    onSuccess: () => {
+      invalidate();
+      toast.success("客户公司已删除");
     },
     onError: (err: Error) => toast.error(err.message),
   });

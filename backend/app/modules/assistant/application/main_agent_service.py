@@ -37,7 +37,7 @@ from app.modules.assistant.contracts.main_agent import (
     AssistantMainMessageOut,
     AssistantPageContext,
 )
-from app.modules.admin.application.company_settings_service import get_effective_assistant_api_key
+from app.modules.admin.application.company_settings_service import get_effective_assistant_model_config
 from app.modules.admin.application.platform_service import PlatformService
 from app.modules.audit.application.audit_log_service import log_audit_event
 from app.modules.catalog.domain.color_group import ColorGroup
@@ -55,6 +55,11 @@ from app.modules.sales.domain.sales_exchange import SalesExchangeOrder
 from app.modules.sales.domain.sales_return import SalesReturnOrder
 from app.modules.sales.domain.stock_out import StockOutOrder
 from app.shared.config.settings import settings
+from app.shared.llm import (
+    AssistantModelConfig,
+    anthropic_messages_endpoint,
+    chat_completions_endpoint,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -350,6 +355,7 @@ BUSINESS_DRAFT_CONTEXT_TOOLS: set[str] = {
 class DashScopeMainAgentClient:
     def __init__(self, api_key: str | None = None) -> None:
         self.api_key = api_key
+        self.config: AssistantModelConfig | None = None
 
     async def classify(
         self,
@@ -360,46 +366,105 @@ class DashScopeMainAgentClient:
         conversation_history: list[AssistantConversationTurn] | None = None,
         active_task_context: Any | None = None,
     ) -> MainAgentDecision:
-        api_key = self.api_key
+        config = self._effective_config()
+        api_key = config.api_key
         if (
             not settings.ASSISTANT_MAIN_AGENT_ENABLED
             or not api_key
-            or not settings.ASSISTANT_MAIN_AGENT_MODEL
+            or not config.model
         ):
             raise RuntimeError("main agent model is not configured")
 
+        messages = _build_main_agent_messages(
+            message=message,
+            has_images=has_images,
+            runtime_context=runtime_context,
+            conversation_history=conversation_history,
+            active_task_context=active_task_context,
+        )
+        if config.protocol == "anthropic":
+            content = await self._post_anthropic_messages(
+                config=config,
+                messages=messages,
+                temperature=0,
+                max_tokens=260,
+            )
+        else:
+            content = await self._post_openai_compatible_chat(
+                config=config,
+                messages=messages,
+                temperature=0,
+                max_tokens=260,
+            )
+        parsed = _parse_json_object_from_text(content)
+        return _build_main_agent_decision_from_payload(
+            parsed,
+            model=config.model,
+        )
+
+    async def _post_openai_compatible_chat(
+        self,
+        *,
+        config: AssistantModelConfig,
+        messages: list[dict[str, str]],
+        temperature: float,
+        max_tokens: int,
+    ) -> str:
         payload = {
-            "model": settings.ASSISTANT_MAIN_AGENT_MODEL,
-            "messages": _build_main_agent_messages(
-                message=message,
-                has_images=has_images,
-                runtime_context=runtime_context,
-                conversation_history=conversation_history,
-                active_task_context=active_task_context,
-            ),
-            "temperature": 0,
-            "max_tokens": 260,
+            "model": config.model,
+            "messages": messages,
+            "temperature": temperature,
+            "max_tokens": max_tokens,
         }
-        endpoint = settings.DASHSCOPE_BASE_URL.rstrip("/") + "/chat/completions"
+        endpoint = chat_completions_endpoint(config.base_url)
         timeout = httpx.Timeout(settings.ASSISTANT_MAIN_AGENT_TIMEOUT_SECONDS)
 
         async with httpx.AsyncClient(timeout=timeout) as client:
             response = await client.post(
                 endpoint,
                 headers={
-                    "Authorization": f"Bearer {api_key}",
+                    "Authorization": f"Bearer {config.api_key}",
                     "Content-Type": "application/json",
                 },
                 json=payload,
             )
             response.raise_for_status()
 
-        content = _extract_assistant_message_content(response.json())
-        parsed = _parse_json_object_from_text(content)
-        return _build_main_agent_decision_from_payload(
-            parsed,
-            model=settings.ASSISTANT_MAIN_AGENT_MODEL,
-        )
+        return _extract_assistant_message_content(response.json())
+
+    async def _post_anthropic_messages(
+        self,
+        *,
+        config: AssistantModelConfig,
+        messages: list[dict[str, str]],
+        temperature: float,
+        max_tokens: int,
+    ) -> str:
+        system, anthropic_messages = _to_anthropic_messages(messages)
+        payload: dict[str, Any] = {
+            "model": config.model,
+            "messages": anthropic_messages,
+            "temperature": temperature,
+            "max_tokens": max_tokens,
+        }
+        if system:
+            payload["system"] = system
+        endpoint = anthropic_messages_endpoint(config.base_url)
+        timeout = httpx.Timeout(settings.ASSISTANT_MAIN_AGENT_TIMEOUT_SECONDS)
+
+        async with httpx.AsyncClient(timeout=timeout) as client:
+            response = await client.post(
+                endpoint,
+                headers={
+                    "x-api-key": config.api_key or "",
+                    "anthropic-version": "2023-06-01",
+                    "Content-Type": "application/json",
+                },
+                json=payload,
+            )
+            response.raise_for_status()
+
+        return _extract_anthropic_message_content(response.json())
 
     async def reply_general(
         self,
@@ -407,41 +472,48 @@ class DashScopeMainAgentClient:
         message: str,
         conversation_history: list[AssistantConversationTurn] | None = None,
     ) -> str:
-        api_key = self.api_key
+        config = self._effective_config()
+        api_key = config.api_key
         if (
             not settings.ASSISTANT_MAIN_AGENT_ENABLED
             or not api_key
-            or not settings.ASSISTANT_MAIN_AGENT_MODEL
+            or not config.model
         ):
             raise RuntimeError("main agent model is not configured")
 
-        payload = {
-            "model": settings.ASSISTANT_MAIN_AGENT_MODEL,
-            "messages": _build_general_reply_messages(
-                message=message,
-                conversation_history=conversation_history,
-            ),
-            "temperature": 0.2,
-            "max_tokens": 500,
-        }
-        endpoint = settings.DASHSCOPE_BASE_URL.rstrip("/") + "/chat/completions"
-        timeout = httpx.Timeout(settings.ASSISTANT_MAIN_AGENT_TIMEOUT_SECONDS)
-
-        async with httpx.AsyncClient(timeout=timeout) as client:
-            response = await client.post(
-                endpoint,
-                headers={
-                    "Authorization": f"Bearer {api_key}",
-                    "Content-Type": "application/json",
-                },
-                json=payload,
+        messages = _build_general_reply_messages(
+            message=message,
+            conversation_history=conversation_history,
+        )
+        if config.protocol == "anthropic":
+            content = await self._post_anthropic_messages(
+                config=config,
+                messages=messages,
+                temperature=0.2,
+                max_tokens=500,
             )
-            response.raise_for_status()
+        else:
+            content = await self._post_openai_compatible_chat(
+                config=config,
+                messages=messages,
+                temperature=0.2,
+                max_tokens=500,
+            )
 
-        content = _extract_assistant_message_content(response.json())
         if not content:
             raise RuntimeError("main agent model returned empty content")
         return content
+
+    def _effective_config(self) -> AssistantModelConfig:
+        if self.config is not None:
+            return self.config
+        return AssistantModelConfig(
+            api_key=self.api_key,
+            provider="dashscope",
+            base_url=settings.ASSISTANT_MAIN_AGENT_BASE_URL or settings.DASHSCOPE_BASE_URL,
+            model=settings.ASSISTANT_MAIN_AGENT_MODEL,
+            protocol="openai_compatible",
+        )
 
 
 class MainAgentService:
@@ -579,8 +651,9 @@ class MainAgentService:
             return await self.main_agent_client.classify(message=message, has_images=has_images)
 
     async def _configure_main_agent_client(self) -> None:
-        api_key = await get_effective_assistant_api_key(self.db, owner_user_id=self.owner_user_id)
-        setattr(self.main_agent_client, "api_key", api_key)
+        config = await get_effective_assistant_model_config(self.db, owner_user_id=self.owner_user_id)
+        setattr(self.main_agent_client, "api_key", config.api_key)
+        setattr(self.main_agent_client, "config", config)
 
     async def _remember_conversation_turns(
         self,
@@ -13554,6 +13627,40 @@ def _extract_assistant_message_content(body: dict[str, Any]) -> str | None:
         return None
     content = message.get("content")
     return content.strip() if isinstance(content, str) else None
+
+
+def _extract_anthropic_message_content(body: dict[str, Any]) -> str | None:
+    content = body.get("content")
+    if not isinstance(content, list):
+        return None
+    parts: list[str] = []
+    for item in content:
+        if not isinstance(item, dict):
+            continue
+        if item.get("type") == "text" and isinstance(item.get("text"), str):
+            parts.append(item["text"])
+    value = "\n".join(part.strip() for part in parts if part.strip())
+    return value or None
+
+
+def _to_anthropic_messages(messages: list[dict[str, str]]) -> tuple[str | None, list[dict[str, str]]]:
+    system_parts: list[str] = []
+    converted: list[dict[str, str]] = []
+    for message in messages:
+        role = message.get("role")
+        content = message.get("content")
+        if not isinstance(content, str) or not content.strip():
+            continue
+        if role == "system":
+            system_parts.append(content)
+            continue
+        converted.append(
+            {
+                "role": "assistant" if role == "assistant" else "user",
+                "content": content,
+            }
+        )
+    return ("\n\n".join(system_parts) or None), converted
 
 
 def _parse_json_object_from_text(value: str | None) -> dict[str, Any]:

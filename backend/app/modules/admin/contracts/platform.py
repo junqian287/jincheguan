@@ -5,6 +5,7 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from app.modules.identity.contracts.user import CompanyAccessStatus, CompanyAccessSummary, UserStatus
+from app.shared.llm import AssistantProvider
 
 
 class PlatformCompanyCreate(BaseModel):
@@ -45,11 +46,14 @@ class PlatformAdminPasswordReset(BaseModel):
 
 class PlatformCompanyAssistantKeyUpdate(BaseModel):
     assistant_api_key: str | None = Field(default=None, max_length=500)
+    assistant_provider: AssistantProvider | None = None
+    assistant_base_url: str | None = Field(default=None, max_length=300)
+    assistant_model: str | None = Field(default=None, max_length=120)
     clear_assistant_api_key: bool = False
 
-    @field_validator("assistant_api_key")
+    @field_validator("assistant_api_key", "assistant_base_url", "assistant_model")
     @classmethod
-    def normalize_assistant_api_key(cls, value: str | None) -> str | None:
+    def normalize_optional_text(cls, value: str | None) -> str | None:
         if value is None:
             return None
         stripped = value.strip()
@@ -58,11 +62,14 @@ class PlatformCompanyAssistantKeyUpdate(BaseModel):
 
 class PlatformCompanyAssistantKeyTest(BaseModel):
     assistant_api_key: str | None = Field(default=None, max_length=500)
+    assistant_provider: AssistantProvider | None = None
+    assistant_base_url: str | None = Field(default=None, max_length=300)
+    assistant_model: str | None = Field(default=None, max_length=120)
     use_saved_key: bool = False
 
-    @field_validator("assistant_api_key")
+    @field_validator("assistant_api_key", "assistant_base_url", "assistant_model")
     @classmethod
-    def normalize_assistant_api_key(cls, value: str | None) -> str | None:
+    def normalize_optional_text(cls, value: str | None) -> str | None:
         if value is None:
             return None
         stripped = value.strip()
@@ -77,6 +84,9 @@ class PlatformCompanyAssistantKeyTestOut(BaseModel):
 class PlatformCompanyAssistantKeyOut(BaseModel):
     configured: bool = False
     preview: str | None = None
+    provider: AssistantProvider = "dashscope"
+    base_url: str | None = None
+    model: str | None = None
     source: Literal["company_settings", "none"] = "none"
 
 

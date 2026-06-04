@@ -72,6 +72,7 @@ class Settings(BaseSettings):
     ALIYUN_OCR_IMAGE_MAX_BYTES: int = 10 * 1024 * 1024
     DASHSCOPE_API_KEY: str | None = None
     DASHSCOPE_BASE_URL: str = "https://dashscope.aliyuncs.com/compatible-mode/v1"
+    ASSISTANT_MAIN_AGENT_BASE_URL: str | None = None
     ASSISTANT_MAIN_AGENT_ENABLED: bool = True
     ASSISTANT_MAIN_AGENT_MODEL: str | None = "qwen-plus-latest"
     ASSISTANT_MAIN_AGENT_TIMEOUT_SECONDS: float = 10.0
@@ -123,6 +124,7 @@ class Settings(BaseSettings):
         "ALIYUN_OCR_ENDPOINT",
         "DASHSCOPE_API_KEY",
         "DASHSCOPE_BASE_URL",
+        "ASSISTANT_MAIN_AGENT_BASE_URL",
         "ASSISTANT_MAIN_AGENT_MODEL",
         "VIN_OCR_ASSIST_MODEL",
     )
@@ -195,6 +197,7 @@ class Settings(BaseSettings):
             "ALIYUN_OCR_ACCESS_KEY_ID": self.ALIYUN_OCR_ACCESS_KEY_ID,
             "ALIYUN_OCR_ACCESS_KEY_SECRET": self.ALIYUN_OCR_ACCESS_KEY_SECRET,
             "DASHSCOPE_API_KEY": self.DASHSCOPE_API_KEY,
+            "ASSISTANT_MAIN_AGENT_BASE_URL": self.ASSISTANT_MAIN_AGENT_BASE_URL,
         }
         for field_name, field_value in placeholder_fields.items():
             if _has_template_placeholder(field_value):

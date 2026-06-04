@@ -11,11 +11,13 @@ import {
   Loader2,
   Plus,
   Search,
+  Trash2,
 } from "lucide-react";
 import { toast } from "sonner";
 import { PortalDropdown } from "@/shared/ui";
 import {
   useCreatePlatformCompany,
+  useDeletePlatformCompany,
   usePlatformCompanies,
   usePlatformCompanyAssistantKey,
   useResetPlatformCompanyAdminPassword,
@@ -24,18 +26,70 @@ import {
   useUpdatePlatformCompanyAssistantKey,
 } from "@/features/platform/usePlatformCompanies";
 import type {
+  AssistantProvider,
   PlatformCompany,
+  PlatformCompanyAssistantKeyPayload,
+  PlatformCompanyAssistantKeyTestPayload,
   PlatformCompanyAssistantKeyTestResult,
 } from "@/features/platform/types";
 import type { CompanyAccessStatus } from "@/shared/auth/types/user";
 
 const ACCESS_STATUSES: CompanyAccessStatus[] = ["试用", "正式", "停用"];
 const DEFAULT_PASSWORD = "Owner-pass-2026";
+const ASSISTANT_PROVIDER_OPTIONS: Array<{
+  value: AssistantProvider;
+  label: string;
+  defaultBaseUrl: string;
+  defaultModel: string;
+}> = [
+  {
+    value: "dashscope",
+    label: "通义 / DashScope",
+    defaultBaseUrl: "https://dashscope.aliyuncs.com/compatible-mode/v1",
+    defaultModel: "qwen-plus-latest",
+  },
+  {
+    value: "deepseek",
+    label: "DeepSeek",
+    defaultBaseUrl: "https://api.deepseek.com",
+    defaultModel: "deepseek-v4-flash",
+  },
+  {
+    value: "kimi",
+    label: "Kimi / Moonshot",
+    defaultBaseUrl: "https://api.moonshot.cn/v1",
+    defaultModel: "kimi-k2.5",
+  },
+  {
+    value: "claude",
+    label: "Claude / Anthropic",
+    defaultBaseUrl: "https://api.anthropic.com",
+    defaultModel: "claude-sonnet-4-6",
+  },
+  {
+    value: "custom_openai",
+    label: "自定义 OpenAI-compatible",
+    defaultBaseUrl: "",
+    defaultModel: "",
+  },
+];
+const ASSISTANT_PROVIDER_LABELS: Record<AssistantProvider, string> = {
+  dashscope: "通义",
+  deepseek: "DeepSeek",
+  kimi: "Kimi",
+  claude: "Claude",
+  custom_openai: "自定义",
+};
 
-type DialogMode = "create" | "edit" | "reset" | "key";
+type DialogMode = "create" | "edit" | "reset" | "key" | "delete";
 type DialogState =
   | { open: false; mode: DialogMode; company: null }
   | { open: true; mode: DialogMode; company: PlatformCompany | null };
+type AssistantModelForm = {
+  provider: AssistantProvider;
+  baseUrl: string;
+  model: string;
+};
 
 interface CompanyFormState {
   companyName: string;
@@ -73,13 +127,21 @@ function getAccessTone(status: CompanyAccessStatus) {
   return "pill pill-warning";
 }
 
+function getAssistantProviderDefaults(provider: AssistantProvider) {
+  return (
+    ASSISTANT_PROVIDER_OPTIONS.find((item) => item.value === provider) ??
+    ASSISTANT_PROVIDER_OPTIONS[0]
+  );
+}
+
 function getKeyStatusLabel(company: PlatformCompany) {
+  const providerLabel = ASSISTANT_PROVIDER_LABELS[company.assistant_key.provider];
   if (company.assistant_key.configured) {
     return company.assistant_key.preview
-      ? `专属 Key ${company.assistant_key.preview}`
-      : "专属 Key";
+      ? `${providerLabel} ${company.assistant_key.preview}`
+      : `${providerLabel} 已配置`;
   }
-  return "未配置";
+  return `${providerLabel} 未配置`;
 }
 
 function getKeyStatusTone(company: PlatformCompany) {
@@ -94,6 +156,7 @@ export function CompaniesPage() {
   const { data, isLoading } = usePlatformCompanies(search);
   const createMutation = useCreatePlatformCompany();
   const updateMutation = useUpdatePlatformCompany();
+  const deleteMutation = useDeletePlatformCompany();
   const resetPasswordMutation = useResetPlatformCompanyAdminPassword();
   const updateKeyMutation = useUpdatePlatformCompanyAssistantKey();
   const testKeyMutation = useTestPlatformCompanyAssistantKey();
@@ -145,10 +208,31 @@ export function CompaniesPage() {
     setDialog({ open: false, mode: "create", company: null });
   }
 
-  async function handleKeySubmit(company: PlatformCompany, key: string, clear: boolean) {
+  async function handleDelete(company: PlatformCompany) {
+    await deleteMutation.mutateAsync(company.id);
+    setDialog({ open: false, mode: "create", company: null });
+  }
+
+  async function handleKeySubmit(
+    company: PlatformCompany,
+    key: string,
+    clear: boolean,
+    config: AssistantModelForm
+  ) {
+    const normalizedKey = key.trim();
+    const payload: PlatformCompanyAssistantKeyPayload = {
+      assistant_provider: config.provider,
+      assistant_base_url: config.baseUrl || null,
+      assistant_model: config.model || null,
+    };
+    if (clear) {
+      payload.clear_assistant_api_key = true;
+    } else if (normalizedKey) {
+      payload.assistant_api_key = normalizedKey;
+    }
     await updateKeyMutation.mutateAsync({
       id: company.id,
-      payload: clear ? { clear_assistant_api_key: true } : { assistant_api_key: key.trim() },
+      payload,
     });
     setDialog({ open: false, mode: "create", company: null });
   }
@@ -156,13 +240,23 @@ export function CompaniesPage() {
   async function handleKeyTest(
     company: PlatformCompany,
     key: string,
-    useSavedKey: boolean
+    useSavedKey: boolean,
+    config: AssistantModelForm
   ): Promise<PlatformCompanyAssistantKeyTestResult> {
+    const normalizedKey = key.trim();
+    const payload: PlatformCompanyAssistantKeyTestPayload = {
+      assistant_provider: config.provider,
+      assistant_base_url: config.baseUrl || null,
+      assistant_model: config.model || null,
+    };
+    if (normalizedKey) {
+      payload.assistant_api_key = normalizedKey;
+    } else {
+      payload.use_saved_key = useSavedKey;
+    }
     return await testKeyMutation.mutateAsync({
       id: company.id,
-      payload: key.trim()
-        ? { assistant_api_key: key.trim() }
-        : { use_saved_key: useSavedKey },
+      payload,
     });
   }
 
@@ -317,6 +411,15 @@ export function CompaniesPage() {
                             >
                               重置管理员
                             </button>
+                            <button
+                              type="button"
+                              onClick={() => setDialog({ open: true, mode: "delete", company })}
+                              className="btn-ghost h-7 px-2 text-[12px]"
+                              style={{ color: "var(--color-danger)" }}
+                            >
+                              <Trash2 size={12} />
+                              删除
+                            </button>
                           </div>
                         </TD>
                       </tr>
@@ -329,7 +432,7 @@ export function CompaniesPage() {
         </div>
       </div>
 
-      {dialog.open && dialog.mode !== "key" ? (
+      {dialog.open && dialog.mode !== "key" && dialog.mode !== "delete" ? (
         <CompanyFormDialog
           mode={dialog.mode}
           company={dialog.company}
@@ -348,6 +451,14 @@ export function CompaniesPage() {
           onTest={handleKeyTest}
         />
       ) : null}
+      {dialog.open && dialog.mode === "delete" && dialog.company ? (
+        <DeleteCompanyDialog
+          company={dialog.company}
+          busy={deleteMutation.isPending}
+          onClose={() => setDialog({ open: false, mode: "create", company: null })}
+          onConfirm={handleDelete}
+        />
+      ) : null}
     </div>
   );
 }
@@ -359,7 +470,7 @@ function CompanyFormDialog({
   onClose,
   onSubmit,
 }: {
-  mode: Exclude<DialogMode, "key">;
+  mode: Exclude<DialogMode, "key" | "delete">;
   company: PlatformCompany | null;
   busy: boolean;
   onClose: () => void;
@@ -438,7 +549,10 @@ function CompanyFormDialog({
     });
   }
 
-  const titleMap: Record<Exclude<DialogMode, "key">, { title: string; description: string }> = {
+  const titleMap: Record<
+    Exclude<DialogMode, "key" | "delete">,
+    { title: string; description: string }
+  > = {
     create: {
       title: "创建客户公司",
       description: "新客户由平台创建公司主体和首个超级管理员账号。",
@@ -613,6 +727,78 @@ function CompanyFormDialog({
   );
 }
 
+function DeleteCompanyDialog({
+  company,
+  busy,
+  onClose,
+  onConfirm,
+}: {
+  company: PlatformCompany;
+  busy: boolean;
+  onClose: () => void;
+  onConfirm: (company: PlatformCompany) => Promise<void>;
+}) {
+  const expectedName = (company.company_name || company.username).trim();
+  const [confirmText, setConfirmText] = useState("");
+  const canConfirm = confirmText.trim() === expectedName;
+
+  function handleConfirm() {
+    if (!canConfirm) {
+      toast.error("请输入完整公司名称");
+      return;
+    }
+    void onConfirm(company);
+  }
+
+  return (
+    <Modal onClose={onClose} maxWidth="max-w-lg">
+      <div className="flex items-start gap-3 border-b border-[var(--color-hairline)] px-6 py-5">
+        <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-md bg-[var(--color-danger-wash)] text-[var(--color-danger)]">
+          <Trash2 size={18} />
+        </div>
+        <div className="min-w-0">
+          <h2 className="text-[22px] font-medium tracking-tight">删除客户公司</h2>
+          <p className="mt-1.5 truncate text-[12px] text-[var(--color-ink-muted)]">
+            {expectedName}
+          </p>
+        </div>
+      </div>
+
+      <div className="px-6 py-5">
+        <div className="flex gap-3 rounded-md border border-[var(--color-danger)] bg-[var(--color-danger-wash)] p-3 text-[12px] leading-5 text-[var(--color-danger)]">
+          <AlertTriangle size={16} className="mt-0.5 shrink-0" />
+          只允许删除未产生业务数据的客户公司。已有业务数据时，请改为停用。
+        </div>
+
+        <Field label="确认公司名称" className="mt-4" required>
+          <input
+            value={confirmText}
+            onChange={(event) => setConfirmText(event.target.value)}
+            className="input-ink w-full"
+            placeholder={expectedName}
+          />
+        </Field>
+
+        <div className="mt-6 flex justify-end gap-2 border-t border-[var(--color-hairline)] pt-4">
+          <button type="button" onClick={onClose} className="btn-outline">
+            取消
+          </button>
+          <button
+            type="button"
+            onClick={handleConfirm}
+            disabled={busy || !canConfirm}
+            className="btn-ink disabled:opacity-60"
+            style={{ backgroundColor: "var(--color-danger)" }}
+          >
+            {busy ? <Loader2 size={14} className="animate-spin" /> : null}
+            确认删除
+          </button>
+        </div>
+      </div>
+    </Modal>
+  );
+}
+
 function AssistantKeyDialog({
   company,
   busy,
@@ -625,36 +811,91 @@ function AssistantKeyDialog({
   busy: boolean;
   testing: boolean;
   onClose: () => void;
-  onSubmit: (company: PlatformCompany, key: string, clear: boolean) => Promise<void>;
+  onSubmit: (
+    company: PlatformCompany,
+    key: string,
+    clear: boolean,
+    config: AssistantModelForm
+  ) => Promise<void>;
   onTest: (
     company: PlatformCompany,
     key: string,
-    useSavedKey: boolean
+    useSavedKey: boolean,
+    config: AssistantModelForm
   ) => Promise<PlatformCompanyAssistantKeyTestResult>;
 }) {
   const { data, isLoading } = usePlatformCompanyAssistantKey(company.id, true);
   const [key, setKey] = useState("");
+  const [provider, setProvider] = useState<AssistantProvider>(company.assistant_key.provider);
+  const [baseUrl, setBaseUrl] = useState(company.assistant_key.base_url ?? "");
+  const [model, setModel] = useState(company.assistant_key.model ?? "");
   const [clear, setClear] = useState(false);
   const [testResult, setTestResult] = useState<PlatformCompanyAssistantKeyTestResult | null>(null);
-  const canSubmit = clear || key.trim().length > 0;
   const status = data ?? company.assistant_key;
+  const providerDefaults = getAssistantProviderDefaults(provider);
+  const normalizedConfig: AssistantModelForm = {
+    provider,
+    baseUrl: baseUrl.trim(),
+    model: model.trim(),
+  };
+  const configChanged =
+    provider !== status.provider ||
+    normalizedConfig.baseUrl !== (status.base_url ?? "").trim() ||
+    normalizedConfig.model !== (status.model ?? "").trim();
+  const canSubmit = clear || key.trim().length > 0 || configChanged;
   const canTestSavedKey = !key.trim() && status.configured && !isLoading;
   const canTest = !clear && (key.trim().length > 0 || canTestSavedKey);
 
   useEffect(() => {
+    const nextStatus = data ?? company.assistant_key;
+    const nextDefaults = getAssistantProviderDefaults(nextStatus.provider);
     setKey("");
+    setProvider(nextStatus.provider);
+    setBaseUrl(nextStatus.base_url ?? nextDefaults.defaultBaseUrl);
+    setModel(nextStatus.model ?? nextDefaults.defaultModel);
     setClear(false);
     setTestResult(null);
-  }, [company.id]);
+  }, [company.assistant_key, company.id, data]);
+
+  function handleProviderChange(nextProvider: AssistantProvider) {
+    const nextDefaults = getAssistantProviderDefaults(nextProvider);
+    setProvider(nextProvider);
+    setBaseUrl(nextDefaults.defaultBaseUrl);
+    setModel(nextDefaults.defaultModel);
+    setTestResult(null);
+  }
+
+  function validateModelConfig() {
+    if (provider === "custom_openai" && !normalizedConfig.baseUrl) {
+      toast.error("自定义模型请填写 Base URL");
+      return false;
+    }
+    if (provider === "custom_openai" && !normalizedConfig.model) {
+      toast.error("自定义模型请填写模型名称");
+      return false;
+    }
+    return true;
+  }
+
+  function handleSave() {
+    if (!validateModelConfig()) return;
+    void onSubmit(company, key, clear, normalizedConfig);
+  }
 
   async function handleTest() {
+    if (!validateModelConfig()) return;
     const normalizedKey = key.trim();
     if (!normalizedKey && !status.configured) {
       setTestResult({ ok: false, message: "请先填写 Agent Key" });
       return;
     }
     try {
-      const result = await onTest(company, normalizedKey, !normalizedKey && status.configured);
+      const result = await onTest(
+        company,
+        normalizedKey,
+        !normalizedKey && status.configured,
+        normalizedConfig
+      );
       setTestResult(result);
     } catch (err) {
       const message = err instanceof Error ? err.message : "连通性测试失败";
@@ -664,7 +905,7 @@ function AssistantKeyDialog({
   }
 
   return (
-    <Modal onClose={onClose} maxWidth="max-w-lg">
+    <Modal onClose={onClose} maxWidth="max-w-2xl">
       <div className="flex items-start gap-3 border-b border-[var(--color-hairline)] px-6 py-5">
         <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-md bg-[var(--color-accent-wash)] text-[var(--color-accent-pressed)]">
           <KeyRound size={18} />
@@ -696,9 +937,50 @@ function AssistantKeyDialog({
                 : "未配置"}
             </span>
           )}
+          <span className="pill">{ASSISTANT_PROVIDER_LABELS[status.provider]}</span>
+          {status.model ? <span className="pill">{status.model}</span> : null}
         </div>
 
-        <Field label="新的 DashScope API Key">
+        <div className="grid gap-4 md:grid-cols-2">
+          <Field label="模型供应商">
+            <select
+              value={provider}
+              onChange={(event) => handleProviderChange(event.target.value as AssistantProvider)}
+              className="input-ink w-full"
+            >
+              {ASSISTANT_PROVIDER_OPTIONS.map((option) => (
+                <option key={option.value} value={option.value}>
+                  {option.label}
+                </option>
+              ))}
+            </select>
+          </Field>
+          <Field label="模型名称">
+            <input
+              value={model}
+              onChange={(event) => {
+                setModel(event.target.value);
+                setTestResult(null);
+              }}
+              className="input-ink w-full font-mono"
+              placeholder={providerDefaults.defaultModel || "如 gpt-4o-mini"}
+            />
+          </Field>
+        </div>
+
+        <Field label="Base URL" className="mt-4">
+          <input
+            value={baseUrl}
+            onChange={(event) => {
+              setBaseUrl(event.target.value);
+              setTestResult(null);
+            }}
+            className="input-ink w-full font-mono"
+            placeholder={providerDefaults.defaultBaseUrl || "https://example.com/v1"}
+          />
+        </Field>
+
+        <Field label="Agent API Key" className="mt-4">
           <input
             value={key}
             onChange={(event) => {
@@ -737,7 +1019,7 @@ function AssistantKeyDialog({
                 setTestResult(null);
               }}
             />
-            清空后台保存的 Agent Key
+            清空后台保存的 Agent Key（保留模型配置）
           </label>
         ) : null}
 
@@ -756,12 +1038,12 @@ function AssistantKeyDialog({
           </button>
           <button
             type="button"
-            onClick={() => void onSubmit(company, key, clear)}
+            onClick={handleSave}
             disabled={busy || !canSubmit}
             className="btn-ink disabled:opacity-60"
           >
             {busy ? <Loader2 size={14} className="animate-spin" /> : null}
-            保存 Key
+            保存配置
           </button>
         </div>
       </div>

@@ -18,6 +18,15 @@ from app.shared.security.security import verify_password
 class AuthProviderError(Exception):
     """Raised when an external auth provider rejects or cannot complete a request."""
 
+    def __init__(
+        self,
+        message: str = "Auth provider request failed",
+        *,
+        status_code: int | None = None,
+    ) -> None:
+        super().__init__(message)
+        self.status_code = status_code
+
 
 @dataclass(frozen=True)
 class SupabaseAuthUser:
@@ -177,7 +186,7 @@ class SupabaseAuthProvider:
             raise AuthProviderError("Supabase Auth update has no changes")
         payload = await self._request(
             "PUT",
-            f"/admin/user/{auth_user_id}",
+            f"/admin/users/{auth_user_id}",
             key=self.service_role_key,
             json=body,
         )
@@ -186,7 +195,7 @@ class SupabaseAuthProvider:
     async def delete_user(self, auth_user_id: uuid.UUID) -> None:
         await self._request(
             "DELETE",
-            f"/admin/user/{auth_user_id}",
+            f"/admin/users/{auth_user_id}",
             key=self.service_role_key,
         )
 
@@ -228,7 +237,10 @@ class SupabaseAuthProvider:
             raise AuthProviderError("Supabase Auth request failed") from exc
 
         if response.status_code >= 400:
-            raise AuthProviderError("Supabase Auth rejected the request")
+            raise AuthProviderError(
+                "Supabase Auth rejected the request",
+                status_code=response.status_code,
+            )
         if response.status_code == 204 or not response.content:
             return {}
         try:
