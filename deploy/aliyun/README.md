@@ -5,7 +5,7 @@
 - `backend` 连接阿里云 RDS PostgreSQL。
 - `backend` 通过 S3 兼容接口连接阿里云 OSS，并使用 `S3_ADDRESSING_STYLE=virtual`。
 - `redis` 暂时运行在 ECS 本机 Docker 容器中。
-- `frontend` 和 `backend` 只绑定到 `127.0.0.1`，公网流量由 Nginx 的 `80` 端口转发。
+- `frontend` 和 `backend` 只绑定到 `127.0.0.1`，公网流量由 Nginx 的 `80/443` 端口转发。
 - Docker Hub 在国内 ECS 上可能超时，本部署默认使用 `public.ecr.aws/docker/library/*` 基础镜像。
 
 首次公网 IP 测试只能用于 `ENVIRONMENT=staging`。生产环境必须等域名完成阿里云接入备案、DNS、HTTPS 证书后，再切换为 `ENVIRONMENT=production`、`AUTH_COOKIE_SECURE=true` 和 HTTPS 域名。
@@ -22,7 +22,7 @@
 
 - `/opt/jincheguan/.env`：生产环境变量，只存在服务器，不提交到 Git。
 - `/opt/jincheguan/deploy/aliyun/docker-compose.yml`：ECS 上运行的服务。
-- `/etc/nginx/sites-available/jincheguan`：从 `deploy/aliyun/nginx-http.conf` 复制。
+- `/etc/nginx/sites-available/jincheguan`：由 GitHub Actions 按公网地址渲染 HTTP 或 HTTPS Nginx 配置。
 
 ## 启动
 
@@ -66,7 +66,8 @@ curl -f https://app.example.com/health
 
 - `ALIYUN_ECS_PORT`：SSH 端口，默认 `22`。
 - `ALIYUN_DEPLOY_PATH`：服务器部署目录，默认 `/opt/jincheguan`。
-- `ALIYUN_PUBLIC_BASE_URL`：生产公网健康检查地址，必须是 HTTPS 域名，例如 `https://app.example.com`。
+- `ALIYUN_PUBLIC_BASE_URL`：生产公网健康检查地址。生产应使用 HTTPS 域名，例如 `https://app.example.com`。
+- `ALIYUN_CERTBOT_EMAIL`：可选。配置后 Let’s Encrypt 证书注册使用该邮箱；不配置时 Actions 会用无邮箱模式申请证书。
 
 本机已登录 `gh` 时，可以用下面的命令写入 Secrets：
 
@@ -76,6 +77,16 @@ gh secret set ALIYUN_ECS_USER --body "ecs-user"
 gh secret set ALIYUN_ECS_SSH_PRIVATE_KEY < /Users/qianqian/Downloads/jincheguan-app-01-key.pem
 gh secret set ALIYUN_DEPLOY_PATH --body "/opt/jincheguan"
 gh secret set ALIYUN_PUBLIC_BASE_URL --body "https://app.example.com"
+gh secret set ALIYUN_CERTBOT_EMAIL --body "ops@example.com"
 ```
 
 服务器上的 `/opt/jincheguan/.env` 仍然只保存在 ECS，不会被 GitHub Actions 覆盖或删除。
+
+当 `ALIYUN_PUBLIC_BASE_URL` 以 `https://` 开头时，Actions 会：
+
+1. 先安装一个 HTTP 配置，用于 Let’s Encrypt 的 ACME 验证。
+2. 如果 `/etc/letsencrypt/live/<domain>/` 下没有证书，自动执行 `certbot certonly --webroot` 申请证书。
+3. 渲染 `deploy/aliyun/nginx-https.conf.template`，让 Nginx 监听 `443 ssl`。
+4. 安装证书续期后的 Nginx reload hook。
+
+ECS 安全组和系统防火墙必须放行 `80` 和 `443`。

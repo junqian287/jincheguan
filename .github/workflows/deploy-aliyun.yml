@@ -176,26 +176,79 @@ jobs:
           docker compose --env-file .env -f deploy/aliyun/docker-compose.yml ps
           REMOTE
 
-      - name: Configure HTTP reverse proxy
-        if: ${{ !startsWith(steps.deploy-settings.outputs.public_base_url, 'https://') }}
+      - name: Configure reverse proxy
         shell: bash
         env:
           ALIYUN_ECS_HOST: ${{ secrets.ALIYUN_ECS_HOST }}
           ALIYUN_ECS_USER: ${{ secrets.ALIYUN_ECS_USER }}
           DEPLOY_PORT: ${{ steps.deploy-settings.outputs.deploy_port }}
           DEPLOY_PATH: ${{ steps.deploy-settings.outputs.deploy_path }}
+          PUBLIC_BASE_URL: ${{ steps.deploy-settings.outputs.public_base_url }}
+          ALIYUN_CERTBOT_EMAIL: ${{ secrets.ALIYUN_CERTBOT_EMAIL }}
         run: |
           set -euo pipefail
 
           ssh -i ~/.ssh/aliyun_ecs_key -p "$DEPLOY_PORT" \
             "$ALIYUN_ECS_USER@$ALIYUN_ECS_HOST" \
-            "DEPLOY_PATH='$DEPLOY_PATH' bash -s" <<'REMOTE'
+            "DEPLOY_PATH='$DEPLOY_PATH' PUBLIC_BASE_URL='$PUBLIC_BASE_URL' ALIYUN_CERTBOT_EMAIL='$ALIYUN_CERTBOT_EMAIL' bash -s" <<'REMOTE'
           set -euo pipefail
 
-          sudo install -m 0644 "$DEPLOY_PATH/deploy/aliyun/nginx-http.conf" /etc/nginx/sites-available/jincheguan
+          public_base_url="${PUBLIC_BASE_URL%/}"
+          public_host="${public_base_url#http://}"
+          public_host="${public_host#https://}"
+          public_host="${public_host%%/*}"
+          public_host="${public_host%%:*}"
+          if [ -z "$public_host" ]; then
+            echo "PUBLIC_BASE_URL must contain a host."
+            exit 1
+          fi
+
           sudo mkdir -p /etc/nginx/sites-enabled
           sudo rm -f /etc/nginx/sites-enabled/default
+
+          if [ "${public_base_url#https://}" = "$public_base_url" ]; then
+            sudo install -m 0644 "$DEPLOY_PATH/deploy/aliyun/nginx-http.conf" /etc/nginx/sites-available/jincheguan
+            sudo ln -sf /etc/nginx/sites-available/jincheguan /etc/nginx/sites-enabled/jincheguan
+            sudo nginx -t
+            sudo systemctl reload nginx
+            exit 0
+          fi
+
+          sudo install -d -m 0755 /var/www/html
+          escaped_domain="$(printf '%s' "$public_host" | sed 's/[\/&]/\\&/g')"
+          sed "s/{{DOMAIN}}/${escaped_domain}/g" \
+            "$DEPLOY_PATH/deploy/aliyun/nginx-acme-http.conf.template" \
+            | sudo tee /etc/nginx/sites-available/jincheguan >/dev/null
           sudo ln -sf /etc/nginx/sites-available/jincheguan /etc/nginx/sites-enabled/jincheguan
+          sudo nginx -t
+          sudo systemctl reload nginx
+
+          if ! sudo test -f "/etc/letsencrypt/live/${public_host}/fullchain.pem" \
+            || ! sudo test -f "/etc/letsencrypt/live/${public_host}/privkey.pem"; then
+            if ! command -v certbot >/dev/null 2>&1; then
+              sudo apt-get update
+              sudo apt-get install -y certbot
+            fi
+
+            certbot_args="--webroot -w /var/www/html -d ${public_host} --non-interactive --agree-tos --keep-until-expiring"
+            if [ -n "${ALIYUN_CERTBOT_EMAIL:-}" ]; then
+              certbot_args="${certbot_args} --email ${ALIYUN_CERTBOT_EMAIL}"
+            else
+              certbot_args="${certbot_args} --register-unsafely-without-email"
+            fi
+            sudo certbot certonly ${certbot_args}
+          fi
+
+          sed "s/{{DOMAIN}}/${escaped_domain}/g" \
+            "$DEPLOY_PATH/deploy/aliyun/nginx-https.conf.template" \
+            | sudo tee /etc/nginx/sites-available/jincheguan >/dev/null
+          sudo ln -sf /etc/nginx/sites-available/jincheguan /etc/nginx/sites-enabled/jincheguan
+          sudo install -d -m 0755 /etc/letsencrypt/renewal-hooks/deploy
+          sudo tee /etc/letsencrypt/renewal-hooks/deploy/reload-nginx.sh >/dev/null <<'HOOK'
+          #!/bin/sh
+          systemctl reload nginx
+          HOOK
+          sudo chmod 755 /etc/letsencrypt/renewal-hooks/deploy/reload-nginx.sh
           sudo nginx -t
           sudo systemctl reload nginx
           REMOTE
