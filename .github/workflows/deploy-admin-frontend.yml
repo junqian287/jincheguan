@@ -43,6 +43,9 @@ jobs:
           ADMIN_ECS_PORT: ${{ secrets.ADMIN_ECS_PORT }}
           ADMIN_DEPLOY_PATH: ${{ secrets.ADMIN_DEPLOY_PATH }}
           ADMIN_PUBLIC_BASE_URL: ${{ secrets.ADMIN_PUBLIC_BASE_URL }}
+          ADMIN_API_PROXY_ORIGIN: ${{ secrets.ADMIN_API_PROXY_ORIGIN }}
+          ALIYUN_PUBLIC_BASE_URL: ${{ secrets.ALIYUN_PUBLIC_BASE_URL }}
+          ALIYUN_ECS_HOST: ${{ secrets.ALIYUN_ECS_HOST }}
         run: |
           set -euo pipefail
 
@@ -61,11 +64,30 @@ jobs:
           deploy_port="${ADMIN_ECS_PORT:-22}"
           deploy_path="${ADMIN_DEPLOY_PATH:-/opt/jincheguan-admin}"
           public_base_url="${ADMIN_PUBLIC_BASE_URL:-}"
+          main_app_origin="${ADMIN_API_PROXY_ORIGIN:-${ALIYUN_PUBLIC_BASE_URL:-}}"
+          if [ -z "$main_app_origin" ] && [ -n "${ALIYUN_ECS_HOST:-}" ]; then
+            main_app_origin="http://${ALIYUN_ECS_HOST}"
+          fi
+          main_app_origin="${main_app_origin%/}"
+
+          if [ -z "$main_app_origin" ]; then
+            echo "::error title=Missing API proxy origin::ADMIN_API_PROXY_ORIGIN, ALIYUN_PUBLIC_BASE_URL, or ALIYUN_ECS_HOST is required."
+            exit 1
+          fi
+
+          case "$main_app_origin" in
+            http://*|https://*) ;;
+            *)
+              echo "::error title=Invalid API proxy origin::ADMIN_API_PROXY_ORIGIN must start with http:// or https://."
+              exit 1
+              ;;
+          esac
 
           {
             echo "deploy_port=${deploy_port}"
             echo "deploy_path=${deploy_path}"
             echo "public_base_url=${public_base_url}"
+            echo "main_app_origin=${main_app_origin}"
           } >> "$GITHUB_OUTPUT"
 
       - name: Prepare SSH
@@ -145,6 +167,52 @@ jobs:
           docker compose --env-file .env -f deploy/admin-frontend/docker-compose.yml ps
           REMOTE
 
+      - name: Configure admin reverse proxy
+        shell: bash
+        env:
+          ADMIN_ECS_HOST: ${{ secrets.ADMIN_ECS_HOST }}
+          ADMIN_ECS_USER: ${{ secrets.ADMIN_ECS_USER }}
+          DEPLOY_PORT: ${{ steps.deploy-settings.outputs.deploy_port }}
+          DEPLOY_PATH: ${{ steps.deploy-settings.outputs.deploy_path }}
+          PUBLIC_BASE_URL: ${{ steps.deploy-settings.outputs.public_base_url }}
+          MAIN_APP_ORIGIN: ${{ steps.deploy-settings.outputs.main_app_origin }}
+        run: |
+          set -euo pipefail
+
+          admin_domain="${PUBLIC_BASE_URL#http://}"
+          admin_domain="${admin_domain#https://}"
+          admin_domain="${admin_domain%%/*}"
+          admin_domain="${admin_domain%%:*}"
+          admin_domain="${admin_domain:-$ADMIN_ECS_HOST}"
+
+          ssh -i ~/.ssh/admin_ecs_key -p "$DEPLOY_PORT" \
+            "$ADMIN_ECS_USER@$ADMIN_ECS_HOST" \
+            "DEPLOY_PATH='$DEPLOY_PATH' ADMIN_DOMAIN='$admin_domain' MAIN_APP_ORIGIN='$MAIN_APP_ORIGIN' bash -s" <<'REMOTE'
+          set -euo pipefail
+
+          cd "$DEPLOY_PATH"
+          sudo mkdir -p /var/www/html /etc/nginx/sites-available /etc/nginx/sites-enabled
+
+          template="deploy/admin-frontend/nginx-http.conf.template"
+          if sudo test -f "/etc/letsencrypt/live/${ADMIN_DOMAIN}/fullchain.pem" \
+            && sudo test -f "/etc/letsencrypt/live/${ADMIN_DOMAIN}/privkey.pem"; then
+            template="deploy/admin-frontend/nginx.conf.template"
+          fi
+
+          escaped_admin_domain="$(printf '%s' "$ADMIN_DOMAIN" | sed 's/[\/&]/\\&/g')"
+          escaped_main_app_origin="$(printf '%s' "$MAIN_APP_ORIGIN" | sed 's/[\/&]/\\&/g')"
+          sed \
+            -e "s/{{ADMIN_DOMAIN}}/${escaped_admin_domain}/g" \
+            -e "s/{{MAIN_APP_ORIGIN}}/${escaped_main_app_origin}/g" \
+            "$template" \
+            | sudo tee /etc/nginx/sites-available/jincheguan-admin >/dev/null
+
+          sudo rm -f /etc/nginx/sites-enabled/default
+          sudo ln -sf /etc/nginx/sites-available/jincheguan-admin /etc/nginx/sites-enabled/jincheguan-admin
+          sudo nginx -t
+          sudo systemctl reload nginx
+          REMOTE
+
       - name: Verify admin frontend local service
         shell: bash
         env:
@@ -176,6 +244,30 @@ jobs:
           curl -fsSI http://127.0.0.1:3200 | sed -n '1,12p'
           REMOTE
 
+      - name: Verify admin reverse proxy API
+        shell: bash
+        env:
+          ADMIN_ECS_HOST: ${{ secrets.ADMIN_ECS_HOST }}
+          ADMIN_ECS_USER: ${{ secrets.ADMIN_ECS_USER }}
+          DEPLOY_PORT: ${{ steps.deploy-settings.outputs.deploy_port }}
+        run: |
+          set -euo pipefail
+
+          ssh -i ~/.ssh/admin_ecs_key -p "$DEPLOY_PORT" \
+            "$ADMIN_ECS_USER@$ADMIN_ECS_HOST" \
+            "bash -s" <<'REMOTE'
+          set -euo pipefail
+
+          body_file="$(mktemp)"
+          status_code="$(curl -sS -o "$body_file" -w "%{http_code}" http://127.0.0.1/api/v1/auth/me)"
+          cat "$body_file"
+          rm -f "$body_file"
+          if [ "$status_code" != "401" ]; then
+            echo "Expected admin API reverse proxy to return 401 for anonymous /auth/me, got ${status_code}."
+            exit 1
+          fi
+          REMOTE
+
       - name: Verify admin public endpoint
         if: ${{ steps.deploy-settings.outputs.public_base_url != '' }}
         shell: bash
@@ -186,3 +278,12 @@ jobs:
 
           base_url="${PUBLIC_BASE_URL%/}"
           curl -fsSI "$base_url" | sed -n '1,12p'
+
+          body_file="$(mktemp)"
+          status_code="$(curl -sS -o "$body_file" -w "%{http_code}" "$base_url/api/v1/auth/me")"
+          cat "$body_file"
+          rm -f "$body_file"
+          if [ "$status_code" != "401" ]; then
+            echo "Expected admin public API to return 401 for anonymous /auth/me, got ${status_code}."
+            exit 1
+          fi
