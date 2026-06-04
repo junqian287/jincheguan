@@ -18,6 +18,7 @@ from app.modules.procurement.domain.purchase_exchange import PurchaseExchangeOrd
 from app.modules.procurement.domain.purchase_order import PurchaseOrder, PurchaseOrderItem
 from app.modules.procurement.domain.purchase_return import PurchaseReturnOrder, PurchaseReturnOrderItem
 from app.modules.procurement.domain.stock_in import StockInOrder, StockInOrderItem, StockMovement, VehicleUnit
+from app.modules.reporting.domain.profit import ProfitLine
 from app.modules.sales.domain.sales_exchange import SalesExchangeOrder, SalesExchangeOrderItem
 from app.modules.sales.domain.sales_return import SalesReturnOrder, SalesReturnOrderItem
 from app.modules.sales.domain.stock_out import StockOutMovement, StockOutOrder, StockOutOrderItem
@@ -47,6 +48,7 @@ __all__ = [
     "PurchaseExchangeOrderItem",
     "PurchaseReturnOrder",
     "PurchaseReturnOrderItem",
+    "ProfitLine",
     "SalesExchangeOrder",
     "SalesExchangeOrderItem",
     "SalesReturnOrder",

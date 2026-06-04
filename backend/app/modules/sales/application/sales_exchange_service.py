@@ -579,6 +579,9 @@ class SalesExchangeService:
         order.status = "已完成"
         order.confirmed_at = datetime.now(timezone.utc)
         await self._create_difference_financial_record(order)
+        from app.modules.reporting.application.profit_snapshot_service import ProfitSnapshotService
+
+        await ProfitSnapshotService(self.db, self.owner_user_id).refresh_sales_exchange_order(order)
 
     async def _create_difference_financial_record(self, order: SalesExchangeOrder) -> None:
         difference_amount = Decimal(str(order.total_difference_amount or 0))

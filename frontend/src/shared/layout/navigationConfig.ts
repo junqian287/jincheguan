@@ -21,6 +21,7 @@ import {
   Database,
   Palette,
   Sparkles,
+  TrendingUp,
 } from "lucide-react";
 
 export const NAV_ITEM_MAP = {
@@ -32,6 +33,7 @@ export const NAV_ITEM_MAP = {
   stock: { href: "/stock", label: "库存", icon: Warehouse },
   "stock-in": { href: "/stock-in", label: "采购", icon: PackagePlus },
   "vehicle-status": { href: "/vehicle-status", label: "车辆状态", icon: ListChecks },
+  profit: { href: "/profit", label: "利润", icon: TrendingUp },
   finance: { href: "/finance", label: "经营收支", icon: Wallet },
   accounts: { href: "/accounts", label: "资金账户", icon: Wallet },
   "system-users": { href: "/system-users", label: "系统账号", icon: Shield },
@@ -144,6 +146,7 @@ export const DEFAULT_NAV_KEYS = [
   "stock-in",
   "stock-out",
   "vehicle-status",
+  "profit",
   "inspection",
   "finance",
 ] as const;

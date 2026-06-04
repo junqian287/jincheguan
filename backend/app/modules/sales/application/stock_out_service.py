@@ -757,6 +757,9 @@ class StockOutService:
         order.confirmed_at = datetime.now(timezone.utc)
         order.voided_at = None
         await self._create_income_record(order)
+        from app.modules.reporting.application.profit_snapshot_service import ProfitSnapshotService
+
+        await ProfitSnapshotService(self.db, self.owner_user_id).refresh_stock_out_order(order)
 
     async def _load_product_snapshot_map(self, sku_ids: list[uuid.UUID]) -> dict[uuid.UUID, dict]:
         result = await self.db.execute(

@@ -618,6 +618,9 @@ class SalesReturnService:
         order.confirmed_at = datetime.now(timezone.utc)
         order.voided_at = None
         await self._create_refund_payable_record(order)
+        from app.modules.reporting.application.profit_snapshot_service import ProfitSnapshotService
+
+        await ProfitSnapshotService(self.db, self.owner_user_id).refresh_sales_return_order(order)
 
     async def _create_refund_payable_record(self, order: SalesReturnOrder) -> None:
         reference_amount = Decimal(str(order.total_amount or 0))

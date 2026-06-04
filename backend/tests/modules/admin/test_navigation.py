@@ -15,6 +15,7 @@ async def test_list_and_update_navigation_items(client: AsyncClient):
     assert items[0]["key"] == "assistant"
     assert "assistant" in {item["key"] for item in items}
     assert "vehicle-status" in {item["key"] for item in items}
+    assert "profit" in {item["key"] for item in items}
 
     reordered = list(reversed(items))
     update_res = await client.put(

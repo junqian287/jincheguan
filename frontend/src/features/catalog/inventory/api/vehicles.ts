@@ -13,6 +13,8 @@ import { resolvePublicAssetUrl } from "@/shared/lib/assets";
 import { apiClient, buildApiUrl, buildAuthHeaders } from "@/shared/lib/api/client";
 
 const BASE = "/api/v1/vehicles";
+const DECIMAL_FIELDS = ["cost_price", "sale_price", "wholesale_price"] as const;
+const NUMERIC_FIELDS = ["motor_power", ...DECIMAL_FIELDS] as const;
 
 function normalizeVehicleImageUrls(vehicle: Vehicle): Vehicle {
   return {
@@ -51,38 +53,66 @@ export async function fetchVehicles(
   };
 }
 
-function buildPayload(data: VehicleFormValues) {
-  const parseNum = (v: unknown) => {
-    const n = parseFloat(String(v));
-    return isNaN(n) ? undefined : n;
-  };
+function parseOptionalNumber(value: unknown) {
+  if (value === undefined || value === null) return undefined;
+  if (typeof value === "string" && !value.trim()) return undefined;
+  const parsed = parseFloat(String(value));
+  return isNaN(parsed) ? undefined : parsed;
+}
+
+function normalizeNumericFields<T extends Record<string, unknown>>(payload: T) {
+  const next: Record<string, unknown> = { ...payload };
+
+  NUMERIC_FIELDS.forEach((field) => {
+    if (!(field in next)) return;
+    const normalized = parseOptionalNumber(next[field]);
+    if (normalized === undefined) {
+      delete next[field];
+      return;
+    }
+    next[field] = normalized;
+  });
+
+  return next;
+}
+
+export function buildVehicleCreatePayload(data: VehicleFormValues) {
   const productType = data.product_type;
   const batterySpec = data.battery_spec?.trim() ?? "";
   const modelName = data.model_name?.trim() ?? "";
   const compatibleModel = data.compatible_model?.trim() ?? "";
 
-  return {
+  return normalizeNumericFields({
     ...data,
     model_name: productType === "电池" ? batterySpec : modelName,
     color_group_id: productType === "整车" ? data.color_group_id ?? undefined : undefined,
     compatible_model: productType === "配件" ? compatibleModel : undefined,
     vehicle_category: productType === "整车" ? data.vehicle_category ?? undefined : undefined,
     vehicle_type: productType === "整车" ? data.vehicle_type ?? undefined : undefined,
-    motor_power: productType === "整车" ? parseNum(data.motor_power) : undefined,
+    motor_power: productType === "整车" ? data.motor_power : undefined,
     battery_spec: productType === "配件" ? undefined : batterySpec || undefined,
-    cost_price: parseNum(data.cost_price),
-    sale_price: parseNum(data.sale_price),
-    wholesale_price: parseNum(data.wholesale_price),
     skus: productType === "整车"
       ? data.skus.map((sku) => ({
         color: sku.color?.trim() ?? "",
       }))
       : [],
-  };
+  });
+}
+
+export function buildVehicleUpdatePayload(data: Partial<VehicleFormValues>) {
+  const shouldBuildFullPayload = Boolean(
+    data.skus ||
+    data.product_type === "电池"
+  );
+  if (shouldBuildFullPayload) {
+    return buildVehicleCreatePayload(data as VehicleFormValues);
+  }
+
+  return normalizeNumericFields({ ...data });
 }
 
 export async function createVehicle(data: VehicleFormValues): Promise<Vehicle> {
-  const res = await apiClient.post<Vehicle>(BASE, buildPayload(data));
+  const res = await apiClient.post<Vehicle>(BASE, buildVehicleCreatePayload(data));
   return normalizeVehicleImageUrls(res.data);
 }
 
@@ -90,14 +120,7 @@ export async function updateVehicle(
   id: string,
   data: Partial<VehicleFormValues>
 ): Promise<Vehicle> {
-  const shouldBuildFullPayload = Boolean(
-    data.skus ||
-    data.product_type === "电池"
-  );
-  const payload = shouldBuildFullPayload
-    ? buildPayload(data as VehicleFormValues)
-    : { ...data, motor_power: data.motor_power ? parseFloat(String(data.motor_power)) : undefined };
-  const res = await apiClient.put<Vehicle>(`${BASE}/${id}`, payload);
+  const res = await apiClient.put<Vehicle>(`${BASE}/${id}`, buildVehicleUpdatePayload(data));
   return normalizeVehicleImageUrls(res.data);
 }
 
