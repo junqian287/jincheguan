@@ -176,6 +176,30 @@ jobs:
           docker compose --env-file .env -f deploy/aliyun/docker-compose.yml ps
           REMOTE
 
+      - name: Configure HTTP reverse proxy
+        if: ${{ !startsWith(steps.deploy-settings.outputs.public_base_url, 'https://') }}
+        shell: bash
+        env:
+          ALIYUN_ECS_HOST: ${{ secrets.ALIYUN_ECS_HOST }}
+          ALIYUN_ECS_USER: ${{ secrets.ALIYUN_ECS_USER }}
+          DEPLOY_PORT: ${{ steps.deploy-settings.outputs.deploy_port }}
+          DEPLOY_PATH: ${{ steps.deploy-settings.outputs.deploy_path }}
+        run: |
+          set -euo pipefail
+
+          ssh -i ~/.ssh/aliyun_ecs_key -p "$DEPLOY_PORT" \
+            "$ALIYUN_ECS_USER@$ALIYUN_ECS_HOST" \
+            "DEPLOY_PATH='$DEPLOY_PATH' bash -s" <<'REMOTE'
+          set -euo pipefail
+
+          sudo install -m 0644 "$DEPLOY_PATH/deploy/aliyun/nginx-http.conf" /etc/nginx/sites-available/jincheguan
+          sudo mkdir -p /etc/nginx/sites-enabled
+          sudo rm -f /etc/nginx/sites-enabled/default
+          sudo ln -sf /etc/nginx/sites-available/jincheguan /etc/nginx/sites-enabled/jincheguan
+          sudo nginx -t
+          sudo systemctl reload nginx
+          REMOTE
+
       - name: Verify ECS local services
         shell: bash
         env:
