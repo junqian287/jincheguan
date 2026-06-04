@@ -271,12 +271,24 @@ jobs:
             curl_args=(--resolve "${admin_domain}:443:127.0.0.1")
           fi
 
-          body_file="$(mktemp)"
-          status_code="$(curl -sS "${curl_args[@]}" -o "$body_file" -w "%{http_code}" "$api_url")"
-          cat "$body_file"
-          rm -f "$body_file"
-          if [ "$status_code" != "401" ]; then
-            echo "Expected admin API reverse proxy to return 401 for anonymous /auth/me, got ${status_code}."
+          ready=0
+          for attempt in {1..24}; do
+            body_file="$(mktemp)"
+            status_code="$(curl -sS "${curl_args[@]}" -o "$body_file" -w "%{http_code}" "$api_url")"
+            body="$(cat "$body_file")"
+            rm -f "$body_file"
+            if [ "$status_code" = "401" ]; then
+              echo "$body"
+              ready=1
+              break
+            fi
+            echo "Admin API reverse proxy not ready on attempt ${attempt}; got ${status_code}."
+            echo "$body"
+            sleep 5
+          done
+
+          if [ "$ready" -ne 1 ]; then
+            echo "Expected admin API reverse proxy to return 401 for anonymous /auth/me."
             exit 1
           fi
           REMOTE
@@ -292,11 +304,23 @@ jobs:
           base_url="${PUBLIC_BASE_URL%/}"
           curl -fsSI "$base_url" | sed -n '1,12p'
 
-          body_file="$(mktemp)"
-          status_code="$(curl -sS -o "$body_file" -w "%{http_code}" "$base_url/api/v1/auth/me")"
-          cat "$body_file"
-          rm -f "$body_file"
-          if [ "$status_code" != "401" ]; then
-            echo "Expected admin public API to return 401 for anonymous /auth/me, got ${status_code}."
+          ready=0
+          for attempt in {1..24}; do
+            body_file="$(mktemp)"
+            status_code="$(curl -sS -o "$body_file" -w "%{http_code}" "$base_url/api/v1/auth/me")"
+            body="$(cat "$body_file")"
+            rm -f "$body_file"
+            if [ "$status_code" = "401" ]; then
+              echo "$body"
+              ready=1
+              break
+            fi
+            echo "Admin public API not ready on attempt ${attempt}; got ${status_code}."
+            echo "$body"
+            sleep 5
+          done
+
+          if [ "$ready" -ne 1 ]; then
+            echo "Expected admin public API to return 401 for anonymous /auth/me."
             exit 1
           fi
