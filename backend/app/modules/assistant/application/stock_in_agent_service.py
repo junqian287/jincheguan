@@ -1359,7 +1359,7 @@ def _extract_labeled_text(text: str, *, labels: tuple[str, ...]) -> str | None:
         return None
     labels_pattern = "|".join(re.escape(label) for label in labels)
     match = re.search(
-        rf"(?:{labels_pattern})\s*(?:是|为|:|：)?\s*([^\s，,。；;、]+)",
+        rf"(?:{labels_pattern})\s*(?:都是|都为|均是|均为|全部是|全部为|是|为|都|均|:|：)?\s*([^\s，,。；;、]+)",
         text,
     )
     if not match:

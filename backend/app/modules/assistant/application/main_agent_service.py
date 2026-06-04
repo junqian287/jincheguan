@@ -12803,6 +12803,57 @@ def _should_clear_active_task_for_new_decision(
     return decision.intent not in NO_TOOL_INTENTS
 
 
+def _build_active_stock_in_resume_decision(
+    *,
+    active_task_context: Any | None,
+    message: str,
+    has_images: bool,
+) -> MainAgentDecision | None:
+    if active_task_context is None:
+        return None
+    task_type = str(getattr(active_task_context, "task_type", "") or "")
+    if task_type != "stock_in":
+        return None
+    status = str(getattr(active_task_context, "status", "") or "")
+    if status not in {
+        "waiting_for_vehicle_info",
+        "waiting_for_supplier",
+        "waiting_for_unit_cost",
+        "waiting_for_confirmation",
+    }:
+        return None
+    if _looks_like_cancel_message(message):
+        return None
+    if has_images:
+        return MainAgentDecision(
+            intent="stock_in",
+            summary="继续处理上一次入库任务。",
+            model=None,
+            tool_name="stock_in_auto",
+            arguments={"mode": "auto_stock_in"},
+        )
+    if _looks_like_greeting_or_smalltalk(message):
+        return None
+    if status == "waiting_for_confirmation":
+        return None
+    should_resume = False
+    if status == "waiting_for_vehicle_info":
+        should_resume = _looks_like_stock_in_vehicle_info_reply(message)
+    elif status == "waiting_for_supplier":
+        should_resume = _looks_like_stock_in_supplier_reply(message)
+    elif status == "waiting_for_unit_cost":
+        should_resume = _looks_like_stock_in_unit_cost_reply(message)
+    if not should_resume and not _looks_like_task_clarification_reply(message):
+        return None
+    return MainAgentDecision(
+        intent="stock_in",
+        summary="用户正在补充上一次拍照入库任务的信息。",
+        model=None,
+        tool_name="stock_in_auto",
+        arguments={"mode": "auto_stock_in"},
+    )
+
+
 def _build_pending_confirmation_decision(
     *,
     active_task_context: Any | None,
@@ -12840,6 +12891,9 @@ def _active_context_can_be_canceled(active_task_context: Any | None) -> bool:
     return active_task_context is not None and getattr(active_task_context, "status", None) in {
         "waiting_for_confirmation",
         "waiting_for_fields",
+        "waiting_for_vehicle_info",
+        "waiting_for_supplier",
+        "waiting_for_unit_cost",
     }
 
 
@@ -12987,6 +13041,70 @@ def _is_empty_argument_value(value: Any) -> bool:
     if isinstance(value, dict) and not value:
         return True
     return False
+
+
+def _looks_like_greeting_or_smalltalk(message: str) -> bool:
+    normalized = re.sub(r"[\s，,。.!！?？]", "", message or "")
+    return normalized in {
+        "你好",
+        "您好",
+        "在吗",
+        "谢谢",
+        "感谢",
+        "辛苦了",
+        "你是谁",
+    }
+
+
+def _looks_like_task_clarification_reply(message: str) -> bool:
+    normalized = re.sub(r"[\s，,。.!！]", "", message or "")
+    return normalized in {"?", "？", "啥", "什么", "什么意思", "怎么填", "填什么", "要填什么"}
+
+
+def _looks_like_stock_in_vehicle_info_reply(message: str) -> bool:
+    normalized = re.sub(r"\s+", "", message or "")
+    if not normalized:
+        return False
+    return any(
+        token in normalized
+        for token in (
+            "品牌",
+            "车型",
+            "型号",
+            "颜色",
+            "三轮",
+            "两轮",
+            "电摩",
+            "电自",
+            "三开",
+            "休闲",
+            "半棚",
+            "全棚",
+            "供应商",
+            "厂家",
+            "进价",
+            "成本",
+            "单价",
+        )
+    )
+
+
+def _looks_like_stock_in_supplier_reply(message: str) -> bool:
+    normalized = re.sub(r"\s+", "", message or "")
+    if not normalized:
+        return False
+    if any(token in normalized for token in ("供应商", "厂家", "供货", "经销商")):
+        return True
+    return 2 <= len(normalized) <= 80 and not _looks_like_greeting_or_smalltalk(normalized)
+
+
+def _looks_like_stock_in_unit_cost_reply(message: str) -> bool:
+    normalized = re.sub(r"\s+", "", message or "")
+    if not normalized:
+        return False
+    if any(token in normalized for token in ("进价", "成本", "单价", "价格", "元")):
+        return True
+    return bool(re.search(r"\d+(?:\.\d+)?", normalized))
 
 
 def _tool_result_waits_for_fields(message: str) -> bool:

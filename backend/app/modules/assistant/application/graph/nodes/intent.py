@@ -13,6 +13,7 @@ from app.modules.assistant.application.main_agent_service import (
     MAIN_AGENT_UNAVAILABLE_MESSAGE,
     MainAgentDecision,
     MainAgentService,
+    _build_active_stock_in_resume_decision,
     _build_pending_confirmation_decision,
     _format_active_task_cancel_message,
     _is_active_task_cancel,
@@ -81,6 +82,25 @@ async def intent_router_update(
             "final_message": response.message,
             "active_task_context": None,
         }
+
+    stock_in_resume_decision = _build_active_stock_in_resume_decision(
+        active_task_context=active_task_context,
+        message=message,
+        has_images=bool(state.get("images")),
+    )
+    if stock_in_resume_decision is not None:
+        decision = stock_in_resume_decision
+        trace.append(
+            AssistantAgentTraceStep(
+                agent="main_agent",
+                action="resume_stock_in_context",
+                status="completed",
+                summary=decision.summary,
+                tool=decision.tool_name,
+                model=decision.model,
+            )
+        )
+        return decision_update(state, decision, trace, node="intent_router", status="completed")
 
     decision = await main_agent_service._decide_intent(
         message=message,

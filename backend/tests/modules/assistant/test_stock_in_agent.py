@@ -25283,6 +25283,67 @@ async def test_main_agent_creates_missing_vehicle_then_auto_confirms(client, db_
 
 
 @pytest.mark.asyncio
+async def test_main_agent_resumes_stock_in_vehicle_info_when_main_model_unavailable(client):
+    conversation_id = "test-stock-in-resume-without-main-model"
+    classify_calls: list[tuple[str, bool]] = []
+
+    async def classify(self, *, message, has_images, **kwargs):
+        classify_calls.append((message, has_images))
+        if has_images:
+            return _test_main_agent_decision(message=message, has_images=has_images)
+        raise RuntimeError("main model unavailable after pending stock-in context")
+
+    async def extract(self, image):
+        return VehicleLabelExtraction(
+            raw_frame_number="LBUDWDTE2T1778310",
+            model_name="开拓者2-110-405D5标准版",
+            color="星河灰",
+            label_date="2026-05-16",
+            confidence=96,
+            warnings=[],
+        )
+
+    monkeypatch = pytest.MonkeyPatch()
+    monkeypatch.setattr(DashScopeMainAgentClient, "classify", classify)
+    monkeypatch.setattr(stock_in_agent_service.DashScopeVehicleLabelClient, "extract", extract)
+    try:
+        ask_res = await client.post(
+            "/api/v1/assistant/messages",
+            files={"files": ("label.jpg", b"image-bytes", "image/jpeg")},
+            data={"message": "帮我把这些车入一下库", "conversation_id": conversation_id},
+        )
+        assert ask_res.status_code == 200
+        ask_body = ask_res.json()
+        assert ask_body["stock_in_auto"]["status"] == "waiting_for_vehicle_info"
+
+        partial_res = await client.post(
+            "/api/v1/assistant/messages",
+            data={"message": "品牌都是金彭 车型是三开", "conversation_id": conversation_id},
+        )
+        assert partial_res.status_code == 200
+        partial_body = partial_res.json()
+        assert partial_body["stock_in_auto"]["status"] == "waiting_for_vehicle_info"
+        assert main_agent_service.MAIN_AGENT_UNAVAILABLE_MESSAGE not in partial_body["message"]
+        assert "车辆类别" in partial_body["message"]
+
+        confirm_res = await client.post(
+            "/api/v1/assistant/messages",
+            data={
+                "message": "品牌金彭，三轮车，三开，供应商是测试供应商，进价2600",
+                "conversation_id": conversation_id,
+            },
+        )
+    finally:
+        monkeypatch.undo()
+
+    assert confirm_res.status_code == 200
+    confirm_body = confirm_res.json()
+    assert confirm_body["stock_in_auto"]["status"] == "waiting_for_confirmation"
+    assert main_agent_service.MAIN_AGENT_UNAVAILABLE_MESSAGE not in confirm_body["message"]
+    assert classify_calls == [("帮我把这些车入一下库", True)]
+
+
+@pytest.mark.asyncio
 async def test_main_agent_does_not_confirm_stock_in_when_user_changes_subject(client):
     await _create_vehicle(client)
 
