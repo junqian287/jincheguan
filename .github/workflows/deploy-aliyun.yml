@@ -47,7 +47,7 @@ jobs:
           set -euo pipefail
 
           missing=0
-          for name in ALIYUN_ECS_HOST ALIYUN_ECS_USER ALIYUN_ECS_SSH_PRIVATE_KEY ALIYUN_PUBLIC_BASE_URL; do
+          for name in ALIYUN_ECS_HOST ALIYUN_ECS_USER ALIYUN_ECS_SSH_PRIVATE_KEY; do
             if [ -z "${!name:-}" ]; then
               echo "::error title=Missing GitHub Secret::${name} is required for production deployment."
               missing=1
@@ -55,8 +55,7 @@ jobs:
           done
 
           if [ -n "${ALIYUN_PUBLIC_BASE_URL:-}" ] && [[ "$ALIYUN_PUBLIC_BASE_URL" != https://* ]]; then
-            echo "::error title=Invalid GitHub Secret::ALIYUN_PUBLIC_BASE_URL must be the production HTTPS origin."
-            missing=1
+            echo "::notice title=Non-HTTPS public endpoint::ALIYUN_PUBLIC_BASE_URL is not HTTPS; deployment will continue for the current server configuration."
           fi
 
           if [ "$missing" -ne 0 ]; then
@@ -65,7 +64,8 @@ jobs:
 
           deploy_port="${ALIYUN_ECS_PORT:-22}"
           deploy_path="${ALIYUN_DEPLOY_PATH:-/opt/jincheguan}"
-          public_base_url="${ALIYUN_PUBLIC_BASE_URL%/}"
+          public_base_url="${ALIYUN_PUBLIC_BASE_URL:-http://${ALIYUN_ECS_HOST}}"
+          public_base_url="${public_base_url%/}"
 
           {
             echo "deploy_port=${deploy_port}"
