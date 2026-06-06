@@ -39,6 +39,7 @@ def patch_dashscope_connectivity_client(
     monkeypatch: pytest.MonkeyPatch,
     *,
     status_code: int = 200,
+    response_json: dict[str, object] | None = None,
 ) -> list[dict[str, object]]:
     captured: list[dict[str, object]] = []
 
@@ -62,7 +63,7 @@ def patch_dashscope_connectivity_client(
             captured.append({"endpoint": endpoint, "json": json, "headers": headers})
             return httpx.Response(
                 status_code,
-                json={"id": "connectivity-test"},
+                json=response_json or {"id": "connectivity-test"},
                 request=httpx.Request("POST", endpoint),
             )
 
@@ -905,6 +906,49 @@ async def test_platform_admin_assistant_key_connectivity_handles_invalid_key(
     assert res.status_code == 200
     body = res.json()
     assert body == {"ok": False, "message": "Key 无效或没有权限"}
+    assert raw_key not in str(body)
+
+
+@pytest.mark.asyncio
+async def test_platform_admin_assistant_key_connectivity_reports_upstream_error_safely(
+    client: AsyncClient,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    raw_key = "dummy-invalid-connectivity-key-1234"
+    patch_dashscope_connectivity_client(
+        monkeypatch,
+        status_code=401,
+        response_json={
+            "code": "InvalidApiKey",
+            "message": f"Incorrect API key provided: {raw_key}",
+            "request_id": "req-connectivity-test",
+        },
+    )
+    create_res = await client.post(
+        "/api/v1/platform/companies",
+        json={
+            "company_name": "测试上游错误公司",
+            "username": "invalid-key-detail-owner@example.com",
+            "password": "Invalid-key-detail-owner-2026",
+            "real_name": "测试上游错误管理员",
+            "access_status": "正式",
+        },
+    )
+    assert create_res.status_code == 201
+    company_id = create_res.json()["id"]
+
+    res = await client.post(
+        f"/api/v1/platform/companies/{company_id}/assistant-key/test",
+        json={"assistant_api_key": raw_key},
+    )
+
+    assert res.status_code == 200
+    body = res.json()
+    assert body["ok"] is False
+    assert "Key 无效或没有权限" in body["message"]
+    assert "dashscope 返回 401" in body["message"]
+    assert "InvalidApiKey" in body["message"]
+    assert "req-connectivity-test" in body["message"]
     assert raw_key not in str(body)
 
 

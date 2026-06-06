@@ -1,5 +1,6 @@
 import uuid
 from datetime import datetime, timedelta, timezone
+from typing import Any
 
 import httpx
 from sqlalchemy import and_, delete, func, or_, select
@@ -747,11 +748,10 @@ class PlatformService:
                 message="连通性测试超时，请稍后重试",
             )
         except httpx.HTTPStatusError as exc:
-            status_code = exc.response.status_code
-            if status_code in {401, 403}:
-                message = "Key 无效或没有权限"
-            else:
-                message = f"连通性测试失败：服务返回 {status_code}"
+            message = PlatformService._format_assistant_key_test_http_error(
+                response=exc.response,
+                config=config,
+            )
             return PlatformCompanyAssistantKeyTestOut(ok=False, message=message)
         except httpx.HTTPError:
             return PlatformCompanyAssistantKeyTestOut(
@@ -759,6 +759,92 @@ class PlatformService:
                 message="连通性测试失败，请检查网络或 Key",
             )
         return PlatformCompanyAssistantKeyTestOut(ok=True, message="连通性测试通过")
+
+    @staticmethod
+    def _format_assistant_key_test_http_error(
+        *,
+        response: httpx.Response,
+        config: AssistantModelConfig,
+    ) -> str:
+        status_code = response.status_code
+        if status_code in {401, 403}:
+            base = "Key 无效或没有权限"
+        else:
+            base = f"连通性测试失败：服务返回 {status_code}"
+        upstream_detail = PlatformService._extract_assistant_key_test_error_detail(
+            response,
+            api_key=config.api_key,
+        )
+        if not upstream_detail:
+            return base
+        return f"{base}（{config.provider} 返回 {status_code}：{upstream_detail}）"
+
+    @staticmethod
+    def _extract_assistant_key_test_error_detail(
+        response: httpx.Response,
+        *,
+        api_key: str | None,
+    ) -> str | None:
+        detail: str | None = None
+        try:
+            payload = response.json()
+        except ValueError:
+            payload = None
+
+        if isinstance(payload, dict):
+            detail = PlatformService._extract_error_text_from_payload(payload)
+        elif payload is None:
+            text = response.text.strip()
+            detail = text or None
+        if not detail:
+            return None
+        return PlatformService._sanitize_assistant_key_test_error_detail(
+            detail,
+            api_key=api_key,
+        )
+
+    @staticmethod
+    def _extract_error_text_from_payload(payload: dict[str, Any]) -> str | None:
+        candidates: list[str] = []
+        error = payload.get("error")
+        if isinstance(error, dict):
+            for key in ("code", "type", "message"):
+                value = error.get(key)
+                if value:
+                    candidates.append(str(value))
+        elif isinstance(error, str):
+            candidates.append(error)
+
+        for key in ("code", "message", "request_id"):
+            value = payload.get(key)
+            if value:
+                candidates.append(str(value))
+
+        seen: set[str] = set()
+        cleaned: list[str] = []
+        for candidate in candidates:
+            normalized = candidate.strip()
+            if not normalized or normalized in seen:
+                continue
+            cleaned.append(normalized)
+            seen.add(normalized)
+        if not cleaned:
+            return None
+        return " / ".join(cleaned)
+
+    @staticmethod
+    def _sanitize_assistant_key_test_error_detail(
+        detail: str,
+        *,
+        api_key: str | None,
+    ) -> str:
+        sanitized = detail
+        if api_key:
+            sanitized = sanitized.replace(api_key, mask_secret_preview(api_key) or "***")
+        sanitized = " ".join(sanitized.split())
+        if len(sanitized) <= 240:
+            return sanitized
+        return sanitized[:237].rstrip() + "..."
 
     @staticmethod
     def _raise_identity_integrity_error(exc: IntegrityError) -> None:
