@@ -1007,8 +1007,35 @@ class AssistantToolSpec:
     input_model: type[BaseModel]
     policy: AssistantToolPolicy
     handler_name: str
+    module: str = ""
+    service_method: str | None = None
+    required_fields: tuple[str, ...] = ()
+    askable_fields: tuple[str, ...] = ()
+    ai_auto_execute: bool = True
     output_model: type[BaseModel] = AssistantToolStandardOutput
     confirmation_mode: AssistantToolConfirmationMode = "gateway"
+
+    def __post_init__(self) -> None:
+        if not self.module:
+            object.__setattr__(self, "module", _tool_module_for_intent(self.intent))
+        if self.service_method is None:
+            object.__setattr__(self, "service_method", self.handler_name)
+        if not self.required_fields:
+            object.__setattr__(self, "required_fields", _schema_required_fields(self.input_model))
+        if not self.askable_fields:
+            object.__setattr__(self, "askable_fields", _schema_field_names(self.input_model))
+        if self.policy.write and self.confirmation_mode == "gateway" and self.ai_auto_execute:
+            object.__setattr__(self, "ai_auto_execute", False)
+
+
+def build_assistant_tool_registry() -> dict[str, AssistantToolSpec]:
+    gateway = AssistantToolGateway.__new__(AssistantToolGateway)
+    return gateway._build_tool_registry()
+
+
+def assistant_tool_specs_for_modules(modules: set[str]) -> list[AssistantToolSpec]:
+    registry = build_assistant_tool_registry()
+    return [spec for spec in registry.values() if spec.module in modules]
 
 
 class AssistantToolGateway:
@@ -1046,7 +1073,15 @@ class AssistantToolGateway:
             name: {
                 "name": spec.name,
                 "intent": spec.intent,
+                "module": spec.module,
                 "description": spec.description,
+                "read_write": "write" if spec.policy.write else "read",
+                "risk_level": spec.policy.risk_level,
+                "requires_confirmation": _requires_write_confirmation(spec),
+                "required_fields": list(spec.required_fields),
+                "askable_fields": list(spec.askable_fields),
+                "service_method": spec.service_method,
+                "ai_auto_execute": spec.ai_auto_execute,
                 "policy": {
                     "required_permissions": list(spec.policy.required_permissions),
                     "any_permissions": list(spec.policy.any_permissions),
@@ -3802,6 +3837,153 @@ def _can_cache_tool_result(result: AssistantToolResult) -> bool:
     if result.status != "completed":
         return False
     return not result.message.startswith("还不能")
+
+
+def _tool_module_for_intent(intent: str) -> str:
+    if intent in {
+        "inventory_query",
+        "inventory_unit_transfer",
+        "inventory_stocktake",
+        "inventory_risk_query",
+        "vehicle_status_query",
+        "vehicle_inspection_pending_query",
+        "vehicle_inspection_task_query",
+        "vehicle_inspection_task_create",
+        "vehicle_inspection_cancel",
+        "vehicle_inspection_result_update",
+        "vehicle_inspection_result_revert",
+        "vehicle_owner_bind",
+        "vehicle_plate_query",
+        "vehicle_plate_update",
+        "vehicle_plate_schedule_update",
+        "vehicle_plate_revert",
+    }:
+        return "inventory"
+    if intent in {
+        "product_query",
+        "product_brand_query",
+        "product_create",
+        "product_update",
+        "product_delete",
+        "vehicle_type_order_query",
+        "vehicle_type_order_update",
+        "color_group_query",
+        "color_group_create",
+        "color_group_update",
+        "color_group_delete",
+    }:
+        return "product"
+    if intent in {
+        "stock_in",
+        "purchase_detail_query",
+        "purchase_order_draft",
+        "purchase_order_draft_update",
+        "purchase_order_confirm",
+        "stock_in_draft",
+        "stock_in_draft_update",
+        "stock_in_confirm",
+        "purchase_order_mark_inbound",
+        "purchase_return_draft",
+        "purchase_return_draft_update",
+        "purchase_return_confirm",
+        "purchase_exchange_draft",
+        "purchase_exchange_draft_update",
+        "purchase_exchange_confirm",
+    }:
+        return "purchase"
+    if intent in {
+        "sales_detail_query",
+        "stock_out_draft",
+        "stock_out_draft_update",
+        "stock_out_confirm",
+        "sales_return_draft",
+        "sales_return_draft_update",
+        "sales_return_confirm",
+        "sales_exchange_draft",
+        "sales_exchange_draft_update",
+        "sales_exchange_confirm",
+    }:
+        return "sales"
+    if intent in {
+        "finance_query",
+        "finance_detail_query",
+        "receivable_payable_query",
+        "financial_statement_query",
+        "financial_record_create",
+        "financial_record_update",
+        "financial_record_delete",
+        "financial_record_pay",
+        "account_query",
+        "account_transaction_query",
+        "account_create",
+        "account_update",
+        "account_adjust",
+    }:
+        return "finance"
+    if intent in {
+        "counterparty_query",
+        "counterparty_create",
+        "counterparty_update",
+        "counterparty_delete",
+    }:
+        return "counterparty"
+    if intent in {
+        "warehouse_query",
+        "warehouse_create",
+        "warehouse_update",
+        "warehouse_delete",
+    }:
+        return "warehouse"
+    if intent in {
+        "document_list_query",
+        "document_status_query",
+        "document_draft_delete",
+        "file_upload_policy_query",
+    }:
+        return "document"
+    if intent in {"knowledge_query", "knowledge_create", "knowledge_delete"}:
+        return "knowledge"
+    if intent in {
+        "business_overview",
+        "todo_query",
+        "profile_query",
+        "profile_update",
+        "profile_password_update",
+        "admin_user_query",
+        "admin_user_create",
+        "admin_user_update",
+        "admin_user_password_reset",
+        "admin_user_permission_update",
+        "platform_company_query",
+        "platform_company_create",
+        "platform_company_update",
+        "platform_company_admin_password_reset",
+        "navigation_order_query",
+        "navigation_order_update",
+        "audit_log_query",
+        "business_settings_query",
+        "business_settings_update",
+    }:
+        return "admin"
+    if intent == "risk_boundary":
+        return "boundary"
+    return "unknown"
+
+
+def _schema_required_fields(model: type[BaseModel]) -> tuple[str, ...]:
+    schema = model.model_json_schema()
+    required = schema.get("required")
+    if not isinstance(required, list):
+        return ()
+    return tuple(str(item) for item in required if isinstance(item, str))
+
+
+def _schema_field_names(model: type[BaseModel]) -> tuple[str, ...]:
+    schema = model.model_json_schema()
+    properties = schema.get("properties")
+    if not isinstance(properties, dict):
+        return ()
+    return tuple(str(key) for key in properties)
 
 
 def _draft_tool_result_to_assistant_result(response: AssistantDraftToolResult) -> AssistantToolResult:

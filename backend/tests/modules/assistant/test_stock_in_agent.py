@@ -5958,10 +5958,10 @@ async def test_main_agent_returns_capability_help_when_model_unavailable(client,
 @pytest.mark.asyncio
 async def test_main_agent_greeting_returns_natural_reply_when_model_unavailable(client):
     async def classify(self, *, message, has_images):
-        raise RuntimeError("model unavailable")
+        raise AssertionError("greeting should not call main model")
 
     async def reply_general(self, *, message, conversation_history=None):
-        raise RuntimeError("model unavailable")
+        raise AssertionError("greeting should not call general reply model")
 
     monkeypatch = pytest.MonkeyPatch()
     monkeypatch.setattr(DashScopeMainAgentClient, "classify", classify)
@@ -5976,8 +5976,32 @@ async def test_main_agent_greeting_returns_natural_reply_when_model_unavailable(
 
     assert res.status_code == 200
     body = res.json()
+    assert body["intent"] == "general_chat"
+    assert "金车管 AI 助手" in body["message"]
+    assert "AI 助手暂时不能用" not in body["message"]
+
+
+@pytest.mark.asyncio
+async def test_main_agent_frontend_response_includes_sanitized_upstream_error(client, monkeypatch):
+    async def classify(self, *, message, has_images, runtime_context=None, conversation_history=None, active_task_context=None):
+        raise main_agent_service.MainAgentModelUnavailableError(
+            "dashscope 返回 403：Model.AccessDenied / req-front-formal-error"
+        )
+
+    monkeypatch.setattr(DashScopeMainAgentClient, "classify", classify)
+
+    res = await client.post(
+        "/api/v1/assistant/messages",
+        data={"message": "库存有多少车"},
+    )
+
+    assert res.status_code == 200
+    body = res.json()
     assert body["intent"] == "unknown"
-    assert body["message"] == "AI 助手暂时不能用，请检查大模型 API Key 和模型配置后再试。"
+    assert "AI 助手暂时不能用" in body["message"]
+    assert "dashscope 返回 403" in body["message"]
+    assert "Model.AccessDenied" in body["message"]
+    assert "req-front-formal-error" in body["message"]
 
 
 @pytest.mark.asyncio
@@ -6010,7 +6034,7 @@ async def test_main_agent_uses_company_assistant_api_key(client, db_session, mon
     monkeypatch.setattr(DashScopeMainAgentClient, "classify", classify)
     monkeypatch.setattr(DashScopeMainAgentClient, "reply_general", reply_general)
 
-    res = await client.post("/api/v1/assistant/messages", data={"message": "你好"})
+    res = await client.post("/api/v1/assistant/messages", data={"message": "简单聊一下门店经营"})
 
     assert res.status_code == 200
     body = res.json()
@@ -6084,7 +6108,7 @@ async def test_main_agent_uses_platform_configured_tenant_assistant_api_key(clie
     res = await client.post(
         "/api/v1/assistant/messages",
         headers={"Authorization": f"Bearer {create_access_token(str(company_id))}"},
-        data={"message": "你好"},
+        data={"message": "简单聊一下门店经营"},
     )
 
     assert res.status_code == 200
@@ -6128,7 +6152,7 @@ async def test_main_agent_does_not_use_environment_assistant_api_key(client, db_
     monkeypatch.setattr(DashScopeMainAgentClient, "classify", classify)
     monkeypatch.setattr(DashScopeMainAgentClient, "reply_general", reply_general)
 
-    res = await client.post("/api/v1/assistant/messages", data={"message": "你好"})
+    res = await client.post("/api/v1/assistant/messages", data={"message": "简单聊一下门店经营"})
 
     assert res.status_code == 200
     assert seen_api_keys == {"classify": None, "reply": None}
@@ -6137,14 +6161,10 @@ async def test_main_agent_does_not_use_environment_assistant_api_key(client, db_
 @pytest.mark.asyncio
 async def test_main_agent_does_not_locally_override_model_decision_for_greeting(client):
     async def classify(self, *, message, has_images):
-        return MainAgentDecision(
-            intent="capability_help",
-            summary="模型误判为能力说明",
-            model="test-model",
-        )
+        raise AssertionError("greeting should not call main model")
 
     async def reply_general(self, *, message, conversation_history=None):
-        return "你好，我在。"
+        raise AssertionError("greeting should not call general reply model")
 
     monkeypatch = pytest.MonkeyPatch()
     monkeypatch.setattr(DashScopeMainAgentClient, "classify", classify)
@@ -6159,8 +6179,8 @@ async def test_main_agent_does_not_locally_override_model_decision_for_greeting(
 
     assert res.status_code == 200
     body = res.json()
-    assert body["intent"] == "capability_help"
-    assert "库存查询" in body["message"]
+    assert body["intent"] == "general_chat"
+    assert "金车管 AI 助手" in body["message"]
 
 
 @pytest.mark.asyncio

@@ -58,6 +58,7 @@ from app.shared.db.rls import set_rls_context
 from app.shared.llm import (
     AssistantModelConfig,
     anthropic_messages_endpoint,
+    assistant_provider_chat_extra_body,
     assistant_provider_protocol,
     chat_completions_endpoint,
     default_assistant_provider_base_url,
@@ -723,19 +724,21 @@ class PlatformService:
                         },
                     )
                 else:
+                    payload: dict[str, object] = {
+                        "model": config.model,
+                        "messages": [
+                            {
+                                "role": "user",
+                                "content": "请只回复 OK，用于连通性测试。",
+                            }
+                        ],
+                        "temperature": 0,
+                        "max_tokens": 8,
+                    }
+                    payload.update(assistant_provider_chat_extra_body(config.provider))
                     response = await client.post(
                         chat_completions_endpoint(config.base_url),
-                        json={
-                            "model": config.model,
-                            "messages": [
-                                {
-                                    "role": "user",
-                                    "content": "请只回复 OK，用于连通性测试。",
-                                }
-                            ],
-                            "temperature": 0,
-                            "max_tokens": 8,
-                        },
+                        json=payload,
                         headers={
                             "Authorization": f"Bearer {config.api_key}",
                             "Content-Type": "application/json",

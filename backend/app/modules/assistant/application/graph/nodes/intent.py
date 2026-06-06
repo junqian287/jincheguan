@@ -10,12 +10,13 @@ from app.modules.assistant.application.graph.nodes.common import (
 )
 from app.modules.assistant.application.graph.state import AssistantGraphState
 from app.modules.assistant.application.main_agent_service import (
-    MAIN_AGENT_UNAVAILABLE_MESSAGE,
     MainAgentDecision,
     MainAgentService,
     _build_active_stock_in_resume_decision,
     _build_pending_confirmation_decision,
     _format_active_task_cancel_message,
+    _format_local_fast_path_reply,
+    _format_main_agent_unavailable_message,
     _is_active_task_cancel,
 )
 from app.modules.assistant.contracts.main_agent import AssistantAgentTraceStep, AssistantMainMessageOut
@@ -81,6 +82,33 @@ async def intent_router_update(
             "response": response,
             "final_message": response.message,
             "active_task_context": None,
+        }
+
+    local_reply = _format_local_fast_path_reply(message)
+    if local_reply is not None and not state.get("images"):
+        decision = MainAgentDecision(
+            intent="general_chat",
+            summary="命中本地快速路径，未调用大模型。",
+            model=None,
+        )
+        trace.append(
+            AssistantAgentTraceStep(
+                agent="local_fast_path",
+                action="reply_general",
+                status="completed",
+                summary=decision.summary,
+            )
+        )
+        response = AssistantMainMessageOut(
+            intent="general_chat",
+            message=local_reply,
+            agent_trace=trace,
+            conversation_id=state["conversation_id"],
+        )
+        return {
+            **decision_update(state, decision, trace, node="intent_router", status="completed"),
+            "response": response,
+            "final_message": response.message,
         }
 
     stock_in_resume_decision = _build_active_stock_in_resume_decision(
@@ -183,7 +211,7 @@ def build_model_unavailable_response(
         message=risk_boundary_reply
         or unavailable_boundary_reply
         or capability_help_reply
-        or MAIN_AGENT_UNAVAILABLE_MESSAGE,
+        or _format_main_agent_unavailable_message(decision.error_summary),
         agent_trace=trace,
         conversation_id=state["conversation_id"],
     )

@@ -10,7 +10,7 @@ from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.modules.assistant.application.business_overview_agent_service import BusinessOverviewAgentService
-from app.modules.assistant.application.capability_registry import build_capability_prompt, format_capability_help
+from app.modules.assistant.application.capability_registry import format_capability_help
 from app.modules.assistant.application.context_layer import AssistantRuntimeContext, build_runtime_context
 from app.modules.assistant.application.finance_query_agent_service import FinanceQueryAgentService
 from app.modules.assistant.application.inventory_query_agent_service import InventoryQueryAgentService
@@ -30,6 +30,8 @@ from app.modules.assistant.application.tool_gateway import (
     AssistantToolExecutionRequest,
     AssistantToolGateway,
     AssistantToolResult,
+    assistant_tool_specs_for_modules,
+    build_assistant_tool_registry,
 )
 from app.modules.assistant.contracts.main_agent import (
     AssistantAgentTraceStep,
@@ -58,7 +60,9 @@ from app.shared.config.settings import settings
 from app.shared.llm import (
     AssistantModelConfig,
     anthropic_messages_endpoint,
+    assistant_provider_chat_extra_body,
     chat_completions_endpoint,
+    format_assistant_provider_http_error,
 )
 
 logger = logging.getLogger(__name__)
@@ -111,6 +115,46 @@ ASSISTANT_UNSUPPORTED_FILE_MANAGEMENT_MESSAGE = (
 NO_TOOL_INTENTS: set[AssistantIntent] = {"capability_help", "general_chat", "unknown"}
 ALLOWED_ASSISTANT_INTENTS = set(get_args(AssistantIntent))
 
+_LOCAL_FAST_PATH_EXACT_REPLIES: dict[str, str] = {
+    "你好": "你好，我是金车管 AI 助手。你可以直接告诉我要处理的门店业务。",
+    "您好": "您好，我是金车管 AI 助手。你可以直接告诉我要处理的门店业务。",
+    "在吗": "在的，你直接说要查或处理的电动车门店业务就行。",
+    "谢谢": "不客气。",
+    "感谢": "不客气。",
+    "辛苦了": "不辛苦，有需要直接告诉我。",
+    "你是谁": "我是金车管 AI 助手，帮你处理电动车门店的商品、库存、采购、销售、客户和财务等事务。",
+}
+_LOCAL_FAST_PATH_PUNCTUATION_RE = re.compile(r"[\s！？?!。,.，、~～]+")
+_LOCAL_GREETING_RE = re.compile(r"^(你好|您好|哈喽|hello|hi|嗨|早上好|下午好|晚上好)(呀|啊|呢|哈)?$", re.IGNORECASE)
+_LOCAL_THANKS_RE = re.compile(r"^(谢谢|感谢|谢了|多谢|辛苦了)(你|啦|哈|啊|呀)?$")
+_LOCAL_PRESENCE_RE = re.compile(r"^(在吗|在不在|有人吗|能听到吗)(你|呢|呀|啊)?$")
+_LOCAL_IDENTITY_RE = re.compile(r"^(你是谁|你是哪个|你是什么|你是.*助手)$")
+
+ASSISTANT_MODULES: tuple[str, ...] = (
+    "inventory",
+    "product",
+    "purchase",
+    "sales",
+    "finance",
+    "counterparty",
+    "warehouse",
+    "admin",
+    "document",
+    "knowledge",
+)
+ASSISTANT_MODULE_DESCRIPTIONS: dict[str, str] = {
+    "inventory": "库存查询、库存风险、单车调拨、盘点、车辆状态、验车和上牌。",
+    "product": "商品/车型资料、品牌、价格、颜色组和车型分类顺序。",
+    "purchase": "采购下单、文字/拍照入库、采购退货、采购换货和到货标记。",
+    "sales": "销售出库、批发/零售、销售退货、销售换货和销售明细。",
+    "finance": "收入、支出、流水、应收应付、对账单、资金账户、收付款和结清。",
+    "counterparty": "客户、供应商、经销商、检测人、检测场等往来对象资料。",
+    "warehouse": "仓库列表、默认仓库、仓库联系人、地址和仓库资料维护。",
+    "admin": "后台账号、权限、平台公司、个人资料、导航、经营参数、审计和待办。",
+    "document": "采购/销售/财务单据列表、单据状态、草稿删除和附件上传规则。",
+    "knowledge": "金车管使用方法、系统知识、AI 知识库规则和 SOP。",
+}
+
 
 @dataclass(frozen=True)
 class MainAgentDecision:
@@ -120,12 +164,20 @@ class MainAgentDecision:
     tool_name: str | None = None
     arguments: dict[str, Any] = field(default_factory=dict)
     model_unavailable: bool = False
+    error_summary: str | None = None
 
 
 @dataclass(frozen=True)
 class StockInContextOverride:
     supplier_name: str | None
     warehouse_name: str | None
+
+
+@dataclass(frozen=True)
+class AssistantModuleRoute:
+    primary: str
+    modules: tuple[str, ...]
+    reason: str
 
 
 @dataclass(frozen=True)
@@ -142,6 +194,12 @@ class ColorGroupContextTarget:
 
 class MainAgentDecisionContractError(RuntimeError):
     pass
+
+
+class MainAgentModelUnavailableError(RuntimeError):
+    def __init__(self, summary: str) -> None:
+        super().__init__(summary)
+        self.summary = summary
 
 
 RESUMABLE_TOOL_INTENTS: set[AssistantIntent] = {
@@ -416,6 +474,7 @@ class DashScopeMainAgentClient:
             "temperature": temperature,
             "max_tokens": max_tokens,
         }
+        payload.update(assistant_provider_chat_extra_body(config.provider))
         endpoint = chat_completions_endpoint(config.base_url)
         timeout = httpx.Timeout(settings.ASSISTANT_MAIN_AGENT_TIMEOUT_SECONDS)
 
@@ -428,7 +487,12 @@ class DashScopeMainAgentClient:
                 },
                 json=payload,
             )
-            response.raise_for_status()
+            try:
+                response.raise_for_status()
+            except httpx.HTTPStatusError as exc:
+                raise MainAgentModelUnavailableError(
+                    _format_model_http_error(response=exc.response, config=config)
+                ) from exc
 
         return _extract_assistant_message_content(response.json())
 
@@ -462,7 +526,12 @@ class DashScopeMainAgentClient:
                 },
                 json=payload,
             )
-            response.raise_for_status()
+            try:
+                response.raise_for_status()
+            except httpx.HTTPStatusError as exc:
+                raise MainAgentModelUnavailableError(
+                    _format_model_http_error(response=exc.response, config=config)
+                ) from exc
 
         return _extract_anthropic_message_content(response.json())
 
@@ -603,20 +672,22 @@ class MainAgentService:
                 )
             )
             return decision
-        except Exception:
+        except Exception as exc:
             logger.info("assistant_main_agent_model_unavailable", exc_info=True)
+            error_summary = _model_error_summary(exc)
             decision = MainAgentDecision(
                 intent="unknown",
-                summary="主 Agent 模型暂不可用，未执行本地意图兜底。",
+                summary=error_summary or "主 Agent 模型暂不可用，未执行本地意图兜底。",
                 model=settings.ASSISTANT_MAIN_AGENT_MODEL,
                 model_unavailable=True,
+                error_summary=error_summary,
             )
             trace.append(
                 AssistantAgentTraceStep(
                     agent="main_agent",
                     action="plan_tool_call",
                     status="failed",
-                    summary="主 Agent 模型暂不可用。",
+                    summary=error_summary or "主 Agent 模型暂不可用。",
                     tool=decision.tool_name,
                     model=settings.ASSISTANT_MAIN_AGENT_MODEL,
                 )
@@ -3065,20 +3136,304 @@ class MainAgentService:
                 )
             )
             return reply
-        except Exception:
+        except Exception as exc:
             logger.info("assistant_main_agent_general_reply_unavailable", exc_info=True)
+            error_summary = _model_error_summary(exc)
             trace.append(
                 AssistantAgentTraceStep(
                     agent="main_agent",
                     action="reply_general",
                     status="skipped",
-                    summary="主 Agent 模型暂不可用。",
+                    summary=error_summary or "主 Agent 模型暂不可用。",
                     model=settings.ASSISTANT_MAIN_AGENT_MODEL,
                 )
             )
             if fallback_message:
                 return fallback_message
-            return MAIN_AGENT_UNAVAILABLE_MESSAGE
+            return _format_main_agent_unavailable_message(error_summary)
+
+
+def _format_local_fast_path_reply(message: str) -> str | None:
+    normalized = _normalize_local_fast_path_message(message)
+    if not normalized:
+        return None
+    exact_reply = _LOCAL_FAST_PATH_EXACT_REPLIES.get(normalized)
+    if exact_reply:
+        return exact_reply
+    if _LOCAL_GREETING_RE.match(normalized):
+        return "你好，我是金车管 AI 助手。你可以直接告诉我要处理的门店业务。"
+    if _LOCAL_THANKS_RE.match(normalized):
+        return "不客气。"
+    if _LOCAL_PRESENCE_RE.match(normalized):
+        return "在的，你直接说要查或处理的电动车门店业务就行。"
+    if _LOCAL_IDENTITY_RE.match(normalized):
+        return "我是金车管 AI 助手，帮你处理电动车门店的商品、库存、采购、销售、客户和财务等事务。"
+    return None
+
+
+def _normalize_local_fast_path_message(message: str) -> str:
+    return _LOCAL_FAST_PATH_PUNCTUATION_RE.sub("", message or "").strip()
+
+
+def _format_main_agent_unavailable_message(error_summary: str | None = None) -> str:
+    if error_summary:
+        return f"AI 助手暂时不能用：{error_summary}"
+    return MAIN_AGENT_UNAVAILABLE_MESSAGE
+
+
+def _model_error_summary(exc: Exception) -> str | None:
+    if isinstance(exc, MainAgentModelUnavailableError):
+        return exc.summary
+    return None
+
+
+def _route_assistant_modules(
+    *,
+    message: str,
+    has_images: bool,
+    runtime_context: AssistantRuntimeContext | None,
+    active_task_context: Any | None,
+) -> AssistantModuleRoute:
+    task_type = _active_task_type(active_task_context)
+    if task_type:
+        tool_name = _tool_name_for_intent(_coerce_intent(task_type)) if task_type in ALLOWED_ASSISTANT_INTENTS else None
+        module = _module_for_tool_or_intent(tool_name=tool_name, intent=task_type)
+        if module:
+            return AssistantModuleRoute(primary=module, modules=(module,), reason="续接当前待确认或待补全任务")
+
+    if has_images:
+        return AssistantModuleRoute(primary="purchase", modules=("purchase", "inventory"), reason="用户上传图片")
+
+    page_module = _module_from_runtime_context(runtime_context)
+    modules = _keyword_route_modules(message)
+    if page_module:
+        modules.insert(0, page_module)
+    modules = _dedupe_modules(modules)
+    if modules:
+        return AssistantModuleRoute(primary=modules[0], modules=tuple(modules[:3]), reason="本地轻量路由命中业务模块")
+
+    return AssistantModuleRoute(primary="unknown", modules=(), reason="未命中明确业务模块")
+
+
+def _active_task_type(active_task_context: Any | None) -> str | None:
+    if active_task_context is None:
+        return None
+    task_type = getattr(active_task_context, "task_type", None)
+    if isinstance(task_type, str) and task_type.strip():
+        return task_type.strip()
+    payload = getattr(active_task_context, "payload", None)
+    if isinstance(payload, dict):
+        value = payload.get("intent") or payload.get("task_type")
+        if isinstance(value, str) and value.strip():
+            return value.strip()
+    return None
+
+
+def _module_from_runtime_context(runtime_context: AssistantRuntimeContext | None) -> str | None:
+    if runtime_context is None:
+        return None
+    page = runtime_context.page
+    text = " ".join(
+        str(item or "")
+        for item in (
+            page.current_path,
+            page.page_title,
+            page.resource_type,
+        )
+    ).lower()
+    if any(token in text for token in ("stock-in", "purchase", "采购", "入库")):
+        return "purchase"
+    if any(token in text for token in ("stock-out", "sales", "销售", "出库")):
+        return "sales"
+    if any(token in text for token in ("inventory", "stock", "库存", "验车", "上牌", "vehicle-status")):
+        return "inventory"
+    if any(token in text for token in ("product", "catalog", "商品", "车型", "颜色组")):
+        return "product"
+    if any(token in text for token in ("finance", "财务", "account", "账户")):
+        return "finance"
+    if any(token in text for token in ("counterparty", "customer", "supplier", "客户", "供应商", "往来")):
+        return "counterparty"
+    if any(token in text for token in ("warehouse", "仓库")):
+        return "warehouse"
+    if any(token in text for token in ("knowledge", "知识", "sop")):
+        return "knowledge"
+    if any(token in text for token in ("document", "单据", "草稿", "附件")):
+        return "document"
+    if any(token in text for token in ("admin", "platform", "settings", "audit", "后台", "权限", "平台", "审计")):
+        return "admin"
+    return None
+
+
+def _keyword_route_modules(message: str) -> list[str]:
+    text = (message or "").strip().lower()
+    if not text:
+        return []
+    routes: list[str] = []
+    if _contains_any(text, ("库存", "有货", "现车", "车架号", "查辆车", "查个车", "看辆车", "看一下车", "盘点", "调拨", "上牌", "验车", "低库存", "断货", "缺货")):
+        routes.append("inventory")
+    if _contains_any(text, ("商品", "车型", "品牌", "颜色组", "售价", "报价", "多少钱", "什么价", "主图", "停售", "上新")):
+        routes.append("product")
+    if _contains_any(text, ("采购", "入库", "供应商", "厂家", "订货", "进货", "到货", "收货", "采购退货", "采购换货")):
+        routes.append("purchase")
+    if _contains_any(text, ("销售", "出库", "开单", "开一单", "卖给", "卖", "出车", "批发", "零售", "退货", "换货", "客户不要")):
+        routes.append("sales")
+    if _contains_any(text, ("收入", "支出", "赚", "利润", "流水", "应收", "应付", "欠", "尾款", "对账", "账户", "收款", "付款", "结清")):
+        routes.append("finance")
+    if _contains_any(text, ("客户", "供应商", "经销商", "检测人", "检测场", "往来", "联系方式", "身份证", "地址")) or (
+        "是谁" in text and not _format_local_fast_path_reply(message)
+    ):
+        routes.append("counterparty")
+    if _contains_any(text, ("仓库", "默认仓", "门店仓")):
+        routes.append("warehouse")
+    if _contains_any(text, ("账号", "权限", "用户", "密码", "平台", "公司", "导航", "经营参数", "审计", "谁改过", "待办")):
+        routes.append("admin")
+    if _contains_any(text, ("单据", "单号", "草稿", "附件", "上传格式", "上传规则", "文件")):
+        routes.append("document")
+    if _contains_any(text, ("知识", "规则", "sop", "流程", "怎么用", "支持什么", "ai 助手", "ai助理")):
+        routes.append("knowledge")
+    return routes
+
+
+def _contains_any(text: str, tokens: tuple[str, ...]) -> bool:
+    return any(token.lower() in text for token in tokens)
+
+
+def _dedupe_modules(modules: list[str]) -> list[str]:
+    seen: set[str] = set()
+    deduped: list[str] = []
+    for module in modules:
+        if module not in ASSISTANT_MODULE_DESCRIPTIONS or module in seen:
+            continue
+        deduped.append(module)
+        seen.add(module)
+    return deduped
+
+
+def _module_for_tool_or_intent(*, tool_name: str | None, intent: str | None) -> str | None:
+    registry = build_assistant_tool_registry()
+    if tool_name and tool_name in registry:
+        return registry[tool_name].module
+    if intent:
+        for spec in registry.values():
+            if spec.intent == intent:
+                return spec.module
+    return None
+
+
+def _build_layered_agent_user_prompt(
+    *,
+    message: str,
+    has_images: bool,
+    runtime_context: AssistantRuntimeContext | None,
+    conversation_history: list[AssistantConversationTurn] | None,
+    active_task_context: Any | None,
+    module_route: AssistantModuleRoute,
+) -> str:
+    return (
+        f"用户消息：{message or '(空)'}\n"
+        f"是否上传图片：{'是' if has_images else '否'}\n\n"
+        f"ERP 上下文：{json.dumps(runtime_context.to_model_context() if runtime_context else {}, ensure_ascii=False)}\n\n"
+        f"最近对话：\n{_format_conversation_history(conversation_history or [])}\n\n"
+        f"当前待补全任务：{_format_active_task_context(active_task_context)}\n\n"
+        f"{_format_module_route_prompt(module_route)}\n\n"
+        f"{_format_module_tool_registry_prompt(module_route)}\n\n"
+        "决策原则：\n"
+        "- 必须只输出一个 JSON object，不要输出 Markdown、解释文字或代码块。\n"
+        "- 输出 JSON：{\"intent\":\"意图\",\"tool_name\":\"工具名或null\",\"arguments\":{},\"summary\":\"一句中文说明\"}。\n"
+        "- tool_name 必须来自本次可用工具；general_chat、unknown、capability_help 的 tool_name 必须为 null。\n"
+        "- 查询类可直接选工具；新增、修改、删除、提交单据、影响库存、财务、客户资料或权限的数据操作只生成工具请求，由 Tool Gateway 追问、生成草稿或要求确认。\n"
+        "- 入库、出库、销售开单、采购开单、退货/换货、财务记账/收付款、商品/客户删除、权限修改、库存调拨/盘点都必须走草稿或确认，不要声称已直接完成。\n"
+        "- 如果用户表达了本模块业务任务，即使缺字段，也选择对应工具并把缺失字段填为 null 或空数组，由工具追问。\n"
+        "- 如果用户办理以旧换新、售后维修/保养工单、分期/贷款/按揭/保险、发票、会员营销、短信/微信通知等未接入能力，输出 unknown。\n"
+        "- 如果只是寒暄、感谢或简单开场，输出 general_chat；明确询问你会做什么才输出 capability_help。\n"
+    )
+
+
+def _format_module_route_prompt(route: AssistantModuleRoute) -> str:
+    if route.modules:
+        module_lines = [
+            f"- {module}: {ASSISTANT_MODULE_DESCRIPTIONS[module]}"
+            for module in route.modules
+            if module in ASSISTANT_MODULE_DESCRIPTIONS
+        ]
+        return "\n".join(
+            [
+                "第一层轻量意图路由：",
+                f"- primary: {route.primary}",
+                f"- reason: {route.reason}",
+                "- 本次只加载这些模块：",
+                *module_lines,
+            ]
+        )
+    return "\n".join(
+        [
+            "第一层轻量意图路由：",
+            f"- primary: {route.primary}",
+            f"- reason: {route.reason}",
+            "- 未加载具体模块工具。你只能输出 general_chat、capability_help 或 unknown。",
+            _format_module_catalog_prompt(),
+        ]
+    )
+
+
+def _format_module_tool_registry_prompt(route: AssistantModuleRoute) -> str:
+    if not route.modules:
+        return "本次可用工具：无。"
+    specs = assistant_tool_specs_for_modules(set(route.modules))
+    lines = [f"工具注册表版本：{ASSISTANT_TOOL_SCHEMA_VERSION}", "本次可用工具："]
+    for spec in specs:
+        input_fields = ", ".join(spec.askable_fields) or "无"
+        required_fields = ", ".join(spec.required_fields) or "无"
+        lines.append(
+            "- "
+            f"tool_name={spec.name}; module={spec.module}; intent={spec.intent}; "
+            f"type={'write' if spec.policy.write else 'read'}; risk={spec.policy.risk_level}; "
+            f"requires_confirmation={_tool_requires_confirmation_from_spec(spec)}; "
+            f"ai_auto_execute={spec.ai_auto_execute}; "
+            f"required_fields=[{required_fields}]; askable_fields=[{input_fields}]; "
+            f"service_method={spec.service_method}; description={spec.description}; "
+            f"input_schema={json.dumps(_compact_model_schema(spec.input_model), ensure_ascii=False)}"
+        )
+    return "\n".join(lines)
+
+
+def _tool_requires_confirmation_from_spec(spec: Any) -> bool:
+    return bool(spec.policy.write and getattr(spec, "confirmation_mode", "gateway") == "gateway")
+
+
+def _format_module_catalog_prompt() -> str:
+    lines = ["模块目录："]
+    for module in ASSISTANT_MODULES:
+        lines.append(f"- {module}: {ASSISTANT_MODULE_DESCRIPTIONS[module]}")
+    return "\n".join(lines)
+
+
+def _compact_model_schema(model: Any) -> dict[str, Any]:
+    schema = model.model_json_schema()
+    properties = schema.get("properties")
+    if not isinstance(properties, dict):
+        return {}
+    compact: dict[str, Any] = {}
+    for name, raw_property in properties.items():
+        if not isinstance(raw_property, dict):
+            compact[str(name)] = "unknown"
+            continue
+        compact[str(name)] = _compact_schema_property(raw_property)
+    return compact
+
+
+def _compact_schema_property(raw_property: dict[str, Any]) -> Any:
+    if "enum" in raw_property:
+        return {"enum": raw_property["enum"]}
+    if "type" in raw_property:
+        item: dict[str, Any] = {"type": raw_property["type"]}
+        if raw_property.get("items"):
+            item["items"] = _compact_schema_property(raw_property["items"])
+        return item
+    any_of = raw_property.get("anyOf")
+    if isinstance(any_of, list):
+        return {"anyOf": [_compact_schema_property(item) for item in any_of if isinstance(item, dict)]}
+    return "object" if raw_property.get("properties") else "unknown"
 
 
 def _build_main_agent_messages(
@@ -3088,11 +3443,18 @@ def _build_main_agent_messages(
     runtime_context: AssistantRuntimeContext | None,
     conversation_history: list[AssistantConversationTurn] | None,
     active_task_context: Any | None,
+    module_route: AssistantModuleRoute | None = None,
 ) -> list[dict[str, str]]:
+    route = module_route or _route_assistant_modules(
+        message=message,
+        has_images=has_images,
+        runtime_context=runtime_context,
+        active_task_context=active_task_context,
+    )
     return [
         {
             "role": "system",
-            "content": _build_main_agent_system_prompt(),
+            "content": _build_main_agent_system_prompt(route),
         },
         {
             "role": "user",
@@ -3102,24 +3464,26 @@ def _build_main_agent_messages(
                 runtime_context=runtime_context,
                 conversation_history=conversation_history,
                 active_task_context=active_task_context,
+                module_route=route,
             ),
         },
     ]
 
 
-def _build_main_agent_system_prompt() -> str:
+def _build_main_agent_system_prompt(module_route: AssistantModuleRoute | None = None) -> str:
+    route = module_route or AssistantModuleRoute(primary="unknown", modules=(), reason="未提供路由结果")
     return (
         f"{ASSISTANT_PRODUCT_GOAL_PROMPT}\n\n"
-        "主 Agent 决策职责：\n"
-        "你负责先理解用户是在普通交流、业务咨询、越界闲聊，还是要系统执行一个任务。"
-        "只有当用户要查询业务数据、创建资料、生成草稿、入库或执行已接入业务动作时，才规划工具调用。"
-        "你不直接修改业务数据，写操作必须交给对应工具，并遵守确认原则。"
+        "分层 Agent 决策职责：\n"
+        "第一层轻量路由已给出候选业务模块；你是第二层模块 Agent，只能在本次提供的模块工具中选择。"
+        "如果候选模块和用户真实意图不一致，且本次没有对应工具，输出 unknown，不要跨模块臆造工具。"
+        "你不直接修改业务数据，写操作必须交给 Tool Gateway，并遵守草稿和确认原则。"
         "问候、感谢、确认、闲聊式开场应判为 general_chat，不要判为 capability_help。"
         "只有用户明确询问你会做什么、有什么功能、怎么使用 AI 助手/AI 助理时，才判为 capability_help。"
         "和门店经营、库存、采购、销售、财务、系统使用无关的问题判为 unknown，不要调用工具。"
         "请根据已接入能力判断用户意图、工具名和参数。只能输出 JSON。\n"
         f"Prompt 版本：{ASSISTANT_MAIN_AGENT_PROMPT_VERSION}\n"
-        f"{build_capability_prompt()}"
+        f"轻量路由结果：primary={route.primary}，modules={list(route.modules)}，reason={route.reason}\n"
     )
 
 
@@ -3130,7 +3494,22 @@ def _build_main_agent_user_prompt(
     runtime_context: AssistantRuntimeContext | None,
     conversation_history: list[AssistantConversationTurn] | None,
     active_task_context: Any | None,
+    module_route: AssistantModuleRoute | None = None,
 ) -> str:
+    route = module_route or _route_assistant_modules(
+        message=message,
+        has_images=has_images,
+        runtime_context=runtime_context,
+        active_task_context=active_task_context,
+    )
+    return _build_layered_agent_user_prompt(
+        message=message,
+        has_images=has_images,
+        runtime_context=runtime_context,
+        conversation_history=conversation_history,
+        active_task_context=active_task_context,
+        module_route=route,
+    )
     return (
         f"用户消息：{message or '(空)'}\n"
         f"是否上传图片：{'是' if has_images else '否'}\n\n"
@@ -3693,7 +4072,6 @@ def _build_general_reply_messages(
                 f"{ASSISTANT_PRODUCT_GOAL_PROMPT}\n\n"
                 "你现在负责生成面向用户的自然回复。"
                 f"Prompt 版本：{ASSISTANT_GENERAL_REPLY_PROMPT_VERSION}\n"
-                f"{build_capability_prompt()}\n"
                 f"最近对话：\n{_format_conversation_history(conversation_history or [])}\n"
                 "问候和寒暄要像正常助理一样简短回应，不要主动展开功能清单。"
                 "不要编造业务数据；涉及具体库存、单据、客户、财务数据时，提示用户可以直接让你查询，系统会调用工具。"
@@ -13776,6 +14154,20 @@ def _extract_anthropic_message_content(body: dict[str, Any]) -> str | None:
             parts.append(item["text"])
     value = "\n".join(part.strip() for part in parts if part.strip())
     return value or None
+
+
+def _format_model_http_error(*, response: httpx.Response, config: AssistantModelConfig) -> str:
+    try:
+        payload: Any = response.json()
+    except ValueError:
+        payload = None
+    return format_assistant_provider_http_error(
+        provider=config.provider,
+        status_code=response.status_code,
+        payload=payload,
+        text=response.text,
+        api_key=config.api_key,
+    )
 
 
 def _to_anthropic_messages(messages: list[dict[str, str]]) -> tuple[str | None, list[dict[str, str]]]:

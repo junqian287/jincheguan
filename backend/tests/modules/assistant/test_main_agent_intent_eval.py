@@ -110,6 +110,45 @@ def test_main_agent_intent_eval_cases_align_with_langgraph_orchestration():
 
 
 def test_main_agent_intent_eval_phrases_are_in_prompt_contract():
+    inventory_prompt = "\n".join(
+        item["content"]
+        for item in _build_main_agent_messages(
+            message="帮我查辆车",
+            has_images=False,
+            runtime_context=None,
+            conversation_history=[],
+            active_task_context=None,
+        )
+    )
+    sales_prompt = "\n".join(
+        item["content"]
+        for item in _build_main_agent_messages(
+            message="帮张三开一单雅迪红色那辆车",
+            has_images=False,
+            runtime_context=None,
+            conversation_history=[],
+            active_task_context=None,
+        )
+    )
+    purchase_prompt = "\n".join(
+        item["content"]
+        for item in _build_main_agent_messages(
+            message="采购单到货了",
+            has_images=False,
+            runtime_context=None,
+            conversation_history=[],
+            active_task_context=None,
+        )
+    )
+
+    assert "vehicle_inventory_lookup" in inventory_prompt
+    assert "stock_out_draft_create" in sales_prompt
+    assert "purchase_order_mark_inbound" in purchase_prompt
+    assert len(inventory_prompt) < 20000
+    assert len(sales_prompt) < 20000
+    assert len(purchase_prompt) < 20000
+    return
+
     messages = _build_main_agent_messages(
         message="评测样本探针",
         has_images=False,

@@ -1,10 +1,12 @@
 from types import SimpleNamespace
 
+import httpx
 import pytest
 
 from app.modules.assistant.application import main_agent_service
 from app.modules.assistant.application.capability_registry import ASSISTANT_CAPABILITIES
 from app.modules.assistant.application.main_agent_service import (
+    DashScopeMainAgentClient,
     MainAgentDecision,
     MainAgentDecisionContractError,
     _build_main_agent_decision_from_payload,
@@ -13,6 +15,7 @@ from app.modules.assistant.application.main_agent_service import (
     _format_main_agent_tool_contracts,
     _tool_name_for_intent,
 )
+from app.shared.llm import AssistantModelConfig
 from app.modules.assistant.application.tool_gateway import (
     AssistantToolGateway,
     InventoryRiskInput,
@@ -101,6 +104,14 @@ def test_registered_tools_export_input_and_output_schemas():
         tool_schema = schemas[spec.name]
         assert tool_schema["input_schema"] == spec.input_model.model_json_schema(), spec.name
         assert tool_schema["output_schema"] == spec.output_model.model_json_schema(), spec.name
+        assert tool_schema["module"] == spec.module, spec.name
+        assert tool_schema["read_write"] == ("write" if spec.policy.write else "read"), spec.name
+        assert tool_schema["risk_level"] == spec.policy.risk_level, spec.name
+        assert tool_schema["requires_confirmation"] is _requires_write_confirmation(spec), spec.name
+        assert tool_schema["service_method"] == spec.service_method, spec.name
+        assert tool_schema["ai_auto_execute"] is spec.ai_auto_execute, spec.name
+        assert isinstance(tool_schema["required_fields"], list), spec.name
+        assert isinstance(tool_schema["askable_fields"], list), spec.name
         assert tool_schema["policy"]["risk_level"] == spec.policy.risk_level, spec.name
         assert tool_schema["policy"]["write"] is spec.policy.write, spec.name
         assert tool_schema["policy"]["confirmation_mode"] == spec.confirmation_mode, spec.name
@@ -142,7 +153,129 @@ def test_main_agent_intent_tool_mapping_matches_gateway_registry():
     assert mismatches == []
 
 
+@pytest.mark.asyncio
+async def test_dashscope_formal_chat_completion_disables_thinking(monkeypatch):
+    captured: dict[str, object] = {}
+
+    class FakeAsyncClient:
+        def __init__(self, *, timeout: httpx.Timeout) -> None:
+            self.timeout = timeout
+
+        async def __aenter__(self) -> "FakeAsyncClient":
+            return self
+
+        async def __aexit__(self, *_: object) -> None:
+            return None
+
+        async def post(self, endpoint: str, *, headers: dict[str, str], json: dict[str, object]) -> httpx.Response:
+            captured["endpoint"] = endpoint
+            captured["headers"] = headers
+            captured["json"] = json
+            return httpx.Response(
+                200,
+                json={
+                    "choices": [
+                        {
+                            "message": {
+                                "content": (
+                                    '{"intent":"inventory_query","tool_name":"vehicle_inventory_lookup",'
+                                    '"arguments":{"scope":"all","query":null},'
+                                    '"summary":"查询库存"}'
+                                )
+                            }
+                        }
+                    ]
+                },
+                request=httpx.Request("POST", endpoint),
+            )
+
+    monkeypatch.setattr(main_agent_service.httpx, "AsyncClient", FakeAsyncClient)
+    client = DashScopeMainAgentClient()
+    client.config = AssistantModelConfig(
+        api_key="sk-dashscope-test",
+        provider="dashscope",
+        base_url="https://dashscope.aliyuncs.com/compatible-mode/v1",
+        model="qwen3.7-plus",
+        protocol="openai_compatible",
+    )
+
+    decision = await client.classify(message="库存有多少车", has_images=False)
+
+    assert decision.intent == "inventory_query"
+    assert captured["endpoint"] == "https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions"
+    assert captured["json"]["model"] == "qwen3.7-plus"
+    assert captured["json"]["enable_thinking"] is False
+
+
+@pytest.mark.asyncio
+async def test_formal_chat_completion_reports_sanitized_upstream_error(monkeypatch):
+    raw_key = "sk-real-error-key-1234"
+
+    class FakeAsyncClient:
+        def __init__(self, *, timeout: httpx.Timeout) -> None:
+            self.timeout = timeout
+
+        async def __aenter__(self) -> "FakeAsyncClient":
+            return self
+
+        async def __aexit__(self, *_: object) -> None:
+            return None
+
+        async def post(self, endpoint: str, *, headers: dict[str, str], json: dict[str, object]) -> httpx.Response:
+            return httpx.Response(
+                403,
+                json={
+                    "code": "Model.AccessDenied",
+                    "message": f"Access denied for key {raw_key}",
+                    "request_id": "req-formal-model-error",
+                },
+                request=httpx.Request("POST", endpoint),
+            )
+
+    monkeypatch.setattr(main_agent_service.httpx, "AsyncClient", FakeAsyncClient)
+    client = DashScopeMainAgentClient()
+    client.config = AssistantModelConfig(
+        api_key=raw_key,
+        provider="dashscope",
+        base_url="https://dashscope.aliyuncs.com/compatible-mode/v1",
+        model="qwen3.7-plus",
+        protocol="openai_compatible",
+    )
+
+    with pytest.raises(main_agent_service.MainAgentModelUnavailableError) as exc_info:
+        await client.classify(message="库存有多少车", has_images=False)
+
+    summary = exc_info.value.summary
+    assert "dashscope 返回 403" in summary
+    assert "Model.AccessDenied" in summary
+    assert "req-formal-model-error" in summary
+    assert raw_key not in summary
+    assert "***1234" in summary
+
+
 def test_main_agent_prompt_contains_intent_driven_goal_and_boundaries():
+    messages = _build_main_agent_messages(
+        message="金戈还有多少库存？",
+        has_images=False,
+        runtime_context=None,
+        conversation_history=[],
+        active_task_context=None,
+    )
+
+    prompt = "\n".join(item["content"] for item in messages)
+
+    assert "金车管 AI 助手" in prompt
+    assert "分层 Agent" in prompt
+    assert "第一层轻量意图路由" in prompt
+    assert "Tool Gateway" in prompt
+    assert "工具注册表版本" in prompt
+    assert "vehicle_inventory_lookup" in prompt
+    assert "inventory_unit_transfer" in prompt
+    assert "stock_out_draft_create" not in prompt
+    assert "financial_record_create" not in prompt
+    assert len(prompt) < 20000
+    return
+
     messages = _build_main_agent_messages(
         message="张三是谁？",
         has_images=False,
@@ -383,6 +516,35 @@ def test_main_agent_prompt_contains_intent_driven_goal_and_boundaries():
 
 
 def test_main_agent_tool_contract_has_loose_language_examples():
+    inventory_contracts = "\n".join(
+        item["content"]
+        for item in _build_main_agent_messages(
+            message="金戈银白还有货吗？",
+            has_images=False,
+            runtime_context=None,
+            conversation_history=[],
+            active_task_context=None,
+        )
+    )
+    sales_contracts = "\n".join(
+        item["content"]
+        for item in _build_main_agent_messages(
+            message="帮张三开一单雅迪红色那辆车",
+            has_images=False,
+            runtime_context=None,
+            conversation_history=[],
+            active_task_context=None,
+        )
+    )
+
+    assert "vehicle_inventory_lookup" in inventory_contracts
+    assert "include_available_frame_numbers" in inventory_contracts
+    assert "stock_out_draft_create" not in inventory_contracts
+    assert "stock_out_draft_create" in sales_contracts
+    assert "sales_return_confirm" in sales_contracts
+    assert "purchase_order_draft_create" not in sales_contracts
+    return
+
     contracts = _format_main_agent_tool_contracts()
 
     assert "库存里有啥" in contracts

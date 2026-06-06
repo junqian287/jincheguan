@@ -876,6 +876,7 @@ async def test_platform_admin_can_test_saved_company_assistant_key(
     assert res.status_code == 200
     assert res.json() == {"ok": True, "message": "连通性测试通过"}
     assert captured[0]["headers"]["Authorization"] == f"Bearer {raw_key}"
+    assert captured[0]["json"]["enable_thinking"] is False
 
 
 @pytest.mark.asyncio
