@@ -4,7 +4,8 @@ from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.shared.web.exceptions import BadRequestError, NotFoundError
-from app.modules.procurement.domain.stock_in import StockInOrder, VehicleUnit
+from app.modules.catalog.domain.vehicle import Vehicle
+from app.modules.procurement.domain.stock_in import VehicleUnit
 from app.modules.identity.domain.user import User
 from app.modules.inventory.domain.warehouse import Warehouse
 from app.modules.inventory.contracts.warehouse import (
@@ -220,9 +221,9 @@ class WarehouseService:
 
         in_stock_res = await self.db.execute(
             select(VehicleUnit.frame_number)
-            .join(StockInOrder, StockInOrder.id == VehicleUnit.order_id)
+            .join(Vehicle, Vehicle.id == VehicleUnit.vehicle_id)
             .where(
-                StockInOrder.owner_user_id == self.owner_user_id,
+                Vehicle.owner_user_id == self.owner_user_id,
                 VehicleUnit.warehouse_name == item.name,
                 VehicleUnit.status == "in_stock",
             )

@@ -54,7 +54,7 @@ async def postgres_client() -> AsyncIterator[tuple[AsyncClient, async_sessionmak
     try:
         async with admin_engine.connect() as conn:
             await conn.execute(text(f'CREATE DATABASE "{db_name}"'))
-    except OperationalError as exc:
+    except (OperationalError, OSError) as exc:
         await admin_engine.dispose()
         pytest.skip(f"Postgres 不可用，跳过并发集成测试: {exc}")
 

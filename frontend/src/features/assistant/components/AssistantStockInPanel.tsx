@@ -13,6 +13,7 @@ import Link from "next/link";
 import { usePathname, useSearchParams } from "next/navigation";
 import {
   Bot,
+  CheckCircle2,
   ExternalLink,
   Loader2,
   Paperclip,
@@ -22,7 +23,15 @@ import {
   X,
 } from "lucide-react";
 import { toast } from "sonner";
-import { dispatchAssistantMessage } from "@/features/assistant";
+import {
+  dispatchAssistantMessage,
+  type AssistantAutoStockInResponse,
+  type AssistantDraftOrder,
+  type AssistantStockInPrepareResponse,
+  type AssistantStockInPreparedRow,
+} from "@/features/assistant";
+import { useConfirmExistingStockInOrder } from "@/features/procurement/stock-in";
+import { useConfirmExistingStockOutOrder } from "@/features/sales/stock-out";
 import {
   buildAssistantContextualPrompts,
   type AssistantContextualPrompt,
@@ -48,6 +57,9 @@ type ChatMessage = {
   role: "user" | "assistant";
   content: string;
   attachments?: ChatAttachment[];
+  stockIn?: AssistantStockInPrepareResponse | null;
+  stockInAuto?: AssistantAutoStockInResponse | null;
+  draftOrder?: AssistantDraftOrder | null;
 };
 
 const ASSISTANT_CONVERSATION_STORAGE_KEY = "jincheguan.assistant.conversationId";
@@ -77,10 +89,14 @@ export function AssistantStockInPanel({ compact = false, onClose }: AssistantSto
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const objectUrlsRef = useRef<Set<string>>(new Set());
+  const confirmExistingStockIn = useConfirmExistingStockInOrder();
+  const confirmExistingStockOut = useConfirmExistingStockOutOrder();
   const [message, setMessage] = useState("");
   const [attachments, setAttachments] = useState<SelectedAttachment[]>([]);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [pending, setPending] = useState(false);
+  const [confirmingStockInOrderId, setConfirmingStockInOrderId] = useState<string | null>(null);
+  const [confirmingStockOutOrderId, setConfirmingStockOutOrderId] = useState<string | null>(null);
   const [conversationId, setConversationId] = useState(getInitialConversationId);
 
   const greetingName = useMemo(() => {
@@ -214,6 +230,9 @@ export function AssistantStockInPanel({ compact = false, onClose }: AssistantSto
           id: nextId("assistant"),
           role: "assistant",
           content: response.message,
+          stockIn: response.stock_in,
+          stockInAuto: response.stock_in_auto,
+          draftOrder: response.draft_order,
         },
       ]);
     } catch (error) {
@@ -229,6 +248,64 @@ export function AssistantStockInPanel({ compact = false, onClose }: AssistantSto
       ]);
     } finally {
       setPending(false);
+    }
+  }
+
+  async function confirmStockInDraft(orderId: string, orderNo: string | null) {
+    if (pending || confirmingStockInOrderId) return;
+    setConfirmingStockInOrderId(orderId);
+    try {
+      const detail = await confirmExistingStockIn.mutateAsync({ id: orderId });
+      const finalOrderNo = detail.order_no || orderNo || "这张入库草稿";
+      setMessages((current) => [
+        ...current,
+        {
+          id: nextId("assistant"),
+          role: "assistant",
+          content: `已确认入库 ${finalOrderNo}。库存和车架号台账已更新。`,
+        },
+      ]);
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : "确认入库失败";
+      setMessages((current) => [
+        ...current,
+        {
+          id: nextId("assistant"),
+          role: "assistant",
+          content: `确认入库失败：${detail}\n草稿已保留，可以打开入库页修改后再提交。`,
+        },
+      ]);
+    } finally {
+      setConfirmingStockInOrderId(null);
+    }
+  }
+
+  async function confirmStockOutDraft(orderId: string, orderNo: string | null) {
+    if (pending || confirmingStockOutOrderId) return;
+    setConfirmingStockOutOrderId(orderId);
+    try {
+      const detail = await confirmExistingStockOut.mutateAsync({ id: orderId });
+      const finalOrderNo = detail.order_no || orderNo || "这张出库草稿";
+      setMessages((current) => [
+        ...current,
+        {
+          id: nextId("assistant"),
+          role: "assistant",
+          content: `已确认出库 ${finalOrderNo}。库存、车辆状态和收款/应收记录已更新。`,
+        },
+      ]);
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : "确认出库失败";
+      setMessages((current) => [
+        ...current,
+        {
+          id: nextId("assistant"),
+          role: "assistant",
+          content: `确认出库失败：${detail}\n草稿已保留，可以打开出库页修改后再提交。`,
+        },
+      ]);
+    } finally {
+      setConfirmingStockOutOrderId(null);
     }
   }
 
@@ -251,7 +328,16 @@ export function AssistantStockInPanel({ compact = false, onClose }: AssistantSto
               onPromptSelect={(prompt) => void submitSuggestedPrompt(prompt)}
             />
           ) : (
-            <ChatThread compact={compact} messages={messages} pending={pending} user={user} />
+            <ChatThread
+              compact={compact}
+              messages={messages}
+              pending={pending}
+              user={user}
+              confirmingStockInOrderId={confirmingStockInOrderId}
+              onConfirmStockInDraft={(orderId, orderNo) => void confirmStockInDraft(orderId, orderNo)}
+              confirmingStockOutOrderId={confirmingStockOutOrderId}
+              onConfirmStockOutDraft={(orderId, orderNo) => void confirmStockOutDraft(orderId, orderNo)}
+            />
           )}
         </div>
       </div>
@@ -346,16 +432,34 @@ function ChatThread({
   messages,
   pending,
   user,
+  confirmingStockInOrderId,
+  onConfirmStockInDraft,
+  confirmingStockOutOrderId,
+  onConfirmStockOutDraft,
 }: {
   compact: boolean;
   messages: ChatMessage[];
   pending: boolean;
   user: User | null;
+  confirmingStockInOrderId: string | null;
+  onConfirmStockInDraft: (orderId: string, orderNo: string | null) => void;
+  confirmingStockOutOrderId: string | null;
+  onConfirmStockOutDraft: (orderId: string, orderNo: string | null) => void;
 }) {
   return (
     <div className={cn("w-full space-y-5", compact ? "pb-4" : "pb-8")}>
       {messages.map((item) => (
-        <ChatMessageRow key={item.id} message={item} compact={compact} user={user} />
+        <ChatMessageRow
+          key={item.id}
+          message={item}
+          compact={compact}
+          user={user}
+          actionDisabled={pending}
+          confirmingStockInOrderId={confirmingStockInOrderId}
+          onConfirmStockInDraft={onConfirmStockInDraft}
+          confirmingStockOutOrderId={confirmingStockOutOrderId}
+          onConfirmStockOutDraft={onConfirmStockOutDraft}
+        />
       ))}
       {pending ? (
         <div className="flex justify-start">
@@ -376,10 +480,20 @@ function ChatMessageRow({
   message,
   compact,
   user,
+  actionDisabled,
+  confirmingStockInOrderId,
+  onConfirmStockInDraft,
+  confirmingStockOutOrderId,
+  onConfirmStockOutDraft,
 }: {
   message: ChatMessage;
   compact: boolean;
   user: User | null;
+  actionDisabled: boolean;
+  confirmingStockInOrderId: string | null;
+  onConfirmStockInDraft: (orderId: string, orderNo: string | null) => void;
+  confirmingStockOutOrderId: string | null;
+  onConfirmStockOutDraft: (orderId: string, orderNo: string | null) => void;
 }) {
   const isUser = message.role === "user";
   return (
@@ -399,7 +513,15 @@ function ChatMessageRow({
         ) : (
           <AssistantAvatar compact={compact} />
         )}
-        <ChatBubble message={message} compact={compact} />
+        <ChatBubble
+          message={message}
+          compact={compact}
+          actionDisabled={actionDisabled}
+          confirmingStockInOrderId={confirmingStockInOrderId}
+          onConfirmStockInDraft={onConfirmStockInDraft}
+          confirmingStockOutOrderId={confirmingStockOutOrderId}
+          onConfirmStockOutDraft={onConfirmStockOutDraft}
+        />
       </div>
     </div>
   );
@@ -419,7 +541,23 @@ function AssistantAvatar({ compact }: { compact: boolean }) {
   );
 }
 
-function ChatBubble({ message, compact }: { message: ChatMessage; compact: boolean }) {
+function ChatBubble({
+  message,
+  compact,
+  actionDisabled,
+  confirmingStockInOrderId,
+  onConfirmStockInDraft,
+  confirmingStockOutOrderId,
+  onConfirmStockOutDraft,
+}: {
+  message: ChatMessage;
+  compact: boolean;
+  actionDisabled: boolean;
+  confirmingStockInOrderId: string | null;
+  onConfirmStockInDraft: (orderId: string, orderNo: string | null) => void;
+  confirmingStockOutOrderId: string | null;
+  onConfirmStockOutDraft: (orderId: string, orderNo: string | null) => void;
+}) {
   const isUser = message.role === "user";
   return (
     <div
@@ -442,8 +580,230 @@ function ChatBubble({ message, compact }: { message: ChatMessage; compact: boole
         </div>
       ) : null}
       <p className="whitespace-pre-wrap break-words">{message.content}</p>
+      {!isUser && (message.stockIn || message.stockInAuto) ? (
+        <StockInResultPanel
+          stockIn={message.stockIn ?? null}
+          stockInAuto={message.stockInAuto ?? null}
+          actionDisabled={actionDisabled}
+          confirmingStockInOrderId={confirmingStockInOrderId}
+          onConfirmStockInDraft={onConfirmStockInDraft}
+        />
+      ) : null}
+      {!isUser && message.draftOrder ? (
+        <DraftOrderResultPanel
+          draftOrder={message.draftOrder}
+          actionDisabled={actionDisabled}
+          confirmingStockOutOrderId={confirmingStockOutOrderId}
+          onConfirmStockOutDraft={onConfirmStockOutDraft}
+        />
+      ) : null}
     </div>
   );
+}
+
+function StockInResultPanel({
+  stockIn,
+  stockInAuto,
+  actionDisabled,
+  confirmingStockInOrderId,
+  onConfirmStockInDraft,
+}: {
+  stockIn: AssistantStockInPrepareResponse | null;
+  stockInAuto: AssistantAutoStockInResponse | null;
+  actionDisabled: boolean;
+  confirmingStockInOrderId: string | null;
+  onConfirmStockInDraft: (orderId: string, orderNo: string | null) => void;
+}) {
+  const rows = stockIn?.rows ?? [];
+  const statusLabel = getStockInAutoStatusLabel(stockInAuto?.status);
+  const draftOrderId = stockInAuto?.order_id ?? null;
+  const canConfirmDraft = stockInAuto?.status === "draft_created" && Boolean(draftOrderId);
+  const editHref = draftOrderId ? `/stock-in?order_id=${encodeURIComponent(draftOrderId)}` : "/stock-in";
+  const isConfirming = draftOrderId !== null && confirmingStockInOrderId === draftOrderId;
+
+  return (
+    <div className="mt-3 border-t border-[var(--color-hairline)] pt-3">
+      <div className="flex flex-wrap items-center gap-2 text-[12px] text-[var(--color-ink-muted)]">
+        {statusLabel ? (
+          <span className="rounded-full bg-[var(--color-surface-muted)] px-2 py-1 font-medium text-[var(--color-ink)]">
+            {statusLabel}
+          </span>
+        ) : null}
+        {stockIn?.matched_count !== undefined ? <span>匹配 {stockIn.matched_count}</span> : null}
+        {stockIn?.issue_count !== undefined ? <span>待处理 {stockIn.issue_count}</span> : null}
+        {stockInAuto?.order_no ? <span>单号 {stockInAuto.order_no}</span> : null}
+      </div>
+
+      {rows.length > 0 ? (
+        <div className="mt-3 max-h-72 overflow-auto rounded-lg border border-[var(--color-hairline)]">
+          <table className="min-w-[620px] text-left text-[12px]">
+            <thead className="sticky top-0 bg-[var(--color-surface-muted)] text-[var(--color-ink-muted)]">
+              <tr>
+                <th className="px-3 py-2 font-medium">图片</th>
+                <th className="px-3 py-2 font-medium">车型</th>
+                <th className="px-3 py-2 font-medium">颜色</th>
+                <th className="px-3 py-2 font-medium">车架号</th>
+                <th className="px-3 py-2 font-medium">状态</th>
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((row, index) => (
+                <tr key={`${row.file_name}-${row.frame_number ?? index}`} className="border-t border-[var(--color-hairline)]">
+                  <td className="px-3 py-2 text-[var(--color-ink-muted)]">{row.file_name}</td>
+                  <td className="px-3 py-2">{row.system_model_name || row.model_name || "未识别"}</td>
+                  <td className="px-3 py-2">{row.system_color || row.color || "未识别"}</td>
+                  <td className="px-3 py-2 font-mono">{row.frame_number || row.raw_frame_number || "-"}</td>
+                  <td className="px-3 py-2">{getStockInRowStatusLabel(row)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      ) : null}
+
+      {stockInAuto?.issues.length ? (
+        <div className="mt-3 space-y-1 text-[12px] text-[var(--color-danger)]">
+          {stockInAuto.issues.map((issue, index) => (
+            <div key={`${issue.file_name}-${index}`} className="break-words">
+              {issue.file_name}：{issue.reason}
+            </div>
+          ))}
+        </div>
+      ) : null}
+
+      {canConfirmDraft ? (
+        <div className="mt-3 flex flex-wrap gap-2">
+          <button
+            type="button"
+            disabled={actionDisabled || isConfirming}
+            onClick={() => draftOrderId && onConfirmStockInDraft(draftOrderId, stockInAuto.order_no)}
+            className="btn-primary h-8 px-3 text-[12px]"
+          >
+            {isConfirming ? <Loader2 size={14} className="animate-spin" /> : <CheckCircle2 size={14} />}
+            确认入库
+          </button>
+          <Link href={editHref} className="btn-secondary h-8 px-3 text-[12px]">
+            <ExternalLink size={14} />
+            编辑草稿
+          </Link>
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+function DraftOrderResultPanel({
+  draftOrder,
+  actionDisabled,
+  confirmingStockOutOrderId,
+  onConfirmStockOutDraft,
+}: {
+  draftOrder: AssistantDraftOrder;
+  actionDisabled: boolean;
+  confirmingStockOutOrderId: string | null;
+  onConfirmStockOutDraft: (orderId: string, orderNo: string | null) => void;
+}) {
+  const isStockOutDraft = draftOrder.draft_type === "stock_out";
+  const isConfirming = confirmingStockOutOrderId === draftOrder.order_id;
+  const canConfirm = isStockOutDraft && draftOrder.confirmable;
+
+  return (
+    <div className="mt-3 border-t border-[var(--color-hairline)] pt-3">
+      <div className="flex flex-wrap items-center gap-2 text-[12px] text-[var(--color-ink-muted)]">
+        <span className="rounded-full bg-[var(--color-surface-muted)] px-2 py-1 font-medium text-[var(--color-ink)]">
+          {draftOrder.operation === "created" ? "草稿已创建" : "草稿已更新"}
+        </span>
+        <span>单号 {draftOrder.order_no}</span>
+        {draftOrder.business_type ? <span>类型 {draftOrder.business_type}</span> : null}
+        <span>数量 {draftOrder.total_quantity}</span>
+        <span>金额 {draftOrder.total_amount}</span>
+      </div>
+
+      <div className="mt-3 grid gap-1 text-[12px] text-[var(--color-ink-muted)] sm:grid-cols-2">
+        <div>客户：{draftOrder.customer_name || "未填写"}</div>
+        <div>仓库：{draftOrder.warehouse_name || "未填写"}</div>
+      </div>
+
+      {draftOrder.items.length > 0 ? (
+        <div className="mt-3 max-h-72 overflow-auto rounded-lg border border-[var(--color-hairline)]">
+          <table className="min-w-[620px] text-left text-[12px]">
+            <thead className="sticky top-0 bg-[var(--color-surface-muted)] text-[var(--color-ink-muted)]">
+              <tr>
+                <th className="px-3 py-2 font-medium">车型</th>
+                <th className="px-3 py-2 font-medium">颜色</th>
+                <th className="px-3 py-2 font-medium">数量</th>
+                <th className="px-3 py-2 font-medium">售价</th>
+                <th className="px-3 py-2 font-medium">车架号</th>
+                <th className="px-3 py-2 font-medium">小计</th>
+              </tr>
+            </thead>
+            <tbody>
+              {draftOrder.items.map((item, index) => (
+                <tr key={item.id ?? `${item.vehicle_name}-${index}`} className="border-t border-[var(--color-hairline)]">
+                  <td className="px-3 py-2">{[item.brand, item.vehicle_name].filter(Boolean).join(" ")}</td>
+                  <td className="px-3 py-2">{item.color || "-"}</td>
+                  <td className="px-3 py-2">{item.quantity}</td>
+                  <td className="px-3 py-2">{item.unit_price || "-"}</td>
+                  <td className="px-3 py-2 font-mono">
+                    {item.frame_numbers.length > 0 ? item.frame_numbers.join("、") : "-"}
+                  </td>
+                  <td className="px-3 py-2">{item.line_total || "-"}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      ) : null}
+
+      <div className="mt-3 flex flex-wrap gap-2">
+        {canConfirm ? (
+          <button
+            type="button"
+            disabled={actionDisabled || isConfirming}
+            onClick={() => onConfirmStockOutDraft(draftOrder.order_id, draftOrder.order_no)}
+            className="btn-primary h-8 px-3 text-[12px]"
+          >
+            {isConfirming ? <Loader2 size={14} className="animate-spin" /> : <CheckCircle2 size={14} />}
+            确认出库
+          </button>
+        ) : null}
+        <Link href={draftOrder.edit_path} className="btn-secondary h-8 px-3 text-[12px]">
+          <ExternalLink size={14} />
+          编辑草稿
+        </Link>
+      </div>
+    </div>
+  );
+}
+
+function getStockInAutoStatusLabel(status?: AssistantAutoStockInResponse["status"]) {
+  if (!status) return null;
+  const labels: Record<AssistantAutoStockInResponse["status"], string> = {
+    completed: "已完成",
+    draft_created: "草稿已创建",
+    waiting_for_vehicle_info: "待补车型",
+    waiting_for_supplier: "待补供应商",
+    waiting_for_unit_cost: "待补进价",
+    waiting_for_confirmation: "待确认",
+    failed: "处理失败",
+  };
+  return labels[status];
+}
+
+function getStockInRowStatusLabel(row: AssistantStockInPreparedRow) {
+  if (row.status === "matched") return "已匹配";
+  if (row.warnings.length > 0) return row.warnings.join("；");
+  const labels: Record<AssistantStockInPreparedRow["status"], string> = {
+    matched: "已匹配",
+    extraction_failed: "识别失败",
+    vehicle_not_found: "车型不存在",
+    vehicle_ambiguous: "车型不唯一",
+    color_not_found: "颜色不存在",
+    duplicate_frame: "车架号重复",
+    invalid_frame: "车架号异常",
+    needs_review: "需复核",
+  };
+  return labels[row.status];
 }
 
 function ChatComposer({

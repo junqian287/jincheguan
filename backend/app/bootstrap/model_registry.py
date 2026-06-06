@@ -12,7 +12,7 @@ from app.modules.inspection.domain.vehicle_inspection_task import (
     VehicleInspectionTask,
     VehicleInspectionTaskItem,
 )
-from app.modules.inventory.domain.warehouse import Warehouse
+from app.modules.inventory.domain.warehouse import Warehouse, WarehouseStockBalance
 from app.modules.partners.domain.counterparty import Counterparty, CounterpartyRoleAssignment
 from app.modules.procurement.domain.purchase_exchange import PurchaseExchangeOrder, PurchaseExchangeOrderItem
 from app.modules.procurement.domain.purchase_order import PurchaseOrder, PurchaseOrderItem
@@ -58,6 +58,7 @@ __all__ = [
     "VehicleSKU",
     "VehicleTypeOrder",
     "Warehouse",
+    "WarehouseStockBalance",
     "StockInOrder",
     "StockInOrderItem",
     "StockMovement",

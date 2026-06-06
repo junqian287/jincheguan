@@ -17,7 +17,7 @@ from app.modules.assistant.application.stock_in_agent_service import (
 from app.modules.catalog.domain.vehicle import Vehicle, VehicleSKU
 from app.modules.identity.domain.user import User
 from app.modules.procurement.application.vin_ocr_service import normalize_frame_number_candidate
-from app.modules.procurement.domain.stock_in import StockInOrder, VehicleUnit
+from app.modules.procurement.domain.stock_in import VehicleUnit
 
 
 @dataclass(frozen=True)
@@ -184,10 +184,10 @@ class InventoryQueryAgentService:
     async def _find_unit_by_frame_number(self, frame_number: str) -> VehicleUnit | None:
         result = await self.db.execute(
             select(VehicleUnit)
-            .join(StockInOrder, StockInOrder.id == VehicleUnit.order_id)
+            .join(Vehicle, Vehicle.id == VehicleUnit.vehicle_id)
             .where(
                 VehicleUnit.frame_number == frame_number,
-                StockInOrder.owner_user_id == self.owner_user_id,
+                Vehicle.owner_user_id == self.owner_user_id,
             )
         )
         return result.scalar_one_or_none()
@@ -304,11 +304,11 @@ class InventoryQueryAgentService:
             return {}
         result = await self.db.execute(
             select(VehicleUnit)
-            .join(StockInOrder, StockInOrder.id == VehicleUnit.order_id)
+            .join(Vehicle, Vehicle.id == VehicleUnit.vehicle_id)
             .where(
                 VehicleUnit.sku_id.in_(sku_ids),
                 VehicleUnit.status == "in_stock",
-                StockInOrder.owner_user_id == self.owner_user_id,
+                Vehicle.owner_user_id == self.owner_user_id,
             )
             .order_by(VehicleUnit.inbound_at.asc(), VehicleUnit.frame_number.asc())
         )

@@ -134,8 +134,11 @@ class VehicleUnitRecordOut(BaseModel):
     frame_number: str
     sku_id: uuid.UUID
     sku_color: str | None = None
-    order_id: uuid.UUID
+    order_id: uuid.UUID | None = None
     order_no: str
+    source_order_type: str = "stock_in"
+    source_order_id: uuid.UUID | None = None
+    source_order_no: str | None = None
     inbound_at: datetime
     supplier_name: str | None = None
     handler_name: str | None = None
@@ -168,5 +171,6 @@ class VehicleUnitTransferInput(BaseModel):
 class VehicleSkuStocktakeInput(BaseModel):
     sku_id: uuid.UUID
     actual_quantity: int = Field(..., ge=0)
+    warehouse_name: str | None = Field(None, min_length=1, max_length=50)
     frame_numbers: list[str] = Field(default_factory=list)
     remark: str | None = Field(None, max_length=200)

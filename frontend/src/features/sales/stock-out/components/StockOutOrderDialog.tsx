@@ -488,11 +488,12 @@ export function StockOutOrderDialog({
     () => Array.from(new Set(form.items.map((item) => item.sku_id).filter(Boolean))),
     [form.items]
   );
+  const selectedWarehouseName = form.warehouse_name.trim();
   const frameOptionQueries = useQueries({
     queries: selectedSkuIds.map((skuId) => ({
-      queryKey: [STOCK_OUT_FRAME_OPTIONS_KEY, skuId],
-      queryFn: () => fetchStockOutFrameOptions(skuId),
-      enabled: open && !readOnly && hasSelectedCustomer,
+      queryKey: [STOCK_OUT_FRAME_OPTIONS_KEY, skuId, selectedWarehouseName],
+      queryFn: () => fetchStockOutFrameOptions(skuId, selectedWarehouseName),
+      enabled: open && !readOnly && hasSelectedCustomer && Boolean(selectedWarehouseName),
       staleTime: 10_000,
     })),
   });

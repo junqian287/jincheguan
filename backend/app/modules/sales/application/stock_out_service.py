@@ -44,6 +44,7 @@ from app.modules.inventory.application.stock_locks import (
     lock_owned_skus,
     lock_vehicle_units_by_frame_numbers,
 )
+from app.modules.inventory.application.stock_balance_service import adjust_warehouse_stock
 from app.modules.partners.application.query_helpers import list_counterparty_names_by_role_rules
 from app.shared.idempotency.service import execute_idempotent_request
 from app.modules.inventory.application.warehouse_service import (
@@ -292,6 +293,115 @@ class StockOutService:
         await self.db.delete(order)
         await self.db.flush()
 
+    async def void_confirmed(self, order_id: uuid.UUID) -> StockOutOrderDetailOut:
+        order = await self._get_order_or_404(order_id, for_update=True)
+        if order.status != "已出库":
+            raise BadRequestError("只有已出库单可以作废")
+        finance_result = await self.db.execute(
+            select(FinancialRecord.id)
+            .where(
+                FinancialRecord.owner_user_id == self.owner_user_id,
+                FinancialRecord.related_order_type == "出库单",
+                FinancialRecord.related_order_id == order.id,
+            )
+            .limit(1)
+        )
+        if finance_result.scalar_one_or_none() is not None:
+            raise BadRequestError("该出库单已生成财务记录，请先按财务反向规则处理后再作废")
+
+        units_by_sku = await self._load_outbound_units(order.id)
+        for item in order.items:
+            if not _requires_frame_tracking(item.vehicle_category):
+                continue
+            units = units_by_sku.get(item.sku_id, [])
+            unit_map = {unit.frame_number: unit for unit in units}
+            invalid_frame = next(
+                (
+                    frame_number
+                    for frame_number in item.frame_numbers
+                    if frame_number not in unit_map
+                    or unit_map[frame_number].outbound_order_id != order.id
+                    or unit_map[frame_number].status != "out_stock"
+                ),
+                None,
+            )
+            if invalid_frame:
+                raise BadRequestError(f"车架号已发生退换货或后续业务，不能作废出库单：{invalid_frame}")
+
+        sku_map = await lock_owned_skus(
+            self.db,
+            owner_user_id=self.owner_user_id,
+            sku_ids=[item.sku_id for item in order.items],
+        )
+        now = datetime.now(timezone.utc)
+        for item in order.items:
+            sku = sku_map.get(item.sku_id)
+            if sku is None:
+                raise BadRequestError("存在已失效的 SKU，无法作废出库单")
+            before = sku.stock
+            sku.stock += item.quantity
+            await adjust_warehouse_stock(
+                self.db,
+                owner_user_id=self.owner_user_id,
+                sku_id=item.sku_id,
+                warehouse_name=order.warehouse_name,
+                quantity_delta=item.quantity,
+                product_label=f"{item.vehicle_name}{f' · {item.sku_color}' if item.sku_color else ''}",
+            )
+            self.db.add(
+                StockOutMovement(
+                    order_id=order.id,
+                    order_no=order.order_no,
+                    movement_type="出库作废",
+                    vehicle_id=item.vehicle_id,
+                    sku_id=item.sku_id,
+                    vehicle_name=item.vehicle_name,
+                    sku_color=item.sku_color,
+                    quantity_before=before,
+                    quantity_change=item.quantity,
+                    quantity_after=sku.stock,
+                    unit_price=item.unit_price,
+                    customer_name=order.customer_name,
+                    handler_name=order.handler_name,
+                    outbound_type=order.outbound_type,
+                    remark="作废出库",
+                )
+            )
+            for unit in units_by_sku.get(item.sku_id, []):
+                if unit.frame_number not in item.frame_numbers:
+                    continue
+                unit.status = "in_stock"
+                unit.outbound_order_id = None
+                unit.outbound_order_no = None
+                unit.outbound_type = None
+                unit.customer_name = None
+                unit.outbound_at = None
+                unit.needs_plate = False
+                unit.needs_inspection = False
+                unit.inspection_status = "na"
+                unit.plate_status = "na"
+                unit.plate_number = None
+                unit.current_inspection_task_id = None
+
+        order.status = "已作废"
+        order.voided_at = now
+        await self.db.flush()
+        from app.modules.reporting.application.profit_snapshot_service import ProfitSnapshotService
+
+        await ProfitSnapshotService(self.db, self.owner_user_id).refresh_stock_out_order(order)
+        await log_audit_event(
+            self.db,
+            current_user=self.current_user,
+            action="void",
+            resource_type="stock_out_order",
+            resource_id=order.id,
+            resource_no=order.order_no,
+            resource_name=order.customer_name,
+            summary=f"作废出库单 {order.order_no}",
+        )
+        await self.db.refresh(order)
+        return self._serialize_order(order)
+
     async def get_stats(self, business_type: str | None = None) -> StockOutStatsOut:
         today_start, tomorrow_start = utc_day_bounds()
         month_start, next_month_start = utc_month_bounds()
@@ -447,7 +557,9 @@ class StockOutService:
             for sku in vehicle.skus
         ]
 
-    async def get_frame_options(self, sku_id: uuid.UUID) -> StockOutFrameOptionsOut:
+    async def get_frame_options(
+        self, sku_id: uuid.UUID, warehouse_name: str | None = None
+    ) -> StockOutFrameOptionsOut:
         result = await self.db.execute(
             select(VehicleSKU, Vehicle)
             .join(Vehicle, Vehicle.id == VehicleSKU.vehicle_id)
@@ -459,7 +571,15 @@ class StockOutService:
         sku, vehicle = row
         if not _requires_frame_tracking(_inventory_category(vehicle)):
             return StockOutFrameOptionsOut(sku_id=sku.id, available_frame_numbers=[])
-        units_by_sku = await self._load_available_units([sku.id])
+        resolved_warehouse_name = await resolve_warehouse_name(
+            self.db,
+            owner_user_id=self.owner_user_id,
+            requested_name=warehouse_name,
+        )
+        units_by_sku = await self._load_available_units(
+            [sku.id],
+            warehouse_name=resolved_warehouse_name,
+        )
         return StockOutFrameOptionsOut(
             sku_id=sku.id,
             available_frame_numbers=[unit.frame_number for unit in units_by_sku.get(sku.id, [])],
@@ -679,6 +799,8 @@ class StockOutService:
                         for frame_number in item.frame_numbers
                         if frame_number not in available_units_by_frame
                         or available_units_by_frame[frame_number].sku_id != item.sku_id
+                        or available_units_by_frame[frame_number].warehouse_name
+                        != order.warehouse_name
                     ),
                     None,
                 )
@@ -710,6 +832,14 @@ class StockOutService:
             )
             before = sku.stock
             sku.stock -= item.quantity
+            await adjust_warehouse_stock(
+                self.db,
+                owner_user_id=self.owner_user_id,
+                sku_id=item.sku_id,
+                warehouse_name=order.warehouse_name,
+                quantity_delta=-item.quantity,
+                product_label=f"{item.vehicle_name}{f' · {item.sku_color}' if item.sku_color else ''}",
+            )
             self.db.add(
                 StockOutMovement(
                     order_id=order.id,
@@ -790,13 +920,22 @@ class StockOutService:
         rows = list(result.scalars().all())
         return {row.id: row for row in rows}
 
-    async def _load_available_units(self, sku_ids: list[uuid.UUID]) -> dict[uuid.UUID, list[VehicleUnit]]:
+    async def _load_available_units(
+        self,
+        sku_ids: list[uuid.UUID],
+        *,
+        warehouse_name: str | None = None,
+    ) -> dict[uuid.UUID, list[VehicleUnit]]:
         if not sku_ids:
             return {}
+        stmt = select(VehicleUnit).where(
+            VehicleUnit.sku_id.in_(sku_ids),
+            VehicleUnit.status == "in_stock",
+        )
+        if warehouse_name:
+            stmt = stmt.where(VehicleUnit.warehouse_name == warehouse_name)
         result = await self.db.execute(
-            select(VehicleUnit)
-            .where(VehicleUnit.sku_id.in_(sku_ids), VehicleUnit.status == "in_stock")
-            .order_by(VehicleUnit.inbound_at.asc(), VehicleUnit.frame_number.asc())
+            stmt.order_by(VehicleUnit.inbound_at.asc(), VehicleUnit.frame_number.asc())
         )
         rows = list(result.scalars().all())
         grouped: dict[uuid.UUID, list[VehicleUnit]] = {}

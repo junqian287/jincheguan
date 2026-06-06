@@ -2,12 +2,14 @@ import pytest
 import pytest_asyncio
 import uuid
 from httpx import ASGITransport, AsyncClient
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 from app.shared.db.database import Base, get_db
 from app.shared.security.security import create_access_token, get_password_hash
 from app.main import app
 from app.modules.identity.domain.user import User
+from app.modules.inventory.domain.warehouse import WarehouseStockBalance
 from tests.helpers import with_color_group
 
 TEST_DB_URL = "sqlite+aiosqlite:///:memory:"
@@ -167,7 +169,7 @@ async def test_stock_in_vehicle_options_include_battery_and_accessory_products(c
 
 
 @pytest.mark.asyncio
-async def test_confirm_stock_in_battery_without_frame_numbers_updates_stock(client: AsyncClient):
+async def test_confirm_stock_in_battery_without_frame_numbers_updates_stock(client: AsyncClient, db_session: AsyncSession):
     battery = await create_battery_product(client)
     sku_id = battery["skus"][0]["id"]
 
@@ -198,6 +200,14 @@ async def test_confirm_stock_in_battery_without_frame_numbers_updates_stock(clie
     assert vehicles_res.status_code == 200
     target_vehicle = next(item for item in vehicles_res.json()["items"] if item["id"] == battery["id"])
     assert target_vehicle["skus"][0]["stock"] == 5
+
+    balance = (
+        await db_session.execute(
+            select(WarehouseStockBalance).where(WarehouseStockBalance.sku_id == uuid.UUID(sku_id))
+        )
+    ).scalar_one()
+    assert balance.warehouse_name == "主仓库"
+    assert balance.quantity == 5
 
 
 @pytest.mark.asyncio
@@ -230,6 +240,45 @@ async def test_confirm_stock_in_order_updates_stock(client: AsyncClient):
     assert vehicles_res.status_code == 200
     target_vehicle = next(item for item in vehicles_res.json()["items"] if item["id"] == vehicle["id"])
     assert target_vehicle["skus"][0]["stock"] == 10
+
+
+@pytest.mark.asyncio
+async def test_void_confirmed_stock_in_reverses_stock_and_units(client: AsyncClient):
+    vehicle = await create_vehicle_with_sku(client)
+    sku_id = vehicle["skus"][0]["id"]
+    frame_numbers = ["L6JVOID0000000001", "L6JVOID0000000002"]
+
+    create_res = await client.post(
+        "/api/v1/stock-in-orders/confirm",
+        json={
+            "inbound_at": "2026-04-02T09:00:00Z",
+            "supplier_name": "金彭集团",
+            "handler_name": "陈学文",
+            "items": [
+                {
+                    "sku_id": sku_id,
+                    "quantity": 2,
+                    "unit_cost": 3200,
+                    "frame_numbers": frame_numbers,
+                }
+            ],
+        },
+    )
+    assert create_res.status_code == 201
+    order = create_res.json()
+
+    void_res = await client.post(f"/api/v1/stock-in-orders/{order['id']}/void")
+    assert void_res.status_code == 200
+    assert void_res.json()["status"] == "已作废"
+    assert void_res.json()["voided_at"] is not None
+
+    vehicles_res = await client.get("/api/v1/vehicles")
+    target_vehicle = next(item for item in vehicles_res.json()["items"] if item["id"] == vehicle["id"])
+    assert target_vehicle["skus"][0]["stock"] == 0
+
+    units_res = await client.get(f"/api/v1/vehicles/{vehicle['id']}/units")
+    assert units_res.status_code == 200
+    assert units_res.json()["tracked_count"] == 0
 
 
 @pytest.mark.asyncio

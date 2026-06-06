@@ -9,8 +9,36 @@ from app.modules.procurement.application.vin_ocr_service import (
     VinOcrAssistantProviderResult,
     VinOcrProviderResult,
 )
+from app.modules.catalog.domain.vehicle import Vehicle, VehicleSKU
 from app.modules.procurement.domain.stock_in import StockInOrder, VehicleUnit
 from app.shared.security.secret_crypto import encrypt_secret_value
+
+
+def _add_vehicle_with_sku(db_session, *, owner_user_id: uuid.UUID, model_name: str) -> tuple[uuid.UUID, uuid.UUID]:
+    vehicle_id = uuid.uuid4()
+    sku_id = uuid.uuid4()
+    db_session.add(
+        Vehicle(
+            id=vehicle_id,
+            owner_user_id=owner_user_id,
+            product_type="整车",
+            brand="测试品牌",
+            model_name=model_name,
+            model_name_normalized=model_name.upper(),
+            vehicle_category="三轮车",
+            vehicle_type="三开",
+            status="在售",
+        )
+    )
+    db_session.add(
+        VehicleSKU(
+            id=sku_id,
+            vehicle_id=vehicle_id,
+            color="白色",
+            stock=1,
+        )
+    )
+    return vehicle_id, sku_id
 
 
 def _fake_recognize(raw_vin: str | None, *, confidence: float | None = 96.0):
@@ -55,6 +83,11 @@ async def test_stock_in_vin_ocr_flags_existing_frame_number(client, db_session, 
     frame_number = "L6J00000000000002"
     order_id = uuid.uuid4()
     owner_user_id = uuid.UUID("4d7db27f-1fcb-4a7e-99a8-6a67e3e4c100")
+    vehicle_id, sku_id = _add_vehicle_with_sku(
+        db_session,
+        owner_user_id=owner_user_id,
+        model_name="VIN OCR 重复测试车型",
+    )
     db_session.add(
         StockInOrder(
             id=order_id,
@@ -74,8 +107,8 @@ async def test_stock_in_vin_ocr_flags_existing_frame_number(client, db_session, 
     db_session.add(
         VehicleUnit(
             frame_number=frame_number,
-            vehicle_id=uuid.uuid4(),
-            sku_id=uuid.uuid4(),
+            vehicle_id=vehicle_id,
+            sku_id=sku_id,
             order_id=order_id,
             order_no="RK202605200001",
             vehicle_name="测试车型",
@@ -118,10 +151,16 @@ async def test_stock_in_vin_ocr_does_not_reveal_other_tenant_frame_number(
 ):
     frame_number = "L6J00000000000005"
     order_id = uuid.uuid4()
+    other_owner_user_id = uuid.uuid4()
+    vehicle_id, sku_id = _add_vehicle_with_sku(
+        db_session,
+        owner_user_id=other_owner_user_id,
+        model_name="VIN OCR 其他租户车型",
+    )
     db_session.add(
         StockInOrder(
             id=order_id,
-            owner_user_id=uuid.uuid4(),
+            owner_user_id=other_owner_user_id,
             order_no="RK202605200099",
             status="已入库",
             inbound_at=datetime.now(timezone.utc),
@@ -137,8 +176,8 @@ async def test_stock_in_vin_ocr_does_not_reveal_other_tenant_frame_number(
     db_session.add(
         VehicleUnit(
             frame_number=frame_number,
-            vehicle_id=uuid.uuid4(),
-            sku_id=uuid.uuid4(),
+            vehicle_id=vehicle_id,
+            sku_id=sku_id,
             order_id=order_id,
             order_no="RK202605200099",
             vehicle_name="其他租户车型",

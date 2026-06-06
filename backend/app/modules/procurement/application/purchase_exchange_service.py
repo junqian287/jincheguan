@@ -1,6 +1,7 @@
 import uuid
 from datetime import datetime, timezone
 from decimal import Decimal
+import re
 
 from sqlalchemy import and_, case, delete, distinct, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -9,6 +10,7 @@ from sqlalchemy.orm.attributes import set_committed_value
 
 from app.shared.web.exceptions import BadRequestError, NotFoundError
 from app.modules.procurement.domain.purchase_exchange import PurchaseExchangeOrder, PurchaseExchangeOrderItem
+from app.modules.procurement.domain.stock_in import VehicleUnit
 from app.modules.identity.domain.user import User
 from app.modules.catalog.domain.vehicle import Vehicle, VehicleSKU
 from app.modules.finance.domain.finance import FinancialRecord
@@ -32,7 +34,12 @@ from app.shared.db.query_utils import (
     utc_month_bounds,
 )
 from app.modules.audit.application.audit_log_service import log_audit_event
-from app.modules.inventory.application.stock_locks import lock_owned_skus
+from app.modules.inventory.application.stock_locks import (
+    lock_frame_number_keys,
+    lock_owned_skus,
+    lock_vehicle_units_by_frame_numbers,
+)
+from app.modules.inventory.application.stock_balance_service import adjust_warehouse_stock
 from app.modules.partners.application.query_helpers import list_counterparty_names_by_roles
 from app.modules.inventory.application.warehouse_service import (
     list_enabled_warehouse_names,
@@ -394,6 +401,8 @@ class PurchaseExchangeService:
             to_product = product_map.get(item.to_sku_id)
             if from_product is None or to_product is None:
                 raise BadRequestError("存在无效的 SKU，无法保存采购换货单")
+            frame_numbers = self._normalize_frame_numbers(item.frame_numbers)
+            to_frame_numbers = self._normalize_frame_numbers(item.to_frame_numbers)
             order.items.append(
                 PurchaseExchangeOrderItem(
                     from_vehicle_id=from_product["vehicle_id"],
@@ -406,6 +415,8 @@ class PurchaseExchangeService:
                     to_sku_color=to_product["sku_color"],
                     quantity=item.quantity,
                     difference_amount=item.difference_amount,
+                    frame_numbers=frame_numbers,
+                    to_frame_numbers=to_frame_numbers,
                     remark=self._normalize_optional_text(item.remark),
                     sort_order=index,
                 )
@@ -434,6 +445,21 @@ class PurchaseExchangeService:
             owner_user_id=self.owner_user_id,
             sku_ids=[sku_id for item in order.items for sku_id in (item.from_sku_id, item.to_sku_id)],
         )
+        from_frame_numbers = [frame_number for item in order.items for frame_number in item.frame_numbers]
+        to_frame_numbers = [frame_number for item in order.items for frame_number in item.to_frame_numbers]
+        duplicate_from = self._find_duplicate(from_frame_numbers)
+        if duplicate_from:
+            raise BadRequestError(f"换出车架号重复：{duplicate_from}")
+        duplicate_to = self._find_duplicate(to_frame_numbers)
+        if duplicate_to:
+            raise BadRequestError(f"换入车架号重复：{duplicate_to}")
+        await lock_frame_number_keys(self.db, to_frame_numbers)
+        source_units_by_frame = await lock_vehicle_units_by_frame_numbers(
+            self.db,
+            from_frame_numbers,
+            status="in_stock",
+        )
+        target_units_by_frame = await lock_vehicle_units_by_frame_numbers(self.db, to_frame_numbers)
         for item in order.items:
             from_sku = sku_map.get(item.from_sku_id)
             to_sku = sku_map.get(item.to_sku_id)
@@ -442,10 +468,78 @@ class PurchaseExchangeService:
             if from_sku.stock < item.quantity:
                 label = f"{item.from_vehicle_name}{f' · {item.from_sku_color}' if item.from_sku_color else ''}"
                 raise BadRequestError(f"{label} 当前库存不足")
+            if len(item.frame_numbers) != item.quantity:
+                raise BadRequestError(
+                    f"{item.from_vehicle_name}{f' · {item.from_sku_color}' if item.from_sku_color else ''} 换出车架号数量必须与换货数量一致"
+                )
+            if len(item.to_frame_numbers) != item.quantity:
+                raise BadRequestError(
+                    f"{item.to_vehicle_name}{f' · {item.to_sku_color}' if item.to_sku_color else ''} 换入车架号数量必须与换货数量一致"
+                )
+            missing_source = next(
+                (
+                    frame_number
+                    for frame_number in item.frame_numbers
+                    if frame_number not in source_units_by_frame
+                    or source_units_by_frame[frame_number].sku_id != item.from_sku_id
+                    or source_units_by_frame[frame_number].warehouse_name != order.warehouse_name
+                ),
+                None,
+            )
+            if missing_source:
+                raise BadRequestError(f"换出车架号不可换货：{missing_source}")
+            existing_target = next(
+                (frame_number for frame_number in item.to_frame_numbers if frame_number in target_units_by_frame),
+                None,
+            )
+            if existing_target:
+                raise BadRequestError(f"换入车架号已存在：{existing_target}")
 
         for item in order.items:
             sku_map[item.from_sku_id].stock -= item.quantity
+            await adjust_warehouse_stock(
+                self.db,
+                owner_user_id=self.owner_user_id,
+                sku_id=item.from_sku_id,
+                warehouse_name=order.warehouse_name,
+                quantity_delta=-item.quantity,
+                product_label=f"{item.from_vehicle_name}{f' · {item.from_sku_color}' if item.from_sku_color else ''}",
+            )
             sku_map[item.to_sku_id].stock += item.quantity
+            await adjust_warehouse_stock(
+                self.db,
+                owner_user_id=self.owner_user_id,
+                sku_id=item.to_sku_id,
+                warehouse_name=order.warehouse_name,
+                quantity_delta=item.quantity,
+                product_label=f"{item.to_vehicle_name}{f' · {item.to_sku_color}' if item.to_sku_color else ''}",
+            )
+            now = datetime.now(timezone.utc)
+            for frame_number in item.frame_numbers:
+                source_unit = source_units_by_frame[frame_number]
+                source_unit.status = "voided"
+                source_unit.voided_at = now
+            for frame_number in item.to_frame_numbers:
+                self.db.add(
+                    VehicleUnit(
+                        frame_number=frame_number,
+                        vehicle_id=item.to_vehicle_id,
+                        sku_id=item.to_sku_id,
+                        order_id=None,
+                        order_no=order.order_no,
+                        source_order_type="purchase_exchange",
+                        source_order_id=order.id,
+                        source_order_no=order.order_no,
+                        vehicle_name=item.to_vehicle_name,
+                        sku_color=item.to_sku_color,
+                        supplier_name=order.supplier_name,
+                        handler_name=order.handler_name,
+                        warehouse_name=order.warehouse_name,
+                        inbound_at=order.exchange_at,
+                        status="in_stock",
+                        voided_at=None,
+                    )
+                )
 
         order.status = "已完成"
         order.confirmed_at = datetime.now(timezone.utc)
@@ -554,6 +648,33 @@ class PurchaseExchangeService:
             return None
         stripped = value.strip()
         return stripped or None
+
+    @staticmethod
+    def _normalize_frame_numbers(values: list[str] | None) -> list[str]:
+        if not values:
+            return []
+        normalized: list[str] = []
+        seen: set[str] = set()
+        for value in values:
+            stripped = value.strip().upper()
+            if not stripped:
+                continue
+            if re.fullmatch(r"[A-Z0-9]+", stripped) is None:
+                raise BadRequestError(f"车架号只能包含英文字母和数字：{stripped}")
+            if stripped in seen:
+                raise BadRequestError(f"车架号重复：{stripped}")
+            seen.add(stripped)
+            normalized.append(stripped)
+        return normalized
+
+    @staticmethod
+    def _find_duplicate(values: list[str]) -> str | None:
+        seen: set[str] = set()
+        for value in values:
+            if value in seen:
+                return value
+            seen.add(value)
+        return None
 
     @staticmethod
     def _build_vehicle_option(vehicle: Vehicle) -> PurchaseExchangeVehicleOption:

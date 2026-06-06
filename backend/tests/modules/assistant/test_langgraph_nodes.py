@@ -583,12 +583,17 @@ def test_langgraph_confirmation_gate_matches_all_registered_tool_policies():
 
         result = confirmation_gate_update(state, tool_gateway=tool_gateway)
 
-        expected_requires_confirmation = bool(spec.policy.write and spec.name != "stock_in_auto")
+        expected_requires_confirmation = bool(spec.policy.write and spec.confirmation_mode == "gateway")
         assert result["tool_policy_write"] is spec.policy.write, spec.name
         assert result["tool_policy_risk_level"] == spec.policy.risk_level, spec.name
         assert result["requires_confirmation"] is expected_requires_confirmation, spec.name
+        expected_confirmation_status = "not_required"
+        if expected_requires_confirmation:
+            expected_confirmation_status = "required_delegated_to_tool_gateway"
+        elif spec.policy.write and spec.confirmation_mode == "internal":
+            expected_confirmation_status = "required_delegated_to_tool_internal_state"
         assert result["confirmation_status"] == (
-            "required_delegated_to_tool_gateway" if expected_requires_confirmation else "not_required"
+            expected_confirmation_status
         ), spec.name
         assert result["graph_trace"][-1] == {"node": "confirmation_gate", "status": "ready"}
 

@@ -39,6 +39,7 @@ from app.modules.inventory.application.stock_locks import (
     lock_owned_skus,
     lock_vehicle_units_by_frame_numbers,
 )
+from app.modules.inventory.application.stock_balance_service import adjust_warehouse_stock
 from app.modules.partners.application.query_helpers import list_counterparty_names_by_role_rules
 from app.modules.inventory.application.warehouse_service import (
     list_enabled_warehouse_names,
@@ -551,17 +552,36 @@ class SalesExchangeService:
                     raise BadRequestError(f"换出序列号不属于所选换入商品：{frame_number}")
                 if unit.status != "in_stock":
                     raise BadRequestError(f"换出序列号当前不可用：{frame_number}")
+                if unit.warehouse_name != order.warehouse_name:
+                    raise BadRequestError(f"换出序列号不属于所选仓库：{frame_number}")
 
         for item in order.items:
             from_sku = sku_map[item.from_sku_id]
             to_sku = sku_map[item.to_sku_id]
             from_sku.stock += item.quantity
+            await adjust_warehouse_stock(
+                self.db,
+                owner_user_id=self.owner_user_id,
+                sku_id=item.from_sku_id,
+                warehouse_name=order.warehouse_name,
+                quantity_delta=item.quantity,
+                product_label=f"{item.from_vehicle_name}{f' · {item.from_sku_color}' if item.from_sku_color else ''}",
+            )
             selected_target_units = [target_units_by_frame[frame] for frame in item.to_frame_numbers]
             to_sku.stock -= item.quantity
+            await adjust_warehouse_stock(
+                self.db,
+                owner_user_id=self.owner_user_id,
+                sku_id=item.to_sku_id,
+                warehouse_name=order.warehouse_name,
+                quantity_delta=-item.quantity,
+                product_label=f"{item.to_vehicle_name}{f' · {item.to_sku_color}' if item.to_sku_color else ''}",
+            )
 
             for frame_number in item.frame_numbers:
                 unit = source_units_by_frame[frame_number]
                 unit.status = "in_stock"
+                unit.warehouse_name = order.warehouse_name
                 unit.outbound_order_id = None
                 unit.outbound_order_no = None
                 unit.outbound_type = None

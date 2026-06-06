@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import uuid
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from decimal import Decimal, InvalidOperation
 from typing import Any
 
@@ -91,10 +91,16 @@ from app.modules.sales.application.sales_return_service import SalesReturnServic
 from app.modules.sales.contracts.sales_return import SalesReturnOrderItemInput, SalesReturnOrderUpsert
 from app.modules.sales.domain.sales_return import SalesReturnOrder, SalesReturnOrderItem
 from app.modules.sales.application.stock_out_service import StockOutService
-from app.modules.sales.contracts.stock_out import StockOutOrderItemInput, StockOutOrderUpsert
+from app.modules.sales.contracts.stock_out import StockOutOrderDetailOut, StockOutOrderItemInput, StockOutOrderUpsert
 from app.modules.sales.domain.stock_out import StockOutOrder, StockOutOrderItem
 from app.shared.security.permissions import ALL_PERMISSION_CODES, has_permission
 from app.shared.web.exceptions import BadRequestError, NotFoundError
+
+
+@dataclass(frozen=True)
+class AssistantDraftToolResult:
+    message: str
+    data: dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -3028,7 +3034,7 @@ class AssistantDraftAgentService:
             lines.append("已按差额生成未结清补退差额记录。")
         return "\n".join(lines)
 
-    async def create_stock_out_draft(self, arguments: dict[str, Any]) -> str:
+    async def create_stock_out_draft(self, arguments: dict[str, Any]) -> str | AssistantDraftToolResult:
         customer_name = _normalize_optional_text(arguments.get("customer_name"))
         outbound_type = _normalize_outbound_type(arguments.get("outbound_type"))
         warehouse_name = _normalize_optional_text(arguments.get("warehouse_name"))
@@ -3079,18 +3085,22 @@ class AssistantDraftAgentService:
             ],
         )
         order = await StockOutService(self.db, self.current_user).create_draft(payload)
-        return "\n".join(
-            [
-                f"已创建销售出库草稿 {order.order_no}。",
-                f"客户：{order.customer_name or '未填写'}",
-                f"类型：{order.outbound_type}",
-                f"数量：{order.total_quantity} 辆",
-                f"金额：{order.total_amount} 元",
-                "这只是草稿。如需确认出库，可以告诉我确认这张销售出库草稿。",
-            ]
+        return _build_stock_out_draft_tool_result(
+            order=order,
+            operation="created",
+            message="\n".join(
+                [
+                    f"已创建销售出库草稿 {order.order_no}。",
+                    f"客户：{order.customer_name or '未填写'}",
+                    f"类型：{order.outbound_type}",
+                    f"数量：{order.total_quantity} 辆",
+                    f"金额：{order.total_amount} 元",
+                    "这只是草稿。如需确认出库，可以告诉我确认这张销售出库草稿。",
+                ]
+            ),
         )
 
-    async def update_stock_out_draft(self, arguments: dict[str, Any]) -> str:
+    async def update_stock_out_draft(self, arguments: dict[str, Any]) -> str | AssistantDraftToolResult:
         order_no = _normalize_optional_text(arguments.get("order_no"))
         query = _normalize_stock_out_draft_update_query(arguments.get("query"))
         outbound_type = _normalize_optional_outbound_type(arguments.get("outbound_type"))
@@ -3149,16 +3159,20 @@ class AssistantDraftAgentService:
         except (BadRequestError, NotFoundError) as exc:
             return f"更新销售出库草稿失败：{exc.detail}"
 
-        return "\n".join(
-            [
-                f"已更新销售出库草稿 {order.order_no}。",
-                f"客户：{order.customer_name or '未填写'}",
-                f"类型：{order.outbound_type}",
-                f"仓库：{order.warehouse_name}",
-                f"数量：{order.total_quantity} 辆",
-                f"金额：{_format_money(order.total_amount)} 元",
-                "这仍是草稿，不会确认出库、不扣库存。如需正式出库，可以告诉我确认这张出库草稿。",
-            ]
+        return _build_stock_out_draft_tool_result(
+            order=order,
+            operation="updated",
+            message="\n".join(
+                [
+                    f"已更新销售出库草稿 {order.order_no}。",
+                    f"客户：{order.customer_name or '未填写'}",
+                    f"类型：{order.outbound_type}",
+                    f"仓库：{order.warehouse_name}",
+                    f"数量：{order.total_quantity} 辆",
+                    f"金额：{_format_money(order.total_amount)} 元",
+                    "这仍是草稿，不会确认出库、不扣库存。如需正式出库，可以告诉我确认这张出库草稿。",
+                ]
+            ),
         )
 
     async def confirm_stock_out_order(self, arguments: dict[str, Any]) -> str:
@@ -8986,6 +9000,48 @@ def _stock_out_order_search_texts(order: StockOutOrder) -> list[str]:
 def _format_stock_out_order_candidate(order: StockOutOrder) -> str:
     customer = order.customer_name or "未填写客户"
     return f"{order.order_no}（{customer}，{order.total_quantity} 辆）"
+
+
+def _build_stock_out_draft_tool_result(
+    *,
+    order: StockOutOrderDetailOut,
+    operation: str,
+    message: str,
+) -> AssistantDraftToolResult:
+    base_path = "/wholesale-out" if order.outbound_type == "批发" else "/stock-out"
+    return AssistantDraftToolResult(
+        message=message,
+        data={
+            "draft_order": {
+                "draft_type": "stock_out",
+                "operation": operation,
+                "order_id": str(order.id),
+                "order_no": order.order_no,
+                "status": order.status,
+                "business_type": order.outbound_type,
+                "customer_name": order.customer_name,
+                "warehouse_name": order.warehouse_name,
+                "total_quantity": order.total_quantity,
+                "total_amount": _format_money(order.total_amount),
+                "confirmable": order.status == "草稿",
+                "edit_path": f"{base_path}?order_id={order.id}",
+                "items": [
+                    {
+                        "id": str(item.id),
+                        "vehicle_name": item.vehicle_name,
+                        "brand": item.brand,
+                        "color": item.sku_color,
+                        "quantity": item.quantity,
+                        "unit_price": _format_money(item.unit_price),
+                        "line_total": _format_money(item.line_total),
+                        "frame_numbers": item.frame_numbers,
+                        "remark": item.remark,
+                    }
+                    for item in order.items
+                ],
+            }
+        },
+    )
 
 
 def _sum_quantities_by_sku(items: Any) -> dict[uuid.UUID, int]:

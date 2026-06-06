@@ -44,22 +44,30 @@ async def create_battery_product(client: AsyncClient):
     return res.json()
 
 
-async def confirm_stock_in(client: AsyncClient, sku_id: str, frame_numbers: list[str]):
+async def confirm_stock_in(
+    client: AsyncClient,
+    sku_id: str,
+    frame_numbers: list[str],
+    warehouse_name: str | None = None,
+):
+    payload = {
+        "inbound_at": "2026-04-02T09:00:00Z",
+        "supplier_name": "宗申工厂",
+        "handler_name": "陈学文",
+        "items": [
+            {
+                "sku_id": sku_id,
+                "quantity": len(frame_numbers),
+                "unit_cost": 3600,
+                "frame_numbers": frame_numbers,
+            }
+        ],
+    }
+    if warehouse_name:
+        payload["warehouse_name"] = warehouse_name
     res = await client.post(
         "/api/v1/stock-in-orders/confirm",
-        json={
-            "inbound_at": "2026-04-02T09:00:00Z",
-            "supplier_name": "宗申工厂",
-            "handler_name": "陈学文",
-            "items": [
-                {
-                    "sku_id": sku_id,
-                    "quantity": len(frame_numbers),
-                    "unit_cost": 3600,
-                    "frame_numbers": frame_numbers,
-                }
-            ],
-        },
+        json=payload,
     )
     assert res.status_code == 201
 
@@ -68,23 +76,27 @@ async def confirm_stock_in_quantity_only(
     client: AsyncClient,
     sku_id: str,
     quantity: int,
-    unit_cost: int
+    unit_cost: int,
+    warehouse_name: str | None = None,
 ):
+    payload = {
+        "inbound_at": "2026-04-02T09:00:00Z",
+        "supplier_name": "非整车供应商",
+        "handler_name": "陈学文",
+        "items": [
+            {
+                "sku_id": sku_id,
+                "quantity": quantity,
+                "unit_cost": unit_cost,
+                "frame_numbers": [],
+            }
+        ],
+    }
+    if warehouse_name:
+        payload["warehouse_name"] = warehouse_name
     res = await client.post(
         "/api/v1/stock-in-orders/confirm",
-        json={
-            "inbound_at": "2026-04-02T09:00:00Z",
-            "supplier_name": "非整车供应商",
-            "handler_name": "陈学文",
-            "items": [
-                {
-                    "sku_id": sku_id,
-                    "quantity": quantity,
-                    "unit_cost": unit_cost,
-                    "frame_numbers": [],
-                }
-            ],
-        },
+        json=payload,
     )
     assert res.status_code == 201
 
@@ -156,6 +168,40 @@ async def test_confirm_stock_out_order_updates_stock(client: AsyncClient):
     account_stats_res = await client.get("/api/v1/accounts/stats")
     assert account_stats_res.status_code == 200
     assert account_stats_res.json()["total_balance"] == "3980.00"
+
+
+@pytest.mark.asyncio
+async def test_void_stock_out_with_finance_record_is_rejected(client: AsyncClient):
+    vehicle = await create_vehicle_with_sku(client)
+    account = await create_account(client, name="作废拒绝账户")
+    sku_id = vehicle["skus"][0]["id"]
+    frame_numbers = ["L6TVOID0000000001"]
+    await confirm_stock_in(client, sku_id, frame_numbers)
+
+    create_res = await client.post(
+        "/api/v1/stock-out-orders/confirm",
+        json={
+            "outbound_type": "零售",
+            "outbound_at": "2026-04-03T10:00:00Z",
+            "customer_name": "作废客户",
+            "account_id": account["id"],
+            "handler_name": "陈学文",
+            "items": [
+                {
+                    "sku_id": sku_id,
+                    "quantity": 1,
+                    "unit_price": 4399,
+                    "frame_numbers": frame_numbers,
+                    "vehicle_unit_inputs": self_plate_inputs(frame_numbers),
+                }
+            ],
+        },
+    )
+    assert create_res.status_code == 201
+
+    void_res = await client.post(f"/api/v1/stock-out-orders/{create_res.json()['id']}/void")
+    assert void_res.status_code == 400
+    assert "已生成财务记录" in void_res.json()["detail"]
 
 
 @pytest.mark.asyncio
@@ -296,6 +342,59 @@ async def test_stock_out_meta_is_lightweight_and_uses_lazy_option_endpoints(clie
 
 
 @pytest.mark.asyncio
+async def test_stock_out_frame_options_and_confirm_are_scoped_to_warehouse(client: AsyncClient):
+    warehouse_res = await client.post(
+        "/api/v1/warehouses",
+        json={"name": "西区仓", "status": "启用", "is_default": False},
+    )
+    assert warehouse_res.status_code == 201
+
+    vehicle = await create_vehicle_with_sku(client)
+    account = await create_account(client, name="跨仓校验账户")
+    sku_id = vehicle["skus"][0]["id"]
+    main_frame = "L6T00000000000031"
+    west_frame = "L6T00000000000032"
+    await confirm_stock_in(client, sku_id, [main_frame], warehouse_name="主仓库")
+    await confirm_stock_in(client, sku_id, [west_frame], warehouse_name="西区仓")
+
+    main_options_res = await client.get(
+        "/api/v1/stock-out-orders/frame-options",
+        params={"sku_id": sku_id, "warehouse_name": "主仓库"},
+    )
+    assert main_options_res.status_code == 200
+    assert main_options_res.json()["available_frame_numbers"] == [main_frame]
+
+    west_options_res = await client.get(
+        "/api/v1/stock-out-orders/frame-options",
+        params={"sku_id": sku_id, "warehouse_name": "西区仓"},
+    )
+    assert west_options_res.status_code == 200
+    assert west_options_res.json()["available_frame_numbers"] == [west_frame]
+
+    cross_warehouse_res = await client.post(
+        "/api/v1/stock-out-orders/confirm",
+        json={
+            "outbound_type": "零售",
+            "outbound_at": "2026-04-03T10:50:00Z",
+            "customer_name": "跨仓客户",
+            "account_id": account["id"],
+            "warehouse_name": "主仓库",
+            "items": [
+                {
+                    "sku_id": sku_id,
+                    "quantity": 1,
+                    "unit_price": 4399,
+                    "frame_numbers": [west_frame],
+                    "vehicle_unit_inputs": self_plate_inputs([west_frame]),
+                }
+            ],
+        },
+    )
+    assert cross_warehouse_res.status_code == 400
+    assert "车架号不可出库" in cross_warehouse_res.json()["detail"]
+
+
+@pytest.mark.asyncio
 async def test_stock_out_vehicle_options_include_battery_products(client: AsyncClient):
     battery = await create_battery_product(client)
     sku_id = battery["skus"][0]["id"]
@@ -373,6 +472,40 @@ async def test_confirm_stock_out_battery_without_frame_numbers_updates_stock(cli
     assert finance_res.status_code == 200
     finance_record = next(item for item in finance_res.json()["items"] if item["related_order_no"] == body["order_no"])
     assert finance_record["amount"] == "1240.00"
+
+
+@pytest.mark.asyncio
+async def test_confirm_stock_out_battery_is_scoped_to_warehouse(client: AsyncClient):
+    await client.post(
+        "/api/v1/warehouses",
+        json={"name": "西区仓", "status": "启用", "is_default": False},
+    )
+    battery = await create_battery_product(client)
+    account = await create_account(client, name="电池分仓收款账户")
+    sku_id = battery["skus"][0]["id"]
+    await confirm_stock_in_quantity_only(client, sku_id, quantity=3, unit_cost=520, warehouse_name="西区仓")
+
+    res = await client.post(
+        "/api/v1/stock-out-orders/confirm",
+        json={
+            "outbound_type": "批发",
+            "outbound_at": "2026-04-03T10:00:00Z",
+            "customer_name": "电池渠道客户",
+            "account_id": account["id"],
+            "handler_name": "陈学文",
+            "warehouse_name": "主仓库",
+            "items": [
+                {
+                    "sku_id": sku_id,
+                    "quantity": 1,
+                    "unit_price": 620,
+                    "frame_numbers": [],
+                }
+            ],
+        },
+    )
+    assert res.status_code == 400
+    assert "仓库库存不足" in res.json()["detail"]
 
 
 @pytest.mark.asyncio

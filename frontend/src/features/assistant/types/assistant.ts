@@ -61,6 +61,7 @@ export interface AssistantStockInPrepareResponse {
 
 export type AssistantAutoStockInStatus =
   | "completed"
+  | "draft_created"
   | "waiting_for_vehicle_info"
   | "waiting_for_supplier"
   | "waiting_for_unit_cost"
@@ -213,6 +214,34 @@ export interface AssistantAgentTraceStep {
   model: string | null;
 }
 
+export interface AssistantDraftOrderItem {
+  id: string | null;
+  vehicle_name: string;
+  brand: string | null;
+  color: string | null;
+  quantity: number;
+  unit_price: string | null;
+  line_total: string | null;
+  frame_numbers: string[];
+  remark: string | null;
+}
+
+export interface AssistantDraftOrder {
+  draft_type: "stock_out";
+  operation: "created" | "updated";
+  order_id: string;
+  order_no: string;
+  status: string;
+  business_type: string | null;
+  customer_name: string | null;
+  warehouse_name: string | null;
+  total_quantity: number;
+  total_amount: string;
+  confirmable: boolean;
+  edit_path: string;
+  items: AssistantDraftOrderItem[];
+}
+
 export interface AssistantMainMessageResponse {
   intent: AssistantIntent;
   message: string;
@@ -220,6 +249,7 @@ export interface AssistantMainMessageResponse {
   agent_trace: AssistantAgentTraceStep[];
   stock_in: AssistantStockInPrepareResponse | null;
   stock_in_auto: AssistantAutoStockInResponse | null;
+  draft_order: AssistantDraftOrder | null;
 }
 
 export interface AssistantReplayToolCall {
@@ -228,6 +258,9 @@ export interface AssistantReplayToolCall {
   intent: string | null;
   risk_level: string | null;
   write: boolean | null;
+  confirmation_mode: string | null;
+  input_schema: string | null;
+  output_schema: string | null;
   arguments: Record<string, unknown>;
   status: string | null;
   result: Record<string, unknown>;
@@ -246,6 +279,8 @@ export interface AssistantReplayRun {
   decision_summary: string | null;
   response_summary: string | null;
   context: Record<string, unknown>;
+  graph_trace: Array<Record<string, unknown>>;
+  tool_result: Record<string, unknown> | null;
   tool_calls: AssistantReplayToolCall[];
   created_at: string;
 }

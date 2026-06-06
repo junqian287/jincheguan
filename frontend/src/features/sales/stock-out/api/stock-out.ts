@@ -71,10 +71,13 @@ export async function fetchStockOutProductOptions(
 }
 
 export async function fetchStockOutFrameOptions(
-  skuId: string
+  skuId: string,
+  warehouseName?: string
 ): Promise<StockOutFrameOptions> {
+  const params: Record<string, string> = { sku_id: skuId };
+  if (warehouseName?.trim()) params.warehouse_name = warehouseName.trim();
   const res = await apiClient.get<StockOutFrameOptions>(`${BASE}/frame-options`, {
-    params: { sku_id: skuId },
+    params,
   });
   return res.data;
 }
@@ -112,7 +115,7 @@ export async function confirmNewStockOutOrder(
 
 export async function confirmExistingStockOutOrder(
   id: string,
-  payload: StockOutUpsertPayload
+  payload?: StockOutUpsertPayload
 ): Promise<StockOutOrderDetail> {
   const res = await apiClient.post<StockOutOrderDetail>(
     `${BASE}/${id}/confirm`,

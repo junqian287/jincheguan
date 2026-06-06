@@ -14,12 +14,13 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.modules.admin.application.company_settings_service import get_effective_assistant_api_key
+from app.modules.catalog.domain.vehicle import Vehicle
 from app.modules.identity.domain.user import User
 from app.modules.procurement.contracts.vin_ocr import (
     StockInVinOcrAssistResult,
     StockInVinOcrResult,
 )
-from app.modules.procurement.domain.stock_in import StockInOrder, VehicleUnit
+from app.modules.procurement.domain.stock_in import VehicleUnit
 from app.shared.config.settings import settings
 from app.shared.web.exceptions import BadRequestError
 
@@ -241,10 +242,10 @@ class StockInVinOcrService:
 
         stmt = (
             select(VehicleUnit)
-            .join(StockInOrder, StockInOrder.id == VehicleUnit.order_id)
+            .join(Vehicle, Vehicle.id == VehicleUnit.vehicle_id)
             .where(
                 VehicleUnit.frame_number == frame_number,
-                StockInOrder.owner_user_id == self.owner_user_id,
+                Vehicle.owner_user_id == self.owner_user_id,
             )
         )
         result = await self.db.execute(stmt)

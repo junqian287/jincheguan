@@ -122,7 +122,7 @@ export function useConfirmNewStockInOrder() {
 export function useConfirmExistingStockInOrder() {
   const invalidate = useInvalidateStockInQueries();
   return useMutation({
-    mutationFn: ({ id, payload }: { id: string; payload: StockInUpsertPayload }) =>
+    mutationFn: ({ id, payload }: { id: string; payload?: StockInUpsertPayload }) =>
       confirmExistingStockInOrder(id, payload),
     onSuccess: () => {
       invalidate();

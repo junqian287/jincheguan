@@ -21,6 +21,8 @@ export interface PurchaseExchangeOrderItemInput {
   from_sku_id: string;
   to_sku_id: string;
   quantity: number;
+  frame_numbers: string[];
+  to_frame_numbers: string[];
   difference_amount: number;
   remark?: string;
 }
@@ -36,6 +38,8 @@ export interface PurchaseExchangeOrderItem {
   to_vehicle_name: string;
   to_sku_color: string | null;
   quantity: number;
+  frame_numbers: string[];
+  to_frame_numbers: string[];
   difference_amount: string;
   remark: string | null;
   sort_order: number;

@@ -2970,6 +2970,22 @@ class MainAgentService:
                 )
                 return
             if tool_result.status == "completed":
+                if tool_result.draft_order is not None:
+                    draft_order = tool_result.draft_order.model_dump(mode="json")
+                    operation = str(draft_order.get("operation") or "saved")
+                    status = "draft_created" if operation == "created" else "draft_updated"
+                    await self.memory.save_task_context(
+                        conversation_id=conversation_id,
+                        task_type=decision.intent,
+                        status=status,
+                        payload={
+                            "tool_name": tool_name or _tool_name_for_intent(decision.intent),
+                            "arguments": decision.arguments,
+                            "message": tool_result.message,
+                            "draft_order": draft_order,
+                        },
+                    )
+                    return
                 await self.memory.clear_task_context(conversation_id)
         except Exception:
             logger.warning("assistant_task_context_write_failed", exc_info=True)
@@ -3010,6 +3026,7 @@ class MainAgentService:
                     "intent": response.intent,
                     "has_stock_in": response.stock_in is not None,
                     "has_stock_in_auto": response.stock_in_auto is not None,
+                    "has_draft_order": response.draft_order is not None,
                 },
                 "context": runtime_context.to_audit_detail(),
                 "graph": {

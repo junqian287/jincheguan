@@ -26,6 +26,7 @@
 | /platform/settings | 页面 | frontend/src/app/(app)/platform/settings/page.tsx |
 | /pricing | 页面 | frontend/src/app/pricing/page.tsx |
 | /profile | 页面 | frontend/src/app/(app)/profile/page.tsx |
+| /profit | 页面 | frontend/src/app/(app)/profit/page.tsx |
 | /purchase-documents | 页面 | frontend/src/app/(app)/purchase-documents/page.tsx |
 | /purchase-exchange | 页面 | frontend/src/app/(app)/purchase-exchange/page.tsx |
 | /purchase-order | 页面 | frontend/src/app/(app)/purchase-order/page.tsx |

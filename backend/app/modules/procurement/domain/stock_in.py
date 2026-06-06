@@ -126,10 +126,15 @@ class StockMovement(Base):
     order_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True),
         ForeignKey("stock_in_orders.id", ondelete="CASCADE"),
-        nullable=False,
+        nullable=True,
         index=True,
     )
     order_no: Mapped[str] = mapped_column(String(30), nullable=False, index=True)
+    source_order_type: Mapped[str] = mapped_column(
+        String(30), nullable=False, default="stock_in", server_default="stock_in", index=True
+    )
+    source_order_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True, index=True)
+    source_order_no: Mapped[str | None] = mapped_column(String(30), nullable=True, index=True)
     movement_type: Mapped[str] = mapped_column(String(20), nullable=False)
 
     vehicle_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False, index=True)
@@ -171,13 +176,18 @@ class VehicleUnit(Base):
     frame_number: Mapped[str] = mapped_column(String(30), primary_key=True)
     vehicle_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False, index=True)
     sku_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False, index=True)
-    order_id: Mapped[uuid.UUID] = mapped_column(
+    order_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True),
         ForeignKey("stock_in_orders.id", ondelete="CASCADE"),
-        nullable=False,
+        nullable=True,
         index=True,
     )
     order_no: Mapped[str] = mapped_column(String(30), nullable=False, index=True)
+    source_order_type: Mapped[str] = mapped_column(
+        String(30), nullable=False, default="stock_in", server_default="stock_in", index=True
+    )
+    source_order_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True, index=True)
+    source_order_no: Mapped[str | None] = mapped_column(String(30), nullable=True, index=True)
     vehicle_name: Mapped[str] = mapped_column(String(100), nullable=False)
     sku_color: Mapped[str | None] = mapped_column(String(50), nullable=True)
     supplier_name: Mapped[str | None] = mapped_column(String(100), nullable=True)

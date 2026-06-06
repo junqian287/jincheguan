@@ -45,6 +45,8 @@ def _tool_result_state(*, tool_name: str, tool_result: AssistantToolResult) -> d
         }
     if tool_result.stock_in_auto is not None:
         result["stock_in_auto"] = tool_result.stock_in_auto.model_dump(mode="json")
+    if tool_result.draft_order is not None:
+        result["draft_order"] = tool_result.draft_order.model_dump(mode="json")
     return result
 
 
@@ -229,6 +231,7 @@ async def execute_decision(
                 intent=decision.intent,
                 message=tool_result.message,
                 agent_trace=trace,
+                draft_order=tool_result.draft_order,
                 conversation_id=state["conversation_id"],
             ),
             decision,

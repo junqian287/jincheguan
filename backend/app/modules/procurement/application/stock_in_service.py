@@ -36,6 +36,7 @@ from app.modules.inventory.application.stock_locks import (
     lock_owned_skus,
     lock_vehicle_units_by_frame_numbers,
 )
+from app.modules.inventory.application.stock_balance_service import adjust_warehouse_stock
 from app.modules.partners.application.query_helpers import list_counterparty_names_by_roles
 from app.shared.idempotency.service import execute_idempotent_request
 from app.modules.inventory.application.warehouse_service import (
@@ -257,6 +258,90 @@ class StockInService:
         )
         await self.db.delete(order)
         await self.db.flush()
+
+    async def void_confirmed(self, order_id: uuid.UUID) -> StockInOrderDetailOut:
+        order = await self._get_order_or_404(order_id, for_update=True)
+        if order.status != "已入库":
+            raise BadRequestError("只有已入库单可以作废")
+        units_by_sku = await self._load_units_for_order(order.id, for_update=True)
+        for item in order.items:
+            if not _requires_frame_tracking(item.vehicle_category):
+                continue
+            units = units_by_sku.get(item.sku_id, [])
+            unit_map = {unit.frame_number: unit for unit in units}
+            invalid_frame = next(
+                (
+                    frame_number
+                    for frame_number in item.frame_numbers
+                    if frame_number not in unit_map or unit_map[frame_number].status != "in_stock"
+                ),
+                None,
+            )
+            if invalid_frame:
+                raise BadRequestError(f"车架号已发生后续业务，不能作废入库单：{invalid_frame}")
+
+        sku_map = await lock_owned_skus(
+            self.db,
+            owner_user_id=self.owner_user_id,
+            sku_ids=[item.sku_id for item in order.items],
+        )
+        now = datetime.now(timezone.utc)
+        for item in order.items:
+            sku = sku_map.get(item.sku_id)
+            if sku is None:
+                raise BadRequestError("存在已失效的 SKU，无法作废入库单")
+            before = sku.stock
+            sku.stock -= item.quantity
+            if sku.stock < 0:
+                raise BadRequestError(
+                    f"{item.vehicle_name}{f' · {item.sku_color}' if item.sku_color else ''} 当前库存不足，不能作废入库单"
+                )
+            await adjust_warehouse_stock(
+                self.db,
+                owner_user_id=self.owner_user_id,
+                sku_id=item.sku_id,
+                warehouse_name=order.warehouse_name,
+                quantity_delta=-item.quantity,
+                product_label=f"{item.vehicle_name}{f' · {item.sku_color}' if item.sku_color else ''}",
+            )
+            self.db.add(
+                StockMovement(
+                    order_id=order.id,
+                    order_no=order.order_no,
+                    movement_type="入库作废",
+                    vehicle_id=item.vehicle_id,
+                    sku_id=item.sku_id,
+                    vehicle_name=item.vehicle_name,
+                    sku_color=item.sku_color,
+                    quantity_before=before,
+                    quantity_change=-item.quantity,
+                    quantity_after=sku.stock,
+                    unit_cost=item.unit_cost,
+                    supplier_name=order.supplier_name,
+                    handler_name=order.handler_name,
+                    remark="作废入库",
+                )
+            )
+            for unit in units_by_sku.get(item.sku_id, []):
+                if unit.frame_number in item.frame_numbers:
+                    unit.status = "voided"
+                    unit.voided_at = now
+
+        order.status = "已作废"
+        order.voided_at = now
+        await self.db.flush()
+        await log_audit_event(
+            self.db,
+            current_user=self.current_user,
+            action="void",
+            resource_type="stock_in_order",
+            resource_id=order.id,
+            resource_no=order.order_no,
+            resource_name=order.supplier_name,
+            summary=f"作废入库单 {order.order_no}",
+        )
+        await self.db.refresh(order)
+        return self._serialize_order(order)
 
     async def get_stats(self) -> StockInStatsOut:
         today_start, tomorrow_start = utc_day_bounds()
@@ -517,6 +602,14 @@ class StockInService:
             sku = sku_map[item.sku_id]
             before = sku.stock
             sku.stock += item.quantity
+            await adjust_warehouse_stock(
+                self.db,
+                owner_user_id=self.owner_user_id,
+                sku_id=item.sku_id,
+                warehouse_name=order.warehouse_name,
+                quantity_delta=item.quantity,
+                product_label=f"{item.vehicle_name}{f' · {item.sku_color}' if item.sku_color else ''}",
+            )
             self.db.add(
                 StockMovement(
                     order_id=order.id,
@@ -786,6 +879,9 @@ class StockInService:
                             sku_id=item.sku_id,
                             order_id=order.id,
                             order_no=order.order_no,
+                            source_order_type="stock_in",
+                            source_order_id=order.id,
+                            source_order_no=order.order_no,
                             vehicle_name=item.vehicle_name,
                             sku_color=item.sku_color,
                             supplier_name=order.supplier_name,
@@ -802,6 +898,9 @@ class StockInService:
                 existing.sku_id = item.sku_id
                 existing.order_id = order.id
                 existing.order_no = order.order_no
+                existing.source_order_type = "stock_in"
+                existing.source_order_id = order.id
+                existing.source_order_no = order.order_no
                 existing.vehicle_name = item.vehicle_name
                 existing.sku_color = item.sku_color
                 existing.supplier_name = order.supplier_name

@@ -11,8 +11,12 @@ const routes = [
   "/reference/color-groups",
   "/purchase-order",
   "/stock-in",
+  "/purchase-return",
+  "/purchase-exchange",
   "/purchase-documents",
   "/stock-out",
+  "/sales-return",
+  "/sales-exchange",
   "/sales-documents",
   "/finance",
   "/settings",
@@ -63,6 +67,101 @@ async function createSmokeUser() {
   return { username, password };
 }
 
+async function loginApi(username, password) {
+  const api = await request.newContext({ baseURL: apiBaseUrl });
+  const response = await api.post(`${apiBaseUrl}/auth/login`, {
+    data: { username, password },
+  });
+  if (response.status() !== 200) {
+    fail("冒烟测试业务账号 API 登录失败", {
+      status: response.status(),
+      body: await response.text(),
+    });
+  }
+  const token = (await response.json()).access_token;
+  await api.dispose();
+  return token;
+}
+
+async function expectApi(response, action, expectedStatus) {
+  if (response.status() !== expectedStatus) {
+    fail(`${action}失败`, {
+      status: response.status(),
+      body: await response.text(),
+    });
+  }
+  return response.json();
+}
+
+async function runBusinessSmokeFlow(token) {
+  const api = await request.newContext({
+    baseURL: apiBaseUrl,
+    extraHTTPHeaders: { Authorization: `Bearer ${token}` },
+  });
+  const suffix = `${Date.now()}${Math.floor(Math.random() * 1000)}`;
+
+  try {
+    const product = await expectApi(
+      await api.post(`${apiBaseUrl}/vehicles`, {
+        data: {
+          product_type: "电池",
+          brand: "冒烟品牌",
+          battery_spec: `60V20Ah-${suffix}`,
+          cost_price: 420,
+          sale_price: 680,
+          wholesale_price: 620,
+          status: "在售",
+        },
+      }),
+      "商品创建",
+      201
+    );
+    const skuId = product.skus?.[0]?.id;
+    if (!skuId) fail("商品创建后缺少 SKU", product);
+
+    await expectApi(
+      await api.post(`${apiBaseUrl}/stock-in-orders/confirm`, {
+        data: {
+          inbound_at: new Date().toISOString(),
+          supplier_name: "冒烟供应商",
+          handler_name: "冒烟测试",
+          warehouse_name: "主仓库",
+          items: [{ sku_id: skuId, quantity: 3, unit_cost: 420, frame_numbers: [] }],
+        },
+      }),
+      "入库确认",
+      201
+    );
+
+    const stockOut = await expectApi(
+      await api.post(`${apiBaseUrl}/stock-out-orders/confirm`, {
+        data: {
+          outbound_type: "零售",
+          outbound_at: new Date().toISOString(),
+          customer_name: "冒烟客户",
+          handler_name: "冒烟测试",
+          warehouse_name: "主仓库",
+          items: [{ sku_id: skuId, quantity: 1, unit_price: 680, frame_numbers: [] }],
+        },
+      }),
+      "仓库出库",
+      201
+    );
+
+    const financeRecords = await expectApi(
+      await api.get(`${apiBaseUrl}/financial-records`),
+      "财务记录查询",
+      200
+    );
+    const linkedFinance = financeRecords.items?.find(
+      (item) => item.related_order_no === stockOut.order_no && item.related_order_type === "出库单"
+    );
+    if (!linkedFinance) fail("销售出库未生成财务记录", { stock_out_order_no: stockOut.order_no });
+  } finally {
+    await api.dispose();
+  }
+}
+
 async function waitForPageReady(page) {
   await page.waitForLoadState("domcontentloaded");
   await page.waitForLoadState("networkidle", { timeout: 8000 }).catch(() => {});
@@ -70,6 +169,8 @@ async function waitForPageReady(page) {
 
 async function main() {
   const account = await createSmokeUser();
+  const token = await loginApi(account.username, account.password);
+  await runBusinessSmokeFlow(token);
   const browser = await chromium.launch({ headless: true });
   const page = await browser.newPage({ viewport: { width: 1440, height: 960 } });
   const failures = [];

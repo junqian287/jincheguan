@@ -13,7 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.modules.assistant.application.business_query_agent_service import BusinessQueryAgentService
 from app.modules.assistant.application.business_overview_agent_service import BusinessOverviewAgentService
 from app.modules.assistant.application.context_layer import AssistantRuntimeContext
-from app.modules.assistant.application.draft_agent_service import AssistantDraftAgentService
+from app.modules.assistant.application.draft_agent_service import AssistantDraftAgentService, AssistantDraftToolResult
 from app.modules.assistant.application.finance_query_agent_service import FinanceQueryAgentService
 from app.modules.assistant.application.inventory_query_agent_service import InventoryQueryAgentService
 from app.modules.assistant.application.knowledge_service import AssistantKnowledgeService
@@ -30,6 +30,7 @@ from app.modules.assistant.contracts.stock_in_agent import (
     AssistantAutoStockInOut,
     AssistantStockInPrepareOut,
 )
+from app.modules.assistant.contracts.main_agent import AssistantDraftOrderOut
 from app.modules.audit.application.audit_log_service import log_audit_event
 from app.modules.files.application.upload_policy import (
     UploadPurpose,
@@ -901,6 +902,15 @@ class StockInAutoInput(BaseModel):
     mode: Literal["auto_stock_in"] = "auto_stock_in"
 
 
+class AssistantToolStandardOutput(BaseModel):
+    status: AssistantToolStatus
+    message: str
+    data: dict[str, Any] = Field(default_factory=dict)
+    stock_in: dict[str, Any] | None = None
+    stock_in_auto: dict[str, Any] | None = None
+    draft_order: dict[str, Any] | None = None
+
+
 def _format_file_upload_policy_answer(
     *,
     purpose: str,
@@ -969,6 +979,7 @@ class AssistantToolResult:
     data: dict[str, Any] = field(default_factory=dict)
     stock_in: AssistantStockInPrepareOut | None = None
     stock_in_auto: AssistantAutoStockInOut | None = None
+    draft_order: AssistantDraftOrderOut | None = None
 
 
 @dataclass(frozen=True)
@@ -985,6 +996,7 @@ class AssistantToolMissingFieldInspection:
 
 
 ToolHandler = Callable[[dict[str, Any], AssistantToolExecutionRequest], Awaitable[AssistantToolResult]]
+AssistantToolConfirmationMode = Literal["gateway", "internal"]
 
 
 @dataclass(frozen=True)
@@ -995,6 +1007,8 @@ class AssistantToolSpec:
     input_model: type[BaseModel]
     policy: AssistantToolPolicy
     handler_name: str
+    output_model: type[BaseModel] = AssistantToolStandardOutput
+    confirmation_mode: AssistantToolConfirmationMode = "gateway"
 
 
 class AssistantToolGateway:
@@ -1026,6 +1040,26 @@ class AssistantToolGateway:
     @property
     def tools(self) -> dict[str, AssistantToolSpec]:
         return self._tools
+
+    def tool_schemas(self) -> dict[str, dict[str, Any]]:
+        return {
+            name: {
+                "name": spec.name,
+                "intent": spec.intent,
+                "description": spec.description,
+                "policy": {
+                    "required_permissions": list(spec.policy.required_permissions),
+                    "any_permissions": list(spec.policy.any_permissions),
+                    "requires_platform_admin": spec.policy.requires_platform_admin,
+                    "risk_level": spec.policy.risk_level,
+                    "write": spec.policy.write,
+                    "confirmation_mode": spec.confirmation_mode,
+                },
+                "input_schema": spec.input_model.model_json_schema(),
+                "output_schema": spec.output_model.model_json_schema(),
+            }
+            for name, spec in self._tools.items()
+        }
 
     def inspect_missing_fields(
         self,
@@ -1179,7 +1213,11 @@ class AssistantToolGateway:
 
         if idempotency_key is not None and _can_cache_tool_result(result):
             await self._save_cached_tool_result(idempotency_key, result)
-        if confirmation_context is not None and result.status != "needs_confirmation":
+        if (
+            confirmation_context is not None
+            and result.status != "needs_confirmation"
+            and spec.confirmation_mode == "gateway"
+        ):
             await self.memory.clear_task_context(request.conversation_id)
         await self._log_tool_call(spec=spec, arguments=validated_arguments, request=request, result=result)
         return result
@@ -2227,7 +2265,7 @@ class AssistantToolGateway:
             AssistantToolSpec(
                 name="stock_in_auto",
                 intent="stock_in",
-                description="识别车辆标签图片，匹配车型并通过采购入库服务完成入库。",
+                description="识别车辆标签图片，匹配车型并创建入库草稿；不会直接增加库存。",
                 input_model=StockInAutoInput,
                 policy=AssistantToolPolicy(
                     required_permissions=("purchase.manage",),
@@ -2235,6 +2273,7 @@ class AssistantToolGateway:
                     write=True,
                 ),
                 handler_name="_handle_stock_in_auto",
+                confirmation_mode="internal",
             ),
         )
         return {spec.name: spec for spec in specs}
@@ -3444,10 +3483,12 @@ class AssistantToolGateway:
         arguments: dict[str, Any],
         request: AssistantToolExecutionRequest,
     ) -> AssistantToolResult:
-        message = await self.draft_agent.create_stock_out_draft(arguments)
+        response = await self.draft_agent.create_stock_out_draft(arguments)
+        if isinstance(response, AssistantDraftToolResult):
+            return _draft_tool_result_to_assistant_result(response)
         return AssistantToolResult(
             status="completed",
-            message=message,
+            message=response,
             data=arguments,
         )
 
@@ -3456,10 +3497,12 @@ class AssistantToolGateway:
         arguments: dict[str, Any],
         request: AssistantToolExecutionRequest,
     ) -> AssistantToolResult:
-        message = await self.draft_agent.update_stock_out_draft(arguments)
+        response = await self.draft_agent.update_stock_out_draft(arguments)
+        if isinstance(response, AssistantDraftToolResult):
+            return _draft_tool_result_to_assistant_result(response)
         return AssistantToolResult(
             status="completed",
-            message=message,
+            message=response,
             data=arguments,
         )
 
@@ -3696,6 +3739,9 @@ class AssistantToolGateway:
                 "intent": spec.intent if spec is not None else None,
                 "risk_level": spec.policy.risk_level if spec is not None else None,
                 "write": spec.policy.write if spec is not None else None,
+                "confirmation_mode": spec.confirmation_mode if spec is not None else None,
+                "input_schema": spec.input_model.__name__ if spec is not None else None,
+                "output_schema": spec.output_model.__name__ if spec is not None else None,
                 "arguments": _redact_sensitive_tool_arguments(arguments),
                 "status": result.status,
                 "result": _redact_sensitive_tool_result(result.data),
@@ -3710,7 +3756,7 @@ class AssistantToolGateway:
         arguments: dict[str, Any],
         request: AssistantToolExecutionRequest,
     ) -> str | None:
-        if not spec.policy.write or spec.name == "stock_in_auto":
+        if not spec.policy.write or spec.confirmation_mode == "internal":
             return None
         payload = {
             "conversation_id": request.conversation_id,
@@ -3730,7 +3776,13 @@ class AssistantToolGateway:
         data = cached.get("data") if isinstance(cached.get("data"), dict) else {}
         data = {**data, "idempotency_hit": True}
         message = str(cached.get("message") or "这次请求已经处理过。")
-        return AssistantToolResult(status=status, message=message, data=data)
+        draft_order = data.get("draft_order")
+        return AssistantToolResult(
+            status=status,
+            message=message,
+            data=data,
+            draft_order=AssistantDraftOrderOut.model_validate(draft_order) if draft_order else None,
+        )
 
     async def _save_cached_tool_result(self, idempotency_key: str, result: AssistantToolResult) -> None:
         await self.memory.upsert_memory(
@@ -3752,8 +3804,18 @@ def _can_cache_tool_result(result: AssistantToolResult) -> bool:
     return not result.message.startswith("还不能")
 
 
+def _draft_tool_result_to_assistant_result(response: AssistantDraftToolResult) -> AssistantToolResult:
+    draft_order = response.data.get("draft_order")
+    return AssistantToolResult(
+        status="completed",
+        message=response.message,
+        data=response.data,
+        draft_order=AssistantDraftOrderOut.model_validate(draft_order) if draft_order else None,
+    )
+
+
 def _requires_write_confirmation(spec: AssistantToolSpec) -> bool:
-    return spec.policy.write and spec.name != "stock_in_auto"
+    return spec.policy.write and getattr(spec, "confirmation_mode", "gateway") == "gateway"
 
 
 def _redact_sensitive_tool_arguments(arguments: dict[str, Any]) -> dict[str, Any]:

@@ -93,8 +93,9 @@ async def list_stock_out_product_options(
 async def get_stock_out_frame_options(
     service: ServiceDep,
     sku_id: uuid.UUID = Query(...),
+    warehouse_name: str | None = Query(None),
 ) -> StockOutFrameOptionsOut:
-    return await service.get_frame_options(sku_id)
+    return await service.get_frame_options(sku_id, warehouse_name=warehouse_name)
 
 
 @router.post("", response_model=StockOutOrderDetailOut, status_code=201)
@@ -135,6 +136,11 @@ async def confirm_existing_stock_out_order(
     data: StockOutOrderUpsert | None = Body(default=None),
 ) -> StockOutOrderDetailOut:
     return await service.confirm_existing(order_id, data, idempotency_key=idempotency_key)
+
+
+@router.post("/{order_id}/void", response_model=StockOutOrderDetailOut)
+async def void_stock_out_order(order_id: uuid.UUID, service: ServiceDep) -> StockOutOrderDetailOut:
+    return await service.void_confirmed(order_id)
 
 
 @router.delete("/{order_id}", status_code=204)

@@ -1,8 +1,15 @@
 "use client";
 
-import { type CSSProperties, type MouseEvent, type PointerEvent, useEffect, useRef, useState } from "react";
+import {
+  type CSSProperties,
+  type MouseEvent,
+  type PointerEvent,
+  type ReactNode,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
 import { Bot, Grip, Sparkles } from "lucide-react";
-import { AssistantStockInPanel } from "@/features/assistant/components";
 
 const STORAGE_KEY = "jincheguan.assistantFloat.v1";
 const BUTTON_SIZE = 58;
@@ -12,7 +19,7 @@ type FloatPosition = {
   y: number;
 };
 
-export function AssistantFloatingEntry() {
+export function AssistantFloatingEntry({ panel }: { panel: ReactNode }) {
   const [mounted, setMounted] = useState(false);
   const [open, setOpen] = useState(false);
   const [position, setPosition] = useState<FloatPosition>({ x: 0, y: 0 });
@@ -175,7 +182,7 @@ export function AssistantFloatingEntry() {
           className="fixed z-[70] h-[min(640px,calc(100vh-32px))] w-[min(440px,calc(100vw-24px))] overflow-hidden rounded-xl border border-[var(--color-hairline)] bg-[var(--color-surface)] shadow-[0_24px_80px_rgb(15_23_42_/_0.24)]"
           style={panelStyle}
         >
-          <AssistantStockInPanel compact onClose={() => setOpen(false)} />
+	          {panel}
         </div>
       ) : null}
       <button

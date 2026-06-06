@@ -31,6 +31,10 @@ from app.modules.admin.application.company_settings_service import CompanySettin
 from app.modules.audit.application.audit_log_service import log_audit_event
 from app.shared.db.query_utils import count_rows, paginate_scalars
 from app.shared.storage.service import storage_service
+from app.modules.inventory.application.stock_balance_service import (
+    adjust_warehouse_stock,
+    get_sku_stock_consistency,
+)
 from app.modules.inventory.application.warehouse_service import resolve_warehouse_name
 
 StockFilter = Literal["全部", "库存正常", "低库存", "缺货"]
@@ -179,6 +183,9 @@ class VehicleService:
                     sku_color=row.sku_color,
                     order_id=row.order_id,
                     order_no=row.order_no,
+                    source_order_type=row.source_order_type,
+                    source_order_id=row.source_order_id,
+                    source_order_no=row.source_order_no,
                     inbound_at=row.inbound_at,
                     supplier_name=row.supplier_name,
                     handler_name=row.handler_name,
@@ -195,7 +202,18 @@ class VehicleService:
         untracked_count = max(current_stock - tracked_count, 0)
         stock_consistency_status = "ok"
         stock_consistency_note = None
-        if untracked_count > 0:
+        consistencies = [
+            await get_sku_stock_consistency(
+                self.db,
+                owner_user_id=self.owner_user_id,
+                sku_id=sku.id,
+            )
+            for sku in vehicle.skus
+        ]
+        if any(item.status == "warehouse_mismatch" for item in consistencies):
+            stock_consistency_status = "warehouse_mismatch"
+            stock_consistency_note = "SKU 总库存与仓库库存合计不一致，请先进行库存对账。"
+        elif untracked_count > 0:
             stock_consistency_status = "legacy_untracked"
             stock_consistency_note = (
                 f"当前库存中有 {untracked_count} 台未录入车架号的历史库存。"
@@ -256,6 +274,26 @@ class VehicleService:
 
         source_warehouses = sorted({row.warehouse_name for row in rows if row.warehouse_name})
         for row in rows:
+            source_warehouse_name = row.warehouse_name
+            if source_warehouse_name == target_warehouse_name:
+                continue
+            await adjust_warehouse_stock(
+                self.db,
+                owner_user_id=self.owner_user_id,
+                sku_id=row.sku_id,
+                warehouse_name=source_warehouse_name,
+                quantity_delta=-1,
+                product_label=vehicle.model_name,
+            )
+            await adjust_warehouse_stock(
+                self.db,
+                owner_user_id=self.owner_user_id,
+                sku_id=row.sku_id,
+                warehouse_name=target_warehouse_name,
+                quantity_delta=1,
+                product_label=vehicle.model_name,
+            )
+        for row in rows:
             row.warehouse_name = target_warehouse_name
             row.updated_at = datetime.now(timezone.utc)
 
@@ -311,6 +349,11 @@ class VehicleService:
         tracked_count = len(tracked_units)
         untracked_count = max(current_quantity - tracked_count, 0)
         adjustment = actual_quantity - current_quantity
+        stocktake_warehouse_name = await resolve_warehouse_name(
+            self.db,
+            owner_user_id=self.owner_user_id,
+            requested_name=data.warehouse_name,
+        )
 
         removed_frame_numbers: list[str] = []
         if adjustment < 0:
@@ -333,10 +376,38 @@ class VehicleService:
             now = datetime.now(timezone.utc)
             for frame_number in selected_frame_numbers:
                 row = tracked_map[frame_number]
+                await adjust_warehouse_stock(
+                    self.db,
+                    owner_user_id=self.owner_user_id,
+                    sku_id=data.sku_id,
+                    warehouse_name=row.warehouse_name,
+                    quantity_delta=-1,
+                    product_label=vehicle.model_name,
+                )
                 row.status = "voided"
                 row.voided_at = now
                 row.updated_at = now
                 removed_frame_numbers.append(frame_number)
+
+            untracked_shortage = shortage - len(selected_frame_numbers)
+            if untracked_shortage > 0:
+                await adjust_warehouse_stock(
+                    self.db,
+                    owner_user_id=self.owner_user_id,
+                    sku_id=data.sku_id,
+                    warehouse_name=stocktake_warehouse_name,
+                    quantity_delta=-untracked_shortage,
+                    product_label=vehicle.model_name,
+                )
+        elif adjustment > 0:
+            await adjust_warehouse_stock(
+                self.db,
+                owner_user_id=self.owner_user_id,
+                sku_id=data.sku_id,
+                warehouse_name=stocktake_warehouse_name,
+                quantity_delta=adjustment,
+                product_label=vehicle.model_name,
+            )
 
         sku.stock = actual_quantity
         await self.db.flush()
@@ -356,6 +427,7 @@ class VehicleService:
                 "current_quantity": current_quantity,
                 "actual_quantity": actual_quantity,
                 "adjustment": adjustment,
+                "warehouse_name": stocktake_warehouse_name,
                 "tracked_count": tracked_count,
                 "untracked_count": untracked_count,
                 "removed_frame_numbers": removed_frame_numbers,

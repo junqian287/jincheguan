@@ -11,6 +11,7 @@ from app.modules.admin.application.company_settings_service import ensure_compan
 from app.modules.admin.domain.company_settings import CompanySettings
 from app.modules.assistant.domain.memory import AssistantConversationMessage, AssistantMemory, AssistantTaskContext
 from app.modules.assistant.application import main_agent_service, stock_in_agent_service
+from app.modules.assistant.application.memory_service import AssistantMemoryService
 from app.modules.assistant.application.main_agent_service import DashScopeMainAgentClient, MainAgentDecision
 from app.modules.assistant.application.tool_gateway import AssistantToolGateway, AssistantToolResult
 from app.modules.audit.domain.audit_log import AuditLog
@@ -12572,7 +12573,8 @@ async def test_main_agent_answers_navigation_order_question(client):
             {"key": "stock-in", "sort_order": 5},
             {"key": "stock-out", "sort_order": 6},
             {"key": "vehicle-status", "sort_order": 7},
-            {"key": "inspection", "sort_order": 8},
+            {"key": "profit", "sort_order": 8},
+            {"key": "inspection", "sort_order": 9},
         ],
     )
     assert update_res.status_code == 200
@@ -19827,6 +19829,8 @@ async def test_main_agent_updates_purchase_exchange_draft_after_confirmation(cli
                     "to_sku_id": to_sku_id,
                     "quantity": 1,
                     "difference_amount": 200,
+                    "frame_numbers": ["LBUDWDTE2T1778392"],
+                    "to_frame_numbers": ["LBUDWDTE2T1778393"],
                 }
             ],
         },
@@ -19928,6 +19932,8 @@ async def test_main_agent_resumes_purchase_exchange_draft_update_when_user_only_
                     "to_sku_id": to_sku_id,
                     "quantity": 1,
                     "difference_amount": 200,
+                    "frame_numbers": ["LBUDWDTE2T1778596"],
+                    "to_frame_numbers": ["LBUDWDTE2T1778597"],
                 }
             ],
         },
@@ -20064,6 +20070,8 @@ async def test_main_agent_confirms_purchase_exchange_draft_after_confirmation(cl
                     "to_sku_id": to_sku_id,
                     "quantity": 1,
                     "difference_amount": 200,
+                    "frame_numbers": ["LBUDWDTE2T1778392"],
+                    "to_frame_numbers": ["LBUDWDTE2T1778393"],
                 }
             ],
         },
@@ -20158,6 +20166,8 @@ async def test_main_agent_uses_context_for_purchase_exchange_confirm(client, db_
                     "to_sku_id": to_sku_id,
                     "quantity": 1,
                     "difference_amount": 200,
+                    "frame_numbers": ["LBUDWDTE2T1778596"],
+                    "to_frame_numbers": ["LBUDWDTE2T1778597"],
                 }
             ],
         },
@@ -22902,6 +22912,19 @@ async def test_main_agent_creates_stock_out_draft_after_confirmation(client, db_
     assert body["intent"] == "stock_out_draft"
     assert "已创建销售出库草稿" in body["message"]
     assert "可以告诉我确认这张销售出库草稿" in body["message"]
+    assert body["draft_order"]["draft_type"] == "stock_out"
+    assert body["draft_order"]["operation"] == "created"
+    assert body["draft_order"]["status"] == "草稿"
+    assert body["draft_order"]["customer_name"] == "张三"
+    assert body["draft_order"]["business_type"] in {"零售", "批发"}
+    assert body["draft_order"]["total_quantity"] == 1
+    assert body["draft_order"]["total_amount"] == "3200.00"
+    assert body["draft_order"]["confirmable"] is True
+    assert body["draft_order"]["edit_path"].endswith(f"order_id={body['draft_order']['order_id']}")
+    assert body["draft_order"]["items"][0]["vehicle_name"] == "金戈150-409D5"
+    assert body["draft_order"]["items"][0]["color"] == "银白"
+    assert body["draft_order"]["items"][0]["quantity"] == 1
+    assert body["draft_order"]["items"][0]["unit_price"] == "3200.00"
 
     order = (
         await db_session.execute(
@@ -22911,8 +22934,23 @@ async def test_main_agent_creates_stock_out_draft_after_confirmation(client, db_
             )
         )
     ).scalar_one()
+    assert order.owner_user_id == uuid.UUID("4d7db27f-1fcb-4a7e-99a8-6a67e3e4c100")
     assert order.total_quantity == 1
     assert float(order.total_amount) == 3200
+
+    context = (
+        await db_session.execute(
+            select(AssistantTaskContext).where(
+                AssistantTaskContext.conversation_id == conversation_id,
+                AssistantTaskContext.owner_user_id == order.owner_user_id,
+            )
+        )
+    ).scalar_one()
+    assert context.task_type == "stock_out_draft"
+    assert context.status == "draft_created"
+    assert context.payload["draft_order"]["order_id"] == str(order.id)
+    assert context.payload["draft_order"]["order_no"] == order.order_no
+    assert context.payload["draft_order"]["status"] == "草稿"
 
     sku = await db_session.get(VehicleSKU, uuid.UUID(sku_id))
     assert sku is not None
@@ -22957,6 +22995,7 @@ async def test_main_agent_creates_stock_out_draft_after_confirmation(client, db_
     assert confirmed_run_log.detail["decision"]["tool_name"] == "stock_out_draft_create"
     assert confirmed_run_log.detail["graph"]["tool_result"]["status"] == "completed"
     assert confirmed_run_log.detail["graph"]["tool_result"]["tool_name"] == "stock_out_draft_create"
+    assert confirmed_run_log.detail["graph"]["tool_result"]["draft_order"]["order_no"] == order.order_no
     confirmed_graph_nodes = [step["node"] for step in confirmed_run_log.detail["graph"]["trace"]]
     assert "confirmation_gate" in confirmed_graph_nodes
     assert "tool_execute" in confirmed_graph_nodes
@@ -23241,8 +23280,13 @@ async def test_main_agent_resumes_stock_out_draft_update_when_user_only_supplies
         await db_session.execute(
             select(AssistantTaskContext).where(AssistantTaskContext.conversation_id == conversation_id)
         )
-    ).scalar_one_or_none()
-    assert context is None
+    ).scalar_one()
+    assert context.owner_user_id == uuid.UUID("4d7db27f-1fcb-4a7e-99a8-6a67e3e4c100")
+    assert context.task_type == "stock_out_draft_update"
+    assert context.status == "draft_updated"
+    assert context.payload["draft_order"]["order_id"] == stock_out["id"]
+    assert context.payload["draft_order"]["order_no"] == stock_out["order_no"]
+    assert context.payload["draft_order"]["status"] == "草稿"
 
 
 @pytest.mark.asyncio
@@ -24945,6 +24989,9 @@ async def test_assistant_replay_lists_runs_and_tool_calls(client):
     assert any(step["node"] == "record_trace" for step in item["graph_trace"])
     assert item["tool_calls"][0]["tool_name"] == "financial_summary_lookup"
     assert item["tool_calls"][0]["status"] == "completed"
+    assert item["tool_calls"][0]["confirmation_mode"] == "gateway"
+    assert item["tool_calls"][0]["input_schema"] == "FinancialSummaryInput"
+    assert item["tool_calls"][0]["output_schema"] == "AssistantToolStandardOutput"
 
 
 @pytest.mark.asyncio
@@ -25071,6 +25118,194 @@ async def test_main_agent_conversation_history_is_tenant_isolated(client, db_ses
 
 
 @pytest.mark.asyncio
+async def test_assistant_task_context_is_tenant_isolated(db_session):
+    conversation_id = "shared-task-context-id"
+    current_owner_id = uuid.UUID("4d7db27f-1fcb-4a7e-99a8-6a67e3e4c100")
+    other_owner_id = uuid.UUID("33333333-3333-4333-8333-333333333333")
+    current_user = await db_session.get(User, current_owner_id)
+    assert current_user is not None
+    db_session.add(
+        User(
+            id=other_owner_id,
+            username="assistant-other-task-owner",
+            password_hash="test",
+            real_name="其他任务租户",
+            role="超级管理员",
+            status="启用",
+        )
+    )
+    await db_session.flush()
+    db_session.add(
+        AssistantTaskContext(
+            owner_user_id=other_owner_id,
+            conversation_id=conversation_id,
+            task_type="stock_in",
+            status="waiting_for_fields",
+            payload={"secret": "其他租户草稿状态"},
+        )
+    )
+    await db_session.flush()
+
+    service = AssistantMemoryService(db_session, current_user)
+    assert await service.load_task_context(conversation_id) is None
+
+    await service.save_task_context(
+        conversation_id=conversation_id,
+        task_type="stock_in",
+        status="current_owner_task",
+        payload={"secret": "当前租户草稿状态"},
+    )
+    await db_session.flush()
+
+    loaded = await service.load_task_context(conversation_id)
+    assert loaded is not None
+    assert loaded.owner_user_id == current_owner_id
+    assert loaded.payload == {"secret": "当前租户草稿状态"}
+
+
+@pytest.mark.asyncio
+async def test_assistant_knowledge_is_tenant_isolated(client, db_session):
+    current_owner_id = uuid.UUID("4d7db27f-1fcb-4a7e-99a8-6a67e3e4c100")
+    other_owner_id = uuid.UUID("44444444-4444-4444-8444-444444444444")
+    db_session.add(
+        User(
+            id=other_owner_id,
+            username="assistant-other-knowledge-owner",
+            password_hash="test",
+            real_name="其他知识租户",
+            role="超级管理员",
+            status="启用",
+        )
+    )
+    db_session.add_all(
+        [
+            AssistantMemory(
+                owner_user_id=other_owner_id,
+                memory_type="knowledge_article",
+                memory_key="tenant-isolation-sop",
+                value={
+                    "title": "其他租户隔离 SOP",
+                    "content": "其他租户专属知识，不应出现在当前租户。",
+                    "tags": ["隔离"],
+                },
+                source="test",
+            ),
+            AssistantMemory(
+                owner_user_id=current_owner_id,
+                memory_type="knowledge_article",
+                memory_key="tenant-isolation-sop",
+                value={
+                    "title": "当前租户隔离 SOP",
+                    "content": "当前租户专属知识，可以正常看到。",
+                    "tags": ["隔离"],
+                },
+                source="test",
+            ),
+        ]
+    )
+    await db_session.flush()
+
+    res = await client.get("/api/v1/assistant/knowledge")
+    assert res.status_code == 200
+    custom_items = [item for item in res.json()["items"] if item["source"] == "custom"]
+    custom_text = json.dumps(custom_items, ensure_ascii=False)
+    assert "当前租户专属知识" in custom_text
+    assert "其他租户专属知识" not in custom_text
+
+
+@pytest.mark.asyncio
+async def test_assistant_replay_is_tenant_isolated(client, db_session):
+    conversation_id = "shared-replay-conversation-id"
+    current_owner_id = uuid.UUID("4d7db27f-1fcb-4a7e-99a8-6a67e3e4c100")
+    other_owner_id = uuid.UUID("55555555-5555-4555-8555-555555555555")
+    db_session.add(
+        User(
+            id=other_owner_id,
+            username="assistant-other-replay-owner",
+            password_hash="test",
+            real_name="其他回放租户",
+            role="超级管理员",
+            status="启用",
+        )
+    )
+    db_session.add_all(
+        [
+            AuditLog(
+                owner_user_id=other_owner_id,
+                actor_user_id=other_owner_id,
+                actor_name="其他回放租户",
+                action="assistant.message",
+                resource_type="assistant_run",
+                summary="其他租户回复",
+                detail={
+                    "request": {"conversation_id": conversation_id, "message": "其他租户问题"},
+                    "decision": {"intent": "inventory_query", "tool_name": "other_tool"},
+                    "context": {},
+                    "graph": {"trace": [], "tool_result": {"tool_name": "other_tool", "status": "completed"}},
+                },
+            ),
+            AuditLog(
+                owner_user_id=other_owner_id,
+                actor_user_id=other_owner_id,
+                actor_name="其他回放租户",
+                action="assistant.tool",
+                resource_type="assistant_tool",
+                summary="其他租户工具",
+                detail={
+                    "conversation_id": conversation_id,
+                    "tool_name": "other_tool",
+                    "status": "completed",
+                    "arguments": {},
+                    "result": {"secret": "other"},
+                },
+            ),
+            AuditLog(
+                owner_user_id=current_owner_id,
+                actor_user_id=current_owner_id,
+                actor_name="陈学文",
+                action="assistant.message",
+                resource_type="assistant_run",
+                summary="当前租户回复",
+                detail={
+                    "request": {"conversation_id": conversation_id, "message": "当前租户问题"},
+                    "decision": {"intent": "finance_query", "tool_name": "current_tool"},
+                    "context": {},
+                    "graph": {"trace": [], "tool_result": {"tool_name": "current_tool", "status": "completed"}},
+                },
+            ),
+            AuditLog(
+                owner_user_id=current_owner_id,
+                actor_user_id=current_owner_id,
+                actor_name="陈学文",
+                action="assistant.tool",
+                resource_type="assistant_tool",
+                summary="当前租户工具",
+                detail={
+                    "conversation_id": conversation_id,
+                    "tool_name": "current_tool",
+                    "status": "completed",
+                    "arguments": {},
+                    "result": {"visible": "current"},
+                },
+            ),
+        ]
+    )
+    await db_session.flush()
+
+    res = await client.get("/api/v1/assistant/runs", params={"conversation_id": conversation_id})
+    assert res.status_code == 200
+    body = res.json()
+    assert body["total"] == 1
+    item = body["items"][0]
+    assert item["message"] == "当前租户问题"
+    assert item["tool_name"] == "current_tool"
+    assert item["tool_calls"][0]["tool_name"] == "current_tool"
+    replay_text = json.dumps(body, ensure_ascii=False)
+    assert "其他租户问题" not in replay_text
+    assert "other_tool" not in replay_text
+
+
+@pytest.mark.asyncio
 async def test_stock_in_agent_defaults_supplier_from_latest_confirmed_stock_in(client):
     vehicle = await _create_vehicle(client)
     sku_id = vehicle["skus"][0]["id"]
@@ -25183,7 +25418,7 @@ async def test_main_agent_waits_for_confirmation_before_stock_in_when_cost_is_pr
             "unit_cost": "2600",
         }
     ]
-    assert "确认后会写入库存" in body["message"]
+    assert "确认后只保存草稿" in body["message"]
     vehicle_res = await client.get(f"/api/v1/vehicles/{vehicle['id']}")
     assert vehicle_res.status_code == 200
     assert vehicle_res.json()["skus"][0]["stock"] == 1
@@ -25191,14 +25426,43 @@ async def test_main_agent_waits_for_confirmation_before_stock_in_when_cost_is_pr
     confirm_res = await _confirm_assistant_action(client, body["conversation_id"])
     assert confirm_res.status_code == 200
     confirm_body = confirm_res.json()
-    assert confirm_body["stock_in_auto"]["status"] == "completed"
+    assert confirm_body["stock_in_auto"]["status"] == "draft_created"
     assert confirm_body["stock_in_auto"]["order_no"].startswith("RK")
     assert confirm_body["stock_in_auto"]["records"] == body["stock_in_auto"]["records"]
-    assert "入库成功，已入库 1 辆" in confirm_body["message"]
+    assert "已创建入库草稿" in confirm_body["message"]
+    assert "不会增加库存" in confirm_body["message"]
+    draft_order = (
+        await db_session.execute(
+            select(StockInOrder).where(
+                StockInOrder.order_no == confirm_body["stock_in_auto"]["order_no"],
+                StockInOrder.status == "草稿",
+            )
+        )
+    ).scalar_one()
+    assert draft_order.owner_user_id == uuid.UUID("4d7db27f-1fcb-4a7e-99a8-6a67e3e4c100")
+    assert draft_order.total_quantity == 1
+    context = (
+        await db_session.execute(
+            select(AssistantTaskContext).where(
+                AssistantTaskContext.conversation_id == body["conversation_id"],
+                AssistantTaskContext.owner_user_id == draft_order.owner_user_id,
+            )
+        )
+    ).scalar_one()
+    assert context.task_type == "stock_in"
+    assert context.status == "draft_created"
+    assert context.payload["summary"]["order_id"] == str(draft_order.id)
+    assert context.payload["summary"]["order_no"] == draft_order.order_no
+    vehicle_unit = (
+        await db_session.execute(
+            select(VehicleUnit).where(VehicleUnit.frame_number == "LBUDWDTE2T1778308")
+        )
+    ).scalar_one_or_none()
+    assert vehicle_unit is None
 
     vehicle_res = await client.get(f"/api/v1/vehicles/{vehicle['id']}")
     assert vehicle_res.status_code == 200
-    assert vehicle_res.json()["skus"][0]["stock"] == 2
+    assert vehicle_res.json()["skus"][0]["stock"] == 1
 
     memory_rows = (
         await db_session.execute(
@@ -25208,9 +25472,7 @@ async def test_main_agent_waits_for_confirmation_before_stock_in_when_cost_is_pr
             )
         )
     ).scalars().all()
-    memory_by_type = {row.memory_type: row for row in memory_rows}
-    assert memory_by_type["supplier_by_sku"].value["supplier_name"] == "历史供应商"
-    assert memory_by_type["last_unit_cost_by_sku"].value["unit_cost"] == "2600"
+    assert memory_rows == []
 
 
 @pytest.mark.asyncio
@@ -25277,7 +25539,7 @@ async def test_main_agent_creates_missing_vehicle_then_auto_confirms(client, db_
     final_res = await _confirm_assistant_action(client, conversation_id)
     assert final_res.status_code == 200
     final_body = final_res.json()
-    assert final_body["stock_in_auto"]["status"] == "completed"
+    assert final_body["stock_in_auto"]["status"] == "draft_created"
     assert final_body["stock_in_auto"]["records"][0]["model_name"] == "金戈150-409D5"
     assert final_body["stock_in_auto"]["records"][0]["frame_number"] == "LBUDWDTE2T1778309"
 
@@ -25374,7 +25636,7 @@ async def test_main_agent_does_not_confirm_stock_in_when_user_changes_subject(cl
     follow_body = follow_res.json()
     assert follow_body["stock_in_auto"]["status"] == "waiting_for_confirmation"
     assert follow_body["stock_in_auto"]["order_no"] is None
-    assert "请回复“确认”执行" in follow_body["message"]
+    assert "请回复“确认”创建草稿" in follow_body["message"]
 
 
 @pytest.mark.asyncio
@@ -25436,7 +25698,7 @@ async def test_main_agent_adds_missing_vehicle_color_then_auto_confirms(client):
     confirm_res = await _confirm_assistant_action(client, body["conversation_id"])
     assert confirm_res.status_code == 200
     confirm_body = confirm_res.json()
-    assert confirm_body["stock_in_auto"]["status"] == "completed"
+    assert confirm_body["stock_in_auto"]["status"] == "draft_created"
     assert confirm_body["stock_in_auto"]["records"] == [
         {
             "model_name": "金戈150-409D5",
@@ -25451,7 +25713,7 @@ async def test_main_agent_adds_missing_vehicle_color_then_auto_confirms(client):
     vehicle_body = vehicle_res.json()
     stock_by_color = {sku["color"]: sku["stock"] for sku in vehicle_body["skus"]}
     assert stock_by_color["银白"] == 1
-    assert stock_by_color["红色"] == 1
+    assert stock_by_color["红色"] == 0
 
 
 @pytest.mark.asyncio
@@ -25510,15 +25772,15 @@ async def test_main_agent_auto_stock_in_keeps_failed_image_marked(client):
     assert body["stock_in_auto"]["status"] == "waiting_for_confirmation"
     assert len(body["stock_in_auto"]["records"]) == 1
     assert body["stock_in_auto"]["issues"][0]["file_name"] == "bad.jpg"
-    assert "不会入库 1 项" in body["message"]
+    assert "不会写入草稿 1 项" in body["message"]
 
     confirm_res = await _confirm_assistant_action(client, body["conversation_id"])
     assert confirm_res.status_code == 200
     confirm_body = confirm_res.json()
-    assert confirm_body["stock_in_auto"]["status"] == "completed"
+    assert confirm_body["stock_in_auto"]["status"] == "draft_created"
     assert len(confirm_body["stock_in_auto"]["records"]) == 1
     assert confirm_body["stock_in_auto"]["issues"][0]["file_name"] == "bad.jpg"
-    assert "未入库 1 项" in confirm_body["message"]
+    assert "未写入草稿 1 项" in confirm_body["message"]
 
 
 @pytest.mark.asyncio

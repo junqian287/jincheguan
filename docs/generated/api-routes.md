@@ -66,10 +66,14 @@
 | GET | /api/v1/platform/audit-logs | platform | list_platform_audit_logs | backend/app/modules/admin/api/platform_audit.py |
 | GET | /api/v1/platform/companies | platform | list_companies | backend/app/modules/admin/api/platform.py |
 | POST | /api/v1/platform/companies | platform | create_company | backend/app/modules/admin/api/platform.py |
+| DELETE | /api/v1/platform/companies/{company_id} | platform | delete_company | backend/app/modules/admin/api/platform.py |
 | PUT | /api/v1/platform/companies/{company_id} | platform | update_company | backend/app/modules/admin/api/platform.py |
 | PUT | /api/v1/platform/companies/{company_id}/admin-password | platform | reset_company_admin_password | backend/app/modules/admin/api/platform.py |
 | GET | /api/v1/platform/companies/{company_id}/assistant-key | platform | get_company_assistant_key | backend/app/modules/admin/api/platform.py |
 | PUT | /api/v1/platform/companies/{company_id}/assistant-key | platform | update_company_assistant_key | backend/app/modules/admin/api/platform.py |
+| POST | /api/v1/platform/companies/{company_id}/assistant-key/test | platform | test_company_assistant_key | backend/app/modules/admin/api/platform.py |
+| GET | /api/v1/profit/lines | profit | list_profit_lines | backend/app/modules/reporting/api/profit.py |
+| GET | /api/v1/profit/summary | profit | get_profit_summary | backend/app/modules/reporting/api/profit.py |
 | GET | /api/v1/purchase-documents | purchase-documents | list_purchase_documents | backend/app/modules/procurement/api/documents.py |
 | GET | /api/v1/purchase-exchange-orders | purchase-exchange-orders | list_purchase_exchange_orders | backend/app/modules/procurement/api/purchase_exchange_orders.py |
 | POST | /api/v1/purchase-exchange-orders | purchase-exchange-orders | create_purchase_exchange_draft | backend/app/modules/procurement/api/purchase_exchange_orders.py |
@@ -140,6 +144,7 @@
 | GET | /api/v1/stock-in-orders/{order_id} | stock-in-orders | get_stock_in_order | backend/app/modules/procurement/api/stock_in_orders.py |
 | PUT | /api/v1/stock-in-orders/{order_id} | stock-in-orders | update_stock_in_draft | backend/app/modules/procurement/api/stock_in_orders.py |
 | POST | /api/v1/stock-in-orders/{order_id}/confirm | stock-in-orders | confirm_existing_stock_in_order | backend/app/modules/procurement/api/stock_in_orders.py |
+| POST | /api/v1/stock-in-orders/{order_id}/void | stock-in-orders | void_stock_in_order | backend/app/modules/procurement/api/stock_in_orders.py |
 | GET | /api/v1/stock-out-orders | stock-out-orders | list_stock_out_orders | backend/app/modules/sales/api/stock_out_orders.py |
 | POST | /api/v1/stock-out-orders | stock-out-orders | create_stock_out_draft | backend/app/modules/sales/api/stock_out_orders.py |
 | POST | /api/v1/stock-out-orders/confirm | stock-out-orders | confirm_new_stock_out_order | backend/app/modules/sales/api/stock_out_orders.py |
@@ -152,6 +157,7 @@
 | GET | /api/v1/stock-out-orders/{order_id} | stock-out-orders | get_stock_out_order | backend/app/modules/sales/api/stock_out_orders.py |
 | PUT | /api/v1/stock-out-orders/{order_id} | stock-out-orders | update_stock_out_draft | backend/app/modules/sales/api/stock_out_orders.py |
 | POST | /api/v1/stock-out-orders/{order_id}/confirm | stock-out-orders | confirm_existing_stock_out_order | backend/app/modules/sales/api/stock_out_orders.py |
+| POST | /api/v1/stock-out-orders/{order_id}/void | stock-out-orders | void_stock_out_order | backend/app/modules/sales/api/stock_out_orders.py |
 | POST | /api/v1/upload/file | upload | upload_attachment | backend/app/modules/files/api/upload.py |
 | POST | /api/v1/upload/image | upload | upload_image | backend/app/modules/files/api/upload.py |
 | GET | /api/v1/users | users | list_users | backend/app/modules/admin/api/users.py |

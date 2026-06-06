@@ -37,6 +37,7 @@ from app.modules.inventory.application.stock_locks import (
     lock_owned_skus,
     lock_vehicle_units_by_frame_numbers,
 )
+from app.modules.inventory.application.stock_balance_service import adjust_warehouse_stock
 from app.modules.partners.application.query_helpers import list_counterparty_names_by_roles
 from app.modules.inventory.application.warehouse_service import (
     list_enabled_warehouse_names,
@@ -475,6 +476,7 @@ class PurchaseReturnService:
                     for frame_number in item.frame_numbers
                     if frame_number not in available_units_by_frame
                     or available_units_by_frame[frame_number].sku_id != item.sku_id
+                    or available_units_by_frame[frame_number].warehouse_name != order.warehouse_name
                 ),
                 None,
             )
@@ -487,6 +489,14 @@ class PurchaseReturnService:
             sku = sku_map[item.sku_id]
             units = [available_units_by_frame[frame_number] for frame_number in item.frame_numbers]
             sku.stock -= item.quantity
+            await adjust_warehouse_stock(
+                self.db,
+                owner_user_id=self.owner_user_id,
+                sku_id=item.sku_id,
+                warehouse_name=order.warehouse_name,
+                quantity_delta=-item.quantity,
+                product_label=f"{item.vehicle_name}{f' · {item.sku_color}' if item.sku_color else ''}",
+            )
             for unit in units:
                 unit.status = "voided"
                 unit.voided_at = datetime.now(timezone.utc)

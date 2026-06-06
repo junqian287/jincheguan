@@ -521,12 +521,12 @@ class AssistantStockInAgentService:
             unit_costs=unit_costs,
         )
         try:
-            order = await StockInService(self.db, self.current_user).confirm_new(payload)
+            order = await StockInService(self.db, self.current_user).create_draft(payload)
         except BadRequestError as exc:
             issues = _build_auto_issues(prepared.rows)
             issues.append(
                 AssistantAutoStockInIssue(
-                    file_name="入库单",
+                    file_name="入库草稿",
                     reason=str(exc),
                 )
             )
@@ -541,14 +541,9 @@ class AssistantStockInAgentService:
 
         records = _build_auto_records(order)
         issues = _build_auto_issues(prepared.rows)
-        await self._remember_successful_stock_in(
-            order=order,
-            supplier_name=supplier,
-            unit_costs=unit_costs,
-        )
         await self.memory.finish_stock_in_context(
             conversation_id=conversation_id,
-            status="completed",
+            status="draft_created",
             summary={
                 "order_id": str(order.id),
                 "order_no": order.order_no,
@@ -558,8 +553,8 @@ class AssistantStockInAgentService:
         )
         return (
             AssistantAutoStockInOut(
-                status="completed",
-                message=_format_completed_message(
+                status="draft_created",
+                message=_format_draft_created_message(
                     order_no=order.order_no,
                     records=records,
                     issues=issues,
@@ -857,8 +852,8 @@ class AssistantStockInAgentService:
 
     async def _find_duplicate_order_no(self, frame_number: str) -> str | None:
         stmt = (
-            select(VehicleUnit, StockInOrder.owner_user_id)
-            .join(StockInOrder, StockInOrder.id == VehicleUnit.order_id)
+            select(VehicleUnit, Vehicle.owner_user_id)
+            .join(Vehicle, Vehicle.id == VehicleUnit.vehicle_id)
             .where(VehicleUnit.frame_number == frame_number)
         )
         result = await self.db.execute(stmt)
@@ -1691,7 +1686,7 @@ def _format_catalog_confirmation_message(
             "",
             f"供应商：{supplier_name or '待确认'}",
             f"仓库：{warehouse_name}",
-            "确认后会写入商品资料；如果入库信息也已齐全，我会继续创建并确认入库单。",
+            "确认后会写入商品资料；如果入库信息也已齐全，我会继续创建入库草稿，不会增加库存。",
             "请回复“确认”执行，或回复“取消”。",
         ]
     )
@@ -1706,14 +1701,14 @@ def _format_confirmation_message(
     issues: list[AssistantAutoStockInIssue],
 ) -> str:
     lines = [
-        "我准备为这批车辆创建并确认入库单，确认后会写入库存：",
+        "我准备为这批车辆创建入库草稿，确认后只保存草稿，不会增加库存：",
         f"供应商：{supplier_name}",
         f"仓库：{warehouse_name}",
-        f"入库数量：{len(records)} 辆",
+        f"草稿数量：{len(records)} 辆",
     ]
     if records:
         lines.append("")
-        lines.append("入库明细：")
+        lines.append("草稿明细：")
         for index, record in enumerate(records, start=1):
             lines.extend(
                 [
@@ -1725,24 +1720,27 @@ def _format_confirmation_message(
             )
     if issues:
         lines.append("")
-        lines.append(f"不会入库 {len(issues)} 项：")
+        lines.append(f"不会写入草稿 {len(issues)} 项：")
         for index, issue in enumerate(issues, start=1):
             lines.extend(_format_auto_issue_lines(index, issue))
     lines.append("")
-    lines.append("请回复“确认”执行，或回复“取消”。")
+    lines.append("请回复“确认”创建草稿，或回复“取消”。正式入库还需要再确认草稿。")
     return "\n".join(lines)
 
 
-def _format_completed_message(
+def _format_draft_created_message(
     *,
     order_no: str,
     records: list[AssistantAutoStockInRecord],
     issues: list[AssistantAutoStockInIssue],
 ) -> str:
-    lines = [f"入库成功，已入库 {len(records)} 辆。", f"入库单号：{order_no}"]
+    lines = [
+        f"已创建入库草稿 {order_no}，共 {len(records)} 辆。",
+        "这只是草稿，不会增加库存。确认这张入库草稿后才会正式入库。",
+    ]
     if records:
         lines.append("")
-        lines.append("入库记录：")
+        lines.append("草稿明细：")
         for index, record in enumerate(records, start=1):
             lines.extend(
                 [
@@ -1754,7 +1752,7 @@ def _format_completed_message(
             )
     if issues:
         lines.append("")
-        lines.append(f"未入库 {len(issues)} 项：")
+        lines.append(f"未写入草稿 {len(issues)} 项：")
         for index, issue in enumerate(issues, start=1):
             lines.extend(_format_auto_issue_lines(index, issue))
     return "\n".join(lines)

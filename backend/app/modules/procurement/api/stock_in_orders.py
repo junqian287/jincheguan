@@ -144,6 +144,11 @@ async def confirm_existing_stock_in_order(
     return await service.confirm_existing(order_id, data, idempotency_key=idempotency_key)
 
 
+@router.post("/{order_id}/void", response_model=StockInOrderDetailOut)
+async def void_stock_in_order(order_id: uuid.UUID, service: ServiceDep) -> StockInOrderDetailOut:
+    return await service.void_confirmed(order_id)
+
+
 @router.delete("/{order_id}", status_code=204)
 async def delete_stock_in_draft(order_id: uuid.UUID, service: ServiceDep) -> None:
     await service.delete_draft(order_id)

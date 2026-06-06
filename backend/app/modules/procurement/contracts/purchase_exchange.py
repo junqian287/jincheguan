@@ -29,6 +29,8 @@ class PurchaseExchangeOrderItemInput(BaseModel):
     from_sku_id: uuid.UUID
     to_sku_id: uuid.UUID
     quantity: int = Field(..., gt=0)
+    frame_numbers: list[str] = Field(default_factory=list)
+    to_frame_numbers: list[str] = Field(default_factory=list)
     difference_amount: Decimal = Field(default=Decimal("0"))
     remark: str | None = Field(None, max_length=200)
 
@@ -55,6 +57,8 @@ class PurchaseExchangeOrderItemOut(BaseModel):
     to_vehicle_name: str
     to_sku_color: str | None = None
     quantity: int
+    frame_numbers: list[str] = Field(default_factory=list)
+    to_frame_numbers: list[str] = Field(default_factory=list)
     difference_amount: Decimal
     remark: str | None = None
     sort_order: int

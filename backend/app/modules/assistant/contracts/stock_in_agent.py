@@ -20,6 +20,7 @@ AssistantStockInRowStatus = Literal[
 
 AssistantAutoStockInStatus = Literal[
     "completed",
+    "draft_created",
     "waiting_for_vehicle_info",
     "waiting_for_supplier",
     "waiting_for_unit_cost",

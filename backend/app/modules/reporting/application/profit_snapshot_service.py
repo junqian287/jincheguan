@@ -247,7 +247,7 @@ class ProfitSnapshotService:
             select(VehicleUnit).where(VehicleUnit.frame_number.in_(normalized_frames))
         )
         units = {unit.frame_number: unit for unit in unit_result.scalars().all()}
-        stock_in_order_ids = {unit.order_id for unit in units.values()}
+        stock_in_order_ids = {unit.order_id for unit in units.values() if unit.order_id is not None}
         if not stock_in_order_ids:
             return {frame: CostInfo(ZERO, "missing") for frame in normalized_frames}
 
@@ -260,7 +260,7 @@ class ProfitSnapshotService:
         costs: dict[str, CostInfo] = {}
         for frame in normalized_frames:
             unit = units.get(frame)
-            order = orders.get(unit.order_id) if unit is not None else None
+            order = orders.get(unit.order_id) if unit is not None and unit.order_id is not None else None
             matched_item = None
             if order is not None and unit is not None:
                 matched_item = next(

@@ -92,7 +92,13 @@ function isCompanyAccessBlocked(user: ReturnType<typeof useAuth>["user"]) {
   return false;
 }
 
-export function AppShell({ children }: { children: React.ReactNode }) {
+export function AppShell({
+  children,
+  assistantPanel,
+}: {
+  children: React.ReactNode;
+  assistantPanel?: React.ReactNode;
+}) {
   const pathname = usePathname();
   const searchParams = useSearchParams();
   const { user, logout } = useAuth();
@@ -176,7 +182,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             <NoAccessState />
           )}
         </main>
-        {showAssistant ? <AssistantFloatingEntry /> : null}
+        {showAssistant && assistantPanel ? <AssistantFloatingEntry panel={assistantPanel} /> : null}
       </div>
     );
   }
@@ -235,7 +241,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           )}
         </main>
       </div>
-      {showAssistant ? <AssistantFloatingEntry /> : null}
+      {showAssistant && assistantPanel ? <AssistantFloatingEntry panel={assistantPanel} /> : null}
     </div>
   );
 }

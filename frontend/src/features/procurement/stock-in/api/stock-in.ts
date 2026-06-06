@@ -126,7 +126,7 @@ export async function confirmNewStockInOrder(
 
 export async function confirmExistingStockInOrder(
   id: string,
-  payload: StockInUpsertPayload
+  payload?: StockInUpsertPayload
 ): Promise<StockInOrderDetail> {
   const res = await apiClient.post<StockInOrderDetail>(
     `${BASE}/${id}/confirm`,

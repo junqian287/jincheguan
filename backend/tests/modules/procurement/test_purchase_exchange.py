@@ -3,22 +3,25 @@ import pytest
 from .test_stock_in import create_vehicle_with_sku
 
 
-async def confirm_stock_in(client, sku_id: str, frame_numbers: list[str]):
+async def confirm_stock_in(client, sku_id: str, frame_numbers: list[str], warehouse_name: str | None = None):
+    payload = {
+        "inbound_at": "2026-04-10T09:00:00Z",
+        "supplier_name": "换货前库存供应商",
+        "handler_name": "陈学文",
+        "items": [
+            {
+                "sku_id": sku_id,
+                "quantity": len(frame_numbers),
+                "unit_cost": 3200,
+                "frame_numbers": frame_numbers,
+            }
+        ],
+    }
+    if warehouse_name:
+        payload["warehouse_name"] = warehouse_name
     res = await client.post(
         "/api/v1/stock-in-orders/confirm",
-        json={
-            "inbound_at": "2026-04-10T09:00:00Z",
-            "supplier_name": "换货前库存供应商",
-            "handler_name": "陈学文",
-            "items": [
-                {
-                    "sku_id": sku_id,
-                    "quantity": len(frame_numbers),
-                    "unit_cost": 3200,
-                    "frame_numbers": frame_numbers,
-                }
-            ],
-        },
+        json=payload,
     )
     assert res.status_code == 201
     return res.json()
@@ -72,6 +75,8 @@ async def test_create_purchase_exchange_draft(client):
                     "from_sku_id": from_sku_id,
                     "to_sku_id": to_sku_id,
                     "quantity": 2,
+                    "frame_numbers": ["L6CGHHDRAFT000001", "L6CGHHDRAFT000002"],
+                    "to_frame_numbers": ["L6CGHHDRAFT000003", "L6CGHHDRAFT000004"],
                     "difference_amount": 300,
                 }
             ],
@@ -89,7 +94,9 @@ async def test_confirm_purchase_exchange_order(client):
     second_vehicle = await create_vehicle_with_sku(client, model_name="福悦3")
     from_sku_id = first_vehicle["skus"][0]["id"]
     to_sku_id = second_vehicle["skus"][0]["id"]
-    await confirm_stock_in(client, from_sku_id, ["L6CGHH00000000001"])
+    from_frame = "L6CGHH00000000001"
+    to_frame = "L6CGHH00000000002"
+    await confirm_stock_in(client, from_sku_id, [from_frame])
 
     res = await client.post(
         "/api/v1/purchase-exchange-orders/confirm",
@@ -102,6 +109,8 @@ async def test_confirm_purchase_exchange_order(client):
                     "from_sku_id": from_sku_id,
                     "to_sku_id": to_sku_id,
                     "quantity": 1,
+                    "frame_numbers": [from_frame],
+                    "to_frame_numbers": [to_frame],
                     "difference_amount": -200,
                 }
             ],
@@ -118,6 +127,19 @@ async def test_confirm_purchase_exchange_order(client):
     assert source_vehicle_after["skus"][0]["stock"] == 0
     assert target_vehicle_after["skus"][0]["stock"] == 1
 
+    source_units_res = await client.get(f"/api/v1/vehicles/{first_vehicle['id']}/units")
+    assert source_units_res.status_code == 200
+    assert source_units_res.json()["tracked_count"] == 0
+
+    target_units_res = await client.get(f"/api/v1/vehicles/{second_vehicle['id']}/units")
+    assert target_units_res.status_code == 200
+    target_units = target_units_res.json()
+    assert target_units["tracked_count"] == 1
+    target_unit = next(item for item in target_units["items"] if item["frame_number"] == to_frame)
+    assert target_unit["warehouse_name"] == "主仓库"
+    assert target_unit["source_order_type"] == "purchase_exchange"
+    assert target_unit["source_order_no"] == body["order_no"]
+
     finance_res = await client.get("/api/v1/financial-records")
     assert finance_res.status_code == 200
     finance_record = next(item for item in finance_res.json()["items"] if item["related_order_no"] == body["order_no"])
@@ -125,3 +147,39 @@ async def test_confirm_purchase_exchange_order(client):
     assert finance_record["entry_type"] == "收入"
     assert finance_record["reference_amount"] == "200.00"
     assert finance_record["unsettled_amount"] == "200.00"
+
+
+@pytest.mark.asyncio
+async def test_confirm_purchase_exchange_rejects_from_frame_in_other_warehouse(client):
+    await client.post(
+        "/api/v1/warehouses",
+        json={"name": "西区仓", "status": "启用", "is_default": False},
+    )
+    first_vehicle = await create_vehicle_with_sku(client)
+    second_vehicle = await create_vehicle_with_sku(client, model_name="福悦4")
+    from_sku_id = first_vehicle["skus"][0]["id"]
+    to_sku_id = second_vehicle["skus"][0]["id"]
+    from_frame = "L6CGHHWEST0000011"
+    await confirm_stock_in(client, from_sku_id, [from_frame], warehouse_name="西区仓")
+
+    res = await client.post(
+        "/api/v1/purchase-exchange-orders/confirm",
+        json={
+            "exchange_at": "2026-04-12T09:00:00Z",
+            "supplier_name": "金彭集团",
+            "handler_name": "陈学文",
+            "warehouse_name": "主仓库",
+            "items": [
+                {
+                    "from_sku_id": from_sku_id,
+                    "to_sku_id": to_sku_id,
+                    "quantity": 1,
+                    "frame_numbers": [from_frame],
+                    "to_frame_numbers": ["L6CGHHWEST0000022"],
+                    "difference_amount": 0,
+                }
+            ],
+        },
+    )
+    assert res.status_code == 400
+    assert "换出车架号不可换货" in res.json()["detail"]

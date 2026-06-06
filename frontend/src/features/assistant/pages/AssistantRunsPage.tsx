@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
-import { ArrowLeft, RefreshCw } from "lucide-react";
+import { ArrowLeft, GitBranch, RefreshCw, Wrench } from "lucide-react";
 import { toast } from "sonner";
 import { listAssistantRuns } from "@/features/assistant";
 import type { AssistantReplayRun } from "@/features/assistant/types/assistant";
@@ -113,34 +113,7 @@ export function AssistantRunsPage() {
                     </td>
                     <td className="max-w-[360px] px-4 py-3 text-[var(--color-ink)]">
                       <div className="line-clamp-3 whitespace-pre-wrap">{run.response_summary ?? "-"}</div>
-                      {run.tool_calls.length ? (
-                        <details className="mt-2">
-                          <summary className="cursor-pointer text-[12px] text-[var(--color-ink-muted)]">
-                            工具调用 {run.tool_calls.length} 次
-                          </summary>
-                          <div className="mt-2 space-y-2">
-                            {run.tool_calls.map((call) => (
-                              <pre
-                                key={call.id}
-                                className="max-h-44 overflow-auto rounded-lg bg-[var(--color-surface-muted)] p-3 text-[11px] leading-5 text-[var(--color-ink-muted)]"
-                              >
-                                {JSON.stringify(
-                                  {
-                                    tool_name: call.tool_name,
-                                    status: call.status,
-                                    risk_level: call.risk_level,
-                                    write: call.write,
-                                    arguments: call.arguments,
-                                    result: call.result,
-                                  },
-                                  null,
-                                  2
-                                )}
-                              </pre>
-                            ))}
-                          </div>
-                        </details>
-                      ) : null}
+                      <ReplayDetails run={run} />
                     </td>
                   </tr>
                 ))}
@@ -149,6 +122,66 @@ export function AssistantRunsPage() {
           </div>
         )}
       </main>
+    </div>
+  );
+}
+
+function ReplayDetails({ run }: { run: AssistantReplayRun }) {
+  return (
+    <div className="mt-2 space-y-2">
+      {run.graph_trace.length > 0 ? (
+        <details>
+          <summary className="flex cursor-pointer items-center gap-1.5 text-[12px] text-[var(--color-ink-muted)]">
+            <GitBranch size={13} />
+            LangGraph 节点 {run.graph_trace.length} 个
+          </summary>
+          <ol className="mt-2 space-y-1 rounded-lg bg-[var(--color-surface-muted)] p-3 text-[11px] leading-5 text-[var(--color-ink-muted)]">
+            {run.graph_trace.map((step, index) => (
+              <li key={`${String(step.node ?? "node")}-${index}`}>
+                <span className="font-medium text-[var(--color-ink)]">{String(step.node ?? "-")}</span>
+                <span> · {String(step.status ?? "-")}</span>
+              </li>
+            ))}
+          </ol>
+        </details>
+      ) : null}
+
+      {run.tool_result ? (
+        <details>
+          <summary className="cursor-pointer text-[12px] text-[var(--color-ink-muted)]">工具结果</summary>
+          <pre className="mt-2 max-h-44 overflow-auto rounded-lg bg-[var(--color-surface-muted)] p-3 text-[11px] leading-5 text-[var(--color-ink-muted)]">
+            {JSON.stringify(run.tool_result, null, 2)}
+          </pre>
+        </details>
+      ) : null}
+
+      {run.tool_calls.length ? (
+        <details>
+          <summary className="flex cursor-pointer items-center gap-1.5 text-[12px] text-[var(--color-ink-muted)]">
+            <Wrench size={13} />
+            工具调用 {run.tool_calls.length} 次
+          </summary>
+          <div className="mt-2 space-y-2">
+            {run.tool_calls.map((call) => (
+              <div key={call.id} className="rounded-lg bg-[var(--color-surface-muted)] p-3 text-[11px] leading-5 text-[var(--color-ink-muted)]">
+                <div className="flex flex-wrap gap-x-3 gap-y-1">
+                  <span className="font-medium text-[var(--color-ink)]">{call.tool_name ?? "-"}</span>
+                  <span>状态 {call.status ?? "-"}</span>
+                  <span>风险 {call.risk_level ?? "-"}</span>
+                  <span>{call.write ? "写入" : "查询"}</span>
+                  <span>确认 {call.confirmation_mode ?? "-"}</span>
+                </div>
+                <div className="mt-1 text-[var(--color-ink-subtle)]">
+                  {call.input_schema ?? "-"} → {call.output_schema ?? "-"}
+                </div>
+                <pre className="mt-2 max-h-36 overflow-auto whitespace-pre-wrap">
+                  {JSON.stringify({ arguments: call.arguments, result: call.result }, null, 2)}
+                </pre>
+              </div>
+            ))}
+          </div>
+        </details>
+      ) : null}
     </div>
   );
 }

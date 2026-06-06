@@ -2,6 +2,7 @@ import { redirect } from "next/navigation";
 import { AppShell } from "@/shared/layout";
 import { AuthGate, AuthProvider, LOGIN_PATH } from "@/shared/auth";
 import { getServerSessionUser } from "@/shared/auth/server";
+import { AssistantStockInPanel } from "@/features/assistant/components";
 import { getPlatformAdminUrl, PlatformMovedPage } from "@/features/admin/pages/PlatformMovedPage";
 
 export default async function ProtectedLayout({
@@ -34,7 +35,7 @@ export default async function ProtectedLayout({
   return (
     <AuthProvider initialUser={currentUser}>
       <AuthGate>
-        <AppShell>{children}</AppShell>
+        <AppShell assistantPanel={<AssistantStockInPanel compact />}>{children}</AppShell>
       </AuthGate>
     </AuthProvider>
   );

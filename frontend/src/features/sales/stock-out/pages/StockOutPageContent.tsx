@@ -1,6 +1,7 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
 import {
   StockOutOrderDialog,
   type DialogPayload,
@@ -9,6 +10,7 @@ import {
   useConfirmExistingStockOutOrder,
   useConfirmNewStockOutOrder,
   useCreateStockOutDraft,
+  useStockOutOrder,
   useStockOutMeta,
   useUpdateStockOutDraft,
 } from "@/features/sales/stock-out";
@@ -25,6 +27,10 @@ export function StockOutPageContent({
 }: {
   businessType?: SalesBusinessType;
 }) {
+  const router = useRouter();
+  const searchParams = useSearchParams();
+  const orderIdFromUrl = searchParams.get("order_id");
+  const seededOrderIdRef = useRef<string | null>(null);
   const [businessType, setBusinessType] = useState<SalesBusinessType>(initialBusinessType);
   const customerLabel = getCounterpartyLabelForBusiness(businessType);
   const [formState, setFormState] = useState<FormState>({ mode: "create", orderId: null });
@@ -32,6 +38,7 @@ export function StockOutPageContent({
   const [formRevision, setFormRevision] = useState(0);
 
   const { data: meta } = useStockOutMeta(businessType);
+  const { data: loadedOrder, isFetching: loadingLinkedOrder } = useStockOutOrder(orderIdFromUrl);
   const createDraftMutation = useCreateStockOutDraft();
   const updateDraftMutation = useUpdateStockOutDraft();
   const confirmNewMutation = useConfirmNewStockOutOrder();
@@ -50,12 +57,32 @@ export function StockOutPageContent({
     [businessType, meta]
   );
   const dialogBusy =
+    loadingLinkedOrder ||
     createDraftMutation.isPending ||
     updateDraftMutation.isPending ||
     confirmNewMutation.isPending ||
     confirmExistingMutation.isPending;
 
+  useEffect(() => {
+    if (!orderIdFromUrl) {
+      seededOrderIdRef.current = null;
+      return;
+    }
+    if (!loadedOrder || seededOrderIdRef.current === loadedOrder.id) return;
+    seededOrderIdRef.current = loadedOrder.id;
+    setBusinessType(loadedOrder.outbound_type === "批发" ? "批发" : "零售");
+    setDialogSeed(loadedOrder);
+    setFormState({ mode: "edit", orderId: loadedOrder.id });
+    setFormRevision((current) => current + 1);
+  }, [orderIdFromUrl, loadedOrder]);
+
   function resetForm() {
+    if (orderIdFromUrl) {
+      seededOrderIdRef.current = orderIdFromUrl;
+      router.replace(businessType === "批发" ? "/wholesale-out" : "/stock-out", { scroll: false });
+    } else {
+      seededOrderIdRef.current = null;
+    }
     setDialogSeed(null);
     setFormState({ mode: "create", orderId: null });
     setFormRevision((current) => current + 1);
@@ -70,11 +97,12 @@ export function StockOutPageContent({
   async function handleSaveDraft(payload: DialogPayload) {
     if (formState.mode === "edit" && formState.orderId) {
       const detail = await updateDraftMutation.mutateAsync({ id: formState.orderId, payload });
-      resetForm();
+      setDialogSeed(detail);
       return detail;
     }
     const detail = await createDraftMutation.mutateAsync(payload);
-    resetForm();
+    setDialogSeed(detail);
+    setFormState({ mode: "edit", orderId: detail.id });
     return detail;
   }
 

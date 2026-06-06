@@ -135,6 +135,34 @@ class AssistantAgentTraceStep(BaseModel):
     model: str | None = None
 
 
+class AssistantDraftOrderItemOut(BaseModel):
+    id: str | None = None
+    vehicle_name: str
+    brand: str | None = None
+    color: str | None = None
+    quantity: int
+    unit_price: str | None = None
+    line_total: str | None = None
+    frame_numbers: list[str] = Field(default_factory=list)
+    remark: str | None = None
+
+
+class AssistantDraftOrderOut(BaseModel):
+    draft_type: Literal["stock_out"]
+    operation: Literal["created", "updated"]
+    order_id: str
+    order_no: str
+    status: str
+    business_type: str | None = None
+    customer_name: str | None = None
+    warehouse_name: str | None = None
+    total_quantity: int
+    total_amount: str
+    confirmable: bool = True
+    edit_path: str
+    items: list[AssistantDraftOrderItemOut] = Field(default_factory=list)
+
+
 class AssistantMainMessageOut(BaseModel):
     intent: AssistantIntent
     message: str
@@ -142,6 +170,7 @@ class AssistantMainMessageOut(BaseModel):
     agent_trace: list[AssistantAgentTraceStep] = Field(default_factory=list)
     stock_in: AssistantStockInPrepareOut | None = None
     stock_in_auto: AssistantAutoStockInOut | None = None
+    draft_order: AssistantDraftOrderOut | None = None
 
 
 class AssistantReplayToolCallOut(BaseModel):
@@ -150,6 +179,9 @@ class AssistantReplayToolCallOut(BaseModel):
     intent: str | None = None
     risk_level: str | None = None
     write: bool | None = None
+    confirmation_mode: str | None = None
+    input_schema: str | None = None
+    output_schema: str | None = None
     arguments: dict[str, Any] = Field(default_factory=dict)
     status: str | None = None
     result: dict[str, Any] = Field(default_factory=dict)

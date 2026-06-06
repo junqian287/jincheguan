@@ -26,12 +26,14 @@ async def test_postgres_alembic_upgrade_head_succeeds_against_empty_database():
         pool_pre_ping=True,
         connect_args={"timeout": 5},
     )
+    db_created = False
 
     try:
         try:
             async with admin_engine.connect() as conn:
                 await conn.execute(text(f'CREATE DATABASE "{db_name}"'))
-        except OperationalError as exc:
+                db_created = True
+        except (OperationalError, OSError) as exc:
             pytest.skip(f"Postgres 不可用，跳过 Alembic 集成测试: {exc}")
 
         env = os.environ.copy()
@@ -65,17 +67,18 @@ async def test_postgres_alembic_upgrade_head_succeeds_against_empty_database():
 
         assert result.returncode == 0, result.stdout + result.stderr
     finally:
-        async with admin_engine.connect() as conn:
-            await conn.execute(
-                text(
-                    """
-                    SELECT pg_terminate_backend(pid)
-                    FROM pg_stat_activity
-                    WHERE datname = :database_name
-                      AND pid <> pg_backend_pid()
-                    """
-                ),
-                {"database_name": db_name},
-            )
-            await conn.execute(text(f'DROP DATABASE IF EXISTS "{db_name}"'))
+        if db_created:
+            async with admin_engine.connect() as conn:
+                await conn.execute(
+                    text(
+                        """
+                        SELECT pg_terminate_backend(pid)
+                        FROM pg_stat_activity
+                        WHERE datname = :database_name
+                          AND pid <> pg_backend_pid()
+                        """
+                    ),
+                    {"database_name": db_name},
+                )
+                await conn.execute(text(f'DROP DATABASE IF EXISTS "{db_name}"'))
         await admin_engine.dispose()

@@ -47,6 +47,8 @@ interface DraftRow {
   to_vehicle_id: string;
   to_sku_id: string;
   quantity: string;
+  frame_numbers_text: string;
+  to_frame_numbers_text: string;
   difference_amount: string;
 }
 
@@ -93,6 +95,8 @@ function makeRow(overrides?: Partial<DraftRow>): DraftRow {
     to_vehicle_id: "",
     to_sku_id: "",
     quantity: "",
+    frame_numbers_text: "",
+    to_frame_numbers_text: "",
     difference_amount: "",
     ...overrides,
   };
@@ -120,6 +124,13 @@ function parseMoney(value: string) {
   return Number.isFinite(num) ? num : 0;
 }
 
+function parseFrameNumbers(value: string) {
+  return value
+    .split(/[\s,，、]+/)
+    .map((item) => item.trim().toUpperCase())
+    .filter(Boolean);
+}
+
 function rowHasContent(row: DraftRow) {
   return Boolean(
     row.from_vehicle_id ||
@@ -127,6 +138,8 @@ function rowHasContent(row: DraftRow) {
       row.to_vehicle_id ||
       row.to_sku_id ||
       row.quantity ||
+      row.frame_numbers_text.trim() ||
+      row.to_frame_numbers_text.trim() ||
       row.difference_amount
   );
 }
@@ -159,6 +172,8 @@ function mapOrderToForm(order: PurchaseExchangeOrderDetail | null, meta: Purchas
               to_vehicle_id: item.to_vehicle_id,
               to_sku_id: item.to_sku_id,
               quantity: String(item.quantity),
+              frame_numbers_text: item.frame_numbers.join(","),
+              to_frame_numbers_text: item.to_frame_numbers.join(","),
               difference_amount: item.difference_amount,
             })
           )
@@ -363,12 +378,14 @@ export function PurchaseExchangeOrderDialog({
               from_sku_id: row.from_sku_id || null,
               from_product_query: fromProduct?.model_name ?? fromVehicle?.model_name ?? null,
               from_color: fromProduct?.color ?? null,
-              to_sku_id: row.to_sku_id || null,
-              to_product_query: toProduct?.model_name ?? toVehicle?.model_name ?? null,
-              to_color: toProduct?.color ?? null,
-              quantity: parseQuantity(row.quantity),
-              difference_amount: parseMoney(row.difference_amount),
-            };
+	              to_sku_id: row.to_sku_id || null,
+	              to_product_query: toProduct?.model_name ?? toVehicle?.model_name ?? null,
+	              to_color: toProduct?.color ?? null,
+	              quantity: parseQuantity(row.quantity),
+	              frame_numbers: parseFrameNumbers(row.frame_numbers_text),
+	              to_frame_numbers: parseFrameNumbers(row.to_frame_numbers_text),
+	              difference_amount: parseMoney(row.difference_amount),
+	            };
           })
           .filter(
             (item) =>
@@ -436,7 +453,8 @@ export function PurchaseExchangeOrderDialog({
     });
   }
 
-  function buildPayload(): PurchaseExchangeDialogPayload {
+  function buildPayload(options?: { requireFrames?: boolean }): PurchaseExchangeDialogPayload {
+    const requireFrames = Boolean(options?.requireFrames);
     const errors: string[] = [];
     const items = form.items.filter(rowHasContent).map((row, index) => {
       if (!row.from_sku_id) errors.push(`第 ${index + 1} 行未选择换出商品`);
@@ -446,10 +464,22 @@ export function PurchaseExchangeOrderDialog({
       }
       const quantity = parseQuantity(row.quantity);
       if (!quantity) errors.push(`第 ${index + 1} 行请填写数量`);
+      const frameNumbers = parseFrameNumbers(row.frame_numbers_text);
+      const toFrameNumbers = parseFrameNumbers(row.to_frame_numbers_text);
+      if (requireFrames && frameNumbers.length === 0) errors.push(`第 ${index + 1} 行请填写换出车架号`);
+      if (requireFrames && toFrameNumbers.length === 0) errors.push(`第 ${index + 1} 行请填写换入车架号`);
+      if (quantity && frameNumbers.length > 0 && frameNumbers.length !== quantity) {
+        errors.push(`第 ${index + 1} 行换出车架号数量必须等于换货数量`);
+      }
+      if (quantity && toFrameNumbers.length > 0 && toFrameNumbers.length !== quantity) {
+        errors.push(`第 ${index + 1} 行换入车架号数量必须等于换货数量`);
+      }
       return {
         from_sku_id: row.from_sku_id,
         to_sku_id: row.to_sku_id,
         quantity: quantity ?? 0,
+        frame_numbers: frameNumbers,
+        to_frame_numbers: toFrameNumbers,
         difference_amount: parseMoney(row.difference_amount),
       };
     });
@@ -483,7 +513,7 @@ export function PurchaseExchangeOrderDialog({
   async function handleConfirm() {
     try {
       setValidationError(null);
-      await onConfirm(buildPayload());
+      await onConfirm(buildPayload({ requireFrames: true }));
       if (!isPageMode) onClose();
     } catch (error) {
       setValidationError(error instanceof Error ? error.message : "确认换货失败");
@@ -599,17 +629,19 @@ export function PurchaseExchangeOrderDialog({
               title="换货明细"
             >
               <div className="min-h-full overflow-x-auto">
-                <table className="order-line-table w-full min-w-[980px] table-fixed text-[13px]">
-                  <thead>
-                    <tr>
-                      <th className="label-caps w-[30%] px-4 py-3 text-left">换出商品</th>
-                      <th className="label-caps w-[30%] px-4 py-3 text-left">换入商品</th>
-                      <th className="label-caps w-[10%] px-4 py-3 text-center">数量</th>
-                      <th className="label-caps w-[16%] px-4 py-3 text-center">补退差额</th>
-                      <th className="label-caps w-[8%] px-4 py-3 text-center">库存</th>
-                      <th className="label-caps w-[6%] px-4 py-3 text-center">操作</th>
-                    </tr>
-                  </thead>
+	                <table className="order-line-table w-full min-w-[1320px] table-fixed text-[13px]">
+	                  <thead>
+	                    <tr>
+	                      <th className="label-caps w-[22%] px-4 py-3 text-left">换出商品</th>
+	                      <th className="label-caps w-[22%] px-4 py-3 text-left">换入商品</th>
+	                      <th className="label-caps w-[16%] px-4 py-3 text-left">换出车架号</th>
+	                      <th className="label-caps w-[16%] px-4 py-3 text-left">换入车架号</th>
+	                      <th className="label-caps w-[7%] px-4 py-3 text-center">数量</th>
+	                      <th className="label-caps w-[10%] px-4 py-3 text-center">补退差额</th>
+	                      <th className="label-caps w-[5%] px-4 py-3 text-center">库存</th>
+	                      <th className="label-caps w-[4%] px-4 py-3 text-center">操作</th>
+	                    </tr>
+	                  </thead>
                   <tbody>
                     {form.items.map((row) => {
                       const fromProduct = productMap[row.from_sku_id];
@@ -725,10 +757,40 @@ export function PurchaseExchangeOrderDialog({
                                     (productLoadingByVehicle[row.to_vehicle_id] ?? false)
                                   }
                                 />
-                              </div>
-                            </td>
-                            <td className="px-4 py-4 align-top">
-                              <input
+	                              </div>
+	                            </td>
+	                            <td className="px-4 py-4 align-top">
+	                              <input
+	                                type="text"
+	                                value={row.frame_numbers_text}
+	                                onChange={(e) =>
+	                                  updateRow(row.tempId, (current) => ({
+	                                    ...current,
+	                                    frame_numbers_text: e.target.value,
+	                                  }))
+	                                }
+	                                className={cn(inputClassName(), "font-mono text-[12px]")}
+	                                readOnly={readonly}
+	                                placeholder="换出车架号"
+	                              />
+	                            </td>
+	                            <td className="px-4 py-4 align-top">
+	                              <input
+	                                type="text"
+	                                value={row.to_frame_numbers_text}
+	                                onChange={(e) =>
+	                                  updateRow(row.tempId, (current) => ({
+	                                    ...current,
+	                                    to_frame_numbers_text: e.target.value,
+	                                  }))
+	                                }
+	                                className={cn(inputClassName(), "font-mono text-[12px]")}
+	                                readOnly={readonly}
+	                                placeholder="换入车架号"
+	                              />
+	                            </td>
+	                            <td className="px-4 py-4 align-top">
+	                              <input
                                 type="text"
                                 inputMode="numeric"
                                 value={row.quantity}
@@ -785,9 +847,9 @@ export function PurchaseExchangeOrderDialog({
                               </button>
                             </td>
                           </tr>
-                          {!readonly && row.tempId === form.items[form.items.length - 1]?.tempId ? (
-                            <tr>
-                              <td colSpan={6} className="px-4 pb-3 pt-0 text-center">
+	                          {!readonly && row.tempId === form.items[form.items.length - 1]?.tempId ? (
+	                            <tr>
+	                              <td colSpan={8} className="px-4 pb-3 pt-0 text-center">
                                 <button
                                   type="button"
                                   onClick={addRow}

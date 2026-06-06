@@ -1,6 +1,7 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
 import {
   StockInOrderDialog,
   type DialogPayload,
@@ -9,6 +10,7 @@ import {
   useConfirmExistingStockInOrder,
   useConfirmNewStockInOrder,
   useCreateStockInDraft,
+  useStockInOrder,
   useStockInMeta,
   useUpdateStockInDraft,
 } from "@/features/procurement/stock-in";
@@ -17,11 +19,16 @@ import { OrderFormPage } from "@/shared/orders";
 type FormState = { mode: "create" | "edit"; orderId: string | null };
 
 export default function StockInPage() {
+  const router = useRouter();
+  const searchParams = useSearchParams();
+  const orderIdFromUrl = searchParams.get("order_id");
+  const seededOrderIdRef = useRef<string | null>(null);
   const [formState, setFormState] = useState<FormState>({ mode: "create", orderId: null });
   const [dialogSeed, setDialogSeed] = useState<StockInOrderDetail | null>(null);
   const [formRevision, setFormRevision] = useState(0);
 
   const { data: meta } = useStockInMeta();
+  const { data: loadedOrder, isFetching: loadingLinkedOrder } = useStockInOrder(orderIdFromUrl);
   const createDraftMutation = useCreateStockInDraft();
   const updateDraftMutation = useUpdateStockInDraft();
   const confirmNewMutation = useConfirmNewStockInOrder();
@@ -37,12 +44,31 @@ export default function StockInPage() {
     [meta]
   );
   const dialogBusy =
+    loadingLinkedOrder ||
     createDraftMutation.isPending ||
     updateDraftMutation.isPending ||
     confirmNewMutation.isPending ||
     confirmExistingMutation.isPending;
 
+  useEffect(() => {
+    if (!orderIdFromUrl) {
+      seededOrderIdRef.current = null;
+      return;
+    }
+    if (!loadedOrder || seededOrderIdRef.current === loadedOrder.id) return;
+    seededOrderIdRef.current = loadedOrder.id;
+    setDialogSeed(loadedOrder);
+    setFormState({ mode: "edit", orderId: loadedOrder.id });
+    setFormRevision((current) => current + 1);
+  }, [orderIdFromUrl, loadedOrder]);
+
   function resetForm() {
+    if (orderIdFromUrl) {
+      seededOrderIdRef.current = orderIdFromUrl;
+      router.replace("/stock-in", { scroll: false });
+    } else {
+      seededOrderIdRef.current = null;
+    }
     setDialogSeed(null);
     setFormState({ mode: "create", orderId: null });
     setFormRevision((current) => current + 1);

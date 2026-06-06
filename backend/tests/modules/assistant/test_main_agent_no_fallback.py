@@ -79,9 +79,8 @@ def test_write_tools_require_confirmation_by_default():
     write_specs = [spec for spec in gateway.tools.values() if spec.policy.write]
     assert write_specs
 
-    write_confirmation_exceptions = {"stock_in_auto"}
     for spec in write_specs:
-        if spec.name in write_confirmation_exceptions:
+        if spec.confirmation_mode == "internal":
             assert not _requires_write_confirmation(spec)
             continue
 
@@ -89,6 +88,25 @@ def test_write_tools_require_confirmation_by_default():
         message = _format_write_confirmation_message(spec=spec, arguments={})
         assert "确认后我再提交" in message, spec.name
         assert "请回复“确认”执行，或回复“取消”" in message, spec.name
+
+
+def test_registered_tools_export_input_and_output_schemas():
+    current_user = SimpleNamespace(id=1, scope_owner_user_id=1, permissions=[], role="超级管理员")
+    gateway = AssistantToolGateway(db=None, current_user=current_user)
+
+    schemas = gateway.tool_schemas()
+
+    assert set(schemas) == set(gateway.tools)
+    for spec in gateway.tools.values():
+        tool_schema = schemas[spec.name]
+        assert tool_schema["input_schema"] == spec.input_model.model_json_schema(), spec.name
+        assert tool_schema["output_schema"] == spec.output_model.model_json_schema(), spec.name
+        assert tool_schema["policy"]["risk_level"] == spec.policy.risk_level, spec.name
+        assert tool_schema["policy"]["write"] is spec.policy.write, spec.name
+        assert tool_schema["policy"]["confirmation_mode"] == spec.confirmation_mode, spec.name
+
+        output_properties = tool_schema["output_schema"].get("properties", {})
+        assert {"status", "message", "data"} <= set(output_properties), spec.name
 
 
 def test_main_agent_contract_covers_all_registered_tools():
