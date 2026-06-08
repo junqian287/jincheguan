@@ -17,7 +17,11 @@ from app.modules.assistant.application.main_agent_service import (
     _tool_name_for_intent,
 )
 from app.modules.assistant.application.tool_gateway import AssistantToolExecutionRequest, AssistantToolResult
-from app.modules.assistant.contracts.main_agent import AssistantAgentTraceStep, AssistantMainMessageOut
+from app.modules.assistant.contracts.main_agent import (
+    AssistantAgentTraceStep,
+    AssistantConfirmationOut,
+    AssistantMainMessageOut,
+)
 
 
 def _tool_trace_status(status: str) -> str:
@@ -48,6 +52,41 @@ def _tool_result_state(*, tool_name: str, tool_result: AssistantToolResult) -> d
     if tool_result.draft_order is not None:
         result["draft_order"] = tool_result.draft_order.model_dump(mode="json")
     return result
+
+
+def _confirmation_from_tool_result(*, tool_name: str, tool_result: AssistantToolResult) -> AssistantConfirmationOut | None:
+    if tool_result.status == "needs_confirmation":
+        return AssistantConfirmationOut(
+            type=tool_name,
+            title="确认执行 AI 操作",
+            summary=tool_result.message,
+            risk_level=str(tool_result.data.get("risk_level") or "") or None,
+            confirm_action=tool_name,
+            confirmable=True,
+        )
+    if tool_result.stock_in_auto is not None and tool_result.stock_in_auto.status == "draft_created":
+        order_id = str(tool_result.stock_in_auto.order_id) if tool_result.stock_in_auto.order_id else None
+        return AssistantConfirmationOut(
+            type="stock_in_draft",
+            title="确认入库草稿",
+            summary=tool_result.stock_in_auto.message,
+            risk_level="L4",
+            confirm_action="stock_in_confirm",
+            edit_url=f"/stock-in?order_id={order_id}" if order_id else "/stock-in",
+            confirmable=bool(order_id),
+        )
+    if tool_result.draft_order is not None and tool_result.draft_order.confirmable:
+        confirm_action = "stock_out_confirm" if tool_result.draft_order.draft_type == "stock_out" else None
+        return AssistantConfirmationOut(
+            type=f"{tool_result.draft_order.draft_type}_draft",
+            title="确认业务草稿",
+            summary=tool_result.message,
+            risk_level="L4",
+            confirm_action=confirm_action,
+            edit_url=tool_result.draft_order.edit_path,
+            confirmable=confirm_action is not None,
+        )
+    return None
 
 
 async def execute_tool_update(
@@ -232,6 +271,7 @@ async def execute_decision(
                 message=tool_result.message,
                 agent_trace=trace,
                 draft_order=tool_result.draft_order,
+                confirmation=_confirmation_from_tool_result(tool_name=tool_name, tool_result=tool_result),
                 conversation_id=state["conversation_id"],
             ),
             decision,
@@ -258,6 +298,7 @@ async def execute_decision(
             agent_trace=trace,
             stock_in=tool_result.stock_in,
             stock_in_auto=tool_result.stock_in_auto,
+            confirmation=_confirmation_from_tool_result(tool_name=tool_name, tool_result=tool_result),
             conversation_id=state["conversation_id"],
         ),
         decision,

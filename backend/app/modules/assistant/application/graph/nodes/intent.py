@@ -10,15 +10,18 @@ from app.modules.assistant.application.graph.nodes.common import (
 )
 from app.modules.assistant.application.graph.state import AssistantGraphState
 from app.modules.assistant.application.main_agent_service import (
-    MainAgentDecision,
     MainAgentService,
     _build_active_stock_in_resume_decision,
     _build_pending_confirmation_decision,
     _format_active_task_cancel_message,
-    _format_local_fast_path_reply,
     _format_main_agent_unavailable_message,
     _is_active_task_cancel,
 )
+from app.modules.assistant.application.router.local_router import (
+    build_image_stock_in_decision as _build_image_stock_in_decision,
+    format_local_fast_path_reply as _format_local_fast_path_reply,
+)
+from app.modules.assistant.application.router.route_types import MainAgentDecision
 from app.modules.assistant.contracts.main_agent import AssistantAgentTraceStep, AssistantMainMessageOut
 
 
@@ -122,6 +125,24 @@ async def intent_router_update(
             AssistantAgentTraceStep(
                 agent="main_agent",
                 action="resume_stock_in_context",
+                status="completed",
+                summary=decision.summary,
+                tool=decision.tool_name,
+                model=decision.model,
+            )
+        )
+        return decision_update(state, decision, trace, node="intent_router", status="completed")
+
+    image_stock_in_decision = _build_image_stock_in_decision(
+        message=message,
+        has_images=bool(state.get("images")),
+    )
+    if image_stock_in_decision is not None:
+        decision = image_stock_in_decision
+        trace.append(
+            AssistantAgentTraceStep(
+                agent="local_router",
+                action="image_stock_in_fast_path",
                 status="completed",
                 summary=decision.summary,
                 tool=decision.tool_name,

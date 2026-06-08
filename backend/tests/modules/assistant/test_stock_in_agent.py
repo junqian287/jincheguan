@@ -11,9 +11,16 @@ from app.modules.admin.application.company_settings_service import ensure_compan
 from app.modules.admin.domain.company_settings import CompanySettings
 from app.modules.assistant.domain.memory import AssistantConversationMessage, AssistantMemory, AssistantTaskContext
 from app.modules.assistant.application import main_agent_service, stock_in_agent_service
+from app.modules.assistant.application.context_layer import build_runtime_context
 from app.modules.assistant.application.memory_service import AssistantMemoryService
 from app.modules.assistant.application.main_agent_service import DashScopeMainAgentClient, MainAgentDecision
-from app.modules.assistant.application.tool_gateway import AssistantToolGateway, AssistantToolResult
+from app.modules.assistant.application.tool_gateway import (
+    AssistantToolExecutionRequest,
+    AssistantToolGateway,
+    AssistantToolResult,
+)
+from app.modules.assistant.contracts.main_agent import AssistantPageContext
+from app.modules.assistant.contracts.stock_in_agent import AssistantAutoStockInOut, AssistantStockInPrepareOut
 from app.modules.audit.domain.audit_log import AuditLog
 from app.modules.catalog.domain.color_group import ColorGroup
 from app.modules.catalog.domain.vehicle import Vehicle, VehicleSKU
@@ -24,6 +31,7 @@ from app.modules.procurement.domain.purchase_exchange import PurchaseExchangeOrd
 from app.modules.procurement.domain.purchase_order import PurchaseOrder
 from app.modules.procurement.domain.purchase_return import PurchaseReturnOrder
 from app.modules.procurement.domain.stock_in import StockInOrder, VehicleUnit
+from app.modules.procurement.contracts.stock_in import StockInOrderUpsert
 from app.modules.sales.domain.sales_exchange import SalesExchangeOrder
 from app.modules.sales.domain.sales_return import SalesReturnOrder
 from app.modules.sales.domain.stock_out import StockOutMovement, StockOutOrder
@@ -5956,7 +5964,7 @@ async def test_main_agent_returns_capability_help_when_model_unavailable(client,
 
 
 @pytest.mark.asyncio
-async def test_main_agent_greeting_returns_natural_reply_when_model_unavailable(client):
+async def test_main_agent_greeting_returns_natural_reply_when_model_unavailable(client, db_session):
     async def classify(self, *, message, has_images):
         raise AssertionError("greeting should not call main model")
 
@@ -5979,6 +5987,15 @@ async def test_main_agent_greeting_returns_natural_reply_when_model_unavailable(
     assert body["intent"] == "general_chat"
     assert "金车管 AI 助手" in body["message"]
     assert "AI 助手暂时不能用" not in body["message"]
+
+    result = await db_session.execute(
+        select(AuditLog)
+        .where(AuditLog.resource_type == "assistant_run")
+        .order_by(AuditLog.created_at.desc(), AuditLog.id.desc())
+    )
+    run_log = result.scalars().first()
+    assert run_log is not None
+    assert run_log.detail["model_call"] == {"provider": None, "model": None, "prompt_chars": None}
 
 
 @pytest.mark.asyncio
@@ -25002,16 +25019,25 @@ async def test_assistant_replay_lists_runs_and_tool_calls(client):
     assert item["message"] == "这个月赚了多少钱？"
     assert item["intent"] == "finance_query"
     assert item["tool_name"] == "financial_summary_lookup"
+    assert item["model_call"]["model"] == "test-model"
+    assert item["model_call"]["provider"] is None
+    assert item["model_call"]["prompt_chars"] is None
     assert item["tool_result"]["tool_name"] == "financial_summary_lookup"
     assert item["tool_result"]["status"] == "completed"
     assert any(step["node"] == "tool_execute" for step in item["graph_trace"])
     assert any(step["node"] == "result_formatter" for step in item["graph_trace"])
     assert any(step["node"] == "record_trace" for step in item["graph_trace"])
     assert item["tool_calls"][0]["tool_name"] == "financial_summary_lookup"
+    assert item["tool_calls"][0]["module"] == "finance"
     assert item["tool_calls"][0]["status"] == "completed"
     assert item["tool_calls"][0]["confirmation_mode"] == "gateway"
+    assert item["tool_calls"][0]["requires_confirmation"] is False
     assert item["tool_calls"][0]["input_schema"] == "FinancialSummaryInput"
     assert item["tool_calls"][0]["output_schema"] == "AssistantToolStandardOutput"
+    assert item["tool_calls"][0]["service_method"] == "_handle_financial_summary"
+    assert item["tool_calls"][0]["tenant_scope_required"] is True
+    assert item["tool_calls"][0]["audit_resource_type"] == "assistant_tool"
+    assert item["tool_calls"][0]["normalization_applied"] is False
 
 
 @pytest.mark.asyncio
@@ -25449,6 +25475,9 @@ async def test_main_agent_waits_for_confirmation_before_stock_in_when_cost_is_pr
     assert confirm_body["stock_in_auto"]["status"] == "draft_created"
     assert confirm_body["stock_in_auto"]["order_no"].startswith("RK")
     assert confirm_body["stock_in_auto"]["records"] == body["stock_in_auto"]["records"]
+    assert confirm_body["confirmation"]["type"] == "stock_in_draft"
+    assert confirm_body["confirmation"]["confirm_action"] == "stock_in_confirm"
+    assert confirm_body["confirmation"]["edit_url"].startswith("/stock-in?order_id=")
     assert "已创建入库草稿" in confirm_body["message"]
     assert "不会增加库存" in confirm_body["message"]
     draft_order = (
@@ -25493,6 +25522,187 @@ async def test_main_agent_waits_for_confirmation_before_stock_in_when_cost_is_pr
         )
     ).scalars().all()
     assert memory_rows == []
+
+
+@pytest.mark.asyncio
+async def test_main_agent_routes_image_stock_in_locally_without_model_arguments(client):
+    vehicle = await _create_vehicle(client)
+    sku_id = vehicle["skus"][0]["id"]
+    prior_res = await client.post(
+        "/api/v1/stock-in-orders/confirm",
+        json={
+            "supplier_name": "历史供应商",
+            "warehouse_name": "主仓库",
+            "items": [
+                {
+                    "sku_id": sku_id,
+                    "quantity": 1,
+                    "unit_cost": 2600,
+                    "frame_numbers": ["LBUDWDTE2T1778300"],
+                }
+            ],
+        },
+    )
+    assert prior_res.status_code == 201
+
+    async def classify(self, *, message, has_images):
+        raise AssertionError("image stock-in fast path should not call the intent model")
+
+    async def extract(self, image):
+        return VehicleLabelExtraction(
+            raw_frame_number="LBUDWDTE2T1778318",
+            model_name="金戈150-409D5",
+            color="银白",
+            label_date="2026-05-16",
+            confidence=96,
+            warnings=[],
+        )
+
+    monkeypatch = pytest.MonkeyPatch()
+    monkeypatch.setattr(DashScopeMainAgentClient, "classify", classify)
+    monkeypatch.setattr(stock_in_agent_service.DashScopeVehicleLabelClient, "extract", extract)
+    try:
+        res = await client.post(
+            "/api/v1/assistant/messages",
+            files={"files": ("label.jpg", b"image-bytes", "image/jpeg")},
+            data={"message": "入库，进价2600"},
+        )
+    finally:
+        monkeypatch.undo()
+
+    assert res.status_code == 200
+    body = res.json()
+    assert body["intent"] == "stock_in"
+    assert body["stock_in_auto"]["status"] == "waiting_for_confirmation"
+    assert body["stock_in_auto"]["order_no"] is None
+    assert body["stock_in_auto"]["records"][0]["frame_number"] == "LBUDWDTE2T1778318"
+    assert any(
+        step["agent"] == "local_router" and step["action"] == "image_stock_in_fast_path"
+        for step in body["agent_trace"]
+    )
+
+
+@pytest.mark.asyncio
+async def test_main_agent_normalizes_fixed_stock_in_auto_arguments_from_model(client):
+    vehicle = await _create_vehicle(client)
+    sku_id = vehicle["skus"][0]["id"]
+    prior_res = await client.post(
+        "/api/v1/stock-in-orders/confirm",
+        json={
+            "supplier_name": "历史供应商",
+            "warehouse_name": "主仓库",
+            "items": [
+                {
+                    "sku_id": sku_id,
+                    "quantity": 1,
+                    "unit_cost": 2600,
+                    "frame_numbers": ["LBUDWDTE2T1778300"],
+                }
+            ],
+        },
+    )
+    assert prior_res.status_code == 201
+
+    async def classify(self, *, message, has_images):
+        return MainAgentDecision(
+            intent="stock_in",
+            summary="模型判断为拍照入库，但返回了错误参数。",
+            model="fake-model",
+            tool_name="stock_in_auto",
+            arguments={"mode": "wrong", "items": [{"unexpected": True}]},
+        )
+
+    async def extract(self, image):
+        return VehicleLabelExtraction(
+            raw_frame_number="LBUDWDTE2T1778319",
+            model_name="金戈150-409D5",
+            color="银白",
+            label_date="2026-05-16",
+            confidence=96,
+            warnings=[],
+        )
+
+    monkeypatch = pytest.MonkeyPatch()
+    monkeypatch.setattr(DashScopeMainAgentClient, "classify", classify)
+    monkeypatch.setattr(stock_in_agent_service.DashScopeVehicleLabelClient, "extract", extract)
+    try:
+        res = await client.post(
+            "/api/v1/assistant/messages",
+            files={"files": ("label.jpg", b"image-bytes", "image/jpeg")},
+            data={"message": "帮我入库这几辆车，进价2600"},
+        )
+    finally:
+        monkeypatch.undo()
+
+    assert res.status_code == 200
+    body = res.json()
+    assert body["stock_in_auto"]["status"] == "waiting_for_confirmation"
+    assert body["stock_in_auto"]["records"][0]["frame_number"] == "LBUDWDTE2T1778319"
+    assert "工具参数不完整" not in body["message"]
+
+
+@pytest.mark.asyncio
+async def test_tool_gateway_replay_logs_raw_and_normalized_stock_in_auto_arguments(db_session):
+    current_user = await db_session.get(User, uuid.UUID("4d7db27f-1fcb-4a7e-99a8-6a67e3e4c100"))
+    assert current_user is not None
+
+    async def auto_stock_in(**kwargs):
+        return (
+            AssistantAutoStockInOut(
+                status="failed",
+                message="stubbed stock-in execution",
+            ),
+            AssistantStockInPrepareOut(
+                message="stubbed stock-in preparation",
+                rows=[],
+                draft_payload=StockInOrderUpsert(items=[]),
+                matched_count=0,
+                issue_count=0,
+                can_create_draft=False,
+                can_confirm=False,
+            ),
+        )
+
+    stock_in_agent = stock_in_agent_service.AssistantStockInAgentService(db_session, current_user)
+    monkeypatch = pytest.MonkeyPatch()
+    monkeypatch.setattr(stock_in_agent, "auto_stock_in", auto_stock_in)
+    try:
+        gateway = AssistantToolGateway(db_session, current_user, stock_in_agent=stock_in_agent)
+        await gateway.execute(
+            tool_name="stock_in_auto",
+            arguments={"mode": "wrong", "items": [{"unexpected": True}]},
+            request=AssistantToolExecutionRequest(
+                message="帮我入库这几辆车",
+                images=[],
+                supplier_name=None,
+                warehouse_name=None,
+                conversation_id="gateway-normalizer-test",
+                runtime_context=build_runtime_context(
+                    current_user=current_user,
+                    page_context=AssistantPageContext(current_path="/assistant"),
+                ),
+            ),
+        )
+    finally:
+        monkeypatch.undo()
+
+    result = await db_session.execute(
+        select(AuditLog)
+        .where(AuditLog.resource_type == "assistant_tool")
+        .order_by(AuditLog.created_at.desc(), AuditLog.id.desc())
+    )
+    tool_log = next(
+        item
+        for item in result.scalars().all()
+        if item.detail.get("tool_name") == "stock_in_auto"
+    )
+    assert tool_log.detail["raw_arguments"] == {"mode": "wrong", "items": [{"unexpected": True}]}
+    assert tool_log.detail["normalized_arguments"] == {"mode": "auto_stock_in"}
+    assert tool_log.detail["final_arguments"] == {"mode": "auto_stock_in"}
+    assert tool_log.detail["normalization_applied"] is True
+    assert tool_log.detail["requires_confirmation"] is False
+    assert tool_log.detail["module"] == "purchase"
+    assert tool_log.detail["service_method"] == "_handle_stock_in_auto"
 
 
 @pytest.mark.asyncio

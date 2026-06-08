@@ -15,6 +15,14 @@ from app.modules.assistant.application.main_agent_service import (
     _format_main_agent_tool_contracts,
     _tool_name_for_intent,
 )
+from app.modules.assistant.application.evals.golden_cases import GOLDEN_CASES
+from app.modules.assistant.application.modules.module_catalog import MODULE_AGENT_CATALOG
+from app.modules.assistant.application.router.model_router import ModelRouteDecision, model_route_to_module_route
+from app.modules.assistant.application.tools.registry import export_tool_registry_metadata
+from app.modules.assistant.application.workflows.confirmation_state_machine import (
+    WRITE_WORKFLOW_ORDER,
+    write_intent_requires_confirmation,
+)
 from app.shared.llm import AssistantModelConfig
 from app.modules.assistant.application.tool_gateway import (
     AssistantToolGateway,
@@ -93,6 +101,19 @@ def test_write_tools_require_confirmation_by_default():
         assert "请回复“确认”执行，或回复“取消”" in message, spec.name
 
 
+def test_gateway_write_tools_disable_ai_auto_execute_except_internal_confirmation():
+    current_user = SimpleNamespace(id=1, scope_owner_user_id=1, permissions=[], role="超级管理员")
+    gateway = AssistantToolGateway(db=None, current_user=current_user)
+
+    for spec in gateway.tools.values():
+        if not spec.policy.write:
+            continue
+        if spec.confirmation_mode == "internal":
+            assert spec.ai_auto_execute is True, spec.name
+            continue
+        assert spec.ai_auto_execute is False, spec.name
+
+
 def test_registered_tools_export_input_and_output_schemas():
     current_user = SimpleNamespace(id=1, scope_owner_user_id=1, permissions=[], role="超级管理员")
     gateway = AssistantToolGateway(db=None, current_user=current_user)
@@ -104,12 +125,18 @@ def test_registered_tools_export_input_and_output_schemas():
         tool_schema = schemas[spec.name]
         assert tool_schema["input_schema"] == spec.input_model.model_json_schema(), spec.name
         assert tool_schema["output_schema"] == spec.output_model.model_json_schema(), spec.name
+        assert tool_schema["input_schema_name"] == spec.input_model.__name__, spec.name
+        assert tool_schema["output_schema_name"] == spec.output_model.__name__, spec.name
         assert tool_schema["module"] == spec.module, spec.name
         assert tool_schema["read_write"] == ("write" if spec.policy.write else "read"), spec.name
         assert tool_schema["risk_level"] == spec.policy.risk_level, spec.name
         assert tool_schema["requires_confirmation"] is _requires_write_confirmation(spec), spec.name
         assert tool_schema["service_method"] == spec.service_method, spec.name
         assert tool_schema["ai_auto_execute"] is spec.ai_auto_execute, spec.name
+        assert tool_schema["default_arguments"] == spec.default_arguments, spec.name
+        assert tool_schema["normalizer"] == spec.normalizer, spec.name
+        assert tool_schema["tenant_scope_required"] is spec.tenant_scope_required, spec.name
+        assert tool_schema["audit_resource_type"] == spec.audit_resource_type, spec.name
         assert isinstance(tool_schema["required_fields"], list), spec.name
         assert isinstance(tool_schema["askable_fields"], list), spec.name
         assert tool_schema["policy"]["risk_level"] == spec.policy.risk_level, spec.name
@@ -118,6 +145,106 @@ def test_registered_tools_export_input_and_output_schemas():
 
         output_properties = tool_schema["output_schema"].get("properties", {})
         assert {"status", "message", "data"} <= set(output_properties), spec.name
+
+    stock_in_auto = schemas["stock_in_auto"]
+    assert stock_in_auto["default_arguments"] == {"mode": "auto_stock_in"}
+    assert stock_in_auto["normalizer"] == "fixed_arguments"
+
+
+def test_main_agent_prompt_loads_only_routed_module_tools():
+    messages = _build_main_agent_messages(
+        message="查一下金戈150库存",
+        has_images=False,
+        runtime_context=None,
+        conversation_history=[],
+        active_task_context=None,
+    )
+    prompt_text = "\n".join(message["content"] for message in messages)
+
+    assert len(prompt_text) < 15_000
+    assert "vehicle_inventory_lookup" in prompt_text
+    assert "financial_summary_lookup" not in prompt_text
+    assert "stock_in_auto" not in prompt_text
+    assert "product_create" not in prompt_text
+
+
+def test_tool_registry_metadata_export_is_complete_for_agent_layers():
+    current_user = SimpleNamespace(id=1, scope_owner_user_id=1, permissions=[], role="超级管理员")
+    gateway = AssistantToolGateway(db=None, current_user=current_user)
+
+    exported = export_tool_registry_metadata(gateway.tool_schemas())
+
+    assert len(exported) == len(gateway.tools)
+    required_keys = {
+        "tool_name",
+        "module",
+        "intent",
+        "read_write",
+        "risk_level",
+        "requires_confirmation",
+        "required_fields",
+        "askable_fields",
+        "input_schema",
+        "output_schema",
+        "default_arguments",
+        "normalizer",
+        "service_handler",
+        "ai_auto_execute",
+        "tenant_scope_required",
+        "audit_resource_type",
+        "permission_required",
+    }
+    for item in exported:
+        assert required_keys <= set(item), item
+
+    stock_in_auto = next(item for item in exported if item["tool_name"] == "stock_in_auto")
+    assert stock_in_auto["module"] == "purchase"
+    assert stock_in_auto["input_schema"] == "StockInAutoInput"
+    assert stock_in_auto["output_schema"] == "AssistantToolStandardOutput"
+    assert stock_in_auto["default_arguments"] == {"mode": "auto_stock_in"}
+    assert stock_in_auto["normalizer"] == "fixed_arguments"
+
+
+def test_agent_golden_cases_cover_core_router_paths():
+    by_name = {case.name: case for case in GOLDEN_CASES}
+
+    assert {"greeting_local", "image_stock_in_default", "image_inventory_query"} <= set(by_name)
+    assert by_name["greeting_local"].max_prompt_chars == 0
+    assert by_name["image_stock_in_default"].expected_tool == "stock_in_auto"
+    assert by_name["image_stock_in_default"].requires_confirmation is True
+    assert by_name["image_inventory_query"].expected_tool == "vehicle_inventory_lookup"
+    assert by_name["image_inventory_query"].requires_confirmation is False
+
+
+def test_agent_architecture_catalogs_cover_core_modules_and_workflows():
+    current_user = SimpleNamespace(id=1, scope_owner_user_id=1, permissions=[], role="超级管理员")
+    gateway = AssistantToolGateway(db=None, current_user=current_user)
+
+    assert {"purchase", "sales", "inventory", "finance", "admin"} <= set(MODULE_AGENT_CATALOG)
+    assert "stock_in_auto" in MODULE_AGENT_CATALOG["purchase"].preferred_tools
+    assert "stock_out_draft_create" in MODULE_AGENT_CATALOG["sales"].preferred_tools
+    for module_spec in MODULE_AGENT_CATALOG.values():
+        assert set(module_spec.preferred_tools) <= set(gateway.tools), module_spec.module
+    assert WRITE_WORKFLOW_ORDER[0] == "intent"
+    assert WRITE_WORKFLOW_ORDER[-1] == "completed"
+    assert write_intent_requires_confirmation("stock_in_confirm") is True
+    assert write_intent_requires_confirmation("inventory_query") is False
+
+
+def test_model_route_decision_converts_to_module_route():
+    route = model_route_to_module_route(
+        ModelRouteDecision(
+            module="purchase",
+            intent_family="stock_in",
+            candidate_tool="stock_in_auto",
+            confidence=0.9,
+            reason="图片入库",
+        )
+    )
+
+    assert route.primary == "purchase"
+    assert route.modules == ("purchase",)
+    assert route.reason == "图片入库"
 
 
 def test_main_agent_contract_covers_all_registered_tools():
@@ -205,6 +332,10 @@ async def test_dashscope_formal_chat_completion_disables_thinking(monkeypatch):
     assert captured["endpoint"] == "https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions"
     assert captured["json"]["model"] == "qwen3.7-plus"
     assert captured["json"]["enable_thinking"] is False
+    assert client.last_provider == "dashscope"
+    assert client.last_model == "qwen3.7-plus"
+    assert client.last_prompt_chars is not None
+    assert 0 < client.last_prompt_chars < 15_000
 
 
 @pytest.mark.asyncio

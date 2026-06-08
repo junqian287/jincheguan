@@ -840,6 +840,10 @@ async def test_langgraph_execute_node_delegates_write_confirmation_to_tool_gatew
     )
     assert result["response"].intent == "knowledge_create"
     assert result["response"].message.startswith("我准备新增 AI 知识")
+    assert result["response"].confirmation is not None
+    assert result["response"].confirmation.type == "knowledge_article_create"
+    assert result["response"].confirmation.risk_level is None
+    assert result["response"].confirmation.confirm_action == "knowledge_article_create"
     assert result["tool_result"] == {
         "tool_name": "knowledge_article_create",
         "status": "needs_confirmation",

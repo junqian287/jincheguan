@@ -26,6 +26,7 @@ from app.modules.assistant.application.stock_in_agent_service import (
     AssistantStockInAgentService,
     UploadedAssistantImage,
 )
+from app.modules.assistant.application.tools.normalizers import normalize_tool_arguments
 from app.modules.assistant.contracts.stock_in_agent import (
     AssistantAutoStockInOut,
     AssistantStockInPrepareOut,
@@ -1011,7 +1012,11 @@ class AssistantToolSpec:
     service_method: str | None = None
     required_fields: tuple[str, ...] = ()
     askable_fields: tuple[str, ...] = ()
+    default_arguments: dict[str, Any] = field(default_factory=dict)
+    normalizer: str | None = None
     ai_auto_execute: bool = True
+    tenant_scope_required: bool = True
+    audit_resource_type: str = "assistant_tool"
     output_model: type[BaseModel] = AssistantToolStandardOutput
     confirmation_mode: AssistantToolConfirmationMode = "gateway"
 
@@ -1080,8 +1085,14 @@ class AssistantToolGateway:
                 "requires_confirmation": _requires_write_confirmation(spec),
                 "required_fields": list(spec.required_fields),
                 "askable_fields": list(spec.askable_fields),
+                "default_arguments": dict(spec.default_arguments),
+                "normalizer": spec.normalizer,
                 "service_method": spec.service_method,
                 "ai_auto_execute": spec.ai_auto_execute,
+                "tenant_scope_required": spec.tenant_scope_required,
+                "audit_resource_type": spec.audit_resource_type,
+                "input_schema_name": spec.input_model.__name__,
+                "output_schema_name": spec.output_model.__name__,
                 "policy": {
                     "required_permissions": list(spec.policy.required_permissions),
                     "any_permissions": list(spec.policy.any_permissions),
@@ -1177,6 +1188,7 @@ class AssistantToolGateway:
         arguments: dict[str, Any],
         request: AssistantToolExecutionRequest,
     ) -> AssistantToolResult:
+        raw_arguments = dict(arguments)
         spec = self._tools.get(tool_name)
         if spec is None:
             result = AssistantToolResult(
@@ -1184,9 +1196,17 @@ class AssistantToolGateway:
                 message="这个能力还没有接入可执行工具。",
                 data={"tool_name": tool_name},
             )
-            await self._log_tool_call(spec=None, arguments=arguments, request=request, result=result)
+            await self._log_tool_call(
+                spec=None,
+                arguments=arguments,
+                request=request,
+                result=result,
+                raw_arguments=raw_arguments,
+                normalized_arguments=raw_arguments,
+            )
             return result
 
+        normalized_arguments = normalize_tool_arguments(spec.name, arguments)
         validated_arguments = self._validate_arguments(spec, arguments)
         if validated_arguments is None:
             result = AssistantToolResult(
@@ -1194,7 +1214,14 @@ class AssistantToolGateway:
                 message="工具参数不完整或格式不正确，请换一种说法再试。",
                 data={"tool_name": spec.name},
             )
-            await self._log_tool_call(spec=spec, arguments=arguments, request=request, result=result)
+            await self._log_tool_call(
+                spec=spec,
+                arguments=arguments,
+                request=request,
+                result=result,
+                raw_arguments=raw_arguments,
+                normalized_arguments=normalized_arguments,
+            )
             return result
 
         policy_decision = self.policy_engine.evaluate(current_user=self.current_user, policy=spec.policy)
@@ -1204,7 +1231,14 @@ class AssistantToolGateway:
                 message=policy_decision.reason or "当前账号不能执行这个 AI 工具。",
                 data={"tool_name": spec.name, "risk_level": spec.policy.risk_level},
             )
-            await self._log_tool_call(spec=spec, arguments=validated_arguments, request=request, result=result)
+            await self._log_tool_call(
+                spec=spec,
+                arguments=validated_arguments,
+                request=request,
+                result=result,
+                raw_arguments=raw_arguments,
+                normalized_arguments=normalized_arguments,
+            )
             return result
 
         idempotency_key = self._build_idempotency_key(spec, validated_arguments, request)
@@ -1216,6 +1250,8 @@ class AssistantToolGateway:
                     arguments=validated_arguments,
                     request=request,
                     result=cached_result,
+                    raw_arguments=raw_arguments,
+                    normalized_arguments=normalized_arguments,
                 )
                 return cached_result
 
@@ -1232,7 +1268,14 @@ class AssistantToolGateway:
                     arguments=validated_arguments,
                     request=request,
                 )
-                await self._log_tool_call(spec=spec, arguments=validated_arguments, request=request, result=result)
+                await self._log_tool_call(
+                    spec=spec,
+                    arguments=validated_arguments,
+                    request=request,
+                    result=result,
+                    raw_arguments=raw_arguments,
+                    normalized_arguments=normalized_arguments,
+                )
                 return result
 
         try:
@@ -1254,7 +1297,14 @@ class AssistantToolGateway:
             and spec.confirmation_mode == "gateway"
         ):
             await self.memory.clear_task_context(request.conversation_id)
-        await self._log_tool_call(spec=spec, arguments=validated_arguments, request=request, result=result)
+        await self._log_tool_call(
+            spec=spec,
+            arguments=validated_arguments,
+            request=request,
+            result=result,
+            raw_arguments=raw_arguments,
+            normalized_arguments=normalized_arguments,
+        )
         return result
 
     def _build_tool_registry(self) -> dict[str, AssistantToolSpec]:
@@ -2308,16 +2358,19 @@ class AssistantToolGateway:
                     write=True,
                 ),
                 handler_name="_handle_stock_in_auto",
+                default_arguments={"mode": "auto_stock_in"},
+                normalizer="fixed_arguments",
                 confirmation_mode="internal",
             ),
         )
         return {spec.name: spec for spec in specs}
 
     def _validate_arguments(self, spec: AssistantToolSpec, arguments: dict[str, Any]) -> dict[str, Any] | None:
+        normalized_arguments = normalize_tool_arguments(spec.name, arguments)
         try:
-            return spec.input_model.model_validate(arguments).model_dump(mode="json")
+            return spec.input_model.model_validate(normalized_arguments).model_dump(mode="json")
         except ValidationError:
-            logger.info("assistant_tool_arguments_invalid tool=%s arguments=%s", spec.name, arguments)
+            logger.info("assistant_tool_arguments_invalid tool=%s arguments=%s", spec.name, normalized_arguments)
             return None
 
     async def _handle_inventory_lookup(
@@ -3761,23 +3814,37 @@ class AssistantToolGateway:
         arguments: dict[str, Any],
         request: AssistantToolExecutionRequest,
         result: AssistantToolResult,
+        raw_arguments: dict[str, Any] | None = None,
+        normalized_arguments: dict[str, Any] | None = None,
     ) -> None:
+        raw_arguments = raw_arguments if raw_arguments is not None else arguments
+        normalized_arguments = normalized_arguments if normalized_arguments is not None else arguments
         await log_audit_event(
             self.db,
             current_user=self.current_user,
             action="assistant.tool_call",
-            resource_type="assistant_tool",
+            resource_type=spec.audit_resource_type if spec is not None else "assistant_tool",
             resource_name=spec.name if spec is not None else str(arguments.get("tool_name") or "unknown"),
             summary=result.message[:120],
             detail={
                 "tool_name": spec.name if spec is not None else None,
+                "module": spec.module if spec is not None else None,
                 "intent": spec.intent if spec is not None else None,
                 "risk_level": spec.policy.risk_level if spec is not None else None,
                 "write": spec.policy.write if spec is not None else None,
                 "confirmation_mode": spec.confirmation_mode if spec is not None else None,
+                "requires_confirmation": _requires_write_confirmation(spec) if spec is not None else None,
                 "input_schema": spec.input_model.__name__ if spec is not None else None,
                 "output_schema": spec.output_model.__name__ if spec is not None else None,
+                "service_method": spec.service_method if spec is not None else None,
+                "ai_auto_execute": spec.ai_auto_execute if spec is not None else None,
+                "tenant_scope_required": spec.tenant_scope_required if spec is not None else None,
+                "audit_resource_type": spec.audit_resource_type if spec is not None else "assistant_tool",
                 "arguments": _redact_sensitive_tool_arguments(arguments),
+                "raw_arguments": _redact_sensitive_tool_arguments(raw_arguments),
+                "normalized_arguments": _redact_sensitive_tool_arguments(normalized_arguments),
+                "final_arguments": _redact_sensitive_tool_arguments(arguments),
+                "normalization_applied": raw_arguments != normalized_arguments,
                 "status": result.status,
                 "result": _redact_sensitive_tool_result(result.data),
                 "conversation_id": request.conversation_id,

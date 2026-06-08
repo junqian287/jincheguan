@@ -242,6 +242,17 @@ export interface AssistantDraftOrder {
   items: AssistantDraftOrderItem[];
 }
 
+export interface AssistantConfirmation {
+  type: string;
+  title: string;
+  summary: string;
+  risk_level: string | null;
+  items: Array<Record<string, unknown>>;
+  confirm_action: string | null;
+  edit_url: string | null;
+  confirmable: boolean;
+}
+
 export interface AssistantMainMessageResponse {
   intent: AssistantIntent;
   message: string;
@@ -250,18 +261,29 @@ export interface AssistantMainMessageResponse {
   stock_in: AssistantStockInPrepareResponse | null;
   stock_in_auto: AssistantAutoStockInResponse | null;
   draft_order: AssistantDraftOrder | null;
+  confirmation: AssistantConfirmation | null;
 }
 
 export interface AssistantReplayToolCall {
   id: string;
   tool_name: string | null;
+  module: string | null;
   intent: string | null;
   risk_level: string | null;
   write: boolean | null;
   confirmation_mode: string | null;
+  requires_confirmation: boolean | null;
   input_schema: string | null;
   output_schema: string | null;
+  service_method: string | null;
+  ai_auto_execute: boolean | null;
+  tenant_scope_required: boolean | null;
+  audit_resource_type: string | null;
   arguments: Record<string, unknown>;
+  raw_arguments: Record<string, unknown>;
+  normalized_arguments: Record<string, unknown>;
+  final_arguments: Record<string, unknown>;
+  normalization_applied: boolean | null;
   status: string | null;
   result: Record<string, unknown>;
   summary: string | null;
@@ -279,6 +301,7 @@ export interface AssistantReplayRun {
   decision_summary: string | null;
   response_summary: string | null;
   context: Record<string, unknown>;
+  model_call: Record<string, unknown>;
   graph_trace: Array<Record<string, unknown>>;
   tool_result: Record<string, unknown> | null;
   tool_calls: AssistantReplayToolCall[];

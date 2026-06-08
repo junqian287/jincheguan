@@ -40,6 +40,7 @@
 ## 相关文档
 
 - [docs/architecture/module-boundaries.md](docs/architecture/module-boundaries.md)
+- [docs/architecture/assistant-agent.md](docs/architecture/assistant-agent.md)
 - [docs/architecture/assistant-langgraph.md](docs/architecture/assistant-langgraph.md)
 - [docs/architecture/gitflow-branching.md](docs/architecture/gitflow-branching.md)
 - [docs/PRODUCT_RULES.md](docs/PRODUCT_RULES.md)

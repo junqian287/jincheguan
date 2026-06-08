@@ -41,6 +41,7 @@ class AssistantReplayService:
             decision = detail.get("decision") if isinstance(detail.get("decision"), dict) else {}
             request = detail.get("request") if isinstance(detail.get("request"), dict) else {}
             context = detail.get("context") if isinstance(detail.get("context"), dict) else {}
+            model_call = detail.get("model_call") if isinstance(detail.get("model_call"), dict) else {}
             graph = detail.get("graph") if isinstance(detail.get("graph"), dict) else {}
             graph_trace = graph.get("trace") if isinstance(graph.get("trace"), list) else []
             tool_result = graph.get("tool_result") if isinstance(graph.get("tool_result"), dict) else None
@@ -56,6 +57,7 @@ class AssistantReplayService:
                     decision_summary=decision.get("summary"),
                     response_summary=run.summary,
                     context=context,
+                    model_call=model_call,
                     graph_trace=graph_trace,
                     tool_result=tool_result,
                     tool_calls=tools_by_conversation.get(run_conversation_id or "", []),
@@ -90,13 +92,27 @@ def _group_tool_calls_by_conversation(rows: list[AuditLog]) -> dict[str, list[As
             AssistantReplayToolCallOut(
                 id=row.id,
                 tool_name=detail.get("tool_name"),
+                module=detail.get("module"),
                 intent=detail.get("intent"),
                 risk_level=detail.get("risk_level"),
                 write=detail.get("write"),
                 confirmation_mode=detail.get("confirmation_mode"),
+                requires_confirmation=detail.get("requires_confirmation"),
                 input_schema=detail.get("input_schema"),
                 output_schema=detail.get("output_schema"),
+                service_method=detail.get("service_method"),
+                ai_auto_execute=detail.get("ai_auto_execute"),
+                tenant_scope_required=detail.get("tenant_scope_required"),
+                audit_resource_type=detail.get("audit_resource_type"),
                 arguments=detail.get("arguments") if isinstance(detail.get("arguments"), dict) else {},
+                raw_arguments=detail.get("raw_arguments") if isinstance(detail.get("raw_arguments"), dict) else {},
+                normalized_arguments=(
+                    detail.get("normalized_arguments")
+                    if isinstance(detail.get("normalized_arguments"), dict)
+                    else {}
+                ),
+                final_arguments=detail.get("final_arguments") if isinstance(detail.get("final_arguments"), dict) else {},
+                normalization_applied=detail.get("normalization_applied"),
                 status=detail.get("status"),
                 result=detail.get("result") if isinstance(detail.get("result"), dict) else {},
                 summary=row.summary,

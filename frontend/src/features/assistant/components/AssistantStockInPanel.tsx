@@ -26,6 +26,7 @@ import { toast } from "sonner";
 import {
   dispatchAssistantMessage,
   type AssistantAutoStockInResponse,
+  type AssistantConfirmation,
   type AssistantDraftOrder,
   type AssistantStockInPrepareResponse,
   type AssistantStockInPreparedRow,
@@ -60,6 +61,7 @@ type ChatMessage = {
   stockIn?: AssistantStockInPrepareResponse | null;
   stockInAuto?: AssistantAutoStockInResponse | null;
   draftOrder?: AssistantDraftOrder | null;
+  confirmation?: AssistantConfirmation | null;
 };
 
 const ASSISTANT_CONVERSATION_STORAGE_KEY = "jincheguan.assistant.conversationId";
@@ -233,6 +235,7 @@ export function AssistantStockInPanel({ compact = false, onClose }: AssistantSto
           stockIn: response.stock_in,
           stockInAuto: response.stock_in_auto,
           draftOrder: response.draft_order,
+          confirmation: response.confirmation,
         },
       ]);
     } catch (error) {
@@ -596,6 +599,26 @@ function ChatBubble({
           confirmingStockOutOrderId={confirmingStockOutOrderId}
           onConfirmStockOutDraft={onConfirmStockOutDraft}
         />
+      ) : null}
+      {!isUser && message.confirmation ? <ConfirmationResultPanel confirmation={message.confirmation} /> : null}
+    </div>
+  );
+}
+
+function ConfirmationResultPanel({ confirmation }: { confirmation: AssistantConfirmation }) {
+  return (
+    <div className="mt-3 rounded-lg border border-[var(--color-hairline)] bg-[var(--color-surface-muted)] px-3 py-2 text-[12px] text-[var(--color-ink-muted)]">
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="font-medium text-[var(--color-ink)]">{confirmation.title}</span>
+        {confirmation.risk_level ? <span>风险 {confirmation.risk_level}</span> : null}
+        {confirmation.confirm_action ? <span>动作 {confirmation.confirm_action}</span> : null}
+      </div>
+      {confirmation.summary ? <p className="mt-1 whitespace-pre-wrap break-words">{confirmation.summary}</p> : null}
+      {confirmation.edit_url ? (
+        <Link href={confirmation.edit_url} className="mt-2 inline-flex items-center gap-1 text-[var(--color-brand)]">
+          <ExternalLink size={14} />
+          编辑草稿
+        </Link>
       ) : null}
     </div>
   );

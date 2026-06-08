@@ -127,8 +127,20 @@ export function AssistantRunsPage() {
 }
 
 function ReplayDetails({ run }: { run: AssistantReplayRun }) {
+  const modelCall = run.model_call || {};
+  const hasModelCall =
+    Boolean(modelCall.provider) || Boolean(modelCall.model) || typeof modelCall.prompt_chars === "number";
+
   return (
     <div className="mt-2 space-y-2">
+      {hasModelCall ? (
+        <div className="flex flex-wrap gap-x-3 gap-y-1 rounded-lg bg-[var(--color-surface-muted)] px-3 py-2 text-[11px] text-[var(--color-ink-muted)]">
+          <span>Provider {String(modelCall.provider ?? "-")}</span>
+          <span>Model {String(modelCall.model ?? run.model ?? "-")}</span>
+          <span>Prompt {String(modelCall.prompt_chars ?? "-")} chars</span>
+        </div>
+      ) : null}
+
       {run.graph_trace.length > 0 ? (
         <details>
           <summary className="flex cursor-pointer items-center gap-1.5 text-[12px] text-[var(--color-ink-muted)]">
@@ -166,16 +178,29 @@ function ReplayDetails({ run }: { run: AssistantReplayRun }) {
               <div key={call.id} className="rounded-lg bg-[var(--color-surface-muted)] p-3 text-[11px] leading-5 text-[var(--color-ink-muted)]">
                 <div className="flex flex-wrap gap-x-3 gap-y-1">
                   <span className="font-medium text-[var(--color-ink)]">{call.tool_name ?? "-"}</span>
+                  <span>模块 {call.module ?? "-"}</span>
                   <span>状态 {call.status ?? "-"}</span>
                   <span>风险 {call.risk_level ?? "-"}</span>
                   <span>{call.write ? "写入" : "查询"}</span>
                   <span>确认 {call.confirmation_mode ?? "-"}</span>
+                  <span>{call.requires_confirmation ? "需确认" : "无需确认"}</span>
+                  <span>{call.normalization_applied ? "已归一化" : "未归一化"}</span>
                 </div>
                 <div className="mt-1 text-[var(--color-ink-subtle)]">
                   {call.input_schema ?? "-"} → {call.output_schema ?? "-"}
+                  {call.service_method ? ` · ${call.service_method}` : ""}
                 </div>
                 <pre className="mt-2 max-h-36 overflow-auto whitespace-pre-wrap">
-                  {JSON.stringify({ arguments: call.arguments, result: call.result }, null, 2)}
+                  {JSON.stringify(
+                    {
+                      raw_arguments: call.raw_arguments,
+                      normalized_arguments: call.normalized_arguments,
+                      final_arguments: call.final_arguments || call.arguments,
+                      result: call.result,
+                    },
+                    null,
+                    2,
+                  )}
                 </pre>
               </div>
             ))}
