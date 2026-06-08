@@ -55,6 +55,15 @@ def _tool_result_state(*, tool_name: str, tool_result: AssistantToolResult) -> d
 
 
 def _confirmation_from_tool_result(*, tool_name: str, tool_result: AssistantToolResult) -> AssistantConfirmationOut | None:
+    if tool_result.stock_in_auto is not None and tool_result.stock_in_auto.status == "waiting_for_confirmation":
+        return AssistantConfirmationOut(
+            type="stock_in_auto",
+            title="确认入库草稿",
+            summary=tool_result.stock_in_auto.message,
+            risk_level="L3",
+            confirm_action="assistant_draft_confirm",
+            confirmable=True,
+        )
     if tool_result.status == "needs_confirmation":
         return AssistantConfirmationOut(
             type=tool_name,
@@ -279,6 +288,19 @@ async def execute_decision(
         )
 
     stock_in_rows = len(tool_result.stock_in.rows) if tool_result.stock_in is not None else 0
+    editable_draft = None
+    if tool_result.stock_in_auto is not None and tool_result.stock_in_auto.status in {
+        "waiting_for_vehicle_info",
+        "waiting_for_supplier",
+        "waiting_for_unit_cost",
+        "waiting_for_confirmation",
+    }:
+        try:
+            editable_draft = await main_agent_service.stock_in_agent.get_editable_stock_in_draft(
+                state["conversation_id"]
+            )
+        except Exception:
+            editable_draft = None
     trace.append(
         AssistantAgentTraceStep(
             agent="stock_in_agent",
@@ -298,6 +320,7 @@ async def execute_decision(
             agent_trace=trace,
             stock_in=tool_result.stock_in,
             stock_in_auto=tool_result.stock_in_auto,
+            editable_draft=editable_draft,
             confirmation=_confirmation_from_tool_result(tool_name=tool_name, tool_result=tool_result),
             conversation_id=state["conversation_id"],
         ),

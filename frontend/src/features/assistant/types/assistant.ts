@@ -253,6 +253,71 @@ export interface AssistantConfirmation {
   confirmable: boolean;
 }
 
+export interface AssistantDraftField {
+  key: string;
+  label: string;
+  field_type: "text" | "number" | "select" | "rows" | "readonly";
+  required: boolean;
+  options: string[];
+  editable: boolean;
+}
+
+export interface AssistantDraftValidationError {
+  field: string;
+  message: string;
+  row_index: number | null;
+}
+
+export type AssistantEditableDraftStatus =
+  | "waiting_for_vehicle_info"
+  | "waiting_for_supplier"
+  | "waiting_for_unit_cost"
+  | "waiting_for_confirmation"
+  | "draft_created"
+  | "cancelled"
+  | "unsupported";
+
+export interface AssistantStockInDraftRowPatch {
+  row_index: number;
+  model_name?: string | null;
+  brand?: string | null;
+  color?: string | null;
+  frame_number?: string | null;
+  vehicle_category?: "两轮车" | "三轮车" | null;
+  vehicle_type?: "休闲" | "三开" | "半棚" | "全棚" | null;
+  unit_cost?: number | null;
+}
+
+export interface AssistantDraftUpdatePayload {
+  version: string;
+  supplier_name?: string | null;
+  warehouse_name?: string | null;
+  rows?: AssistantStockInDraftRowPatch[];
+}
+
+export interface AssistantEditableDraft {
+  draft_id: string;
+  action_id: string;
+  action_type: string;
+  company_id: string;
+  owner_user_id: string;
+  created_by_user_id: string | null;
+  status: AssistantEditableDraftStatus;
+  version: string;
+  editable_fields: AssistantDraftField[];
+  validation_errors: AssistantDraftValidationError[];
+  display_summary: string;
+  submit_payload: Record<string, unknown>;
+  stock_in: AssistantStockInPrepareResponse | null;
+  unsupported_reason: string | null;
+}
+
+export interface AssistantDraftActionResponse {
+  message: string;
+  draft: AssistantEditableDraft | null;
+  stock_in_auto: Record<string, unknown> | null;
+}
+
 export interface AssistantMainMessageResponse {
   intent: AssistantIntent;
   message: string;
@@ -261,6 +326,7 @@ export interface AssistantMainMessageResponse {
   stock_in: AssistantStockInPrepareResponse | null;
   stock_in_auto: AssistantAutoStockInResponse | null;
   draft_order: AssistantDraftOrder | null;
+  editable_draft: AssistantEditableDraft | null;
   confirmation: AssistantConfirmation | null;
 }
 

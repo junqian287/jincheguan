@@ -25,6 +25,12 @@ from app.modules.assistant.contracts.stock_in_agent import (
     AssistantStockInPreparedRow,
     AssistantVehicleCreatePrefill,
 )
+from app.modules.assistant.contracts.draft import (
+    AssistantDraftFieldOut,
+    AssistantDraftUpdateIn,
+    AssistantDraftValidationErrorOut,
+    AssistantEditableDraftOut,
+)
 from app.modules.catalog.application.color_group_service import ColorGroupService
 from app.modules.catalog.application.vehicle_service import VehicleService
 from app.modules.catalog.contracts.color_group import ColorGroupUpsert
@@ -36,7 +42,7 @@ from app.modules.procurement.contracts.stock_in import StockInOrderItemInput, St
 from app.modules.procurement.domain.stock_in import StockInOrder, StockInOrderItem, VehicleUnit
 from app.modules.procurement.application.vin_ocr_service import normalize_frame_number_candidate
 from app.shared.config.settings import settings
-from app.shared.web.exceptions import BadRequestError
+from app.shared.web.exceptions import BadRequestError, NotFoundError
 
 logger = logging.getLogger(__name__)
 
@@ -191,6 +197,194 @@ class AssistantStockInAgentService:
                 "waiting_for_unit_cost",
                 "waiting_for_confirmation",
             }
+        )
+
+    async def get_editable_stock_in_draft(self, draft_id: str) -> AssistantEditableDraftOut:
+        context = await self._load_stock_in_draft_context(draft_id)
+        return await self._build_editable_stock_in_draft(context)
+
+    async def validate_editable_stock_in_draft(self, draft_id: str) -> AssistantEditableDraftOut:
+        context = await self._load_stock_in_draft_context(draft_id)
+        return await self._build_editable_stock_in_draft(context)
+
+    async def update_editable_stock_in_draft(
+        self,
+        draft_id: str,
+        payload: AssistantDraftUpdateIn,
+    ) -> AssistantEditableDraftOut:
+        context = await self._load_stock_in_draft_context(draft_id)
+        _ensure_stock_in_draft_version(context.payload, payload.version)
+        _ensure_stock_in_draft_editable(context.status)
+        prepared = _load_prepared_from_context(context.payload)
+        if prepared is None:
+            raise NotFoundError("AI 入库草稿")
+
+        context_payload = context.payload if isinstance(context.payload, dict) else {}
+        row_unit_costs = _load_row_unit_costs_from_context(context_payload)
+        updated_rows, row_unit_costs = _apply_stock_in_draft_update_to_rows(
+            prepared.rows,
+            payload,
+            row_unit_costs=row_unit_costs,
+        )
+        patched_vehicle_inputs = _collect_vehicle_inputs_from_prepared_rows(
+            updated_rows,
+            existing=_load_vehicle_inputs_from_context(context_payload),
+        )
+        supplier_name = (
+            _normalize_optional_text(payload.supplier_name)
+            if payload.supplier_name is not None
+            else prepared.draft_payload.supplier_name
+        )
+        warehouse_name = (
+            _normalize_optional_text(payload.warehouse_name)
+            if payload.warehouse_name is not None
+            else prepared.draft_payload.warehouse_name
+        )
+        rebuilt = await self._prepare_from_existing_rows(
+            rows=updated_rows,
+            supplier_name=supplier_name,
+            warehouse_name=warehouse_name,
+        )
+
+        unit_costs = _load_unit_costs_from_context(context_payload)
+        unit_costs = _merge_stock_in_draft_unit_costs(
+            rows=rebuilt.rows,
+            unit_costs=unit_costs,
+            row_unit_costs=row_unit_costs,
+        )
+        vehicle_inputs = _collect_vehicle_inputs_from_prepared_rows(
+            rebuilt.rows,
+            existing=patched_vehicle_inputs,
+        )
+        validation_errors = _validate_editable_stock_in_draft(
+            prepared=rebuilt,
+            unit_costs=unit_costs,
+            row_unit_costs=row_unit_costs,
+            vehicle_inputs=vehicle_inputs,
+        )
+        status = _stock_in_draft_status_from_validation(validation_errors)
+        confirmation_message = _format_editable_stock_in_confirmation_message(
+            prepared=rebuilt,
+            unit_costs=unit_costs,
+            row_unit_costs=row_unit_costs,
+            validation_errors=validation_errors,
+        )
+        await self.memory.save_stock_in_context(
+            conversation_id=draft_id,
+            status=status,
+            prepared=rebuilt,
+            extra_payload={
+                "tool_name": "stock_in_auto",
+                "arguments": {"mode": "auto_stock_in"},
+                "vehicle_inputs": _dump_vehicle_inputs(vehicle_inputs),
+                "unit_costs": {key: str(value) for key, value in unit_costs.items()},
+                "row_unit_costs": {key: str(value) for key, value in row_unit_costs.items()},
+                "message": _format_stock_in_draft_context_message(
+                    prepared=rebuilt,
+                    row_unit_costs=row_unit_costs,
+                    vehicle_inputs=vehicle_inputs,
+                ),
+                "confirmation_message": confirmation_message,
+                "validation_errors": [
+                    error.model_dump(mode="json") for error in validation_errors
+                ],
+            },
+        )
+        await self.db.flush()
+        updated_context = await self._load_stock_in_draft_context(draft_id)
+        return await self._build_editable_stock_in_draft(updated_context)
+
+    async def confirm_editable_stock_in_draft(
+        self,
+        draft_id: str,
+        *,
+        version: str | None = None,
+    ) -> tuple[AssistantAutoStockInOut, AssistantStockInPrepareOut]:
+        context = await self._load_stock_in_draft_context(draft_id)
+        if version is not None:
+            _ensure_stock_in_draft_version(context.payload, version)
+        _ensure_stock_in_draft_editable(context.status)
+        draft = await self._build_editable_stock_in_draft(context)
+        if draft.validation_errors:
+            first_error = draft.validation_errors[0]
+            raise BadRequestError(f"请先修正草稿：{first_error.message}")
+        return await self.auto_stock_in(
+            images=[],
+            message="确认",
+            supplier_name=None,
+            warehouse_name=None,
+            conversation_id=draft_id,
+        )
+
+    async def cancel_editable_stock_in_draft(
+        self,
+        draft_id: str,
+        *,
+        version: str | None = None,
+    ) -> AssistantEditableDraftOut:
+        context = await self._load_stock_in_draft_context(draft_id)
+        if version is not None:
+            _ensure_stock_in_draft_version(context.payload, version)
+        _ensure_stock_in_draft_editable(context.status)
+        payload = dict(context.payload) if isinstance(context.payload, dict) else {}
+        try:
+            payload["draft_version"] = int(payload.get("draft_version") or 0) + 1
+        except Exception:
+            payload["draft_version"] = 1
+        payload["cancelled_by_user_id"] = str(self.current_user.id)
+        await self.memory.save_task_context(
+            conversation_id=draft_id,
+            task_type="stock_in",
+            status="cancelled",
+            payload=payload,
+            ttl_hours=1,
+        )
+        await self.db.flush()
+        cancelled_context = await self._load_stock_in_draft_context(draft_id)
+        return await self._build_editable_stock_in_draft(cancelled_context)
+
+    async def _load_stock_in_draft_context(self, draft_id: str):
+        context = await self.memory.load_task_context(draft_id)
+        if context is None or context.task_type != "stock_in":
+            raise NotFoundError("AI 草稿")
+        return context
+
+    async def _build_editable_stock_in_draft(self, context: Any) -> AssistantEditableDraftOut:
+        payload = context.payload if isinstance(context.payload, dict) else {}
+        prepared = _load_prepared_from_context(payload)
+        if prepared is None:
+            raise NotFoundError("AI 入库草稿")
+        unit_costs = _load_unit_costs_from_context(payload)
+        row_unit_costs = _load_row_unit_costs_from_context(payload)
+        vehicle_inputs = _collect_vehicle_inputs_from_prepared_rows(
+            prepared.rows,
+            existing=_load_vehicle_inputs_from_context(payload),
+        )
+        validation_errors = _validate_editable_stock_in_draft(
+            prepared=prepared,
+            unit_costs=unit_costs,
+            row_unit_costs=row_unit_costs,
+            vehicle_inputs=vehicle_inputs,
+        )
+        return AssistantEditableDraftOut(
+            draft_id=context.conversation_id,
+            action_id=context.conversation_id,
+            action_type=str(payload.get("action_type") or "stock_in_auto"),
+            company_id=str(payload.get("company_id") or self.current_user.company_id),
+            owner_user_id=str(payload.get("owner_user_id") or self.owner_user_id),
+            created_by_user_id=payload.get("created_by_user_id"),
+            status=_normalize_stock_in_draft_status(context.status),
+            version=_stock_in_draft_version(payload),
+            editable_fields=_stock_in_editable_fields(),
+            validation_errors=validation_errors,
+            display_summary=_format_editable_stock_in_summary(prepared, validation_errors),
+            submit_payload=_build_stock_in_draft_submit_payload(
+                prepared=prepared,
+                unit_costs=unit_costs,
+                row_unit_costs=row_unit_costs,
+                vehicle_inputs=vehicle_inputs,
+            ),
+            stock_in=prepared,
         )
 
     async def prepare_stock_in(
@@ -1237,6 +1431,423 @@ def _dump_vehicle_inputs(vehicle_inputs: dict[str, VehicleInfoInput]) -> dict[st
         }
         for key, value in vehicle_inputs.items()
     }
+
+
+def _stock_in_draft_version(payload: dict[str, Any] | None) -> str:
+    if not isinstance(payload, dict):
+        return "0"
+    return str(payload.get("draft_version") or "0")
+
+
+def _ensure_stock_in_draft_version(payload: dict[str, Any] | None, version: str) -> None:
+    if _stock_in_draft_version(payload) != str(version):
+        raise BadRequestError("AI 草稿已更新，请刷新后再修改")
+
+
+def _ensure_stock_in_draft_editable(status: str | None) -> None:
+    if status in {"cancelled"}:
+        raise BadRequestError("这张 AI 草稿已取消，不能继续提交")
+    if status in {"draft_created", "completed"}:
+        raise BadRequestError("这张 AI 草稿已处理完成，不能重复提交")
+
+
+def _normalize_stock_in_draft_status(status: str | None) -> str:
+    if status in {
+        "waiting_for_vehicle_info",
+        "waiting_for_supplier",
+        "waiting_for_unit_cost",
+        "waiting_for_confirmation",
+        "draft_created",
+        "cancelled",
+    }:
+        return status
+    return "unsupported"
+
+
+def _stock_in_editable_fields() -> list[AssistantDraftFieldOut]:
+    return [
+        AssistantDraftFieldOut(key="supplier_name", label="供应商", required=True),
+        AssistantDraftFieldOut(key="warehouse_name", label="仓库", required=True),
+        AssistantDraftFieldOut(key="rows", label="车辆明细", field_type="rows", required=True),
+        AssistantDraftFieldOut(key="model_name", label="车型", required=True),
+        AssistantDraftFieldOut(key="brand", label="品牌", required=True),
+        AssistantDraftFieldOut(key="color", label="颜色", required=True),
+        AssistantDraftFieldOut(key="frame_number", label="车架号", required=True),
+        AssistantDraftFieldOut(
+            key="vehicle_category",
+            label="车辆大类",
+            field_type="select",
+            required=True,
+            options=["两轮车", "三轮车"],
+        ),
+        AssistantDraftFieldOut(
+            key="vehicle_type",
+            label="车型分类",
+            field_type="select",
+            options=["休闲", "三开", "半棚", "全棚"],
+        ),
+        AssistantDraftFieldOut(key="unit_cost", label="进价", field_type="number", required=True),
+    ]
+
+
+def _load_row_unit_costs_from_context(payload: dict[str, Any] | None) -> dict[str, Decimal]:
+    if not isinstance(payload, dict):
+        return {}
+    raw_costs = payload.get("row_unit_costs")
+    if not isinstance(raw_costs, dict):
+        return {}
+    costs: dict[str, Decimal] = {}
+    for key, value in raw_costs.items():
+        try:
+            costs[str(key)] = Decimal(str(value))
+        except Exception:
+            continue
+    return costs
+
+
+def _apply_stock_in_draft_update_to_rows(
+    rows: list[AssistantStockInPreparedRow],
+    payload: AssistantDraftUpdateIn,
+    *,
+    row_unit_costs: dict[str, Decimal],
+) -> tuple[list[AssistantStockInPreparedRow], dict[str, Decimal]]:
+    updated_rows = list(rows)
+    updated_costs = dict(row_unit_costs)
+    for patch in payload.rows:
+        if patch.row_index < 0 or patch.row_index >= len(updated_rows):
+            continue
+        row = updated_rows[patch.row_index]
+        row_updates: dict[str, Any] = {}
+        prefill = row.create_vehicle_prefill or AssistantVehicleCreatePrefill()
+        prefill_updates: dict[str, Any] = {}
+
+        if patch.model_name is not None:
+            model_name = _normalize_optional_text(patch.model_name)
+            row_updates["model_name"] = model_name
+            prefill_updates["model_name"] = model_name
+        if patch.color is not None:
+            color = _normalize_optional_text(patch.color)
+            row_updates["color"] = color
+            prefill_updates["color"] = color
+        if patch.frame_number is not None:
+            raw_frame_number = _normalize_optional_text(patch.frame_number)
+            row_updates["raw_frame_number"] = raw_frame_number
+            row_updates["frame_number"] = normalize_frame_number_candidate(raw_frame_number)
+        if patch.brand is not None:
+            brand = _normalize_optional_text(patch.brand)
+            row_updates["brand"] = brand
+            prefill_updates["brand"] = brand
+        if patch.vehicle_category is not None:
+            prefill_updates["vehicle_category"] = patch.vehicle_category
+            row_updates["vehicle_category"] = patch.vehicle_category
+        if patch.vehicle_type is not None:
+            prefill_updates["vehicle_type"] = patch.vehicle_type
+        if patch.unit_cost is not None:
+            try:
+                updated_costs[str(patch.row_index)] = Decimal(str(patch.unit_cost))
+                row_updates["unit_cost"] = Decimal(str(patch.unit_cost))
+                prefill_updates["cost_price"] = Decimal(str(patch.unit_cost))
+            except Exception:
+                pass
+
+        if prefill_updates:
+            row_updates["create_vehicle_prefill"] = prefill.model_copy(update=prefill_updates)
+        if row_updates:
+            updated_rows[patch.row_index] = row.model_copy(update=row_updates)
+
+    return updated_rows, updated_costs
+
+
+def _merge_stock_in_draft_unit_costs(
+    *,
+    rows: list[AssistantStockInPreparedRow],
+    unit_costs: dict[str, Decimal],
+    row_unit_costs: dict[str, Decimal],
+) -> dict[str, Decimal]:
+    merged = dict(unit_costs)
+    for index, row in enumerate(rows):
+        if row.sku_id is None:
+            continue
+        row_cost = row_unit_costs.get(str(index))
+        if row_cost is not None:
+            merged[str(row.sku_id)] = row_cost
+    return merged
+
+
+def _collect_vehicle_inputs_from_prepared_rows(
+    rows: list[AssistantStockInPreparedRow],
+    *,
+    existing: dict[str, VehicleInfoInput],
+) -> dict[str, VehicleInfoInput]:
+    vehicle_inputs = dict(existing)
+    for index, row in enumerate(rows):
+        if row.status != "vehicle_not_found":
+            continue
+        key = _missing_vehicle_key(row.model_name, row.color, fallback=str(index))
+        prefill = row.create_vehicle_prefill
+        existing_input = vehicle_inputs.get(key)
+        vehicle_inputs[key] = VehicleInfoInput(
+            brand=(
+                (prefill.brand if prefill else None)
+                or (existing_input.brand if existing_input else None)
+            ),
+            model_name=row.model_name or (prefill.model_name if prefill else None),
+            color=row.color or (prefill.color if prefill else None),
+            vehicle_category=(
+                (prefill.vehicle_category if prefill else None)
+                or (existing_input.vehicle_category if existing_input else None)
+            ),
+            vehicle_type=(
+                (prefill.vehicle_type if prefill else None)
+                or (existing_input.vehicle_type if existing_input else None)
+            ),
+        )
+    return vehicle_inputs
+
+
+def _validate_editable_stock_in_draft(
+    *,
+    prepared: AssistantStockInPrepareOut,
+    unit_costs: dict[str, Decimal],
+    row_unit_costs: dict[str, Decimal],
+    vehicle_inputs: dict[str, VehicleInfoInput],
+) -> list[AssistantDraftValidationErrorOut]:
+    errors: list[AssistantDraftValidationErrorOut] = []
+    if not _normalize_optional_text(prepared.draft_payload.supplier_name):
+        errors.append(AssistantDraftValidationErrorOut(field="supplier_name", message="请填写供应商"))
+    if not _normalize_optional_text(prepared.draft_payload.warehouse_name):
+        errors.append(AssistantDraftValidationErrorOut(field="warehouse_name", message="请填写仓库"))
+
+    seen_frames: set[str] = set()
+    for index, row in enumerate(prepared.rows):
+        row_prefix = f"第 {index + 1} 行"
+        if not _normalize_optional_text(row.model_name):
+            errors.append(
+                AssistantDraftValidationErrorOut(
+                    field="model_name",
+                    row_index=index,
+                    message=f"{row_prefix}请填写车型",
+                )
+            )
+        if not _normalize_optional_text(row.color):
+            errors.append(
+                AssistantDraftValidationErrorOut(
+                    field="color",
+                    row_index=index,
+                    message=f"{row_prefix}请填写颜色",
+                )
+            )
+        if not _normalize_optional_text(row.frame_number):
+            errors.append(
+                AssistantDraftValidationErrorOut(
+                    field="frame_number",
+                    row_index=index,
+                    message=f"{row_prefix}请填写车架号",
+                )
+            )
+        elif row.frame_number in seen_frames:
+            errors.append(
+                AssistantDraftValidationErrorOut(
+                    field="frame_number",
+                    row_index=index,
+                    message=f"{row_prefix}车架号重复",
+                )
+            )
+        else:
+            seen_frames.add(str(row.frame_number))
+
+        if row.status == "vehicle_not_found":
+            group = MissingVehicleGroup(
+                key=_missing_vehicle_key(row.model_name, row.color, fallback=str(index)),
+                model_name=row.model_name,
+                color=row.color,
+            )
+            for field in _missing_vehicle_input_fields(group, vehicle_inputs.get(group.key)):
+                errors.append(
+                    AssistantDraftValidationErrorOut(
+                        field=_vehicle_info_field_key(field),
+                        row_index=index,
+                        message=f"{row_prefix}请填写{field}",
+                    )
+                )
+        elif row.status in {"extraction_failed", "vehicle_ambiguous", "duplicate_frame", "invalid_frame"}:
+            errors.append(
+                AssistantDraftValidationErrorOut(
+                    field="rows",
+                    row_index=index,
+                    message=f"{row_prefix}{_row_issue_reason(row)}",
+                )
+            )
+        elif row.status == "color_not_found" and not _normalize_optional_text(row.color):
+            errors.append(
+                AssistantDraftValidationErrorOut(
+                    field="color",
+                    row_index=index,
+                    message=f"{row_prefix}请填写颜色",
+                )
+            )
+
+        if row.status in {"matched", "needs_review", "vehicle_not_found", "color_not_found"}:
+            has_sku_cost = bool(row.sku_id and str(row.sku_id) in unit_costs)
+            has_row_cost = str(index) in row_unit_costs
+            if not has_sku_cost and not has_row_cost:
+                errors.append(
+                    AssistantDraftValidationErrorOut(
+                        field="unit_cost",
+                        row_index=index,
+                        message=f"{row_prefix}请填写进价",
+                    )
+                )
+
+    if not prepared.rows:
+        errors.append(AssistantDraftValidationErrorOut(field="rows", message="草稿没有车辆明细"))
+    return errors
+
+
+def _vehicle_info_field_key(label: str) -> str:
+    return {
+        "车型名称": "model_name",
+        "颜色": "color",
+        "品牌": "brand",
+        "车辆类别": "vehicle_category",
+        "三轮车类型": "vehicle_type",
+    }.get(label, "rows")
+
+
+def _stock_in_draft_status_from_validation(errors: list[AssistantDraftValidationErrorOut]) -> str:
+    if not errors:
+        return "waiting_for_confirmation"
+    fields = {error.field for error in errors}
+    if fields <= {"supplier_name"}:
+        return "waiting_for_supplier"
+    if fields <= {"unit_cost"}:
+        return "waiting_for_unit_cost"
+    return "waiting_for_vehicle_info"
+
+
+def _format_editable_stock_in_summary(
+    prepared: AssistantStockInPrepareOut,
+    validation_errors: list[AssistantDraftValidationErrorOut],
+) -> str:
+    status = "待确认" if not validation_errors else f"待修正 {len(validation_errors)} 项"
+    return (
+        f"入库草稿：{status}，共 {len(prepared.rows)} 辆，"
+        f"匹配 {prepared.matched_count}，待处理 {prepared.issue_count}。"
+    )
+
+
+def _build_stock_in_draft_submit_payload(
+    *,
+    prepared: AssistantStockInPrepareOut,
+    unit_costs: dict[str, Decimal],
+    row_unit_costs: dict[str, Decimal],
+    vehicle_inputs: dict[str, VehicleInfoInput],
+) -> dict[str, Any]:
+    def vehicle_input_payload(index: int, row: AssistantStockInPreparedRow) -> dict[str, str | None] | None:
+        vehicle_input = vehicle_inputs.get(_missing_vehicle_key(row.model_name, row.color, fallback=str(index)))
+        if vehicle_input is None:
+            return None
+        return {
+            "brand": vehicle_input.brand,
+            "model_name": vehicle_input.model_name,
+            "color": vehicle_input.color,
+            "vehicle_category": vehicle_input.vehicle_category,
+            "vehicle_type": vehicle_input.vehicle_type,
+        }
+
+    return {
+        "supplier_name": prepared.draft_payload.supplier_name,
+        "warehouse_name": prepared.draft_payload.warehouse_name,
+        "rows": [
+            {
+                "row_index": index,
+                "file_name": row.file_name,
+                "model_name": row.system_model_name or row.model_name,
+                "input_model_name": row.model_name,
+                "brand": row.brand or (row.create_vehicle_prefill.brand if row.create_vehicle_prefill else None),
+                "color": row.system_color or row.color,
+                "input_color": row.color,
+                "frame_number": row.frame_number,
+                "status": row.status,
+                "unit_cost": str(
+                    unit_costs.get(str(row.sku_id))
+                    if row.sku_id is not None and str(row.sku_id) in unit_costs
+                    else row_unit_costs.get(str(index), "")
+                )
+                or None,
+                "vehicle_input": vehicle_input_payload(index, row),
+            }
+            for index, row in enumerate(prepared.rows)
+        ],
+    }
+
+
+def _format_editable_stock_in_confirmation_message(
+    *,
+    prepared: AssistantStockInPrepareOut,
+    unit_costs: dict[str, Decimal],
+    row_unit_costs: dict[str, Decimal],
+    validation_errors: list[AssistantDraftValidationErrorOut],
+) -> str:
+    if validation_errors:
+        lines = ["请先修正入库草稿中的问题："]
+        lines.extend(f"- {error.message}" for error in validation_errors[:8])
+        if len(validation_errors) > 8:
+            lines.append(f"- 还有 {len(validation_errors) - 8} 项")
+        return "\n".join(lines)
+    records = _build_pending_auto_records(
+        _collect_auto_confirmable_rows(prepared.rows),
+        unit_costs,
+    )
+    if not records:
+        records = [
+            AssistantAutoStockInRecord(
+                model_name=row.system_model_name or row.model_name or "未识别车型",
+                color=row.system_color or row.color,
+                frame_number=row.frame_number or "",
+                unit_cost=row_unit_costs.get(str(index), Decimal("0")),
+            )
+            for index, row in enumerate(prepared.rows)
+            if row.status in {"vehicle_not_found", "color_not_found"} and str(index) in row_unit_costs
+        ]
+    return _format_confirmation_message(
+        supplier_name=_normalize_optional_text(prepared.draft_payload.supplier_name) or "未填写",
+        warehouse_name=_normalize_optional_text(prepared.draft_payload.warehouse_name) or "主仓库",
+        records=records,
+        issues=_build_auto_issues(prepared.rows),
+    )
+
+
+def _format_stock_in_draft_context_message(
+    *,
+    prepared: AssistantStockInPrepareOut,
+    row_unit_costs: dict[str, Decimal],
+    vehicle_inputs: dict[str, VehicleInfoInput],
+) -> str:
+    parts: list[str] = []
+    if prepared.draft_payload.supplier_name:
+        parts.append(f"供应商是{prepared.draft_payload.supplier_name}")
+    if prepared.draft_payload.warehouse_name:
+        parts.append(f"仓库是{prepared.draft_payload.warehouse_name}")
+    for index, row in enumerate(prepared.rows):
+        vehicle_input = vehicle_inputs.get(_missing_vehicle_key(row.model_name, row.color, fallback=str(index)))
+        row_parts: list[str] = []
+        if row.model_name:
+            row_parts.append(f"车型叫{row.model_name}")
+        if row.color:
+            row_parts.append(f"颜色是{row.color}")
+        if vehicle_input and vehicle_input.brand:
+            row_parts.append(f"品牌{vehicle_input.brand}")
+        if vehicle_input and vehicle_input.vehicle_category:
+            row_parts.append(vehicle_input.vehicle_category)
+        if vehicle_input and vehicle_input.vehicle_type:
+            row_parts.append(vehicle_input.vehicle_type)
+        row_cost = row_unit_costs.get(str(index))
+        if row_cost is not None:
+            row_parts.append(f"进价{row_cost}")
+        if row_parts:
+            parts.append("，".join(row_parts))
+    return "；".join(parts)
 
 
 def _apply_vehicle_info_inputs_to_rows(

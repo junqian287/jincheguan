@@ -147,13 +147,23 @@ class AssistantMemoryService:
         normalized_conversation_id = _normalize_conversation_id(conversation_id)
         if normalized_conversation_id is None:
             return
+        row = await self.load_task_context(normalized_conversation_id)
+        current_payload = row.payload if row is not None and isinstance(row.payload, dict) else {}
+        try:
+            next_version = int(current_payload.get("draft_version") or 0) + 1
+        except Exception:
+            next_version = 1
         payload = {
+            "action_type": "stock_in_auto",
+            "company_id": str(self.current_user.company_id),
+            "owner_user_id": str(self.owner_user_id),
+            "created_by_user_id": str(self.current_user.id),
+            "draft_version": next_version,
             "prepared": prepared.model_dump(mode="json"),
         }
         if extra_payload:
-            payload.update(extra_payload)
+            payload.update({key: value for key, value in extra_payload.items() if key != "draft_version"})
         expires_at = datetime.now(timezone.utc) + timedelta(hours=TASK_CONTEXT_TTL_HOURS)
-        row = await self.load_task_context(normalized_conversation_id)
         if row is None:
             row = AssistantTaskContext(
                 owner_user_id=self.owner_user_id,

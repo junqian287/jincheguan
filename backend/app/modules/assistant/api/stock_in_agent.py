@@ -6,6 +6,7 @@ from pydantic import ValidationError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.modules.assistant.application.knowledge_service import AssistantKnowledgeService
+from app.modules.assistant.application.editable_draft_service import AssistantEditableDraftService
 from app.modules.assistant.application.stock_in_agent_service import (
     AssistantStockInAgentService,
     UploadedAssistantImage,
@@ -19,6 +20,12 @@ from app.modules.assistant.contracts.main_agent import (
     AssistantMainMessageOut,
     AssistantPageContext,
     AssistantReplayListResponse,
+)
+from app.modules.assistant.contracts.draft import (
+    AssistantDraftActionOut,
+    AssistantDraftUpdateIn,
+    AssistantDraftVersionIn,
+    AssistantEditableDraftOut,
 )
 from app.modules.assistant.contracts.knowledge import (
     AssistantKnowledgeArticleOut,
@@ -61,11 +68,16 @@ def get_knowledge_manage_service(db: DbDep, current_user: ManageBusinessSettings
     return AssistantKnowledgeService(db, current_user)
 
 
+def get_editable_draft_service(db: DbDep, current_user: ManagePurchasesDep) -> AssistantEditableDraftService:
+    return AssistantEditableDraftService(db, current_user)
+
+
 ServiceDep = Annotated[AssistantStockInAgentService, Depends(get_service)]
 MainServiceDep = Annotated[AssistantLangGraphService, Depends(get_main_service)]
 ReplayServiceDep = Annotated[AssistantReplayService, Depends(get_replay_service)]
 KnowledgeServiceDep = Annotated[AssistantKnowledgeService, Depends(get_knowledge_service)]
 KnowledgeManageServiceDep = Annotated[AssistantKnowledgeService, Depends(get_knowledge_manage_service)]
+EditableDraftServiceDep = Annotated[AssistantEditableDraftService, Depends(get_editable_draft_service)]
 
 
 async def _read_uploaded_images(files: list[UploadFile]) -> list[UploadedAssistantImage]:
@@ -133,6 +145,49 @@ async def list_assistant_runs(
         skip=max(skip, 0),
         limit=min(max(limit, 1), 100),
     )
+
+
+@router.get("/drafts/{draft_id}", response_model=AssistantEditableDraftOut)
+async def get_assistant_draft(
+    draft_id: str,
+    service: EditableDraftServiceDep,
+) -> AssistantEditableDraftOut:
+    return await service.get_draft(draft_id)
+
+
+@router.patch("/drafts/{draft_id}", response_model=AssistantEditableDraftOut)
+async def update_assistant_draft(
+    draft_id: str,
+    payload: AssistantDraftUpdateIn,
+    service: EditableDraftServiceDep,
+) -> AssistantEditableDraftOut:
+    return await service.update_draft(draft_id, payload)
+
+
+@router.post("/drafts/{draft_id}/validate", response_model=AssistantEditableDraftOut)
+async def validate_assistant_draft(
+    draft_id: str,
+    service: EditableDraftServiceDep,
+) -> AssistantEditableDraftOut:
+    return await service.validate_draft(draft_id)
+
+
+@router.post("/drafts/{draft_id}/confirm", response_model=AssistantDraftActionOut)
+async def confirm_assistant_draft(
+    draft_id: str,
+    payload: AssistantDraftVersionIn,
+    service: EditableDraftServiceDep,
+) -> AssistantDraftActionOut:
+    return await service.confirm_draft(draft_id, payload)
+
+
+@router.post("/drafts/{draft_id}/cancel", response_model=AssistantEditableDraftOut)
+async def cancel_assistant_draft(
+    draft_id: str,
+    payload: AssistantDraftVersionIn,
+    service: EditableDraftServiceDep,
+) -> AssistantEditableDraftOut:
+    return await service.cancel_draft(draft_id, payload)
 
 
 @router.get("/knowledge", response_model=AssistantKnowledgeListResponse)

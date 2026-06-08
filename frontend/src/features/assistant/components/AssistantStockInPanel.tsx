@@ -18,16 +18,22 @@ import {
   Loader2,
   Paperclip,
   Plus,
+  Save,
   Send,
   Sparkles,
   X,
 } from "lucide-react";
 import { toast } from "sonner";
 import {
+  cancelAssistantDraft,
+  confirmAssistantDraft,
   dispatchAssistantMessage,
+  updateAssistantDraft,
   type AssistantAutoStockInResponse,
   type AssistantConfirmation,
   type AssistantDraftOrder,
+  type AssistantDraftActionResponse,
+  type AssistantEditableDraft,
   type AssistantStockInPrepareResponse,
   type AssistantStockInPreparedRow,
 } from "@/features/assistant";
@@ -37,6 +43,13 @@ import {
   buildAssistantContextualPrompts,
   type AssistantContextualPrompt,
 } from "@/features/assistant/lib/contextualPrompts";
+import {
+  buildStockInDraftFormState,
+  buildStockInDraftUpdatePayload,
+  isStockInDraftFormDirty,
+  stockInDraftErrorsForRow,
+  type AssistantStockInDraftForm,
+} from "@/features/assistant/lib/editableDrafts";
 import { useAssistantPageContext } from "@/features/assistant/lib/useAssistantPageContext";
 import { type User, UserAvatar, useAuth } from "@/shared/auth";
 import { cn } from "@/shared/lib/utils";
@@ -61,6 +74,7 @@ type ChatMessage = {
   stockIn?: AssistantStockInPrepareResponse | null;
   stockInAuto?: AssistantAutoStockInResponse | null;
   draftOrder?: AssistantDraftOrder | null;
+  editableDraft?: AssistantEditableDraft | null;
   confirmation?: AssistantConfirmation | null;
 };
 
@@ -235,6 +249,7 @@ export function AssistantStockInPanel({ compact = false, onClose }: AssistantSto
           stockIn: response.stock_in,
           stockInAuto: response.stock_in_auto,
           draftOrder: response.draft_order,
+          editableDraft: response.editable_draft,
           confirmation: response.confirmation,
         },
       ]);
@@ -252,6 +267,19 @@ export function AssistantStockInPanel({ compact = false, onClose }: AssistantSto
     } finally {
       setPending(false);
     }
+  }
+
+  function appendAssistantDraftResult(result: AssistantDraftActionResponse) {
+    setMessages((current) => [
+      ...current,
+      {
+        id: nextId("assistant"),
+        role: "assistant",
+        content: result.message,
+        stockInAuto: result.stock_in_auto as AssistantAutoStockInResponse | null,
+        editableDraft: result.draft,
+      },
+    ]);
   }
 
   async function confirmStockInDraft(orderId: string, orderNo: string | null) {
@@ -340,6 +368,7 @@ export function AssistantStockInPanel({ compact = false, onClose }: AssistantSto
               onConfirmStockInDraft={(orderId, orderNo) => void confirmStockInDraft(orderId, orderNo)}
               confirmingStockOutOrderId={confirmingStockOutOrderId}
               onConfirmStockOutDraft={(orderId, orderNo) => void confirmStockOutDraft(orderId, orderNo)}
+              onAssistantDraftConfirmed={appendAssistantDraftResult}
             />
           )}
         </div>
@@ -439,6 +468,7 @@ function ChatThread({
   onConfirmStockInDraft,
   confirmingStockOutOrderId,
   onConfirmStockOutDraft,
+  onAssistantDraftConfirmed,
 }: {
   compact: boolean;
   messages: ChatMessage[];
@@ -448,6 +478,7 @@ function ChatThread({
   onConfirmStockInDraft: (orderId: string, orderNo: string | null) => void;
   confirmingStockOutOrderId: string | null;
   onConfirmStockOutDraft: (orderId: string, orderNo: string | null) => void;
+  onAssistantDraftConfirmed: (result: AssistantDraftActionResponse) => void;
 }) {
   return (
     <div className={cn("w-full space-y-5", compact ? "pb-4" : "pb-8")}>
@@ -462,6 +493,7 @@ function ChatThread({
           onConfirmStockInDraft={onConfirmStockInDraft}
           confirmingStockOutOrderId={confirmingStockOutOrderId}
           onConfirmStockOutDraft={onConfirmStockOutDraft}
+          onAssistantDraftConfirmed={onAssistantDraftConfirmed}
         />
       ))}
       {pending ? (
@@ -488,6 +520,7 @@ function ChatMessageRow({
   onConfirmStockInDraft,
   confirmingStockOutOrderId,
   onConfirmStockOutDraft,
+  onAssistantDraftConfirmed,
 }: {
   message: ChatMessage;
   compact: boolean;
@@ -497,6 +530,7 @@ function ChatMessageRow({
   onConfirmStockInDraft: (orderId: string, orderNo: string | null) => void;
   confirmingStockOutOrderId: string | null;
   onConfirmStockOutDraft: (orderId: string, orderNo: string | null) => void;
+  onAssistantDraftConfirmed: (result: AssistantDraftActionResponse) => void;
 }) {
   const isUser = message.role === "user";
   return (
@@ -524,6 +558,7 @@ function ChatMessageRow({
           onConfirmStockInDraft={onConfirmStockInDraft}
           confirmingStockOutOrderId={confirmingStockOutOrderId}
           onConfirmStockOutDraft={onConfirmStockOutDraft}
+          onAssistantDraftConfirmed={onAssistantDraftConfirmed}
         />
       </div>
     </div>
@@ -552,6 +587,7 @@ function ChatBubble({
   onConfirmStockInDraft,
   confirmingStockOutOrderId,
   onConfirmStockOutDraft,
+  onAssistantDraftConfirmed,
 }: {
   message: ChatMessage;
   compact: boolean;
@@ -560,6 +596,7 @@ function ChatBubble({
   onConfirmStockInDraft: (orderId: string, orderNo: string | null) => void;
   confirmingStockOutOrderId: string | null;
   onConfirmStockOutDraft: (orderId: string, orderNo: string | null) => void;
+  onAssistantDraftConfirmed: (result: AssistantDraftActionResponse) => void;
 }) {
   const isUser = message.role === "user";
   return (
@@ -587,9 +624,11 @@ function ChatBubble({
         <StockInResultPanel
           stockIn={message.stockIn ?? null}
           stockInAuto={message.stockInAuto ?? null}
+          editableDraft={message.editableDraft ?? null}
           actionDisabled={actionDisabled}
           confirmingStockInOrderId={confirmingStockInOrderId}
           onConfirmStockInDraft={onConfirmStockInDraft}
+          onAssistantDraftConfirmed={onAssistantDraftConfirmed}
         />
       ) : null}
       {!isUser && message.draftOrder ? (
@@ -627,15 +666,19 @@ function ConfirmationResultPanel({ confirmation }: { confirmation: AssistantConf
 function StockInResultPanel({
   stockIn,
   stockInAuto,
+  editableDraft,
   actionDisabled,
   confirmingStockInOrderId,
   onConfirmStockInDraft,
+  onAssistantDraftConfirmed,
 }: {
   stockIn: AssistantStockInPrepareResponse | null;
   stockInAuto: AssistantAutoStockInResponse | null;
+  editableDraft: AssistantEditableDraft | null;
   actionDisabled: boolean;
   confirmingStockInOrderId: string | null;
   onConfirmStockInDraft: (orderId: string, orderNo: string | null) => void;
+  onAssistantDraftConfirmed: (result: AssistantDraftActionResponse) => void;
 }) {
   const rows = stockIn?.rows ?? [];
   const statusLabel = getStockInAutoStatusLabel(stockInAuto?.status);
@@ -694,6 +737,14 @@ function StockInResultPanel({
         </div>
       ) : null}
 
+      {editableDraft?.action_type === "stock_in_auto" && editableDraft.status !== "draft_created" ? (
+        <EditableStockInDraftCard
+          initialDraft={editableDraft}
+          actionDisabled={actionDisabled}
+          onConfirmed={onAssistantDraftConfirmed}
+        />
+      ) : null}
+
       {canConfirmDraft ? (
         <div className="mt-3 flex flex-wrap gap-2">
           <button
@@ -713,6 +764,286 @@ function StockInResultPanel({
       ) : null}
     </div>
   );
+}
+
+function EditableStockInDraftCard({
+  initialDraft,
+  actionDisabled,
+  onConfirmed,
+}: {
+  initialDraft: AssistantEditableDraft;
+  actionDisabled: boolean;
+  onConfirmed: (result: AssistantDraftActionResponse) => void;
+}) {
+  const [draft, setDraft] = useState(initialDraft);
+  const [form, setForm] = useState<AssistantStockInDraftForm>(() => buildStockInDraftFormState(initialDraft));
+  const [saving, setSaving] = useState(false);
+  const [confirming, setConfirming] = useState(false);
+  const [cancelling, setCancelling] = useState(false);
+
+  useEffect(() => {
+    setDraft(initialDraft);
+    setForm(buildStockInDraftFormState(initialDraft));
+  }, [initialDraft]);
+
+  const hasErrors = draft.validation_errors.length > 0;
+  const isCancelled = draft.status === "cancelled";
+  const controlsDisabled = actionDisabled || saving || confirming || cancelling || isCancelled;
+  const isDirty = useMemo(() => isStockInDraftFormDirty(draft, form), [draft, form]);
+
+  function updateTopLevel(field: "supplier_name" | "warehouse_name", value: string) {
+    setForm((current) => ({ ...current, [field]: value }));
+  }
+
+  function updateRow(index: number, field: keyof AssistantStockInDraftForm["rows"][number], value: string) {
+    setForm((current) => ({
+      ...current,
+      rows: current.rows.map((row, rowIndex) => (rowIndex === index ? { ...row, [field]: value } : row)),
+    }));
+  }
+
+  async function saveDraft() {
+    if (controlsDisabled) return;
+    setSaving(true);
+    try {
+      const updated = await updateAssistantDraft(
+        draft.draft_id,
+        buildStockInDraftUpdatePayload(draft, form)
+      );
+      setDraft(updated);
+      setForm(buildStockInDraftFormState(updated));
+      toast.success(updated.validation_errors.length > 0 ? "草稿已保存，请继续修正" : "草稿已更新");
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "AI 草稿保存失败");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function confirmDraft() {
+    if (controlsDisabled || (!isDirty && hasErrors)) return;
+    setConfirming(true);
+    try {
+      let draftToConfirm = draft;
+      if (isDirty) {
+        const updated = await updateAssistantDraft(
+          draft.draft_id,
+          buildStockInDraftUpdatePayload(draft, form)
+        );
+        setDraft(updated);
+        setForm(buildStockInDraftFormState(updated));
+        draftToConfirm = updated;
+        if (updated.validation_errors.length > 0) {
+          toast.error("请先修正草稿中的问题");
+          return;
+        }
+      }
+      const result = await confirmAssistantDraft({ draftId: draftToConfirm.draft_id, version: draftToConfirm.version });
+      if (result.draft) {
+        setDraft(result.draft);
+        setForm(buildStockInDraftFormState(result.draft));
+      }
+      onConfirmed(result);
+      toast.success("已按草稿创建入库单");
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "AI 草稿确认失败");
+    } finally {
+      setConfirming(false);
+    }
+  }
+
+  async function cancelDraft() {
+    if (controlsDisabled) return;
+    setCancelling(true);
+    try {
+      const updated = await cancelAssistantDraft({ draftId: draft.draft_id, version: draft.version });
+      setDraft(updated);
+      setForm(buildStockInDraftFormState(updated));
+      toast.success("AI 草稿已取消");
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "AI 草稿取消失败");
+    } finally {
+      setCancelling(false);
+    }
+  }
+
+  return (
+    <div className="mt-3 rounded-lg border border-[var(--color-hairline)] bg-[var(--color-surface-muted)] p-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <div className="text-[13px] font-semibold text-[var(--color-ink)]">入库草稿</div>
+          <div className="mt-0.5 text-[12px] text-[var(--color-ink-muted)]">{draft.display_summary}</div>
+        </div>
+        <span className="rounded-full bg-white px-2 py-1 text-[12px] text-[var(--color-ink-muted)]">
+          {getEditableDraftStatusLabel(draft.status)}
+        </span>
+      </div>
+
+      <div className="mt-3 grid gap-2 sm:grid-cols-2">
+        <label className="grid gap-1 text-[12px] text-[var(--color-ink-muted)]">
+          供应商
+          <input
+            value={form.supplier_name}
+            onChange={(event) => updateTopLevel("supplier_name", event.target.value)}
+            disabled={controlsDisabled}
+            className="h-9 rounded-md border border-[var(--color-hairline)] bg-white px-2 text-[13px] text-[var(--color-ink)] outline-none focus:border-[var(--color-brand)]"
+          />
+        </label>
+        <label className="grid gap-1 text-[12px] text-[var(--color-ink-muted)]">
+          仓库
+          <input
+            value={form.warehouse_name}
+            onChange={(event) => updateTopLevel("warehouse_name", event.target.value)}
+            disabled={controlsDisabled}
+            className="h-9 rounded-md border border-[var(--color-hairline)] bg-white px-2 text-[13px] text-[var(--color-ink)] outline-none focus:border-[var(--color-brand)]"
+          />
+        </label>
+      </div>
+
+      {form.rows.length > 0 ? (
+        <div className="mt-3 max-h-80 overflow-auto rounded-lg border border-[var(--color-hairline)] bg-white">
+          <table className="min-w-[940px] text-left text-[12px]">
+            <thead className="sticky top-0 bg-[var(--color-surface-muted)] text-[var(--color-ink-muted)]">
+              <tr>
+                <th className="px-2 py-2 font-medium">图片</th>
+                <th className="px-2 py-2 font-medium">车型</th>
+                <th className="px-2 py-2 font-medium">品牌</th>
+                <th className="px-2 py-2 font-medium">颜色</th>
+                <th className="px-2 py-2 font-medium">车架号</th>
+                <th className="px-2 py-2 font-medium">大类</th>
+                <th className="px-2 py-2 font-medium">分类</th>
+                <th className="px-2 py-2 font-medium">进价</th>
+              </tr>
+            </thead>
+            <tbody>
+              {form.rows.map((row, index) => {
+                const rowErrors = stockInDraftErrorsForRow(draft, index);
+                return (
+                  <tr key={`${row.file_name}-${index}`} className="border-t border-[var(--color-hairline)] align-top">
+                    <td className="px-2 py-2 text-[var(--color-ink-muted)]">{row.file_name}</td>
+                    <td className="px-2 py-2">
+                      <DraftInput value={row.model_name} disabled={controlsDisabled} onChange={(value) => updateRow(index, "model_name", value)} />
+                      <DraftRowErrors errors={rowErrors} />
+                    </td>
+                    <td className="px-2 py-2">
+                      <DraftInput value={row.brand} disabled={controlsDisabled} onChange={(value) => updateRow(index, "brand", value)} />
+                    </td>
+                    <td className="px-2 py-2">
+                      <DraftInput value={row.color} disabled={controlsDisabled} onChange={(value) => updateRow(index, "color", value)} />
+                    </td>
+                    <td className="px-2 py-2">
+                      <DraftInput value={row.frame_number} disabled={controlsDisabled} monospace onChange={(value) => updateRow(index, "frame_number", value)} />
+                    </td>
+                    <td className="px-2 py-2">
+                      <DraftSelect
+                        value={row.vehicle_category}
+                        disabled={controlsDisabled}
+                        options={["", "两轮车", "三轮车"]}
+                        onChange={(value) => updateRow(index, "vehicle_category", value)}
+                      />
+                    </td>
+                    <td className="px-2 py-2">
+                      <DraftSelect
+                        value={row.vehicle_type}
+                        disabled={controlsDisabled}
+                        options={["", "休闲", "三开", "半棚", "全棚"]}
+                        onChange={(value) => updateRow(index, "vehicle_type", value)}
+                      />
+                    </td>
+                    <td className="px-2 py-2">
+                      <DraftInput value={row.unit_cost} disabled={controlsDisabled} inputMode="decimal" onChange={(value) => updateRow(index, "unit_cost", value)} />
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      ) : null}
+
+      {draft.validation_errors.length > 0 ? (
+        <div className="mt-3 space-y-1 text-[12px] text-[var(--color-danger)]">
+          {draft.validation_errors.slice(0, 8).map((error, index) => (
+            <div key={`${error.field}-${error.row_index ?? "top"}-${index}`}>{error.message}</div>
+          ))}
+        </div>
+      ) : null}
+
+      <div className="mt-3 flex flex-wrap gap-2">
+        <button type="button" disabled={controlsDisabled} onClick={() => void saveDraft()} className="btn-secondary h-8 px-3 text-[12px]">
+          {saving ? <Loader2 size={14} className="animate-spin" /> : <Save size={14} />}
+          保存修改
+        </button>
+        <button type="button" disabled={controlsDisabled || (!isDirty && hasErrors)} onClick={() => void confirmDraft()} className="btn-primary h-8 px-3 text-[12px]">
+          {confirming ? <Loader2 size={14} className="animate-spin" /> : <CheckCircle2 size={14} />}
+          确认执行
+        </button>
+        <button type="button" disabled={controlsDisabled} onClick={() => void cancelDraft()} className="btn-secondary h-8 px-3 text-[12px]">
+          {cancelling ? <Loader2 size={14} className="animate-spin" /> : <X size={14} />}
+          取消
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function DraftInput({
+  value,
+  disabled,
+  monospace = false,
+  inputMode,
+  onChange,
+}: {
+  value: string;
+  disabled: boolean;
+  monospace?: boolean;
+  inputMode?: "decimal";
+  onChange: (value: string) => void;
+}) {
+  return (
+    <input
+      value={value}
+      inputMode={inputMode}
+      onChange={(event) => onChange(event.target.value)}
+      disabled={disabled}
+      className={cn(
+        "h-8 w-full min-w-24 rounded-md border border-[var(--color-hairline)] px-2 text-[12px] text-[var(--color-ink)] outline-none focus:border-[var(--color-brand)] disabled:bg-[var(--color-surface-muted)]",
+        monospace && "font-mono"
+      )}
+    />
+  );
+}
+
+function DraftSelect({
+  value,
+  disabled,
+  options,
+  onChange,
+}: {
+  value: string;
+  disabled: boolean;
+  options: string[];
+  onChange: (value: string) => void;
+}) {
+  return (
+    <select
+      value={value}
+      disabled={disabled}
+      onChange={(event) => onChange(event.target.value)}
+      className="h-8 w-full min-w-20 rounded-md border border-[var(--color-hairline)] bg-white px-2 text-[12px] text-[var(--color-ink)] outline-none focus:border-[var(--color-brand)] disabled:bg-[var(--color-surface-muted)]"
+    >
+      {options.map((option) => (
+        <option key={option || "empty"} value={option}>
+          {option || "未选"}
+        </option>
+      ))}
+    </select>
+  );
+}
+
+function DraftRowErrors({ errors }: { errors: string[] }) {
+  if (errors.length === 0) return null;
+  return <div className="mt-1 text-[11px] leading-4 text-[var(--color-danger)]">{errors[0]}</div>;
 }
 
 function DraftOrderResultPanel({
@@ -809,6 +1140,19 @@ function getStockInAutoStatusLabel(status?: AssistantAutoStockInResponse["status
     waiting_for_unit_cost: "待补进价",
     waiting_for_confirmation: "待确认",
     failed: "处理失败",
+  };
+  return labels[status];
+}
+
+function getEditableDraftStatusLabel(status: AssistantEditableDraft["status"]) {
+  const labels: Record<AssistantEditableDraft["status"], string> = {
+    waiting_for_vehicle_info: "待补车辆",
+    waiting_for_supplier: "待补供应商",
+    waiting_for_unit_cost: "待补进价",
+    waiting_for_confirmation: "待确认",
+    draft_created: "草稿已创建",
+    cancelled: "已取消",
+    unsupported: "暂不支持",
   };
   return labels[status];
 }

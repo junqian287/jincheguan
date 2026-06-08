@@ -8,6 +8,7 @@ from app.modules.assistant.contracts.stock_in_agent import (
     AssistantAutoStockInOut,
     AssistantStockInPrepareOut,
 )
+from app.modules.assistant.contracts.draft import AssistantEditableDraftOut
 
 
 AssistantIntent = Literal[
@@ -182,6 +183,7 @@ class AssistantMainMessageOut(BaseModel):
     stock_in: AssistantStockInPrepareOut | None = None
     stock_in_auto: AssistantAutoStockInOut | None = None
     draft_order: AssistantDraftOrderOut | None = None
+    editable_draft: AssistantEditableDraftOut | None = None
     confirmation: AssistantConfirmationOut | None = None
 
 

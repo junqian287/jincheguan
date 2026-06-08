@@ -12,6 +12,7 @@ from app.modules.admin.domain.company_settings import CompanySettings
 from app.modules.assistant.domain.memory import AssistantConversationMessage, AssistantMemory, AssistantTaskContext
 from app.modules.assistant.application import main_agent_service, stock_in_agent_service
 from app.modules.assistant.application.context_layer import build_runtime_context
+from app.modules.assistant.application.editable_draft_service import AssistantEditableDraftService
 from app.modules.assistant.application.memory_service import AssistantMemoryService
 from app.modules.assistant.application.main_agent_service import DashScopeMainAgentClient, MainAgentDecision
 from app.modules.assistant.application.tool_gateway import (
@@ -20,6 +21,7 @@ from app.modules.assistant.application.tool_gateway import (
     AssistantToolResult,
 )
 from app.modules.assistant.contracts.main_agent import AssistantPageContext
+from app.modules.assistant.contracts.draft import AssistantDraftUpdateIn, AssistantDraftVersionIn
 from app.modules.assistant.contracts.stock_in_agent import AssistantAutoStockInOut, AssistantStockInPrepareOut
 from app.modules.audit.domain.audit_log import AuditLog
 from app.modules.catalog.domain.color_group import ColorGroup
@@ -45,6 +47,7 @@ from app.modules.identity.domain.user import User
 from app.modules.partners.domain.counterparty import Counterparty
 from app.shared.security.secret_crypto import decrypt_secret_value, encrypt_secret_value
 from app.shared.security.security import create_access_token, verify_password
+from app.shared.web.exceptions import NotFoundError
 from tests.helpers import with_color_group
 from tests.modules.sales.test_stock_out import (
     confirm_stock_in,
@@ -25263,7 +25266,7 @@ async def test_assistant_knowledge_is_tenant_isolated(client, db_session):
 async def test_assistant_replay_is_tenant_isolated(client, db_session):
     conversation_id = "shared-replay-conversation-id"
     current_owner_id = uuid.UUID("4d7db27f-1fcb-4a7e-99a8-6a67e3e4c100")
-    other_owner_id = uuid.UUID("55555555-5555-4555-8555-555555555555")
+    other_owner_id = uuid.UUID("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa")
     db_session.add(
         User(
             id=other_owner_id,
@@ -25837,6 +25840,313 @@ async def test_main_agent_applies_corrected_vehicle_model_name_before_stock_in_c
     ).scalar_one_or_none()
     assert wrong_vehicle is None
     assert corrected_vehicle is not None
+
+
+@pytest.mark.asyncio
+async def test_assistant_draft_update_corrects_stock_in_vehicle_before_confirm(client, db_session):
+    conversation_id = "test-editable-stock-in-draft-correct-model"
+
+    async def extract(self, image):
+        return VehicleLabelExtraction(
+            raw_frame_number="LBUDWDT01T8945814",
+            model_name="开拓者2-110-40505标准版",
+            color="冰川蓝",
+            label_date="2026-06-04",
+            confidence=86,
+            warnings=[],
+        )
+
+    monkeypatch = pytest.MonkeyPatch()
+    monkeypatch.setattr(stock_in_agent_service.DashScopeVehicleLabelClient, "extract", extract)
+    try:
+        ask_res = await client.post(
+            "/api/v1/assistant/messages",
+            files={"files": ("label.jpg", b"image-bytes", "image/jpeg")},
+            data={"message": "入库", "conversation_id": conversation_id},
+        )
+    finally:
+        monkeypatch.undo()
+
+    assert ask_res.status_code == 200
+    ask_body = ask_res.json()
+    draft = ask_body["editable_draft"]
+    assert draft["draft_id"] == conversation_id
+    assert draft["action_type"] == "stock_in_auto"
+    assert draft["stock_in"]["rows"][0]["model_name"] == "开拓者2-110-40505标准版"
+
+    update_res = await client.patch(
+        f"/api/v1/assistant/drafts/{conversation_id}",
+        json={
+            "version": draft["version"],
+            "supplier_name": "测试供应商",
+            "warehouse_name": "主仓库",
+            "rows": [
+                {
+                    "row_index": 0,
+                    "model_name": "开拓者2-110-405D5标准版",
+                    "brand": "金彭",
+                    "color": "冰川蓝",
+                    "frame_number": "LBUDWDT01T8945814",
+                    "vehicle_category": "三轮车",
+                    "vehicle_type": "三开",
+                    "unit_cost": 2600,
+                }
+            ],
+        },
+    )
+    assert update_res.status_code == 200
+    updated = update_res.json()
+    assert updated["version"] != draft["version"]
+    assert updated["status"] == "waiting_for_confirmation"
+    assert updated["validation_errors"] == []
+    assert updated["stock_in"]["rows"][0]["model_name"] == "开拓者2-110-405D5标准版"
+    assert "开拓者2-110-40505标准版" not in json.dumps(updated, ensure_ascii=False)
+
+    confirm_res = await client.post(
+        f"/api/v1/assistant/drafts/{conversation_id}/confirm",
+        json={"version": updated["version"]},
+    )
+    assert confirm_res.status_code == 200
+    confirm_body = confirm_res.json()
+    assert confirm_body["stock_in_auto"]["status"] == "draft_created"
+    assert confirm_body["stock_in_auto"]["records"][0]["model_name"] == "开拓者2-110-405D5标准版"
+    assert confirm_body["stock_in_auto"]["records"][0]["frame_number"] == "LBUDWDT01T8945814"
+
+    wrong_vehicle = (
+        await db_session.execute(
+            select(Vehicle).where(Vehicle.model_name == "开拓者2-110-40505标准版")
+        )
+    ).scalar_one_or_none()
+    corrected_vehicle = (
+        await db_session.execute(
+            select(Vehicle).where(Vehicle.model_name == "开拓者2-110-405D5标准版")
+        )
+    ).scalar_one_or_none()
+    draft_order = (
+        await db_session.execute(
+            select(StockInOrder).where(StockInOrder.order_no == confirm_body["stock_in_auto"]["order_no"])
+        )
+    ).scalar_one()
+    assert wrong_vehicle is None
+    assert corrected_vehicle is not None
+    assert draft_order.status == "草稿"
+
+    audit_rows = (
+        await db_session.execute(
+            select(AuditLog)
+            .where(
+                AuditLog.resource_type == "assistant_draft",
+                AuditLog.resource_no == conversation_id,
+            )
+            .order_by(AuditLog.created_at.asc(), AuditLog.id.asc())
+        )
+    ).scalars().all()
+    update_log = next(item for item in audit_rows if item.action == "assistant.draft_update")
+    confirm_log = next(item for item in audit_rows if item.action == "assistant.draft_confirm")
+    assert update_log.detail["before"]["rows"][0]["input_model_name"] == "开拓者2-110-40505标准版"
+    assert update_log.detail["after"]["rows"][0]["input_model_name"] == "开拓者2-110-405D5标准版"
+    assert confirm_log.detail["final_values"]["rows"][0]["input_model_name"] == "开拓者2-110-405D5标准版"
+
+
+@pytest.mark.asyncio
+async def test_assistant_draft_update_returns_validation_errors_for_missing_unit_cost(client):
+    vehicle = await _create_vehicle(client)
+    sku_id = vehicle["skus"][0]["id"]
+    prior_res = await client.post(
+        "/api/v1/stock-in-orders/confirm",
+        json={
+            "supplier_name": "历史供应商",
+            "warehouse_name": "主仓库",
+            "items": [
+                {
+                    "sku_id": sku_id,
+                    "quantity": 1,
+                    "unit_cost": 2600,
+                    "frame_numbers": ["LBUDWDTE2T1778300"],
+                }
+            ],
+        },
+    )
+    assert prior_res.status_code == 201
+
+    async def extract(self, image):
+        return VehicleLabelExtraction(
+            raw_frame_number="LBUDWDTE2T1778321",
+            model_name="金戈150-409D5",
+            color="银白",
+            label_date="2026-05-16",
+            confidence=96,
+            warnings=[],
+        )
+
+    monkeypatch = pytest.MonkeyPatch()
+    monkeypatch.setattr(stock_in_agent_service.DashScopeVehicleLabelClient, "extract", extract)
+    try:
+        ask_res = await client.post(
+            "/api/v1/assistant/messages",
+            files={"files": ("label.jpg", b"image-bytes", "image/jpeg")},
+            data={"message": "入库", "conversation_id": "test-editable-stock-in-draft-missing-cost"},
+        )
+    finally:
+        monkeypatch.undo()
+
+    assert ask_res.status_code == 200
+    draft = ask_res.json()["editable_draft"]
+    update_res = await client.patch(
+        "/api/v1/assistant/drafts/test-editable-stock-in-draft-missing-cost",
+        json={
+            "version": draft["version"],
+            "supplier_name": "测试供应商",
+            "warehouse_name": "主仓库",
+            "rows": [
+                {
+                    "row_index": 0,
+                    "model_name": "金戈150-409D5",
+                    "brand": "金彭",
+                    "color": "银白",
+                    "frame_number": "LBUDWDTE2T1778321",
+                    "vehicle_category": "三轮车",
+                    "vehicle_type": "三开",
+                }
+            ],
+        },
+    )
+    assert update_res.status_code == 200
+    body = update_res.json()
+    assert any(error["field"] == "unit_cost" for error in body["validation_errors"])
+
+    confirm_res = await client.post(
+        "/api/v1/assistant/drafts/test-editable-stock-in-draft-missing-cost/confirm",
+        json={"version": body["version"]},
+    )
+    assert confirm_res.status_code == 400
+    assert "请先修正草稿" in confirm_res.json()["detail"]
+
+
+@pytest.mark.asyncio
+async def test_assistant_draft_version_and_cancel_guards(client):
+    conversation_id = "test-editable-stock-in-draft-version-cancel"
+
+    async def extract(self, image):
+        return VehicleLabelExtraction(
+            raw_frame_number="LBUDWDT01T8945824",
+            model_name="开拓者2-110-40505标准版",
+            color="冰川蓝",
+            label_date="2026-06-04",
+            confidence=86,
+            warnings=[],
+        )
+
+    monkeypatch = pytest.MonkeyPatch()
+    monkeypatch.setattr(stock_in_agent_service.DashScopeVehicleLabelClient, "extract", extract)
+    try:
+        ask_res = await client.post(
+            "/api/v1/assistant/messages",
+            files={"files": ("label.jpg", b"image-bytes", "image/jpeg")},
+            data={"message": "入库", "conversation_id": conversation_id},
+        )
+    finally:
+        monkeypatch.undo()
+    assert ask_res.status_code == 200
+    draft = ask_res.json()["editable_draft"]
+
+    payload = {
+        "version": draft["version"],
+        "supplier_name": "测试供应商",
+        "warehouse_name": "主仓库",
+        "rows": [
+            {
+                "row_index": 0,
+                "model_name": "开拓者2-110-405D5标准版",
+                "brand": "金彭",
+                "color": "冰川蓝",
+                "frame_number": "LBUDWDT01T8945824",
+                "vehicle_category": "三轮车",
+                "vehicle_type": "三开",
+                "unit_cost": 2600,
+            }
+        ],
+    }
+    first_update = await client.patch(f"/api/v1/assistant/drafts/{conversation_id}", json=payload)
+    assert first_update.status_code == 200
+    stale_update = await client.patch(f"/api/v1/assistant/drafts/{conversation_id}", json=payload)
+    assert stale_update.status_code == 400
+    assert "已更新" in stale_update.json()["detail"]
+
+    updated = first_update.json()
+    cancel_res = await client.post(
+        f"/api/v1/assistant/drafts/{conversation_id}/cancel",
+        json={"version": updated["version"]},
+    )
+    assert cancel_res.status_code == 200
+    assert cancel_res.json()["status"] == "cancelled"
+
+    confirm_res = await client.post(
+        f"/api/v1/assistant/drafts/{conversation_id}/confirm",
+        json={"version": cancel_res.json()["version"]},
+    )
+    assert confirm_res.status_code == 400
+    assert "已取消" in confirm_res.json()["detail"]
+
+
+@pytest.mark.asyncio
+async def test_assistant_draft_api_is_tenant_isolated(client, db_session):
+    conversation_id = "test-editable-stock-in-draft-tenant-isolation"
+
+    async def extract(self, image):
+        return VehicleLabelExtraction(
+            raw_frame_number="LBUDWDT01T8945834",
+            model_name="开拓者2-110-40505标准版",
+            color="冰川蓝",
+            label_date="2026-06-04",
+            confidence=86,
+            warnings=[],
+        )
+
+    monkeypatch = pytest.MonkeyPatch()
+    monkeypatch.setattr(stock_in_agent_service.DashScopeVehicleLabelClient, "extract", extract)
+    try:
+        ask_res = await client.post(
+            "/api/v1/assistant/messages",
+            files={"files": ("label.jpg", b"image-bytes", "image/jpeg")},
+            data={"message": "入库", "conversation_id": conversation_id},
+        )
+    finally:
+        monkeypatch.undo()
+    assert ask_res.status_code == 200
+    draft = ask_res.json()["editable_draft"]
+
+    other_owner_id = uuid.UUID("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa")
+    db_session.add(
+        User(
+            id=other_owner_id,
+            username="assistant-other-draft-owner",
+            password_hash="test",
+            real_name="其他草稿租户",
+            role="超级管理员",
+            status="启用",
+        )
+    )
+    await db_session.flush()
+    other_user = await db_session.get(User, other_owner_id)
+    assert other_user is not None
+    other_service = AssistantEditableDraftService(db_session, other_user)
+
+    with pytest.raises(NotFoundError):
+        await other_service.get_draft(conversation_id)
+    with pytest.raises(NotFoundError):
+        await other_service.update_draft(
+            conversation_id,
+            AssistantDraftUpdateIn(
+                version=draft["version"],
+                supplier_name="其他供应商",
+                rows=[],
+            ),
+        )
+    with pytest.raises(NotFoundError):
+        await other_service.confirm_draft(conversation_id, AssistantDraftVersionIn(version=draft["version"]))
+    with pytest.raises(NotFoundError):
+        await other_service.cancel_draft(conversation_id, AssistantDraftVersionIn(version=draft["version"]))
 
 
 @pytest.mark.asyncio

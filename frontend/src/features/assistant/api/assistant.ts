@@ -1,5 +1,8 @@
 import { buildApiUrl, buildAuthHeaders } from "@/shared/lib/api/client";
 import type {
+  AssistantDraftActionResponse,
+  AssistantDraftUpdatePayload,
+  AssistantEditableDraft,
   AssistantKnowledgeArticle,
   AssistantKnowledgeListResponse,
   AssistantKnowledgeUpsertPayload,
@@ -79,6 +82,81 @@ export async function dispatchAssistantMessage(input: {
   }
 
   return (await res.json()) as AssistantMainMessageResponse;
+}
+
+export async function updateAssistantDraft(
+  draftId: string,
+  payload: AssistantDraftUpdatePayload
+): Promise<AssistantEditableDraft> {
+  const res = await fetch(buildApiUrl(`${BASE}/drafts/${encodeURIComponent(draftId)}`), {
+    method: "PATCH",
+    credentials: "include",
+    headers: buildAuthHeaders({ "Content-Type": "application/json" }),
+    body: JSON.stringify(payload),
+  });
+
+  if (!res.ok) {
+    let detail = "AI 草稿保存失败";
+    try {
+      const body = await res.json();
+      detail = body.detail ?? detail;
+    } catch {
+      // use default detail
+    }
+    throw new Error(detail);
+  }
+
+  return (await res.json()) as AssistantEditableDraft;
+}
+
+export async function confirmAssistantDraft(input: {
+  draftId: string;
+  version?: string | null;
+}): Promise<AssistantDraftActionResponse> {
+  const res = await fetch(buildApiUrl(`${BASE}/drafts/${encodeURIComponent(input.draftId)}/confirm`), {
+    method: "POST",
+    credentials: "include",
+    headers: buildAuthHeaders({ "Content-Type": "application/json" }),
+    body: JSON.stringify({ version: input.version ?? null }),
+  });
+
+  if (!res.ok) {
+    let detail = "AI 草稿确认失败";
+    try {
+      const body = await res.json();
+      detail = body.detail ?? detail;
+    } catch {
+      // use default detail
+    }
+    throw new Error(detail);
+  }
+
+  return (await res.json()) as AssistantDraftActionResponse;
+}
+
+export async function cancelAssistantDraft(input: {
+  draftId: string;
+  version?: string | null;
+}): Promise<AssistantEditableDraft> {
+  const res = await fetch(buildApiUrl(`${BASE}/drafts/${encodeURIComponent(input.draftId)}/cancel`), {
+    method: "POST",
+    credentials: "include",
+    headers: buildAuthHeaders({ "Content-Type": "application/json" }),
+    body: JSON.stringify({ version: input.version ?? null }),
+  });
+
+  if (!res.ok) {
+    let detail = "AI 草稿取消失败";
+    try {
+      const body = await res.json();
+      detail = body.detail ?? detail;
+    } catch {
+      // use default detail
+    }
+    throw new Error(detail);
+  }
+
+  return (await res.json()) as AssistantEditableDraft;
 }
 
 export async function listAssistantRuns(input: {
