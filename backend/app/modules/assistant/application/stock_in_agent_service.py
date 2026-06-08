@@ -334,6 +334,16 @@ class AssistantStockInAgentService:
                 if is_confirming_saved_stock_in
                 else _parse_vehicle_info_inputs(normalized_message, missing_vehicle_groups)
             )
+            prepared, vehicle_inputs = await self._apply_vehicle_info_inputs_to_prepared(
+                prepared=prepared,
+                vehicle_inputs=vehicle_inputs,
+            )
+            missing_vehicle_groups = _collect_missing_vehicle_groups(prepared.rows)
+            if missing_vehicle_groups and not is_confirming_saved_stock_in:
+                vehicle_inputs = {
+                    **vehicle_inputs,
+                    **_parse_vehicle_info_inputs(normalized_message, missing_vehicle_groups),
+                }
             incomplete_groups = [
                 group
                 for group in missing_vehicle_groups
@@ -651,6 +661,22 @@ class AssistantStockInAgentService:
             supplier_name=supplier_name,
             warehouse_name=warehouse_name,
         )
+
+    async def _apply_vehicle_info_inputs_to_prepared(
+        self,
+        *,
+        prepared: AssistantStockInPrepareOut,
+        vehicle_inputs: dict[str, VehicleInfoInput],
+    ) -> tuple[AssistantStockInPrepareOut, dict[str, VehicleInfoInput]]:
+        rows, remapped_inputs, changed = _apply_vehicle_info_inputs_to_rows(prepared.rows, vehicle_inputs)
+        if not changed:
+            return prepared, vehicle_inputs
+        rebuilt = await self._prepare_from_existing_rows(
+            rows=rows,
+            supplier_name=prepared.draft_payload.supplier_name,
+            warehouse_name=prepared.draft_payload.warehouse_name,
+        )
+        return rebuilt, {**vehicle_inputs, **remapped_inputs}
 
     async def _configure_label_client(self) -> None:
         api_key = await get_effective_assistant_api_key(self.db, owner_user_id=self.owner_user_id)
@@ -1213,6 +1239,61 @@ def _dump_vehicle_inputs(vehicle_inputs: dict[str, VehicleInfoInput]) -> dict[st
     }
 
 
+def _apply_vehicle_info_inputs_to_rows(
+    rows: list[AssistantStockInPreparedRow],
+    vehicle_inputs: dict[str, VehicleInfoInput],
+) -> tuple[list[AssistantStockInPreparedRow], dict[str, VehicleInfoInput], bool]:
+    if not vehicle_inputs:
+        return rows, {}, False
+
+    rebuilt_rows: list[AssistantStockInPreparedRow] = []
+    remapped_inputs: dict[str, VehicleInfoInput] = {}
+    changed = False
+    for index, row in enumerate(rows):
+        if row.status != "vehicle_not_found":
+            rebuilt_rows.append(row)
+            continue
+
+        old_key = _missing_vehicle_key(row.model_name, row.color, fallback=str(index))
+        vehicle_input = vehicle_inputs.get(old_key)
+        if vehicle_input is None:
+            rebuilt_rows.append(row)
+            continue
+
+        model_name = vehicle_input.model_name or row.model_name
+        color = vehicle_input.color or row.color
+        prefill = row.create_vehicle_prefill or AssistantVehicleCreatePrefill()
+        prefill = prefill.model_copy(
+            update={
+                "brand": vehicle_input.brand or prefill.brand,
+                "model_name": model_name or prefill.model_name,
+                "color": color or prefill.color,
+                "vehicle_category": vehicle_input.vehicle_category or prefill.vehicle_category,
+                "vehicle_type": vehicle_input.vehicle_type or prefill.vehicle_type,
+            }
+        )
+        updated_row = row.model_copy(
+            update={
+                "model_name": model_name,
+                "color": color,
+                "create_vehicle_prefill": prefill,
+            }
+        )
+        changed = changed or updated_row.model_name != row.model_name or updated_row.color != row.color
+        rebuilt_rows.append(updated_row)
+
+        new_key = _missing_vehicle_key(updated_row.model_name, updated_row.color, fallback=str(index))
+        remapped_inputs[new_key] = VehicleInfoInput(
+            brand=vehicle_input.brand,
+            model_name=model_name,
+            color=color,
+            vehicle_category=vehicle_input.vehicle_category,
+            vehicle_type=vehicle_input.vehicle_type,
+        )
+
+    return rebuilt_rows, remapped_inputs, changed
+
+
 def _build_auto_stock_in_payload(
     *,
     rows: list[AssistantStockInPreparedRow],
@@ -1318,8 +1399,8 @@ def _parse_vehicle_info_inputs(
         scoped_input = _parse_vehicle_info_from_text(scoped_text or "")
         result[group.key] = VehicleInfoInput(
             brand=scoped_input.brand or global_input.brand,
-            model_name=group.model_name or scoped_input.model_name or global_input.model_name,
-            color=group.color or scoped_input.color or global_input.color,
+            model_name=scoped_input.model_name or global_input.model_name or group.model_name,
+            color=scoped_input.color or global_input.color or group.color,
             vehicle_category=scoped_input.vehicle_category or global_input.vehicle_category,
             vehicle_type=scoped_input.vehicle_type or global_input.vehicle_type,
         )
@@ -1346,7 +1427,7 @@ def _parse_vehicle_info_from_text(text: str) -> VehicleInfoInput:
         vehicle_category = "三轮车"
     return VehicleInfoInput(
         brand=_extract_labeled_text(text, labels=("品牌",)) or _extract_unlabeled_common_brand(text),
-        model_name=_extract_labeled_text(text, labels=("车型", "车型名称")),
+        model_name=_extract_labeled_text(text, labels=("车型", "车型名称", "型号", "车名", "名称")),
         color=_extract_labeled_text(text, labels=("颜色",)),
         vehicle_category=vehicle_category,
         vehicle_type=vehicle_type,
@@ -1358,7 +1439,7 @@ def _extract_labeled_text(text: str, *, labels: tuple[str, ...]) -> str | None:
         return None
     labels_pattern = "|".join(re.escape(label) for label in labels)
     match = re.search(
-        rf"(?:{labels_pattern})\s*(?:都是|都为|均是|均为|全部是|全部为|是|为|都|均|:|：)?\s*([^\s，,。；;、]+)",
+        rf"(?:{labels_pattern})\s*(?:都是|都为|均是|均为|全部是|全部为|叫做|叫|名叫|是|为|都|均|:|：)?\s*([^\s，,。；;、]+)",
         text,
     )
     if not match:
@@ -1444,8 +1525,12 @@ def _format_vehicle_info_question(
 ) -> str:
     lines = ["系统里还没有这些车型。", "请补充缺少的信息："]
     for group in groups:
+        vehicle_input = vehicle_inputs.get(group.key)
         missing_fields = _missing_vehicle_input_fields(group, vehicle_inputs.get(group.key))
-        label = _format_model_color(group.model_name, group.color)
+        label = _format_model_color(
+            (vehicle_input.model_name if vehicle_input else None) or group.model_name,
+            (vehicle_input.color if vehicle_input else None) or group.color,
+        )
         lines.extend(
             [
                 f"- 车型：{label}",

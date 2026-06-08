@@ -25775,6 +25775,71 @@ async def test_main_agent_creates_missing_vehicle_then_auto_confirms(client, db_
 
 
 @pytest.mark.asyncio
+async def test_main_agent_applies_corrected_vehicle_model_name_before_stock_in_confirm(client, db_session):
+    conversation_id = "test-stock-in-corrected-vehicle-name"
+
+    async def extract(self, image):
+        return VehicleLabelExtraction(
+            raw_frame_number="LBUDWDT01T8945804",
+            model_name="开拓者2-110-40505标准版",
+            color="冰川蓝",
+            label_date="2026-06-04",
+            confidence=86,
+            warnings=[],
+        )
+
+    monkeypatch = pytest.MonkeyPatch()
+    monkeypatch.setattr(stock_in_agent_service.DashScopeVehicleLabelClient, "extract", extract)
+    try:
+        ask_res = await client.post(
+            "/api/v1/assistant/messages",
+            files={"files": ("label.jpg", b"image-bytes", "image/jpeg")},
+            data={"message": "入库", "conversation_id": conversation_id},
+        )
+        assert ask_res.status_code == 200
+        ask_body = ask_res.json()
+        assert ask_body["stock_in_auto"]["status"] == "waiting_for_vehicle_info"
+        assert "开拓者2-110-40505标准版" in ask_body["message"]
+
+        correction_res = await client.post(
+            "/api/v1/assistant/messages",
+            data={
+                "message": "车型叫开拓者2-110-405D5标准版，品牌金彭，三轮车，三开，供应商是测试供应商，进价2600",
+                "conversation_id": conversation_id,
+            },
+        )
+    finally:
+        monkeypatch.undo()
+
+    assert correction_res.status_code == 200
+    correction_body = correction_res.json()
+    assert correction_body["stock_in_auto"]["status"] == "waiting_for_confirmation"
+    assert "开拓者2-110-405D5标准版" in correction_body["message"]
+    assert "开拓者2-110-40505标准版" not in correction_body["message"]
+    assert correction_body["stock_in"]["rows"][0]["model_name"] == "开拓者2-110-405D5标准版"
+
+    final_res = await _confirm_assistant_action(client, conversation_id)
+    assert final_res.status_code == 200
+    final_body = final_res.json()
+    assert final_body["stock_in_auto"]["status"] == "draft_created"
+    assert final_body["stock_in_auto"]["records"][0]["model_name"] == "开拓者2-110-405D5标准版"
+    assert final_body["stock_in_auto"]["records"][0]["frame_number"] == "LBUDWDT01T8945804"
+
+    wrong_vehicle = (
+        await db_session.execute(
+            select(Vehicle).where(Vehicle.model_name == "开拓者2-110-40505标准版")
+        )
+    ).scalar_one_or_none()
+    corrected_vehicle = (
+        await db_session.execute(
+            select(Vehicle).where(Vehicle.model_name == "开拓者2-110-405D5标准版")
+        )
+    ).scalar_one_or_none()
+    assert wrong_vehicle is None
+    assert corrected_vehicle is not None
+
+
+@pytest.mark.asyncio
 async def test_main_agent_resumes_stock_in_vehicle_info_when_main_model_unavailable(client):
     conversation_id = "test-stock-in-resume-without-main-model"
     classify_calls: list[tuple[str, bool]] = []
