@@ -171,3 +171,11 @@
 - 关键文件：`frontend/src/shared/layout/AppShell.tsx`、`frontend/src/shared/layout/Sidebar.tsx`、`frontend/src/shared/layout/navigationConfig.ts`、`frontend/src/shared/layout/AppShell.test.ts`
 - 验证：运行 `cd frontend && npm run test`、`cd frontend && npm run lint`、`git diff --check -- frontend/src/shared/layout/AppShell.tsx frontend/src/shared/layout/Sidebar.tsx frontend/src/shared/layout/navigationConfig.ts frontend/src/shared/layout/AppShell.test.ts docs/AI_LOG.md`。
 - 遗留：浏览器自动化未能附着到当前本地页面，未完成实际截图比对。
+
+## 2026-06-22 14:22 +08:00
+
+- 范围：GitHub Actions 前端测试修复
+- 做了什么：修正 AI 助手问候语测试的时区依赖，用本地时间构造测试日期，避免 GitHub runner 的 UTC 时区把 `+08:00` 用例断言成晚上。
+- 关键文件：`frontend/src/features/assistant/lib/greeting.test.ts`
+- 验证：先在 `frontend/` 用 `TZ=UTC npm test -- --test-name-pattern='getAssistantTimeGreeting'` 复现失败，再运行 `TZ=UTC npm test`、`npm run lint`、`npm run build`；另运行 `cd admin-frontend && npm run build`、`cd backend && .venv/bin/python -m pytest`。
+- 遗留：尚未推送到 GitHub 触发新的 CI；推送后需确认 `Deploy Aliyun Production` 重新执行并成功。
