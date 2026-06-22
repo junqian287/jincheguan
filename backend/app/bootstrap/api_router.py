@@ -9,7 +9,7 @@ from app.modules.admin.api import (
 )
 from app.modules.assistant.api import assistant_router
 from app.modules.audit.api import audit_logs_router
-from app.modules.catalog.api import color_groups_router, vehicles_router
+from app.modules.catalog.api import brands_router, color_groups_router, vehicles_router
 from app.modules.files.api import upload_router
 from app.modules.finance.api import accounts_router, financial_records_router
 from app.modules.identity.api import auth_router
@@ -56,6 +56,7 @@ protected_router.include_router(sales_documents_router)
 protected_router.include_router(sales_exchange_orders_router)
 protected_router.include_router(sales_return_orders_router)
 protected_router.include_router(users_router)
+protected_router.include_router(brands_router)
 protected_router.include_router(color_groups_router)
 protected_router.include_router(vehicles_router)
 protected_router.include_router(warehouses_router)

@@ -8,6 +8,7 @@ from sqlalchemy.orm import selectinload
 from sqlalchemy.orm.attributes import set_committed_value
 
 from app.modules.audit.application.audit_log_service import log_audit_event
+from app.modules.catalog.application.brand_service import BrandService
 from app.modules.catalog.contracts.color_group import ColorGroupOut, ColorGroupUpsert
 from app.modules.catalog.domain.color_group import ColorGroup, ColorGroupColor
 from app.modules.catalog.domain.vehicle import Vehicle
@@ -60,6 +61,7 @@ class ColorGroupService:
         brand = self._normalize_required_text(data.brand, "品牌")
         name = self._normalize_required_text(data.name, "颜色组名称")
         colors = self._normalize_colors(data.colors)
+        brand = await self._brand_service().ensure_active_brand(brand)
         await self._ensure_name_unique(brand, name)
 
         group = ColorGroup(owner_user_id=self.owner_user_id, brand=brand, name=name)
@@ -94,9 +96,10 @@ class ColorGroupService:
         brand = self._normalize_required_text(data.brand, "品牌")
         name = self._normalize_required_text(data.name, "颜色组名称")
         colors = self._normalize_colors(data.colors)
-        await self._ensure_name_unique(brand, name, exclude_id=group.id)
         if brand != group.brand:
             await self._ensure_brand_mutable(group.id)
+        brand = await self._brand_service().ensure_active_brand(brand)
+        await self._ensure_name_unique(brand, name, exclude_id=group.id)
 
         group.brand = brand
         group.name = name
@@ -189,6 +192,9 @@ class ColorGroupService:
         if result.scalar_one_or_none() is not None:
             raise BadRequestError("该颜色组已被车型使用，不能修改品牌")
 
+    def _brand_service(self) -> BrandService:
+        return BrandService(self.db, self.current_user)
+
     async def _replace_colors(self, group: ColorGroup, colors: list[str]) -> None:
         await self.db.execute(
             delete(ColorGroupColor).where(ColorGroupColor.group_id == group.id)
@@ -209,7 +215,7 @@ class ColorGroupService:
         normalized: list[str] = []
         seen: set[str] = set()
         for value in values:
-            color = cls._normalize_optional_text(value)
+            color = cls.normalize_color_name(value)
             if not color:
                 raise BadRequestError("颜色不能为空")
             if len(color) > 50:
@@ -224,10 +230,29 @@ class ColorGroupService:
         return normalized
 
     @staticmethod
-    def is_valid_color_name(value: str) -> bool:
-        return bool(value) and all("\u4e00" <= char <= "\u9fff" for char in value) and any(
+    def _is_single_color_name(value: str) -> bool:
+        return all("\u4e00" <= char <= "\u9fff" for char in value) and any(
             keyword in value for keyword in COLOR_KEYWORDS
         )
+
+    @classmethod
+    def normalize_color_name(cls, value: str | None) -> str | None:
+        color = cls._normalize_optional_text(value)
+        if color is None:
+            return None
+        color = color.replace("／", "/")
+        if "/" not in color:
+            return color
+        return "/".join(part.strip() for part in color.split("/"))
+
+    @classmethod
+    def is_valid_color_name(cls, value: str) -> bool:
+        if not value:
+            return False
+        if "/" not in value:
+            return cls._is_single_color_name(value)
+        parts = value.split("/")
+        return len(parts) >= 2 and all(part for part in parts)
 
     @staticmethod
     def _normalize_optional_text(value: str | None) -> str | None:

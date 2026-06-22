@@ -34,6 +34,7 @@ const ROUTE_BREADCRUMBS: Array<{ path: string; items: BreadcrumbItem[] }> = [
   { path: "/inventory/vehicles", items: [{ label: "商品信息" }, { label: "整车" }] },
   { path: "/inventory/accessories", items: [{ label: "商品信息" }, { label: "配件" }] },
   { path: "/inventory/batteries", items: [{ label: "商品信息" }, { label: "电瓶" }] },
+  { path: "/reference/brands", items: [{ label: "资料" }, { label: "品牌管理" }] },
   { path: "/reference/color-groups", items: [{ label: "资料" }, { label: "颜色管理" }] },
   { path: "/counterparties", items: [{ label: "资料" }, { label: "往来对象" }] },
   { path: "/stock/warehouses", items: [{ label: "库存" }, { label: "存货仓库" }] },

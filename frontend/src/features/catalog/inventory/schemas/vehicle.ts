@@ -90,7 +90,7 @@ export const vehicleFormSchema = z
         if (!isValidColorName(normalizedColor)) {
           ctx.addIssue({
             code: z.ZodIssueCode.custom,
-            message: "请输入中文颜色名称，例如白色、冰沙绿、冰川蓝",
+            message: "请输入颜色名称，例如白色、冰沙绿、冰沙绿/奶白",
             path: ["skus", index, "color"],
           });
         }

@@ -2,7 +2,7 @@ import uuid
 from datetime import datetime, timezone
 from typing import Literal
 
-from sqlalchemy import and_, case, distinct, func, inspect, or_, select
+from sqlalchemy import and_, case, func, inspect, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
@@ -11,6 +11,7 @@ from app.shared.web.exceptions import BadRequestError, NotFoundError
 from app.modules.procurement.domain.stock_in import StockInOrderItem, VehicleUnit
 from app.modules.identity.domain.user import User
 from app.modules.catalog.domain.vehicle import Vehicle, VehicleSKU, VehicleTypeOrder
+from app.modules.catalog.application.brand_service import BrandService
 from app.modules.catalog.application.color_group_service import ColorGroupService
 from app.modules.catalog.contracts.color_group import ColorGroupUpsert
 from app.modules.catalog.contracts.vehicle import (
@@ -56,7 +57,7 @@ class VehicleService:
     def _ensure_unique_sku_colors(skus: list) -> None:
         seen: dict[str, str] = {}
         for sku in skus:
-            color = (sku.color or "").strip()
+            color = ColorGroupService.normalize_color_name(getattr(sku, "color", None)) or ""
             if not color:
                 continue
             key = color.casefold()
@@ -445,6 +446,9 @@ class VehicleService:
 
     async def create_vehicle(self, data: VehicleCreate) -> VehicleOut:
         product_fields = self._prepare_product_fields(data.model_dump(exclude={"skus"}))
+        product_fields["brand"] = await self._brand_service().ensure_active_brand(
+            product_fields["brand"]
+        )
         model_name_normalized = self._normalize_model_name_key(product_fields["model_name"])
         if product_fields["product_type"] == "整车":
             await self._ensure_vehicle_model_name_unique(model_name_normalized)
@@ -516,7 +520,9 @@ class VehicleService:
         if vehicle.product_type != "整车":
             raise BadRequestError("仅整车支持添加颜色款式")
 
-        normalized_color = self._normalize_required_text(color, "颜色")
+        normalized_color = ColorGroupService.normalize_color_name(color)
+        if not normalized_color:
+            raise BadRequestError("请填写颜色")
         if not ColorGroupService.is_valid_color_name(normalized_color):
             raise BadRequestError(f"“{normalized_color}”不是有效的颜色名称")
 
@@ -573,6 +579,9 @@ class VehicleService:
         }
         merged_fields.update(update_fields)
         prepared_fields = self._prepare_product_fields(merged_fields)
+        prepared_fields["brand"] = await self._brand_service().ensure_active_brand(
+            prepared_fields["brand"]
+        )
         model_name_normalized = self._normalize_model_name_key(prepared_fields["model_name"])
         if prepared_fields["product_type"] == "整车":
             await self._ensure_vehicle_model_name_unique(
@@ -725,11 +734,8 @@ class VehicleService:
         )
 
     async def list_brands(self, product_type: ProductTypeFilter = "整车") -> list[str]:
-        stmt = select(distinct(Vehicle.brand)).where(Vehicle.owner_user_id == self.owner_user_id)
-        if product_type != "全部":
-            stmt = stmt.where(Vehicle.product_type == product_type)
-        result = await self.db.execute(stmt.order_by(Vehicle.brand))
-        return list(result.scalars().all())
+        brands = await self._brand_service().list_brands(status="启用")
+        return [brand.name for brand in brands]
 
     async def list_vehicle_type_orders(self) -> list[VehicleTypeOrderItem]:
         await self._ensure_vehicle_type_orders()
@@ -904,7 +910,7 @@ class VehicleService:
         allowed_colors.update(extra_allowed_colors or set())
         normalized_skus = []
         for sku in skus:
-            color = self._normalize_optional_text(getattr(sku, "color", None))
+            color = ColorGroupService.normalize_color_name(getattr(sku, "color", None))
             if not color:
                 continue
             if color not in allowed_colors:
@@ -1043,6 +1049,9 @@ class VehicleService:
 
     def _company_settings_service(self) -> CompanySettingsService:
         return CompanySettingsService(self.db, self.current_user)
+
+    def _brand_service(self) -> BrandService:
+        return BrandService(self.db, self.current_user)
 
     def _color_group_service(self) -> ColorGroupService:
         return ColorGroupService(self.db, self.current_user)

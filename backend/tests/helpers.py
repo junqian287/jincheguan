@@ -6,6 +6,25 @@ from typing import Any
 from httpx import AsyncClient
 
 
+async def create_brand(client: AsyncClient, name: str, status: str = "启用") -> dict[str, Any]:
+    list_res = await client.get("/api/v1/brands", params={"status": "全部"})
+    assert list_res.status_code == 200
+    brand = next((item for item in list_res.json() if item["name"] == name), None)
+    if brand is None:
+        res = await client.post("/api/v1/brands", json={"name": name})
+        assert res.status_code == 201
+        brand = res.json()
+
+    if brand["status"] != status:
+        update_res = await client.put(
+            f"/api/v1/brands/{brand['id']}",
+            json={"status": status},
+        )
+        assert update_res.status_code == 200
+        brand = update_res.json()
+    return brand
+
+
 async def create_color_group(
     client: AsyncClient,
     colors: list[str],
@@ -24,6 +43,7 @@ async def create_color_group(
         seen.add(key)
         normalized_colors.append(normalized)
 
+    await create_brand(client, brand)
     res = await client.post(
         "/api/v1/color-groups",
         json={

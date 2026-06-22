@@ -29,6 +29,7 @@ import {
   useUploadVehicleImage,
   useBrands,
 } from "@/features/catalog/inventory/hooks/useVehicles";
+import { useCreateCatalogBrand } from "@/features/catalog/brands/hooks/useBrands";
 
 interface VehicleDrawerProps {
   open: boolean;
@@ -1554,6 +1555,7 @@ function BrandCombobox({
   hasError: boolean;
 }) {
   const { data: allBrands = [] } = useBrands("全部");
+  const createBrandMutation = useCreateCatalogBrand();
   const [open, setOpen] = useState(false);
   const [isFiltering, setIsFiltering] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -1564,6 +1566,8 @@ function BrandCombobox({
   const filtered = isFiltering
     ? allBrands.filter((brand) => brand.toLowerCase().includes(normalizedValue))
     : allBrands;
+  const exactMatch = allBrands.some((brand) => brand.toLowerCase() === normalizedValue);
+  const canCreateBrand = Boolean(value.trim()) && !exactMatch;
 
   function updatePosition() {
     if (!inputRef.current) return;
@@ -1585,6 +1589,16 @@ function BrandCombobox({
 
   function handleSelect(brand: string) {
     onChange(brand);
+    setIsFiltering(false);
+    setOpen(false);
+    inputRef.current?.blur();
+  }
+
+  async function handleCreateBrand() {
+    const name = value.trim();
+    if (!name || createBrandMutation.isPending) return;
+    const created = await createBrandMutation.mutateAsync({ name });
+    onChange(created.name);
     setIsFiltering(false);
     setOpen(false);
     inputRef.current?.blur();
@@ -1655,7 +1669,7 @@ function BrandCombobox({
         style={{ color: "var(--color-ink-faint)" }}
       />
 
-      {open && filtered.length > 0 && createPortal(
+      {open && (filtered.length > 0 || canCreateBrand) && createPortal(
         <div
           ref={panelRef}
           style={{
@@ -1667,6 +1681,20 @@ function BrandCombobox({
           }}
           className="py-1 overflow-hidden"
         >
+          {canCreateBrand ? (
+            <button
+              type="button"
+              onMouseDown={(event) => {
+                event.preventDefault();
+                void handleCreateBrand();
+              }}
+              className="flex w-full items-center gap-2 px-3 py-2 text-left text-[13px] transition-colors"
+              style={{ color: "var(--color-accent)" }}
+            >
+              {createBrandMutation.isPending ? <Loader2 size={13} className="animate-spin" /> : <Plus size={13} />}
+              新建品牌“{value.trim()}”
+            </button>
+          ) : null}
           {filtered.map((brand) => {
             const isActive = brand === value;
             return (

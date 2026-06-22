@@ -9,7 +9,7 @@ from app.shared.security.security import create_access_token, get_password_hash
 from app.main import app
 from app.modules.identity.domain.user import User
 from app.modules.catalog.contracts.vehicle import VEHICLE_TYPE_OPTIONS
-from tests.helpers import with_color_group
+from tests.helpers import create_brand, with_color_group
 
 TEST_DB_URL = "sqlite+aiosqlite:///:memory:"
 
@@ -58,6 +58,41 @@ async def client(db_session: AsyncSession):
 
 
 @pytest.mark.asyncio
+async def test_create_vehicle_requires_active_brand(client: AsyncClient):
+    missing_brand_res = await client.post(
+        "/api/v1/vehicles",
+        json={
+            "product_type": "电池",
+            "brand": "未建商品品牌",
+            "battery_spec": "48V20Ah",
+            "status": "在售",
+        },
+    )
+    assert missing_brand_res.status_code == 400
+    assert "品牌不存在" in missing_brand_res.json()["detail"]
+
+    brand_res = await client.post("/api/v1/brands", json={"name": "停用商品品牌"})
+    assert brand_res.status_code == 201
+    disabled_res = await client.put(
+        f"/api/v1/brands/{brand_res.json()['id']}",
+        json={"status": "停用"},
+    )
+    assert disabled_res.status_code == 200
+
+    disabled_brand_res = await client.post(
+        "/api/v1/vehicles",
+        json={
+            "product_type": "电池",
+            "brand": "停用商品品牌",
+            "battery_spec": "60V20Ah",
+            "status": "在售",
+        },
+    )
+    assert disabled_brand_res.status_code == 400
+    assert "品牌已停用" in disabled_brand_res.json()["detail"]
+
+
+@pytest.mark.asyncio
 async def test_create_vehicle(client: AsyncClient):
     payload = {
         "brand": "金彭",
@@ -81,6 +116,8 @@ async def test_create_vehicle(client: AsyncClient):
 
 @pytest.mark.asyncio
 async def test_create_battery_product(client: AsyncClient):
+    await create_brand(client, "天能")
+
     payload = {
         "product_type": "电池",
         "brand": "天能",
@@ -109,6 +146,8 @@ async def test_create_battery_product(client: AsyncClient):
 
 @pytest.mark.asyncio
 async def test_create_accessory_product(client: AsyncClient):
+    await create_brand(client, "金彭")
+
     payload = {
         "product_type": "配件",
         "brand": "金彭",
@@ -145,6 +184,8 @@ async def test_filter_by_brand(client: AsyncClient):
 
 @pytest.mark.asyncio
 async def test_list_products_can_include_all_product_types(client: AsyncClient):
+    await create_brand(client, "超威")
+
     vehicle_payload = {
         "brand": "宗申",
         "model_name": "畅行版",

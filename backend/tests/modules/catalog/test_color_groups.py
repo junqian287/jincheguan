@@ -1,9 +1,39 @@
 import pytest
 from httpx import AsyncClient
 
+from tests.helpers import create_brand
+
+
+@pytest.mark.asyncio
+async def test_color_group_requires_active_brand(client: AsyncClient):
+    missing_brand_res = await client.post(
+        "/api/v1/color-groups",
+        json={"brand": "未建颜色品牌", "name": "颜色组", "colors": ["白色"]},
+    )
+    assert missing_brand_res.status_code == 400
+    assert "品牌不存在" in missing_brand_res.json()["detail"]
+
+    brand_res = await client.post("/api/v1/brands", json={"name": "停用颜色品牌"})
+    assert brand_res.status_code == 201
+    disabled_res = await client.put(
+        f"/api/v1/brands/{brand_res.json()['id']}",
+        json={"status": "停用"},
+    )
+    assert disabled_res.status_code == 200
+
+    disabled_brand_res = await client.post(
+        "/api/v1/color-groups",
+        json={"brand": "停用颜色品牌", "name": "颜色组", "colors": ["白色"]},
+    )
+    assert disabled_brand_res.status_code == 400
+    assert "品牌已停用" in disabled_brand_res.json()["detail"]
+
 
 @pytest.mark.asyncio
 async def test_color_group_crud_and_validation(client: AsyncClient):
+    await create_brand(client, "金彭")
+    await create_brand(client, "宗申")
+
     create_res = await client.post(
         "/api/v1/color-groups",
         json={"brand": "金彭", "name": "休闲车颜色组", "colors": ["白色", "冰川蓝"]},
@@ -20,6 +50,52 @@ async def test_color_group_crud_and_validation(client: AsyncClient):
     )
     assert empty_colors_res.status_code == 201
     assert empty_colors_res.json()["colors"] == []
+
+    dual_tone_res = await client.post(
+        "/api/v1/color-groups",
+        json={
+            "brand": "金彭",
+            "name": "套色颜色组",
+            "colors": ["冰沙绿/奶白", "普通款/豪华版"],
+        },
+    )
+    assert dual_tone_res.status_code == 201
+    assert dual_tone_res.json()["colors"] == ["冰沙绿/奶白", "普通款/豪华版"]
+
+    full_width_slash_res = await client.post(
+        "/api/v1/color-groups",
+        json={
+            "brand": "金彭",
+            "name": "全角套色颜色组",
+            "colors": ["冰沙绿／奶白", "冰沙绿 / 中国红"],
+        },
+    )
+    assert full_width_slash_res.status_code == 201
+    assert full_width_slash_res.json()["colors"] == ["冰沙绿/奶白", "冰沙绿/中国红"]
+
+    duplicate_dual_tone_res = await client.post(
+        "/api/v1/color-groups",
+        json={
+            "brand": "金彭",
+            "name": "重复套色颜色组",
+            "colors": ["冰沙绿/奶白", "冰沙绿／奶白"],
+        },
+    )
+    assert duplicate_dual_tone_res.status_code == 400
+    assert "颜色重复" in duplicate_dual_tone_res.json()["detail"]
+
+    malformed_dual_tone_cases = ["冰沙绿/", "/奶白", "冰沙绿//奶白"]
+    for index, color in enumerate(malformed_dual_tone_cases):
+        malformed_res = await client.post(
+            "/api/v1/color-groups",
+            json={
+                "brand": "金彭",
+                "name": f"非法套色颜色组{index}",
+                "colors": [color],
+            },
+        )
+        assert malformed_res.status_code == 400
+        assert "不是有效的颜色名称" in malformed_res.json()["detail"]
 
     duplicate_name_res = await client.post(
         "/api/v1/color-groups",
@@ -79,6 +155,9 @@ async def test_color_group_crud_and_validation(client: AsyncClient):
 
 @pytest.mark.asyncio
 async def test_vehicle_colors_must_come_from_selected_group(client: AsyncClient):
+    await create_brand(client, "金彭")
+    await create_brand(client, "宗申")
+
     group_res = await client.post(
         "/api/v1/color-groups",
         json={"brand": "金彭", "name": "三开颜色组", "colors": ["白色", "冰川蓝"]},
@@ -193,7 +272,36 @@ async def test_vehicle_colors_must_come_from_selected_group(client: AsyncClient)
 
 
 @pytest.mark.asyncio
+async def test_vehicle_sku_accepts_normalized_dual_tone_color(client: AsyncClient):
+    await create_brand(client, "金彭")
+
+    group_res = await client.post(
+        "/api/v1/color-groups",
+        json={"brand": "金彭", "name": "套色车颜色组", "colors": ["冰沙绿/奶白"]},
+    )
+    assert group_res.status_code == 201
+    group = group_res.json()
+
+    vehicle_res = await client.post(
+        "/api/v1/vehicles",
+        json={
+            "product_type": "整车",
+            "brand": "金彭",
+            "model_name": "套色测试车",
+            "vehicle_category": "三轮车",
+            "vehicle_type": "三开",
+            "color_group_id": group["id"],
+            "skus": [{"color": "冰沙绿／奶白"}],
+        },
+    )
+    assert vehicle_res.status_code == 201
+    assert vehicle_res.json()["skus"][0]["color"] == "冰沙绿/奶白"
+
+
+@pytest.mark.asyncio
 async def test_vehicle_color_group_change_revalidates_existing_skus(client: AsyncClient):
+    await create_brand(client, "金彭")
+
     group_a_res = await client.post(
         "/api/v1/color-groups",
         json={"brand": "金彭", "name": "原颜色组", "colors": ["白色", "冰川蓝"]},
@@ -249,6 +357,8 @@ async def test_vehicle_color_group_change_revalidates_existing_skus(client: Asyn
 
 @pytest.mark.asyncio
 async def test_color_groups_are_isolated_by_company_scope(client: AsyncClient):
+    await create_brand(client, "金彭")
+
     group_res = await client.post(
         "/api/v1/color-groups",
         json={"brand": "金彭", "name": "公司A颜色组", "colors": ["白色"]},

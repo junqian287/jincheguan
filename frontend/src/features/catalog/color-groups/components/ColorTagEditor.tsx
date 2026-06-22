@@ -33,7 +33,7 @@ export function addColorToList(colors: string[], rawValue: string): AddColorResu
   }
 
   if (!isValidColorName(color)) {
-    return { ok: false, error: "请输入中文颜色名称，例如白色、冰沙绿、冰川蓝" };
+    return { ok: false, error: "请输入颜色名称，例如白色、冰沙绿、冰沙绿/奶白" };
   }
 
   if (colors.some((item) => item.toLocaleLowerCase() === color.toLocaleLowerCase())) {

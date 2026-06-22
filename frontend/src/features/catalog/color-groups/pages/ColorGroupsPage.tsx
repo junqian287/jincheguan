@@ -23,7 +23,10 @@ import type {
 } from "@/features/catalog/color-groups/types/color-group";
 import { ColorTagEditor } from "@/features/catalog/color-groups/components/ColorTagEditor";
 import { setAssistantPageContextOverride } from "@/features/assistant/lib/pageContext";
-import { useBrands } from "@/features/catalog/inventory/hooks/useVehicles";
+import {
+  useCatalogBrands,
+  useCreateCatalogBrand,
+} from "@/features/catalog/brands/hooks/useBrands";
 import { cn } from "@/shared/lib/utils";
 import { usePersistentPageState } from "@/shared/layout/hooks/usePersistentPageState";
 import { PortalDropdown } from "@/shared/ui";
@@ -39,13 +42,15 @@ export function ColorGroupsPage() {
 
   const { data: groups = [], isLoading, isError } = useColorGroups();
   const {
-    data: brandOptions = [],
+    data: brands = [],
     isLoading: isBrandsLoading,
     isError: isBrandsError,
-  } = useBrands("全部");
+  } = useCatalogBrands();
+  const brandOptions = brands.map((item) => item.name);
   const createMutation = useCreateColorGroup();
   const updateMutation = useUpdateColorGroup();
   const deleteMutation = useDeleteColorGroup();
+  const createBrandMutation = useCreateCatalogBrand();
 
   const filteredGroups = useMemo(() => {
     const keyword = search.trim().toLocaleLowerCase();
@@ -179,7 +184,12 @@ export function ColorGroupsPage() {
         brandOptions={brandOptions}
         brandsLoading={isBrandsLoading}
         brandsError={isBrandsError}
+        creatingBrand={createBrandMutation.isPending}
         onClose={() => setDialog({ open: false, group: null })}
+        onCreateBrand={async (name) => {
+          const created = await createBrandMutation.mutateAsync({ name });
+          return created.name;
+        }}
         onSubmit={handleSubmit}
       />
     </div>
@@ -252,7 +262,9 @@ function ColorGroupDialog({
   brandOptions,
   brandsLoading,
   brandsError,
+  creatingBrand,
   onClose,
+  onCreateBrand,
   onSubmit,
 }: {
   open: boolean;
@@ -261,7 +273,9 @@ function ColorGroupDialog({
   brandOptions: string[];
   brandsLoading: boolean;
   brandsError: boolean;
+  creatingBrand: boolean;
   onClose: () => void;
+  onCreateBrand: (name: string) => Promise<string>;
   onSubmit: (payload: ColorGroupPayload) => Promise<void>;
 }) {
   const [name, setName] = useState(group?.name ?? "");
@@ -321,6 +335,15 @@ function ColorGroupDialog({
     });
   }
 
+  async function handleCreateBrand() {
+    const input = window.prompt("输入品牌名称");
+    const normalized = input?.trim();
+    if (!normalized) return;
+    const createdName = await onCreateBrand(normalized);
+    setBrand(createdName);
+    setError(null);
+  }
+
   return (
     <div
       className="fixed inset-0 z-50 overflow-y-auto px-4 py-6 animate-fade-in"
@@ -366,30 +389,43 @@ function ColorGroupDialog({
 
           <div className="space-y-5 overflow-auto px-6 py-5">
             <Field label="品牌">
-              <PortalDropdown
-                value={brand}
-                onChange={(value) => {
-                  setBrand(value);
-                  if (error) setError(null);
-                }}
-                disabled={brandsLoading || brandsError || selectableBrands.length === 0}
-                placeholder={
-                  brandsLoading
-                    ? "品牌加载中"
-                    : selectableBrands.length > 0
-                      ? "请选择品牌"
-                      : "暂无可选品牌"
-                }
-                options={selectableBrands.map((option) => ({
-                  value: option,
-                  label: option,
-                }))}
-                className={cn(
-                  "input-ink w-full",
-                  (brandsLoading || brandsError || selectableBrands.length === 0) &&
-                    "cursor-not-allowed opacity-60"
-                )}
-              />
+              <div className="flex gap-2">
+                <div className="min-w-0 flex-1">
+                  <PortalDropdown
+                    value={brand}
+                    onChange={(value) => {
+                      setBrand(value);
+                      if (error) setError(null);
+                    }}
+                    disabled={brandsLoading || brandsError || selectableBrands.length === 0}
+                    placeholder={
+                      brandsLoading
+                        ? "品牌加载中"
+                        : selectableBrands.length > 0
+                          ? "请选择品牌"
+                          : "暂无可选品牌"
+                    }
+                    options={selectableBrands.map((option) => ({
+                      value: option,
+                      label: option,
+                    }))}
+                    className={cn(
+                      "input-ink w-full",
+                      (brandsLoading || brandsError || selectableBrands.length === 0) &&
+                        "cursor-not-allowed opacity-60"
+                    )}
+                  />
+                </div>
+                <button
+                  type="button"
+                  onClick={() => void handleCreateBrand()}
+                  disabled={creatingBrand}
+                  className="btn-outline flex-shrink-0 px-3"
+                >
+                  <Plus size={14} />
+                  新建品牌
+                </button>
+              </div>
             </Field>
 
             <Field label="颜色组名称">

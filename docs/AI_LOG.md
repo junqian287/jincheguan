@@ -179,3 +179,27 @@
 - 关键文件：`frontend/src/features/assistant/lib/greeting.test.ts`
 - 验证：先在 `frontend/` 用 `TZ=UTC npm test -- --test-name-pattern='getAssistantTimeGreeting'` 复现失败，再运行 `TZ=UTC npm test`、`npm run lint`、`npm run build`；另运行 `cd admin-frontend && npm run build`、`cd backend && .venv/bin/python -m pytest`。
 - 遗留：尚未推送到 GitHub 触发新的 CI；推送后需确认 `Deploy Aliyun Production` 重新执行并成功。
+
+## 2026-06-22 14:49 +08:00
+
+- 范围：catalog 品牌主数据 / 颜色组与商品品牌流程
+- 做了什么：新增 `catalog_brands` 品牌主数据、品牌 API、品牌管理页面和资料导航入口；颜色组与商品写入改为校验启用品牌；旧 `/vehicles/brands` 改读品牌主数据；品牌改名同步当前商品与颜色组，历史单据品牌快照不改。
+- 关键文件：`backend/app/modules/catalog/application/brand_service.py`、`backend/alembic/versions/0077_add_catalog_brands.py`、`frontend/src/features/catalog/brands/pages/BrandsPage.tsx`、`frontend/src/features/catalog/color-groups/pages/ColorGroupsPage.tsx`、`frontend/src/features/catalog/inventory/components/VehicleDrawer.tsx`
+- 验证：运行 `cd backend && .venv/bin/python -m pytest tests/modules/catalog/test_brands.py tests/modules/catalog/test_color_groups.py tests/modules/catalog/test_vehicles.py -q`、`cd backend && .venv/bin/python -m pytest tests/shared/migrations/test_alembic_revisions.py -q`、`cd backend && .venv/bin/python -m pytest tests/bootstrap/test_application.py -q`、`cd frontend && npm run lint`。
+- 遗留：`tests/shared/migrations/test_postgres_alembic_upgrade.py` 在当前环境跳过；未做浏览器截图验证品牌管理页面。
+
+## 2026-06-22 16:00 +08:00
+
+- 范围：catalog 颜色组套色校验方案
+- 做了什么：制定 `xxx/xxx` 套色颜色名修复计划，明确只做结构校验、全角斜杠规范化、整车 SKU 同步规范化和后端/前端测试范围。
+- 关键文件：`docs/superpowers/plans/2026-06-22-dual-tone-color-validation.md`
+- 验证：仅制定计划，未执行代码修改和测试。
+- 遗留：待按计划实施并运行验收测试。
+
+## 2026-06-22 16:04 +08:00
+
+- 范围：catalog 颜色组套色校验
+- 做了什么：支持 `xxx/xxx` 和 `xxx／xxx` 套色颜色名，保存时统一成半角 `/`；整车 SKU 颜色同步使用规范化逻辑，避免全角斜杠和空格导致颜色组匹配失败。
+- 关键文件：`backend/app/modules/catalog/application/color_group_service.py`、`backend/app/modules/catalog/application/vehicle_service.py`、`frontend/src/features/catalog/color-groups/lib/colorValidation.ts`、`frontend/src/features/catalog/color-groups/components/ColorTagEditor.tsx`
+- 验证：运行 `cd backend && .venv/bin/python -m pytest tests/modules/catalog/test_brands.py tests/modules/catalog/test_color_groups.py tests/modules/catalog/test_vehicles.py -q`、`cd frontend && npm run test -- --test-name-pattern='color'`、`cd frontend && npm run lint`、`git diff --check`。
+- 遗留：本轮不做颜色语义识别，符合 `xxx/xxx` 结构的文本都会作为套色通过。

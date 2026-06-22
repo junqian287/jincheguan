@@ -20,6 +20,7 @@ import {
   Wrench,
   Database,
   Palette,
+  Tags,
   TrendingUp,
 } from "lucide-react";
 
@@ -78,6 +79,7 @@ export const REFERENCE_GROUP = {
   label: "资料",
   icon: Database,
   children: [
+    { href: "/reference/brands", label: "品牌管理", icon: Tags },
     { href: "/reference/color-groups", label: "颜色管理", icon: Palette },
     { href: "/counterparties", label: "往来对象", icon: Users },
   ],
