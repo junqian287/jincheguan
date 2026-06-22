@@ -12,6 +12,7 @@
 - `CORS_ORIGINS`：生产环境不要保留 `localhost/127.0.0.1`
 - `SENTRY_DSN`：启用异常上报时配置
 - `SQL_SLOW_QUERY_THRESHOLD_MS`：慢查询阈值，默认 `200`
+- `API_SLOW_REQUEST_THRESHOLD_MS`：API 请求耗时日志阈值，默认 `500`
 
 后端启动时会做基础校验：
 
@@ -64,11 +65,12 @@ backend/.venv/bin/python scripts/reset_user_password.py --user-id 4d7db27f-1fcb-
 
 ## 慢查询日志
 
-后端已经在 SQLAlchemy 引擎层打开慢查询日志。
+后端已经在 SQLAlchemy 引擎层打开慢查询日志，并在 FastAPI 中记录超过阈值的 API 请求耗时。
 
 - 超过 `SQL_SLOW_QUERY_THRESHOLD_MS` 的 SQL 会打印 `slow_query`
 - 日志包含执行耗时、阈值、`rowcount`、是否批量执行、归一化后的 SQL 语句
 - 默认只记 SQL 模板，不展开参数，避免把敏感值直接打到日志里
+- 超过 `API_SLOW_REQUEST_THRESHOLD_MS` 的接口会打印 `api_request`，包含方法、路径、状态码和耗时
 
 建议：
 
@@ -193,7 +195,7 @@ COS_BACKUP_PREFIX=jincheguan/production/backups
 ./scripts/check_backups.sh
 ```
 
-这个脚本会检查最新 PostgreSQL / MinIO 备份是否存在、是否过期，并校验 PostgreSQL 备份的 `.sha256`。MinIO 检查仅适用于旧自托管环境。
+这个脚本会检查最新 PostgreSQL 备份是否存在、是否过期，并校验 PostgreSQL 备份的 `.sha256`。MinIO 检查仅适用于旧自托管环境：默认 `CHECK_MINIO_BACKUPS=auto`，在 `AUDIT_DEPLOYMENT_MODE=self-hosted` 或已存在 `minio-*.tar.gz` 时检查；阿里云 OSS 部署会输出 `minio_backup_skipped=1`。
 
 ## 推荐巡检项
 

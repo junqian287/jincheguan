@@ -64,6 +64,9 @@ export const ROLE_DESCRIPTIONS: Record<UserRole, string> = {
 };
 
 const PATH_PERMISSION_RULES: Array<{ prefix: string; permission: PermissionCode }> = [
+  { prefix: "/dashboard", permission: "finance.manage" },
+  { prefix: "/assistant/runs", permission: "audit.view" },
+  { prefix: "/assistant/knowledge", permission: "business_settings.manage" },
   { prefix: "/system-users", permission: "users.manage" },
   { prefix: "/settings/business", permission: "business_settings.manage" },
   { prefix: "/settings/warehouses", permission: "warehouses.manage" },

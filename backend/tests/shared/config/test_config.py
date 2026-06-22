@@ -15,6 +15,7 @@ def test_development_defaults_are_valid():
     settings = Settings()
     assert settings.ENVIRONMENT == "development"
     assert settings.LOG_LEVEL == "INFO"
+    assert settings.API_SLOW_REQUEST_THRESHOLD_MS == 500
 
 
 def test_production_requires_strong_secret_key():
@@ -43,6 +44,11 @@ def test_production_rejects_localhost_cors():
             AUTH_COOKIE_SECURE=True,
             CORS_ORIGINS=["http://localhost:3000"],
         )
+
+
+def test_production_rejects_http_cors_origin():
+    with pytest.raises(ValidationError, match="CORS_ORIGINS"):
+        Settings(**_production_kwargs(CORS_ORIGINS=["http://erp.example.com"]))
 
 
 def _production_kwargs(**overrides) -> dict:
@@ -159,3 +165,19 @@ def test_production_requires_pii_fernet_keys(monkeypatch: pytest.MonkeyPatch):
 def test_invalid_pii_fernet_key_rejected():
     with pytest.raises(ValidationError):
         Settings(PII_FERNET_KEYS="not-a-valid-fernet-key")
+
+
+def test_public_staging_rejects_weak_production_like_configuration():
+    with pytest.raises(ValidationError, match="public staging"):
+        Settings(
+            ENVIRONMENT="staging",
+            CORS_ORIGINS=["https://staging.jincheguan.example.com"],
+            SECRET_KEY="change_me_in_production",
+            AUTH_COOKIE_SECURE=False,
+            AUTH_PROVIDER="local",
+        )
+
+
+def test_public_staging_rejects_http_cors_origin():
+    with pytest.raises(ValidationError, match="CORS_ORIGINS"):
+        Settings(**_production_kwargs(ENVIRONMENT="staging", CORS_ORIGINS=["http://staging.example.com"]))

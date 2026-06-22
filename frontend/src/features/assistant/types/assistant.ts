@@ -279,13 +279,11 @@ export type AssistantEditableDraftStatus =
 
 export interface AssistantStockInDraftRowPatch {
   row_index: number;
-  model_name?: string | null;
-  brand?: string | null;
-  color?: string | null;
   frame_number?: string | null;
-  vehicle_category?: "两轮车" | "三轮车" | null;
-  vehicle_type?: "休闲" | "三开" | "半棚" | "全棚" | null;
   unit_cost?: number | null;
+  selected_vehicle_id?: string | null;
+  corrected_color?: string | null;
+  add_missing_color?: boolean | null;
 }
 
 export interface AssistantDraftUpdatePayload {

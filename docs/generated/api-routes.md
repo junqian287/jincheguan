@@ -10,6 +10,11 @@
 | PUT | /api/v1/accounts/{account_id} | accounts | update_account | backend/app/modules/finance/api/accounts.py |
 | POST | /api/v1/accounts/{account_id}/adjust | accounts | adjust_account_balance | backend/app/modules/finance/api/accounts.py |
 | GET | /api/v1/accounts/{account_id}/transactions | accounts | list_account_transactions | backend/app/modules/finance/api/accounts.py |
+| GET | /api/v1/assistant/drafts/{draft_id} | assistant | get_assistant_draft | backend/app/modules/assistant/api/stock_in_agent.py |
+| PATCH | /api/v1/assistant/drafts/{draft_id} | assistant | update_assistant_draft | backend/app/modules/assistant/api/stock_in_agent.py |
+| POST | /api/v1/assistant/drafts/{draft_id}/cancel | assistant | cancel_assistant_draft | backend/app/modules/assistant/api/stock_in_agent.py |
+| POST | /api/v1/assistant/drafts/{draft_id}/confirm | assistant | confirm_assistant_draft | backend/app/modules/assistant/api/stock_in_agent.py |
+| POST | /api/v1/assistant/drafts/{draft_id}/validate | assistant | validate_assistant_draft | backend/app/modules/assistant/api/stock_in_agent.py |
 | GET | /api/v1/assistant/knowledge | assistant | list_assistant_knowledge | backend/app/modules/assistant/api/stock_in_agent.py |
 | POST | /api/v1/assistant/knowledge | assistant | upsert_assistant_knowledge | backend/app/modules/assistant/api/stock_in_agent.py |
 | DELETE | /api/v1/assistant/knowledge/{key} | assistant | delete_assistant_knowledge | backend/app/modules/assistant/api/stock_in_agent.py |

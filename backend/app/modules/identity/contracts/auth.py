@@ -9,6 +9,4 @@ class LoginInput(BaseModel):
 
 
 class LoginOut(BaseModel):
-    access_token: str
-    token_type: str = "bearer"
     user: UserOut

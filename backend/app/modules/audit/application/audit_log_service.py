@@ -14,6 +14,7 @@ from app.modules.identity.domain.user import User
 from app.modules.audit.contracts.audit_log import AuditLogListResponse, AuditLogOut
 from app.shared.db.query_utils import count_rows, paginate_scalars
 from app.shared.db.rls import set_rls_context
+from app.shared.security.pii_redaction import redact_embedded_pii
 
 
 _REDACTED = "***"
@@ -128,7 +129,7 @@ def _sanitize_node(value: Any, *, key: str | None = None) -> Any:
         # 基于内容的兜底脱敏（即便字段名变化也能挡住明显的 PII）。
         if _looks_like_pii(value.strip()):
             return _mask_text(value)
-        return value
+        return redact_embedded_pii(value)
 
     return value
 

@@ -29,6 +29,7 @@ import {
 import { CounterpartyQuickCreateDialog } from "@/features/partners";
 import { fetchCounterparties, updateCounterparty } from "@/features/partners/api/counterparties";
 import { setAssistantPageContextOverride } from "@/features/assistant/lib/pageContext";
+import { safeExternalHref } from "@/shared/lib/safe-url";
 import { uploadAttachment } from "@/shared/storage/api/upload";
 import { AccountQuickCreateDialog } from "@/features/finance/components/AccountQuickCreateDialog";
 import type { Account } from "@/features/finance/types/account";
@@ -1960,11 +1961,12 @@ function IdCardUpload({
   disabled: boolean;
   onPick: (file: File) => void | Promise<void>;
 }) {
+  const safeHref = safeExternalHref(url);
   return (
     <div className="flex flex-wrap items-center gap-3">
-      {url ? (
+      {safeHref ? (
         <a
-          href={url}
+          href={safeHref}
           target="_blank"
           rel="noreferrer"
           title="点击查看原图"
@@ -1979,7 +1981,7 @@ function IdCardUpload({
         >
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img
-            src={url}
+            src={safeHref}
             alt="身份证"
             className="h-full w-full object-cover"
             loading="lazy"
@@ -2003,7 +2005,7 @@ function IdCardUpload({
       <label
         className={`btn-outline cursor-pointer text-[12px] ${disabled ? "pointer-events-none opacity-50" : ""}`}
       >
-        {url ? "重新上传" : "上传"}
+        {safeHref ? "重新上传" : "上传"}
         <input
           type="file"
           accept="image/jpeg,image/png,image/webp"

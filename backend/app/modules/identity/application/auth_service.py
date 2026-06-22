@@ -1,6 +1,8 @@
 import uuid
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Annotated
+import logging
 
 from fastapi import Depends, HTTPException, Request, Response, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
@@ -11,7 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.shared.config.settings import settings
 from app.shared.db.database import get_db
 from app.shared.db.rls import set_rls_context, set_rls_context_for_user
-from app.shared.web.exceptions import BadRequestError, NotFoundError
+from app.shared.web.exceptions import BadRequestError, ForbiddenError, NotFoundError
 from app.shared.security.permissions import (
     PermissionCode,
     has_permission,
@@ -49,6 +51,14 @@ from app.modules.identity.application.auth_providers import (
 )
 
 bearer_scheme = HTTPBearer(auto_error=False)
+logger = logging.getLogger(__name__)
+
+
+@dataclass(frozen=True)
+class IssuedLoginSession:
+    response: LoginOut
+    access_token: str
+    session: SupabaseAuthSession | None
 
 
 class AuthService:
@@ -56,10 +66,10 @@ class AuthService:
         self.db = db
 
     async def login(self, data: LoginInput) -> LoginOut:
-        result, _ = await self.login_session(data)
-        return result
+        issued = await self.login_session(data)
+        return issued.response
 
-    async def login_session(self, data: LoginInput) -> tuple[LoginOut, SupabaseAuthSession | None]:
+    async def login_session(self, data: LoginInput) -> IssuedLoginSession:
         normalized = data.username.strip()
         if settings.AUTH_PROVIDER == "supabase":
             session, user = await self._login_with_supabase(normalized, data.password)
@@ -73,16 +83,13 @@ class AuthService:
         user.last_login_at = datetime.now(timezone.utc)
         await self.db.flush()
         await self.db.refresh(user)
-        result = LoginOut(
-            access_token=(
-                session.access_token
-                if session is not None
-                else create_access_token(str(user.id), auth_version=user.auth_version)
-            ),
-            token_type=session.token_type if session is not None else "bearer",
-            user=await self._build_user_out(user),
+        access_token = (
+            session.access_token
+            if session is not None
+            else create_access_token(str(user.id), auth_version=user.auth_version)
         )
-        return result, session
+        result = LoginOut(user=await self._build_user_out(user))
+        return IssuedLoginSession(response=result, access_token=access_token, session=session)
 
     async def get_me(self, user_id: uuid.UUID) -> UserOut:
         return await self._build_user_out(await self._get_user_or_404(user_id))
@@ -139,14 +146,20 @@ class AuthService:
             None if settings.AUTH_PROVIDER == "supabase" else get_password_hash(data.new_password)
         )
         user.auth_version += 1
+        await self._sync_supabase_user_identity(user, sync_phone=False)
         await self.db.flush()
 
     async def logout(self, user_id: uuid.UUID) -> None:
         user = await self._get_user_or_404(user_id)
         user.auth_version += 1
+        if settings.AUTH_PROVIDER == "supabase":
+            try:
+                await self._sync_supabase_user_identity(user, sync_phone=False)
+            except BadRequestError:
+                logger.warning("supabase_auth_version_sync_failed_on_logout", exc_info=True)
         await self.db.flush()
 
-    async def refresh_supabase_session(self, refresh_token: str) -> tuple[LoginOut, SupabaseAuthSession]:
+    async def refresh_supabase_session(self, refresh_token: str) -> IssuedLoginSession:
         if settings.AUTH_PROVIDER != "supabase":
             raise BadRequestError("当前认证模式不支持刷新会话")
         try:
@@ -159,14 +172,17 @@ class AuthService:
             raise BadRequestError("登录用户不存在")
         if user.status != "启用":
             raise BadRequestError("该账号已停用")
+        self._ensure_supabase_auth_version_matches(session.user, user)
         await set_rls_context_for_user(self.db, user)
         await self._ensure_auth_mutation_allowed(user)
         result = LoginOut(
-            access_token=session.access_token,
-            token_type=session.token_type,
             user=await self._build_user_out(user),
         )
-        return result, session
+        return IssuedLoginSession(
+            response=result,
+            access_token=session.access_token,
+            session=session,
+        )
 
     async def sign_out_supabase_session(self, access_token: str | None) -> None:
         if settings.AUTH_PROVIDER != "supabase" or not access_token:
@@ -213,6 +229,7 @@ class AuthService:
         if user is None:
             raise BadRequestError("账号或密码错误")
         await set_rls_context_for_user(self.db, user)
+        self._ensure_supabase_auth_version_matches(session.user, user)
         return session, user
 
     async def _bind_supabase_user(self, user: User, supabase_user: SupabaseAuthUser) -> None:
@@ -262,6 +279,17 @@ class AuthService:
             await provider.update_user_password(user.auth_user_id, data.new_password)
         except AuthProviderError as exc:
             raise BadRequestError("密码更新失败，请稍后重试") from exc
+
+    @staticmethod
+    def _ensure_supabase_auth_version_matches(supabase_user: SupabaseAuthUser, user: User) -> None:
+        metadata = supabase_user.metadata if isinstance(supabase_user.metadata, dict) else {}
+        raw_version = metadata.get("auth_version", 0)
+        try:
+            provider_version = int(raw_version)
+        except (TypeError, ValueError) as exc:
+            raise BadRequestError("登录状态已失效，请重新登录") from exc
+        if provider_version != int(user.auth_version or 0):
+            raise BadRequestError("登录状态已失效，请重新登录")
 
     async def _sync_supabase_user_identity(self, user: User, *, sync_phone: bool) -> None:
         if settings.AUTH_PROVIDER != "supabase" or user.auth_user_id is None:
@@ -497,6 +525,13 @@ async def _get_current_user_from_supabase_token(token: str, db: AsyncSession) ->
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="登录用户不存在")
     if user.status != "启用":
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="该账号已停用")
+    try:
+        AuthService._ensure_supabase_auth_version_matches(supabase_user, user)
+    except BadRequestError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="登录状态已失效，请重新登录",
+        ) from exc
     await set_rls_context_for_user(db, user)
     return user
 
@@ -521,7 +556,7 @@ CurrentActiveUserDep = Annotated[User, Depends(get_current_active_user)]
 
 async def require_super_admin(current_user: CurrentUserDep) -> User:
     if current_user.role != "超级管理员":
-        raise BadRequestError("只有超级管理员可以执行该操作")
+        raise ForbiddenError("只有超级管理员可以执行该操作")
     return current_user
 
 
@@ -530,7 +565,7 @@ SuperAdminDep = Annotated[User, Depends(require_super_admin)]
 
 async def require_platform_admin(current_user: CurrentUserDep) -> User:
     if not current_user.is_platform_admin:
-        raise BadRequestError("只有平台管理员可以执行该操作")
+        raise ForbiddenError("只有平台管理员可以执行该操作")
     return current_user
 
 
@@ -540,7 +575,21 @@ PlatformAdminDep = Annotated[User, Depends(require_platform_admin)]
 def require_permission(permission: PermissionCode):
     async def dependency(current_user: CurrentUserDep) -> User:
         if not has_permission(current_user.permissions, permission):
-            raise BadRequestError("当前账号没有权限执行该操作")
+            raise ForbiddenError()
+        return current_user
+
+    return dependency
+
+
+def require_permissions(*permissions: PermissionCode):
+    async def dependency(current_user: CurrentUserDep) -> User:
+        missing_permissions = [
+            permission
+            for permission in permissions
+            if not has_permission(current_user.permissions, permission)
+        ]
+        if missing_permissions:
+            raise ForbiddenError()
         return current_user
 
     return dependency
@@ -557,3 +606,7 @@ ManageSalesDep = Annotated[User, Depends(require_permission("sales.manage"))]
 ManageInspectionDep = Annotated[User, Depends(require_permission("inspection.manage"))]
 ManageFinanceDep = Annotated[User, Depends(require_permission("finance.manage"))]
 ManageAccountsDep = Annotated[User, Depends(require_permission("accounts.manage"))]
+ManageSalesAndCounterpartiesDep = Annotated[
+    User,
+    Depends(require_permissions("sales.manage", "counterparties.manage")),
+]

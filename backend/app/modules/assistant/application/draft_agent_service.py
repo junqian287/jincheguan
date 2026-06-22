@@ -6285,7 +6285,12 @@ class AssistantDraftAgentService:
         if not frame_numbers:
             return None
         result = await self.db.execute(
-            select(VehicleUnit).where(VehicleUnit.frame_number.in_(frame_numbers))
+            select(VehicleUnit)
+            .join(Vehicle, Vehicle.id == VehicleUnit.vehicle_id)
+            .where(
+                Vehicle.owner_user_id == self.owner_user_id,
+                VehicleUnit.frame_number.in_(frame_numbers),
+            )
         )
         units = list(result.scalars().all())
         units_by_frame = {unit.frame_number: unit for unit in units}
@@ -6319,7 +6324,8 @@ class AssistantDraftAgentService:
     ) -> list[StockOutOrder]:
         if not source_sku_quantities:
             return []
-        stmt = select(VehicleUnit).where(
+        stmt = select(VehicleUnit).join(Vehicle, Vehicle.id == VehicleUnit.vehicle_id).where(
+            Vehicle.owner_user_id == self.owner_user_id,
             VehicleUnit.status == "out_stock",
             VehicleUnit.sku_id.in_(list(source_sku_quantities)),
             VehicleUnit.outbound_order_id.is_not(None),
@@ -6476,7 +6482,9 @@ class AssistantDraftAgentService:
             return {}
         result = await self.db.execute(
             select(VehicleUnit)
+            .join(Vehicle, Vehicle.id == VehicleUnit.vehicle_id)
             .where(
+                Vehicle.owner_user_id == self.owner_user_id,
                 VehicleUnit.outbound_order_id == order_id,
                 VehicleUnit.status == "out_stock",
                 VehicleUnit.sku_id.in_(sku_ids),
@@ -6496,7 +6504,9 @@ class AssistantDraftAgentService:
             return {}
         result = await self.db.execute(
             select(VehicleUnit)
+            .join(Vehicle, Vehicle.id == VehicleUnit.vehicle_id)
             .where(
+                Vehicle.owner_user_id == self.owner_user_id,
                 VehicleUnit.status == "in_stock",
                 VehicleUnit.sku_id.in_(sku_ids),
             )

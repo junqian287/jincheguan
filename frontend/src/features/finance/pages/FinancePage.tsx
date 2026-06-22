@@ -45,6 +45,7 @@ import {
 import { setAssistantPageContextOverride } from "@/features/assistant/lib/pageContext";
 import { useAuth } from "@/shared/auth";
 import { PortalDropdown } from "@/shared/ui";
+import { downloadCsvFile } from "@/shared/lib/csv";
 import { formatPrice } from "@/shared/lib/utils";
 import { usePersistentPageState } from "@/shared/layout/hooks/usePersistentPageState";
 
@@ -102,7 +103,7 @@ function escapeHtml(value: string) {
 }
 
 function downloadStatementCsv(statement: FinancialStatement) {
-  const csv = [
+  downloadCsvFile(`statement-${statement.counterparty_name}-${statement.generated_at.slice(0, 10)}.csv`, [
     [
       "日期",
       "单号",
@@ -114,7 +115,7 @@ function downloadStatementCsv(statement: FinancialStatement) {
       "资金账户",
       "支付方式",
       "关联单据",
-    ].join(","),
+    ],
     ...statement.items.map((item) =>
       [
         formatDate(item.occurred_at),
@@ -129,16 +130,9 @@ function downloadStatementCsv(statement: FinancialStatement) {
         item.related_order_type === "无"
           ? ""
           : `${item.related_order_type} ${item.related_order_no ?? ""}`.trim(),
-      ].join(",")
+      ]
     ),
-  ].join("\n");
-  const blob = new Blob([`\uFEFF${csv}`], { type: "text/csv;charset=utf-8;" });
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement("a");
-  link.href = url;
-  link.download = `statement-${statement.counterparty_name}-${statement.generated_at.slice(0, 10)}.csv`;
-  link.click();
-  URL.revokeObjectURL(url);
+  ]);
 }
 
 function printStatement(statement: FinancialStatement) {
@@ -224,11 +218,11 @@ function printStatement(statement: FinancialStatement) {
 }
 
 function downloadAgingCsv(report: FinancialAging) {
-  const csv = [
-    ["往来单位", "方向", "0-30天", "31-60天", "61-90天", "90+天", "合计", "单据数", "最长账龄", "最近单据日期"].join(","),
+  downloadCsvFile(`aging-${report.counterparty_name ?? "all"}-${report.generated_at.slice(0, 10)}.csv`, [
+    ["往来单位", "方向", "0-30天", "31-60天", "61-90天", "90+天", "合计", "单据数", "最长账龄", "最近单据日期"],
     ...report.items.map((item) =>
       [
-        item.counterparty_name.replaceAll(",", "，"),
+        item.counterparty_name,
         item.entry_type === "收入" ? "应收" : "应付",
         item.current_amount,
         item.days_31_60_amount,
@@ -238,16 +232,9 @@ function downloadAgingCsv(report: FinancialAging) {
         item.record_count,
         item.oldest_days,
         formatDate(item.latest_occurred_at),
-      ].join(",")
+      ]
     ),
-  ].join("\n");
-  const blob = new Blob([`\uFEFF${csv}`], { type: "text/csv;charset=utf-8;" });
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement("a");
-  link.href = url;
-  link.download = `aging-${report.counterparty_name ?? "all"}-${report.generated_at.slice(0, 10)}.csv`;
-  link.click();
-  URL.revokeObjectURL(url);
+  ]);
 }
 
 function printAging(report: FinancialAging) {

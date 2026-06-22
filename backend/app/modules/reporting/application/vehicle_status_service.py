@@ -4,7 +4,7 @@ import uuid
 from datetime import datetime
 from decimal import Decimal
 
-from sqlalchemy import or_, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.modules.finance.domain.finance import FinancialRecord
@@ -31,6 +31,7 @@ from app.modules.reporting.contracts.vehicle_status import (
     VehicleStatusTone,
 )
 from app.modules.sales.domain.stock_out import StockOutOrder
+from app.shared.security.permissions import has_permission
 from app.shared.storage.service import storage_service
 from app.shared.web.exceptions import BadRequestError, NotFoundError
 
@@ -59,10 +60,26 @@ class VehicleStatusService:
         skip: int = 0,
         limit: int = 100,
     ) -> VehicleStatusListResponse:
+        if step is None:
+            total = await self._count_outbound_units(search=search)
+            if total == 0:
+                return VehicleStatusListResponse(total=0, items=[])
+
+            units = await self._load_outbound_units(search=search, skip=skip, limit=limit)
+            if not units:
+                return VehicleStatusListResponse(total=total, items=[])
+            return VehicleStatusListResponse(total=total, items=await self._build_rows(units))
+
         units = await self._load_outbound_units(search=search)
         if not units:
             return VehicleStatusListResponse(total=0, items=[])
 
+        rows = await self._build_rows(units)
+        rows = [row for row in rows if row.current_step_key == step]
+        total = len(rows)
+        return VehicleStatusListResponse(total=total, items=rows[skip : skip + limit])
+
+    async def _build_rows(self, units: list[VehicleUnit]) -> list[VehicleStatusRowOut]:
         order_ids = [unit.outbound_order_id for unit in units if unit.outbound_order_id is not None]
         frame_numbers = [unit.frame_number for unit in units]
         owner_ids = [
@@ -94,12 +111,7 @@ class VehicleStatusService:
             )
             for unit in units
         ]
-
-        if step is not None:
-            rows = [row for row in rows if row.current_step_key == step]
-
-        total = len(rows)
-        return VehicleStatusListResponse(total=total, items=rows[skip : skip + limit])
+        return rows
 
     async def bind_owner_counterparty(
         self,
@@ -124,7 +136,12 @@ class VehicleStatusService:
             owner_counterparty_id=counterparty.id,
         )
 
-    async def _load_outbound_units(self, *, search: str | None) -> list[VehicleUnit]:
+    async def _count_outbound_units(self, *, search: str | None) -> int:
+        stmt = self._build_outbound_units_stmt(search=search).order_by(None)
+        result = await self.db.execute(select(func.count()).select_from(stmt.subquery()))
+        return int(result.scalar_one())
+
+    def _build_outbound_units_stmt(self, *, search: str | None):
         stmt = (
             select(VehicleUnit)
             .join(Vehicle, Vehicle.id == VehicleUnit.vehicle_id)
@@ -144,6 +161,20 @@ class VehicleStatusService:
                     VehicleUnit.outbound_order_no.ilike(like),
                 )
             )
+        return stmt
+
+    async def _load_outbound_units(
+        self,
+        *,
+        search: str | None,
+        skip: int | None = None,
+        limit: int | None = None,
+    ) -> list[VehicleUnit]:
+        stmt = self._build_outbound_units_stmt(search=search)
+        if skip is not None:
+            stmt = stmt.offset(skip)
+        if limit is not None:
+            stmt = stmt.limit(limit)
         result = await self.db.execute(stmt)
         return list(result.scalars().all())
 
@@ -451,6 +482,10 @@ class VehicleStatusService:
         counterparty: Counterparty | None,
     ) -> VehicleStatusProfileContextOut:
         owner_name = (counterparty.name if counterparty is not None else unit.customer_name) or None
+        can_view_sensitive_profile = counterparty is not None and has_permission(
+            self.current_user.permissions,
+            "counterparties.manage",
+        )
         missing: list[str] = []
         if not (owner_name or "").strip():
             missing.append("姓名")
@@ -469,23 +504,23 @@ class VehicleStatusService:
         return VehicleStatusProfileContextOut(
             owner_counterparty_id=counterparty.id if counterparty is not None else unit.owner_counterparty_id,
             owner_name=owner_name,
-            phone=counterparty.phone if counterparty is not None else None,
-            id_card_front_key=counterparty.id_card_front_key if counterparty is not None else None,
+            phone=counterparty.phone if can_view_sensitive_profile else None,
+            id_card_front_key=counterparty.id_card_front_key if can_view_sensitive_profile else None,
             id_card_front_url=(
                 storage_service.resolve_access_url(
                     counterparty.id_card_front_key or counterparty.id_card_front_url,
                     expected_owner_user_id=self.owner_user_id,
                 )
-                if counterparty is not None
+                if can_view_sensitive_profile
                 else None
             ),
-            id_card_back_key=counterparty.id_card_back_key if counterparty is not None else None,
+            id_card_back_key=counterparty.id_card_back_key if can_view_sensitive_profile else None,
             id_card_back_url=(
                 storage_service.resolve_access_url(
                     counterparty.id_card_back_key or counterparty.id_card_back_url,
                     expected_owner_user_id=self.owner_user_id,
                 )
-                if counterparty is not None
+                if can_view_sensitive_profile
                 else None
             ),
             missing_fields=missing,

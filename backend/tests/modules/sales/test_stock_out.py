@@ -4,6 +4,9 @@ from decimal import Decimal
 from httpx import AsyncClient
 from sqlalchemy import select
 
+from app.modules.admin.domain.company_access import CompanyAccess
+from app.modules.identity.domain.user import User
+from app.modules.partners.domain.counterparty import Counterparty
 from app.modules.procurement.domain.stock_in import VehicleUnit
 from app.modules.catalog.domain.vehicle import VehicleSKU
 from tests.helpers import with_color_group
@@ -743,6 +746,77 @@ async def test_confirm_stock_out_accepts_agency_plate_without_counterparty_docs(
     assert res.status_code == 201
     body = res.json()
     assert body["items"][0]["vehicle_unit_inputs"][0]["plate_handling_type"] == "agency"
+
+
+@pytest.mark.asyncio
+async def test_confirm_stock_out_rejects_cross_company_owner_counterparty(
+    client: AsyncClient,
+    db_session,
+):
+    vehicle = await create_vehicle_with_sku(client)
+    account = await create_account(client, name="跨公司车主收款账户")
+    sku_id = vehicle["skus"][0]["id"]
+    frame_numbers = ["L6T00000000000907"]
+    await confirm_stock_in(client, sku_id, frame_numbers)
+
+    foreign_owner_id = uuid.uuid4()
+    foreign_counterparty_id = uuid.uuid4()
+    db_session.add_all(
+        [
+            User(
+                id=foreign_owner_id,
+                username=f"foreign_owner_{foreign_owner_id.hex[:8]}",
+                real_name="外部公司管理员",
+                role="超级管理员",
+                status="启用",
+            ),
+            CompanyAccess(owner_user_id=foreign_owner_id, status="正式"),
+            Counterparty(
+                id=foreign_counterparty_id,
+                owner_user_id=foreign_owner_id,
+                subject_type="个人",
+                name="外部公司车主",
+                roles=["客户"],
+                status="启用",
+            ),
+        ]
+    )
+    await db_session.commit()
+
+    res = await client.post(
+        "/api/v1/stock-out-orders/confirm",
+        json={
+            "outbound_type": "零售",
+            "outbound_at": "2026-04-03T15:30:00Z",
+            "customer_name": "跨公司车主客户",
+            "account_id": account["id"],
+            "handler_name": "陈学文",
+            "items": [
+                {
+                    "sku_id": sku_id,
+                    "quantity": 1,
+                    "unit_price": 4399,
+                    "frame_numbers": frame_numbers,
+                    "vehicle_unit_inputs": [
+                        {
+                            "plate_handling_type": "agency",
+                            "owner_counterparty_id": str(foreign_counterparty_id),
+                        }
+                    ],
+                }
+            ],
+        },
+    )
+    assert res.status_code == 400
+    assert "车主档案" in res.json()["detail"]
+
+    unit = (
+        await db_session.execute(
+            select(VehicleUnit).where(VehicleUnit.frame_number == frame_numbers[0])
+        )
+    ).scalar_one()
+    assert unit.status == "in_stock"
+    assert unit.owner_counterparty_id is None
 
 
 @pytest.mark.asyncio

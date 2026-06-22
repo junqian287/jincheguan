@@ -516,12 +516,14 @@ class SalesExchangeService:
         source_units_by_frame = await lock_vehicle_units_by_frame_numbers(
             self.db,
             source_frame_numbers,
+            owner_user_id=self.owner_user_id,
             status="out_stock",
         )
         target_frame_numbers = [frame for item in order.items for frame in item.to_frame_numbers]
         target_units_by_frame = await lock_vehicle_units_by_frame_numbers(
             self.db,
             target_frame_numbers,
+            owner_user_id=self.owner_user_id,
             status="in_stock",
         )
 
@@ -672,7 +674,12 @@ class SalesExchangeService:
     async def _load_available_units(self, sku_ids: list[uuid.UUID]) -> dict[uuid.UUID, list[VehicleUnit]]:
         result = await self.db.execute(
             select(VehicleUnit)
-            .where(VehicleUnit.sku_id.in_(sku_ids), VehicleUnit.status == "in_stock")
+            .join(Vehicle, Vehicle.id == VehicleUnit.vehicle_id)
+            .where(
+                Vehicle.owner_user_id == self.owner_user_id,
+                VehicleUnit.sku_id.in_(sku_ids),
+                VehicleUnit.status == "in_stock",
+            )
             .order_by(VehicleUnit.inbound_at.asc(), VehicleUnit.frame_number.asc())
         )
         grouped: dict[uuid.UUID, list[VehicleUnit]] = {}
@@ -683,7 +690,11 @@ class SalesExchangeService:
     async def _load_all_available_units_by_sku(self) -> dict[uuid.UUID, list[VehicleUnit]]:
         result = await self.db.execute(
             select(VehicleUnit)
-            .where(VehicleUnit.status == "in_stock")
+            .join(Vehicle, Vehicle.id == VehicleUnit.vehicle_id)
+            .where(
+                Vehicle.owner_user_id == self.owner_user_id,
+                VehicleUnit.status == "in_stock",
+            )
             .order_by(VehicleUnit.inbound_at.asc(), VehicleUnit.frame_number.asc())
         )
         grouped: dict[uuid.UUID, list[VehicleUnit]] = {}
@@ -696,7 +707,12 @@ class SalesExchangeService:
             return {}
         result = await self.db.execute(
             select(VehicleUnit.sku_id, func.count(VehicleUnit.frame_number))
-            .where(VehicleUnit.sku_id.in_(sku_ids), VehicleUnit.status == "in_stock")
+            .join(Vehicle, Vehicle.id == VehicleUnit.vehicle_id)
+            .where(
+                Vehicle.owner_user_id == self.owner_user_id,
+                VehicleUnit.sku_id.in_(sku_ids),
+                VehicleUnit.status == "in_stock",
+            )
             .group_by(VehicleUnit.sku_id)
         )
         return {sku_id: int(count) for sku_id, count in result.all()}
@@ -704,7 +720,14 @@ class SalesExchangeService:
     async def _load_units_by_frame_numbers(self, frame_numbers: list[str]) -> dict[str, VehicleUnit]:
         if not frame_numbers:
             return {}
-        result = await self.db.execute(select(VehicleUnit).where(VehicleUnit.frame_number.in_(frame_numbers)))
+        result = await self.db.execute(
+            select(VehicleUnit)
+            .join(Vehicle, Vehicle.id == VehicleUnit.vehicle_id)
+            .where(
+                Vehicle.owner_user_id == self.owner_user_id,
+                VehicleUnit.frame_number.in_(frame_numbers),
+            )
+        )
         rows = list(result.scalars().all())
         return {row.frame_number: row for row in rows}
 

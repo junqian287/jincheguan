@@ -14,7 +14,7 @@ async def create_staff(
 ) -> dict[str, str]:
     payload = {
         "username": username,
-        "password": "Staff-pass-2024",
+        "password": "Staff-secure-2024",
         "real_name": f"{role}员工",
         "role": role,
         "status": "启用",
@@ -39,13 +39,13 @@ async def test_role_permissions_guard_core_modules(client: AsyncClient):
     sales_allowed = await client.get("/api/v1/stock-out-orders", headers=sales_headers)
     assert sales_allowed.status_code == 200
     sales_denied_accounts = await client.get("/api/v1/accounts", headers=sales_headers)
-    assert sales_denied_accounts.status_code == 400
+    assert sales_denied_accounts.status_code == 403
     assert "没有权限" in sales_denied_accounts.json()["detail"]
 
     finance_allowed = await client.get("/api/v1/financial-records", headers=finance_headers)
     assert finance_allowed.status_code == 200
     finance_denied_sales = await client.get("/api/v1/stock-out-orders", headers=finance_headers)
-    assert finance_denied_sales.status_code == 400
+    assert finance_denied_sales.status_code == 403
     assert "没有权限" in finance_denied_sales.json()["detail"]
 
     warehouse_allowed = await client.get("/api/v1/stock-in-orders", headers=warehouse_headers)
@@ -53,13 +53,13 @@ async def test_role_permissions_guard_core_modules(client: AsyncClient):
     warehouse_denied_counterparties = await client.get(
         "/api/v1/counterparties", headers=warehouse_headers
     )
-    assert warehouse_denied_counterparties.status_code == 400
+    assert warehouse_denied_counterparties.status_code == 403
     assert "没有权限" in warehouse_denied_counterparties.json()["detail"]
 
     warehouse_denied_finance = await client.get(
         "/api/v1/financial-records", headers=warehouse_headers
     )
-    assert warehouse_denied_finance.status_code == 400
+    assert warehouse_denied_finance.status_code == 403
     assert "没有权限" in warehouse_denied_finance.json()["detail"]
 
 
@@ -76,7 +76,7 @@ async def test_custom_permissions_override_role_defaults(client: AsyncClient):
     assert finance_allowed.status_code == 200
 
     sales_denied = await client.get("/api/v1/stock-out-orders", headers=headers)
-    assert sales_denied.status_code == 400
+    assert sales_denied.status_code == 403
     assert "没有权限" in sales_denied.json()["detail"]
 
 
@@ -126,7 +126,7 @@ async def test_upload_permissions_are_scoped_by_purpose(
         data={"purpose": "financial_attachment"},
         files={"file": ("voucher.pdf", b"pdf", "application/pdf")},
     )
-    assert sales_denied_finance.status_code == 400
+    assert sales_denied_finance.status_code == 403
     assert "没有权限" in sales_denied_finance.json()["detail"]
 
     finance_denied_vehicle = await client.post(
@@ -134,7 +134,7 @@ async def test_upload_permissions_are_scoped_by_purpose(
         headers=finance_headers,
         files={"file": ("vehicle.jpg", b"image", "image/jpeg")},
     )
-    assert finance_denied_vehicle.status_code == 400
+    assert finance_denied_vehicle.status_code == 403
     assert "没有权限" in finance_denied_vehicle.json()["detail"]
 
     warehouse_denied_counterparty = await client.post(
@@ -143,7 +143,7 @@ async def test_upload_permissions_are_scoped_by_purpose(
         data={"purpose": "counterparty_attachment"},
         files={"file": ("id-card.jpg", b"image", "image/jpeg")},
     )
-    assert warehouse_denied_counterparty.status_code == 400
+    assert warehouse_denied_counterparty.status_code == 403
     assert "没有权限" in warehouse_denied_counterparty.json()["detail"]
 
 
@@ -181,5 +181,5 @@ async def test_upload_permissions_use_custom_permissions(
         data={"purpose": "counterparty_attachment"},
         files={"file": ("id-card.jpg", b"image", "image/jpeg")},
     )
-    assert counterparty_upload.status_code == 400
+    assert counterparty_upload.status_code == 403
     assert "没有权限" in counterparty_upload.json()["detail"]

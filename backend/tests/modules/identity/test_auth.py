@@ -32,7 +32,11 @@ async def test_default_admin_can_login_and_get_me(unauth_client: AsyncClient):
         json={"username": "admin", "password": "admin123"},
     )
     assert login_res.status_code == 200
-    token = login_res.json()["access_token"]
+    body = login_res.json()
+    assert "access_token" not in body
+    assert "token_type" not in body
+    token = login_res.cookies.get("ev_erp_access_token")
+    assert token
     set_cookie = login_res.headers.get("set-cookie", "")
     assert "ev_erp_access_token=" in set_cookie
     assert "ev_erp_csrf_token=" in set_cookie
@@ -142,6 +146,46 @@ async def test_supabase_bearer_token_maps_to_local_user(
 
 
 @pytest.mark.asyncio
+async def test_supabase_bearer_token_rejects_stale_auth_version(
+    unauth_client: AsyncClient,
+    db_session: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    auth_user_id = uuid.uuid4()
+    local_user = User(
+        id=uuid.uuid4(),
+        auth_user_id=auth_user_id,
+        tenant_id=uuid.uuid4(),
+        username="supabase_stale_version_user",
+        password_hash=None,
+        real_name="Stale 用户",
+        role="店长",
+        status="启用",
+        auth_version=2,
+    )
+    db_session.add(local_user)
+    await db_session.commit()
+
+    async def get_user_for_access_token(self, access_token: str) -> SupabaseAuthUser:
+        return SupabaseAuthUser(
+            id=auth_user_id,
+            email="stale@example.com",
+            metadata={"auth_version": 1},
+        )
+
+    monkeypatch.setattr(settings, "AUTH_PROVIDER", "supabase")
+    monkeypatch.setattr(SupabaseAuthProvider, "get_user_for_access_token", get_user_for_access_token)
+
+    res = await unauth_client.get(
+        "/api/v1/auth/me",
+        headers={"Authorization": "Bearer stale-supabase-access-token"},
+    )
+
+    assert res.status_code == 401
+    assert "登录状态已失效" in res.json()["detail"]
+
+
+@pytest.mark.asyncio
 async def test_supabase_refresh_cookie_issues_new_session(
     unauth_client: AsyncClient,
     db_session: AsyncSession,
@@ -177,8 +221,10 @@ async def test_supabase_refresh_cookie_issues_new_session(
 
     res = await unauth_client.post("/api/v1/auth/refresh")
     assert res.status_code == 200
-    assert res.json()["access_token"] == "new-access-token"
-    assert res.json()["user"]["username"] == "supabase_refresh_user"
+    body = res.json()
+    assert "access_token" not in body
+    assert "token_type" not in body
+    assert body["user"]["username"] == "supabase_refresh_user"
     set_cookie = res.headers.get("set-cookie", "")
     assert "ev_erp_access_token=new-access-token" in set_cookie
     assert "ev_erp_refresh_token=new-refresh-token" in set_cookie
@@ -277,6 +323,7 @@ async def test_supabase_profile_update_syncs_phone_and_metadata(
                 "real_name": "陈经理",
                 "tenant_id": str(DEFAULT_ADMIN_ID),
                 "role": "超级管理员",
+                "auth_version": 0,
             },
         }
     ]
@@ -329,7 +376,8 @@ async def test_login_cookie_can_access_me_and_logout_clears_session(unauth_clien
         json={"username": "admin", "password": "admin123"},
     )
     assert login_res.status_code == 200
-    token = login_res.json()["access_token"]
+    token = login_res.cookies.get("ev_erp_access_token")
+    assert token
 
     me_res = await unauth_client.get("/api/v1/auth/me")
     assert me_res.status_code == 200
@@ -337,6 +385,12 @@ async def test_login_cookie_can_access_me_and_logout_clears_session(unauth_clien
 
     missing_csrf_res = await unauth_client.post("/api/v1/auth/logout")
     assert missing_csrf_res.status_code == 403
+
+    spoofed_bearer_res = await unauth_client.post(
+        "/api/v1/auth/logout",
+        headers={"Authorization": "Bearer anything"},
+    )
+    assert spoofed_bearer_res.status_code == 403
 
     csrf_token = unauth_client.cookies.get("ev_erp_csrf_token")
     assert csrf_token
@@ -433,7 +487,8 @@ async def test_admin_reset_password_invalidates_target_user_token(client: AsyncC
         json={"username": "reset_target", "password": "Reset-target-2024"},
     )
     assert login_res.status_code == 200
-    target_token = login_res.json()["access_token"]
+    target_token = login_res.cookies.get("ev_erp_access_token")
+    assert target_token
     client.cookies.clear()
 
     reset_res = await client.put(

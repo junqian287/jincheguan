@@ -67,7 +67,7 @@ async def test_company_settings_require_business_settings_permission(client: Asy
     manager_headers = {"Authorization": f"Bearer {create_access_token(manager['id'])}"}
 
     res = await client.get("/api/v1/company-settings", headers=manager_headers)
-    assert res.status_code == 400
+    assert res.status_code == 403
     assert "没有权限" in res.json()["detail"]
 
 

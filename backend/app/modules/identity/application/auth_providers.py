@@ -78,6 +78,7 @@ def build_supabase_user_metadata(user: User | None = None, **values: Any) -> dic
                 "real_name": user.real_name,
                 "tenant_id": str(user.company_id),
                 "role": user.role,
+                "auth_version": int(user.auth_version or 0),
             }
         )
     metadata.update({key: value for key, value in values.items() if value is not None})

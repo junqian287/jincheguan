@@ -1,3 +1,4 @@
+import uuid
 from typing import Any, Literal
 
 from pydantic import BaseModel, Field
@@ -33,13 +34,11 @@ class AssistantDraftValidationErrorOut(BaseModel):
 
 class AssistantStockInDraftRowPatch(BaseModel):
     row_index: int
-    model_name: str | None = Field(default=None, max_length=100)
-    brand: str | None = Field(default=None, max_length=50)
-    color: str | None = Field(default=None, max_length=50)
     frame_number: str | None = Field(default=None, max_length=30)
-    vehicle_category: Literal["两轮车", "三轮车"] | None = None
-    vehicle_type: Literal["休闲", "三开", "半棚", "全棚"] | None = None
     unit_cost: float | None = Field(default=None, ge=0)
+    selected_vehicle_id: uuid.UUID | None = None
+    corrected_color: str | None = Field(default=None, max_length=50)
+    add_missing_color: bool | None = None
 
 
 class AssistantDraftUpdateIn(BaseModel):

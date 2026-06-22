@@ -84,6 +84,7 @@ async def test_supabase_create_user_keeps_employee_in_current_tenant(
         assert kwargs["password"] == "Supabase-staff-2024"
         assert kwargs["metadata"]["tenant_id"] == "4d7db27f-1fcb-4a7e-99a8-6a67e3e4c100"
         assert kwargs["metadata"]["role"] == "店长"
+        assert kwargs["metadata"]["auth_version"] == 0
         return SupabaseAuthUser(id=auth_user_id, email=kwargs["email"])
 
     monkeypatch.setattr(settings, "AUTH_PROVIDER", "supabase")
@@ -135,6 +136,7 @@ async def test_supabase_reset_password_updates_auth_user(
     await db_session.flush()
 
     calls: list[tuple[uuid.UUID, str]] = []
+    metadata_calls: list[dict[str, object]] = []
 
     async def update_user_password(
         self,
@@ -144,9 +146,14 @@ async def test_supabase_reset_password_updates_auth_user(
         calls.append((next_auth_user_id, password))
         return SupabaseAuthUser(id=next_auth_user_id, email="reset@example.com")
 
+    async def update_user(self, next_auth_user_id: uuid.UUID, **kwargs) -> SupabaseAuthUser:
+        metadata_calls.append({"auth_user_id": next_auth_user_id, **kwargs})
+        return SupabaseAuthUser(id=next_auth_user_id, email="reset@example.com")
+
     monkeypatch.setattr(settings, "AUTH_PROVIDER", "supabase")
     await _enable_supabase_admin_session(db_session, monkeypatch)
     monkeypatch.setattr(SupabaseAuthProvider, "update_user_password", update_user_password)
+    monkeypatch.setattr(SupabaseAuthProvider, "update_user", update_user)
 
     reset_res = await client.put(
         f"/api/v1/users/{user_id}/reset-password",
@@ -154,6 +161,8 @@ async def test_supabase_reset_password_updates_auth_user(
     )
     assert reset_res.status_code == 204
     assert calls == [(auth_user_id, "Supabase-reset-9876")]
+    assert metadata_calls[0]["auth_user_id"] == auth_user_id
+    assert metadata_calls[0]["metadata"]["auth_version"] == 1
 
 
 @pytest.mark.asyncio
@@ -206,6 +215,7 @@ async def test_supabase_update_user_syncs_phone_and_metadata(
                 "real_name": "Supabase 更新A",
                 "tenant_id": str(DEFAULT_ADMIN_ID),
                 "role": "销售",
+                "auth_version": 0,
             },
         }
     ]
@@ -233,8 +243,42 @@ async def test_create_user_can_override_role_permissions(client: AsyncClient):
     assert finance_res.status_code == 200
 
     sales_res = await client.get("/api/v1/stock-out-orders", headers=headers)
-    assert sales_res.status_code == 400
+    assert sales_res.status_code == 403
     assert "没有权限" in sales_res.json()["detail"]
+
+
+@pytest.mark.asyncio
+async def test_user_manager_cannot_grant_permissions_they_do_not_have(client: AsyncClient):
+    manager_res = await client.post(
+        "/api/v1/users",
+        json={
+            "username": "limited_user_manager",
+            "password": "Limited-manager-2024",
+            "real_name": "有限账号管理员",
+            "role": "店长",
+            "permissions": ["users.manage"],
+            "status": "启用",
+        },
+    )
+    assert manager_res.status_code == 201
+    manager = manager_res.json()
+    headers = {"Authorization": f"Bearer {create_access_token(manager['id'])}"}
+
+    grant_res = await client.post(
+        "/api/v1/users",
+        headers=headers,
+        json={
+            "username": "over_granted_finance",
+            "password": "Over-granted-2024",
+            "real_name": "越权财务",
+            "role": "销售",
+            "permissions": ["finance.manage"],
+            "status": "启用",
+        },
+    )
+
+    assert grant_res.status_code == 400
+    assert "不能分配当前账号不具备的权限" in grant_res.json()["detail"]
 
 
 @pytest.mark.asyncio

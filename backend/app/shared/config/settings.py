@@ -20,6 +20,7 @@ class Settings(BaseSettings):
     # 数据库
     DATABASE_URL: str = "postgresql+asyncpg://erp:erp_secret@localhost:5433/erp_db"
     SQL_SLOW_QUERY_THRESHOLD_MS: int = 200
+    API_SLOW_REQUEST_THRESHOLD_MS: int = 500
 
     # Redis
     REDIS_URL: str = "redis://localhost:6380/0"
@@ -159,29 +160,35 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def validate_production_safety(self) -> "Settings":
-        if self.ENVIRONMENT != "production":
+        public_staging = self.ENVIRONMENT == "staging" and any(
+            _is_public_origin(origin) for origin in self.CORS_ORIGINS
+        )
+        if self.ENVIRONMENT != "production" and not public_staging:
             return self
 
+        safety_context = "production" if self.ENVIRONMENT == "production" else "public staging"
         if self.SECRET_KEY == "change_me_in_production" or len(self.SECRET_KEY.strip()) < 32:
-            raise ValueError("SECRET_KEY must be replaced with a strong value in production")
+            raise ValueError(f"SECRET_KEY must be replaced with a strong value in {safety_context}")
         if not self.AUTH_COOKIE_SECURE:
-            raise ValueError("AUTH_COOKIE_SECURE must be true in production")
+            raise ValueError(f"AUTH_COOKIE_SECURE must be true in {safety_context}")
         if self.AUTH_COOKIE_SAMESITE not in {"lax", "strict"}:
             raise ValueError(
-                "AUTH_COOKIE_SAMESITE must be 'lax' or 'strict' in production"
+                f"AUTH_COOKIE_SAMESITE must be 'lax' or 'strict' in {safety_context}"
             )
         if any("localhost" in origin or "127.0.0.1" in origin for origin in self.CORS_ORIGINS):
-            raise ValueError("CORS_ORIGINS must be set to real domains in production")
+            raise ValueError(f"CORS_ORIGINS must be set to real domains in {safety_context}")
+        if any(origin and not origin.startswith("https://") for origin in self.CORS_ORIGINS):
+            raise ValueError(f"CORS_ORIGINS must use HTTPS origins in {safety_context}")
         if "*" in self.CORS_ORIGINS:
             raise ValueError(
-                "CORS_ORIGINS must not contain '*' in production when allow_credentials is true"
+                f"CORS_ORIGINS must not contain '*' in {safety_context} when allow_credentials is true"
             )
         if self.S3_SECRET_KEY in {"minioadmin", "change_me", ""} or len(self.S3_SECRET_KEY) < 16:
-            raise ValueError("S3_SECRET_KEY must be replaced with a strong value in production")
+            raise ValueError(f"S3_SECRET_KEY must be replaced with a strong value in {safety_context}")
         if self.S3_ACCESS_KEY in {"minioadmin", ""}:
-            raise ValueError("S3_ACCESS_KEY must be replaced in production")
+            raise ValueError(f"S3_ACCESS_KEY must be replaced in {safety_context}")
         if "erp_secret" in self.DATABASE_URL or "minioadmin" in self.DATABASE_URL:
-            raise ValueError("DATABASE_URL must use a non-default password in production")
+            raise ValueError(f"DATABASE_URL must use a non-default password in {safety_context}")
         placeholder_fields = {
             "DATABASE_URL": self.DATABASE_URL,
             "S3_ENDPOINT_URL": self.S3_ENDPOINT_URL,
@@ -201,15 +208,17 @@ class Settings(BaseSettings):
         }
         for field_name, field_value in placeholder_fields.items():
             if _has_template_placeholder(field_value):
-                raise ValueError(f"{field_name} must not contain template placeholders in production")
+                raise ValueError(
+                    f"{field_name} must not contain template placeholders in {safety_context}"
+                )
         if not self.S3_PUBLIC_ENDPOINT_URL.startswith("https://"):
-            raise ValueError("S3_PUBLIC_ENDPOINT_URL must use HTTPS in production")
+            raise ValueError(f"S3_PUBLIC_ENDPOINT_URL must use HTTPS in {safety_context}")
         if not (self.PII_FERNET_KEYS or "").strip():
             raise ValueError(
-                "PII_FERNET_KEYS must be set in production (Fernet key(s) for id card encryption)"
+                f"PII_FERNET_KEYS must be set in {safety_context} (Fernet key(s) for id card encryption)"
             )
         if self.AUTH_PROVIDER != "supabase":
-            raise ValueError("AUTH_PROVIDER must be 'supabase' in production")
+            raise ValueError(f"AUTH_PROVIDER must be 'supabase' in {safety_context}")
         if self.AUTH_PROVIDER == "supabase":
             if not (self.SUPABASE_API_URL or self.SUPABASE_AUTH_URL):
                 raise ValueError("SUPABASE_API_URL or SUPABASE_AUTH_URL must be set for Supabase Auth")
@@ -218,9 +227,11 @@ class Settings(BaseSettings):
             if not self.SUPABASE_SERVICE_ROLE_KEY:
                 raise ValueError("SUPABASE_SERVICE_ROLE_KEY must be set for Supabase Auth")
         if self.PUBLIC_REGISTRATION_ENABLED:
-            raise ValueError("PUBLIC_REGISTRATION_ENABLED must be false in production")
+            raise ValueError(f"PUBLIC_REGISTRATION_ENABLED must be false in {safety_context}")
         if not self.platform_admin_user_id_set():
-            raise ValueError("PLATFORM_ADMIN_USER_IDS must include at least one user id in production")
+            raise ValueError(
+                f"PLATFORM_ADMIN_USER_IDS must include at least one user id in {safety_context}"
+            )
         return self
 
     def platform_admin_user_id_set(self) -> set[uuid.UUID]:
@@ -253,6 +264,20 @@ def _has_template_placeholder(value: object) -> bool:
         return False
     text = str(value)
     return "{{" in text or "}}" in text
+
+
+def _is_public_origin(origin: str) -> bool:
+    normalized = origin.strip().lower()
+    if not normalized:
+        return False
+    if normalized == "*":
+        return True
+    return not (
+        "localhost" in normalized
+        or "127.0.0.1" in normalized
+        or "[::1]" in normalized
+        or "::1" in normalized
+    )
 
 
 settings = Settings()

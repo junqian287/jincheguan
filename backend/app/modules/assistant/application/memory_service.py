@@ -6,7 +6,14 @@ from typing import Any
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm.attributes import set_committed_value
 
+from app.modules.assistant.application.security import (
+    protect_task_context_payload,
+    redact_sensitive_data,
+    redact_sensitive_text,
+    reveal_task_context_payload,
+)
 from app.modules.assistant.contracts.stock_in_agent import AssistantStockInPrepareOut
 from app.modules.assistant.domain.memory import AssistantConversationMessage, AssistantMemory, AssistantTaskContext
 from app.modules.identity.domain.user import User
@@ -124,6 +131,7 @@ class AssistantMemoryService:
         result = await self.db.execute(
             select(AssistantTaskContext).where(
                 AssistantTaskContext.owner_user_id == self.owner_user_id,
+                AssistantTaskContext.created_by_user_id == self.current_user.id,
                 AssistantTaskContext.conversation_id == normalized_conversation_id,
             )
         )
@@ -134,6 +142,7 @@ class AssistantMemoryService:
             await self.db.delete(row)
             await self.db.flush()
             return None
+        set_committed_value(row, "payload", reveal_task_context_payload(row.payload))
         return row
 
     async def save_stock_in_context(
@@ -167,17 +176,18 @@ class AssistantMemoryService:
         if row is None:
             row = AssistantTaskContext(
                 owner_user_id=self.owner_user_id,
+                created_by_user_id=self.current_user.id,
                 conversation_id=normalized_conversation_id,
                 task_type="stock_in",
                 status=status,
-                payload=payload,
+                payload=protect_task_context_payload(payload),
                 expires_at=expires_at,
             )
             self.db.add(row)
             return
         row.task_type = "stock_in"
         row.status = status
-        row.payload = payload
+        row.payload = protect_task_context_payload(payload)
         row.expires_at = expires_at
         row.updated_at = datetime.now(timezone.utc)
 
@@ -198,17 +208,18 @@ class AssistantMemoryService:
         if row is None:
             row = AssistantTaskContext(
                 owner_user_id=self.owner_user_id,
+                created_by_user_id=self.current_user.id,
                 conversation_id=normalized_conversation_id,
                 task_type=task_type,
                 status=status,
-                payload=payload,
+                payload=protect_task_context_payload(payload),
                 expires_at=expires_at,
             )
             self.db.add(row)
             return
         row.task_type = task_type
         row.status = status
-        row.payload = payload
+        row.payload = protect_task_context_payload(payload)
         row.expires_at = expires_at
         row.updated_at = datetime.now(timezone.utc)
 
@@ -233,7 +244,7 @@ class AssistantMemoryService:
         if row is None:
             return
         row.status = status
-        row.payload = {"summary": summary}
+        row.payload = redact_sensitive_data({"summary": summary})
         row.expires_at = datetime.now(timezone.utc) + timedelta(hours=1)
         row.updated_at = datetime.now(timezone.utc)
 
@@ -251,6 +262,7 @@ class AssistantMemoryService:
             select(AssistantConversationMessage)
             .where(
                 AssistantConversationMessage.owner_user_id == self.owner_user_id,
+                AssistantConversationMessage.created_by_user_id == self.current_user.id,
                 AssistantConversationMessage.conversation_id == normalized_conversation_id,
             )
             .order_by(AssistantConversationMessage.created_at.desc(), AssistantConversationMessage.id.desc())
@@ -283,7 +295,7 @@ class AssistantMemoryService:
         if normalized_conversation_id is None:
             return
         normalized_role = role if role in {"user", "assistant"} else "assistant"
-        normalized_content = _normalize_message_content(content)
+        normalized_content = redact_sensitive_text(_normalize_message_content(content))
         if not normalized_content:
             return
         self.db.add(
@@ -294,8 +306,8 @@ class AssistantMemoryService:
                 content=normalized_content,
                 intent=(intent or None),
                 tool_name=(tool_name or None),
-                message_metadata=metadata or {},
-                created_by_user_id=self.current_user.id if normalized_role == "user" else None,
+                message_metadata=redact_sensitive_data(metadata or {}),
+                created_by_user_id=self.current_user.id,
             )
         )
         await self.db.flush()

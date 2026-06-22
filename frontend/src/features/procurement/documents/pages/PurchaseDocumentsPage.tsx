@@ -32,6 +32,7 @@ import {
 } from "@/features/documents/lib/document-output";
 import { usePurchaseDocuments } from "@/features/documents/hooks/useBusinessDocuments";
 import type { BusinessDocumentRow, PurchaseDocumentKind } from "@/features/documents/api/business-documents";
+import { downloadCsvFile } from "@/shared/lib/csv";
 import {
   useConfirmExistingPurchaseExchangeOrder,
   useConfirmNewPurchaseExchangeOrder,
@@ -375,8 +376,8 @@ export default function PurchaseDocumentsPage() {
 
   function exportCurrentPage() {
     if (rows.length === 0) return;
-    const csv = [
-      ["单据类型", "单据编号", "供应商", "明细数", "数量", "金额", "状态", "业务时间"].join(","),
+    downloadCsvFile(`purchase-documents-page-${page + 1}.csv`, [
+      ["单据类型", "单据编号", "供应商", "明细数", "数量", "金额", "状态", "业务时间"],
       ...rows.map((row) =>
         [
           row.document_type_label,
@@ -388,17 +389,8 @@ export default function PurchaseDocumentsPage() {
           row.status,
           formatDateTime(row.business_at),
         ]
-          .map((cell) => `"${String(cell).replace(/"/g, '""')}"`)
-          .join(",")
       ),
-    ].join("\n");
-    const blob = new Blob([`\uFEFF${csv}`], { type: "text/csv;charset=utf-8;" });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = `purchase-documents-page-${page + 1}.csv`;
-    link.click();
-    URL.revokeObjectURL(url);
+    ]);
   }
 
   function openRow(row: BusinessDocumentRow) {

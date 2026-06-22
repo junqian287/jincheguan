@@ -5,7 +5,7 @@ import { createPortal } from "react-dom";
 import { useForm, Controller, useFieldArray, type UseFormRegisterReturn } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import {
-  X, Upload, Zap, Info, Loader2, Layers, DollarSign, ChevronDown, Check, Plus,
+  X, Upload, Zap, Info, Loader2, Layers, DollarSign, ChevronDown, Check, Plus, Palette,
 } from "lucide-react";
 import Image from "next/image";
 import { AccessoryVehiclePickerDialog } from "@/features/catalog/inventory/components/AccessoryVehiclePickerDialog";
@@ -16,8 +16,13 @@ import { PRODUCT_TYPES, VEHICLE_TYPES, VEHICLE_STATUSES } from "@/features/catal
 import type { ProductType, Vehicle, VehicleType } from "@/features/catalog/inventory/types/vehicle";
 import { fetchVehicles } from "@/features/catalog/inventory/api/vehicles";
 import type { ColorGroup } from "@/features/catalog/color-groups/types/color-group";
-import { useColorGroups } from "@/features/catalog/color-groups/hooks/useColorGroups";
+import {
+  useColorGroups,
+  useCreateColorGroup,
+  useUpdateColorGroup,
+} from "@/features/catalog/color-groups/hooks/useColorGroups";
 import { normalizeColor } from "@/features/catalog/color-groups/lib/colorValidation";
+import { ColorTagEditor, mergeColorLists } from "@/features/catalog/color-groups/components/ColorTagEditor";
 import {
   useCreateVehicle,
   useUpdateVehicle,
@@ -32,6 +37,17 @@ interface VehicleDrawerProps {
   vehicleTypes?: VehicleType[];
   defaultProductType?: ProductType;
   lockProductType?: boolean;
+}
+
+type ColorGroupQuickDialogMode = "create" | "append";
+
+type ColorGroupQuickDialogState =
+  | { open: false; mode: ColorGroupQuickDialogMode }
+  | { open: true; mode: ColorGroupQuickDialogMode };
+
+interface ColorGroupQuickDialogSubmit {
+  name?: string;
+  colors: string[];
 }
 
 const EMPTY_SKU = {
@@ -128,6 +144,10 @@ export function VehicleDrawer({
   const coverInputRef = useRef<HTMLInputElement>(null);
   const [coverPreview, setCoverPreview] = useState<string | null>(null);
   const [accessoryVehiclePickerOpen, setAccessoryVehiclePickerOpen] = useState(false);
+  const [colorGroupDialog, setColorGroupDialog] = useState<ColorGroupQuickDialogState>({
+    open: false,
+    mode: "create",
+  });
   // 首次打开后才渲染表单内容，避免 SSR/Hydration 时默认值不一致。
   const [hasOpened, setHasOpened] = useState(false);
   useEffect(() => { if (open) setHasOpened(true); }, [open]);
@@ -135,6 +155,8 @@ export function VehicleDrawer({
   const createMutation = useCreateVehicle();
   const updateMutation = useUpdateVehicle();
   const uploadMutation = useUploadVehicleImage();
+  const createColorGroupMutation = useCreateColorGroup();
+  const updateColorGroupMutation = useUpdateColorGroup();
 
   const {
     register,
@@ -304,7 +326,9 @@ export function VehicleDrawer({
     isSubmitting ||
     createMutation.isPending ||
     updateMutation.isPending ||
-    uploadMutation.isPending;
+    uploadMutation.isPending ||
+    createColorGroupMutation.isPending ||
+    updateColorGroupMutation.isPending;
 
   const watchedCover = watch("image_url");
   const watchedProductType = watch("product_type");
@@ -320,7 +344,11 @@ export function VehicleDrawer({
   const isBatteryProduct = watchedProductType === "电池";
   const isAccessoryProduct = watchedProductType === "配件";
   const shouldLoadColorGroups = isVehicleProduct && open && Boolean(normalizedBrand);
-  const { data: colorGroups = [], isLoading: colorGroupsLoading } = useColorGroups({
+  const {
+    data: colorGroups = [],
+    isLoading: colorGroupsLoading,
+    refetch: refetchColorGroups,
+  } = useColorGroups({
     brand: normalizedBrand,
     enabled: shouldLoadColorGroups,
   });
@@ -338,6 +366,7 @@ export function VehicleDrawer({
   useEffect(() => {
     if (open) return;
     setAccessoryVehiclePickerOpen(false);
+    setColorGroupDialog({ open: false, mode: "create" });
   }, [open]);
 
   const colorGroupOptions = useMemo(
@@ -415,6 +444,51 @@ export function VehicleDrawer({
       return;
     }
     setSelectedColors([...selectedColors, color]);
+  }
+
+  async function handleQuickColorGroupSubmit(payload: ColorGroupQuickDialogSubmit) {
+    if (!normalizedBrand) {
+      throw new Error("先填写品牌");
+    }
+
+    if (colorGroupDialog.mode === "create") {
+      const createdGroup = await createColorGroupMutation.mutateAsync({
+        brand: normalizedBrand,
+        name: payload.name ?? "",
+        colors: payload.colors,
+      });
+      await refetchColorGroups();
+      setValue("color_group_id", createdGroup.id, {
+        shouldDirty: true,
+        shouldValidate: true,
+      });
+      setSelectedColors(createdGroup.colors);
+      clearErrors("color_group_id");
+      clearErrors("skus");
+      return;
+    }
+
+    if (!selectedColorGroup) {
+      throw new Error("请先选择颜色组");
+    }
+
+    const addedColors = payload.colors;
+    const nextGroupColors = mergeColorLists(selectedColorGroup.colors, addedColors);
+    const updatedGroup = await updateColorGroupMutation.mutateAsync({
+      id: selectedColorGroup.id,
+      payload: {
+        brand: selectedColorGroup.brand,
+        name: selectedColorGroup.name,
+        colors: nextGroupColors,
+      },
+    });
+    await refetchColorGroups();
+    setValue("color_group_id", updatedGroup.id, {
+      shouldDirty: true,
+      shouldValidate: true,
+    });
+    setSelectedColors(mergeColorLists(selectedColors, addedColors));
+    clearErrors("skus");
   }
 
   return (
@@ -730,21 +804,38 @@ export function VehicleDrawer({
               </div>
 
               <Field label="颜色组" error={errors.color_group_id?.message}>
-                <PortalDropdown
-                  value={watchedColorGroupId}
-                  onChange={handleColorGroupChange}
-                  options={colorGroupOptions}
-                  placeholder={
-                    !normalizedBrand
-                      ? "先填写品牌"
-                      : colorGroupsLoading
-                        ? "颜色组加载中"
-                        : "选择颜色组"
-                  }
-                  disabled={!normalizedBrand}
-                  loading={colorGroupsLoading}
-                  hasError={!!errors.color_group_id}
-                />
+                <div className="flex gap-2">
+                  <div className="min-w-0 flex-1">
+                    <PortalDropdown
+                      value={watchedColorGroupId}
+                      onChange={handleColorGroupChange}
+                      options={colorGroupOptions}
+                      placeholder={
+                        !normalizedBrand
+                          ? "先填写品牌"
+                          : colorGroupsLoading
+                            ? "颜色组加载中"
+                            : "选择颜色组"
+                      }
+                      disabled={!normalizedBrand}
+                      loading={colorGroupsLoading}
+                      hasError={!!errors.color_group_id}
+                    />
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setColorGroupDialog({ open: true, mode: "create" })}
+                    disabled={!normalizedBrand}
+                    title={!normalizedBrand ? "先填写品牌" : undefined}
+                    className={cn(
+                      "btn-outline flex-shrink-0 px-3",
+                      !normalizedBrand && "cursor-not-allowed opacity-50"
+                    )}
+                  >
+                    <Plus size={14} />
+                    新建颜色组
+                  </button>
+                </div>
               </Field>
 
               <div
@@ -755,6 +846,25 @@ export function VehicleDrawer({
                   backgroundColor: "var(--color-surface)",
                 }}
               >
+                <div className="mb-3 flex items-center justify-between gap-2">
+                  <p className="label-caps" style={{ color: "var(--color-ink)" }}>
+                    组内颜色
+                  </p>
+                  {selectedColorGroup ? (
+                    <button
+                      type="button"
+                      onClick={() => setColorGroupDialog({ open: true, mode: "append" })}
+                      disabled={updateColorGroupMutation.isPending}
+                      className={cn(
+                        "btn-outline px-2.5 py-1.5 text-[12px]",
+                        updateColorGroupMutation.isPending && "cursor-not-allowed opacity-60"
+                      )}
+                    >
+                      <Plus size={13} />
+                      添加颜色
+                    </button>
+                  ) : null}
+                </div>
                 {colorChoices.length > 0 ? (
                   <div className="flex flex-wrap gap-2">
                     {colorChoices.map(({ color, historical }) => (
@@ -828,7 +938,194 @@ export function VehicleDrawer({
           });
         }}
       />
+      <ColorGroupQuickDialog
+        open={colorGroupDialog.open}
+        mode={colorGroupDialog.mode}
+        brand={normalizedBrand}
+        selectedGroup={selectedColorGroup}
+        busy={createColorGroupMutation.isPending || updateColorGroupMutation.isPending}
+        onClose={() => setColorGroupDialog({ open: false, mode: "create" })}
+        onSubmit={handleQuickColorGroupSubmit}
+      />
     </>
+  );
+}
+
+function ColorGroupQuickDialog({
+  open,
+  mode,
+  brand,
+  selectedGroup,
+  busy,
+  onClose,
+  onSubmit,
+}: {
+  open: boolean;
+  mode: ColorGroupQuickDialogMode;
+  brand: string;
+  selectedGroup: ColorGroup | null;
+  busy: boolean;
+  onClose: () => void;
+  onSubmit: (payload: ColorGroupQuickDialogSubmit) => Promise<void>;
+}) {
+  const [name, setName] = useState("");
+  const [colors, setColors] = useState<string[]>([]);
+  const [error, setError] = useState<string | null>(null);
+  const isCreate = mode === "create";
+
+  useEffect(() => {
+    if (!open) return;
+    setName("");
+    setColors([]);
+    setError(null);
+  }, [mode, open, selectedGroup?.id]);
+
+  if (!open) return null;
+
+  async function handleSubmit() {
+    const normalizedName = name.trim();
+
+    if (!brand) {
+      setError("先填写品牌");
+      return;
+    }
+
+    if (isCreate && !normalizedName) {
+      setError("请填写颜色组名称");
+      return;
+    }
+
+    if (!isCreate && !selectedGroup) {
+      setError("请先选择颜色组");
+      return;
+    }
+
+    if (colors.length === 0) {
+      setError("请至少添加一个颜色");
+      return;
+    }
+
+    try {
+      await onSubmit({
+        name: isCreate ? normalizedName : undefined,
+        colors,
+      });
+      onClose();
+    } catch (submitError) {
+      setError(submitError instanceof Error ? submitError.message : "颜色组保存失败");
+    }
+  }
+
+  return createPortal(
+    <div className="fixed inset-0 z-[80] overflow-y-auto px-4 py-6 animate-fade-in">
+      <div
+        className="absolute inset-0"
+        style={{ backgroundColor: "rgba(12, 13, 16, 0.55)" }}
+        onClick={busy ? undefined : onClose}
+      />
+      <div className="relative flex min-h-full items-center justify-center">
+        <div
+          role="dialog"
+          aria-modal="true"
+          className="card-editorial flex max-h-[90vh] w-full max-w-lg flex-col overflow-hidden animate-fade-in-up"
+          style={{ borderRadius: "var(--radius-2xl)" }}
+        >
+          <div
+            className="flex items-start justify-between px-5 py-4"
+            style={{ borderBottom: "1px solid var(--color-hairline)" }}
+          >
+            <div className="flex items-center gap-3">
+              <span
+                className="flex h-9 w-9 items-center justify-center"
+                style={{
+                  borderRadius: "var(--radius-md)",
+                  backgroundColor: "var(--color-accent-wash)",
+                  color: "var(--color-accent)",
+                }}
+              >
+                <Palette size={17} />
+              </span>
+              <div>
+                <div className="font-display text-[18px] tracking-tight" style={{ color: "var(--color-ink)" }}>
+                  {isCreate ? "新建颜色组" : "添加颜色"}
+                </div>
+                <p className="mt-1 text-[12px]" style={{ color: "var(--color-ink-faint)" }}>
+                  {brand}
+                  {!isCreate && selectedGroup ? ` / ${selectedGroup.name}` : null}
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={onClose}
+              disabled={busy}
+              aria-label="关闭颜色组弹窗"
+              className={cn("btn-ghost p-2", busy && "cursor-not-allowed opacity-60")}
+              style={{ color: "var(--color-ink-muted)" }}
+            >
+              <X size={16} />
+            </button>
+          </div>
+
+          <div className="space-y-4 overflow-auto px-5 py-5">
+            {isCreate ? (
+              <Field label="颜色组名称">
+                <input
+                  value={name}
+                  onChange={(event) => {
+                    setName(event.target.value);
+                    if (error) setError(null);
+                  }}
+                  disabled={busy}
+                  className={cn("input-ink w-full", busy && "cursor-not-allowed opacity-60")}
+                  placeholder="休闲车颜色组 / 三开颜色组"
+                />
+              </Field>
+            ) : null}
+
+            <Field label="组内颜色">
+              <ColorTagEditor
+                colors={colors}
+                onChange={(nextColors) => {
+                  setColors(nextColors);
+                  if (error) setError(null);
+                }}
+                disabled={busy}
+                emptyText="暂未添加颜色。"
+              />
+            </Field>
+
+            {error ? (
+              <p className="text-[12px]" style={{ color: "var(--color-danger)" }}>
+                {error}
+              </p>
+            ) : null}
+          </div>
+
+          <div
+            className="flex items-center justify-end gap-3 px-5 py-4"
+            style={{
+              borderTop: "1px solid var(--color-hairline)",
+              backgroundColor: "var(--color-surface-muted)",
+            }}
+          >
+            <button type="button" onClick={onClose} disabled={busy} className="btn-outline disabled:opacity-60">
+              取消
+            </button>
+            <button
+              type="button"
+              onClick={() => void handleSubmit()}
+              disabled={busy}
+              className="btn-ink disabled:cursor-not-allowed disabled:opacity-60"
+            >
+              {busy ? <Loader2 size={14} className="animate-spin" /> : null}
+              保存
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>,
+    document.body
   );
 }
 

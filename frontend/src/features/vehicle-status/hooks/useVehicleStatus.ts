@@ -11,6 +11,7 @@ export function useVehicleStatus(filters: VehicleStatusFilters) {
   return useQuery({
     queryKey: [VEHICLE_STATUS_KEY, filters],
     queryFn: () => fetchVehicleStatus({ ...filters, limit: 200 }),
+    staleTime: 60_000,
   });
 }
 

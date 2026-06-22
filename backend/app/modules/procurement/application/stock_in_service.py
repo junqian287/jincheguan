@@ -586,7 +586,11 @@ class StockInService:
         self._ensure_confirmable(order)
         frame_numbers = [frame_number for item in order.items for frame_number in item.frame_numbers]
         await lock_frame_number_keys(self.db, frame_numbers)
-        existing_units_by_frame = await lock_vehicle_units_by_frame_numbers(self.db, frame_numbers)
+        existing_units_by_frame = await lock_vehicle_units_by_frame_numbers(
+            self.db,
+            frame_numbers,
+            owner_user_id=self.owner_user_id,
+        )
         await self._validate_order_frame_numbers(order, existing_units_by_frame=existing_units_by_frame)
         sku_map = await lock_owned_skus(
             self.db,
@@ -669,7 +673,11 @@ class StockInService:
     ) -> dict[uuid.UUID, list[VehicleUnit]]:
         stmt = (
             select(VehicleUnit)
-            .where(VehicleUnit.order_id == order_id)
+            .join(Vehicle, Vehicle.id == VehicleUnit.vehicle_id)
+            .where(
+                Vehicle.owner_user_id == self.owner_user_id,
+                VehicleUnit.order_id == order_id,
+            )
             .order_by(VehicleUnit.frame_number.asc())
         )
         if for_update:

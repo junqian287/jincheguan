@@ -455,6 +455,7 @@ class PurchaseReturnService:
         available_units_by_frame = await lock_vehicle_units_by_frame_numbers(
             self.db,
             frame_numbers,
+            owner_user_id=self.owner_user_id,
             status="in_stock",
         )
 
@@ -576,7 +577,12 @@ class PurchaseReturnService:
 
         result = await self.db.execute(
             select(VehicleUnit)
-            .where(VehicleUnit.sku_id.in_(sku_ids), VehicleUnit.status == "in_stock")
+            .join(Vehicle, Vehicle.id == VehicleUnit.vehicle_id)
+            .where(
+                Vehicle.owner_user_id == self.owner_user_id,
+                VehicleUnit.sku_id.in_(sku_ids),
+                VehicleUnit.status == "in_stock",
+            )
             .order_by(VehicleUnit.inbound_at.asc(), VehicleUnit.frame_number.asc())
         )
         grouped: dict[uuid.UUID, list[VehicleUnit]] = {}
@@ -591,7 +597,12 @@ class PurchaseReturnService:
             return {}
 
         result = await self.db.execute(
-            select(VehicleUnit).where(VehicleUnit.frame_number.in_(frame_numbers))
+            select(VehicleUnit)
+            .join(Vehicle, Vehicle.id == VehicleUnit.vehicle_id)
+            .where(
+                Vehicle.owner_user_id == self.owner_user_id,
+                VehicleUnit.frame_number.in_(frame_numbers),
+            )
         )
         rows = list(result.scalars().all())
         return {row.frame_number: row for row in rows}

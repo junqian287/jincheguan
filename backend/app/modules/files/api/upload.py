@@ -9,7 +9,7 @@ from app.modules.files.application.upload_policy import (
 from app.modules.identity.application.auth_service import CurrentUserDep
 from app.shared.security.permissions import has_permission
 from app.shared.storage.service import storage_service
-from app.shared.web.exceptions import BadRequestError
+from app.shared.web.exceptions import ForbiddenError
 
 router = APIRouter(prefix="/upload", tags=["upload"])
 
@@ -19,7 +19,7 @@ def _ensure_upload_permission(*, current_user: CurrentUserDep, purpose: UploadPu
     if required_permission is None:
         return
     if not has_permission(current_user.permissions, required_permission):
-        raise BadRequestError("当前账号没有权限执行该操作")
+        raise ForbiddenError()
 
 
 def _validate_upload_metadata(

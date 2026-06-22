@@ -457,9 +457,14 @@ class PurchaseExchangeService:
         source_units_by_frame = await lock_vehicle_units_by_frame_numbers(
             self.db,
             from_frame_numbers,
+            owner_user_id=self.owner_user_id,
             status="in_stock",
         )
-        target_units_by_frame = await lock_vehicle_units_by_frame_numbers(self.db, to_frame_numbers)
+        target_units_by_frame = await lock_vehicle_units_by_frame_numbers(
+            self.db,
+            to_frame_numbers,
+            owner_user_id=self.owner_user_id,
+        )
         for item in order.items:
             from_sku = sku_map.get(item.from_sku_id)
             to_sku = sku_map.get(item.to_sku_id)

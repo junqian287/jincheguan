@@ -33,3 +33,16 @@ def test_as_list_accepts_json_and_python_lists() -> None:
     assert module._as_list('["L6T90000000000001", ""]') == ["L6T90000000000001"]
     assert module._as_list(["L6T90000000000002"]) == ["L6T90000000000002"]
     assert module._as_list("not-json") == []
+
+
+def test_profit_lines_rls_migration_enforces_owner_policy() -> None:
+    backend_root = next(
+        parent for parent in Path(__file__).resolve().parents if (parent / "alembic").is_dir()
+    )
+    migration = backend_root / "alembic" / "versions" / "0073_enable_profit_lines_rls.py"
+    text = migration.read_text()
+
+    assert 'ALTER TABLE "profit_lines" ENABLE ROW LEVEL SECURITY' in text
+    assert 'ALTER TABLE "profit_lines" FORCE ROW LEVEL SECURITY' in text
+    assert 'CREATE POLICY "profit_lines_tenant_isolation"' in text
+    assert "owner_user_id = (SELECT app_rls_tenant_id())" in text

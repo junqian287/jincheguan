@@ -3,6 +3,9 @@ import uuid
 import pytest
 from httpx import AsyncClient
 
+from app.modules.identity.domain.user import User
+from app.modules.reporting.application.vehicle_status_service import VehicleStatusService
+from app.shared.security.security import create_access_token
 from tests.modules.sales.test_stock_out import (
     confirm_stock_in,
     create_account,
@@ -66,6 +69,28 @@ async def _create_inspection_parties(client: AsyncClient) -> tuple[str, str]:
     )
     assert inspector_res.status_code == 201
     return site_res.json()["id"], inspector_res.json()["id"]
+
+
+async def _create_staff_headers(
+    client: AsyncClient,
+    *,
+    username_prefix: str,
+    role: str,
+    permissions: list[str],
+) -> dict[str, str]:
+    res = await client.post(
+        "/api/v1/users",
+        json={
+            "username": f"{username_prefix}_{uuid.uuid4().hex[:8]}",
+            "password": "Staff-secure-2024",
+            "real_name": f"{role}员工",
+            "role": role,
+            "permissions": permissions,
+            "status": "启用",
+        },
+    )
+    assert res.status_code == 201
+    return {"Authorization": f"Bearer {create_access_token(res.json()['id'])}"}
 
 
 @pytest.mark.asyncio
@@ -200,6 +225,62 @@ async def test_vehicle_status_maps_payment_profile_and_failed_inspection(client:
 
 
 @pytest.mark.asyncio
+async def test_vehicle_status_redacts_sensitive_profile_without_counterparty_permission(
+    client: AsyncClient,
+):
+    vehicle = await create_vehicle_with_sku(client)
+    account = await create_account(client, name="状态页脱敏账户")
+    sku_id = vehicle["skus"][0]["id"]
+    frame = "L6T00000000990401"
+    customer_name = "状态页脱敏客户"
+    await confirm_stock_in(client, sku_id, [frame])
+    owner_id = await _create_customer(client, customer_name, complete_plate_profile=True)
+
+    out_res = await client.post(
+        "/api/v1/stock-out-orders/confirm",
+        json={
+            "outbound_type": "零售",
+            "outbound_at": "2026-04-12T12:00:00Z",
+            "customer_name": customer_name,
+            "account_id": account["id"],
+            "handler_name": "陈学文",
+            "items": [
+                {
+                    "sku_id": sku_id,
+                    "quantity": 1,
+                    "unit_price": 4399,
+                    "frame_numbers": [frame],
+                    "vehicle_unit_inputs": [{"needs_plate": True, "needs_inspection": False}],
+                }
+            ],
+        },
+    )
+    assert out_res.status_code == 201
+
+    sales_headers = await _create_staff_headers(
+        client,
+        username_prefix="vehicle_status_sales_only",
+        role="销售",
+        permissions=["sales.manage"],
+    )
+    status_res = await client.get(
+        "/api/v1/vehicle-status",
+        params={"search": frame},
+        headers=sales_headers,
+    )
+    assert status_res.status_code == 200
+    profile = status_res.json()["items"][0]["profile"]
+    assert profile["owner_counterparty_id"] == owner_id
+    assert profile["owner_name"] == customer_name
+    assert profile["missing_fields"] == []
+    assert profile["phone"] is None
+    assert profile["id_card_front_key"] is None
+    assert profile["id_card_front_url"] is None
+    assert profile["id_card_back_key"] is None
+    assert profile["id_card_back_url"] is None
+
+
+@pytest.mark.asyncio
 async def test_vehicle_status_uses_short_flow_for_self_plate_or_no_plate(client: AsyncClient):
     vehicle = await create_vehicle_with_sku(client)
     account = await create_account(client, name="状态页收款账户 无代办")
@@ -241,6 +322,63 @@ async def test_vehicle_status_uses_short_flow_for_self_plate_or_no_plate(client:
     assert _step(row, "completion")["tone"] == "muted"
     assert row["overall_tone"] == "muted"
     assert row["current_step_key"] == "payment"
+
+
+@pytest.mark.asyncio
+async def test_vehicle_status_unfiltered_pagination_hydrates_only_current_page(
+    client: AsyncClient,
+    db_session,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    vehicle = await create_vehicle_with_sku(client)
+    account = await create_account(client, name="状态页分页账户")
+    sku_id = vehicle["skus"][0]["id"]
+    frame_numbers = [
+        "L6T00000000991001",
+        "L6T00000000991002",
+        "L6T00000000991003",
+    ]
+    await confirm_stock_in(client, sku_id, frame_numbers)
+
+    for index, frame in enumerate(frame_numbers):
+        out_res = await client.post(
+            "/api/v1/stock-out-orders/confirm",
+            json={
+                "outbound_type": "零售",
+                "outbound_at": f"2026-04-12T1{index}:00:00Z",
+                "customer_name": f"状态页分页客户{index}",
+                "account_id": account["id"],
+                "handler_name": "陈学文",
+                "items": [
+                    {
+                        "sku_id": sku_id,
+                        "quantity": 1,
+                        "unit_price": 4399,
+                        "frame_numbers": [frame],
+                        "vehicle_unit_inputs": [{"plate_handling_type": "self"}],
+                    }
+                ],
+            },
+        )
+        assert out_res.status_code == 201
+
+    current_user = await db_session.get(User, uuid.UUID(OWNER_ID))
+    assert current_user is not None
+    service = VehicleStatusService(db_session, current_user)
+    loaded_order_counts: list[int] = []
+    original_load_orders = service._load_orders
+
+    async def spy_load_orders(order_ids):
+        loaded_order_counts.append(len([order_id for order_id in order_ids if order_id is not None]))
+        return await original_load_orders(order_ids)
+
+    monkeypatch.setattr(service, "_load_orders", spy_load_orders)
+
+    result = await service.list_vehicle_status(skip=1, limit=1)
+
+    assert result.total >= 3
+    assert len(result.items) == 1
+    assert loaded_order_counts == [1]
 
 
 @pytest.mark.asyncio
@@ -293,6 +431,57 @@ async def test_vehicle_status_bind_owner_counterparty_updates_profile(client: As
     assert after_row["profile"]["owner_name"] == "状态页绑定后车主"
     assert after_row["profile"]["missing_fields"] == []
     assert _step(after_row, "profile")["tone"] == "success"
+
+
+@pytest.mark.asyncio
+async def test_vehicle_status_bind_owner_counterparty_requires_sales_permission(
+    client: AsyncClient,
+):
+    vehicle = await create_vehicle_with_sku(client)
+    account = await create_account(client, name="状态页绑定权限账户")
+    sku_id = vehicle["skus"][0]["id"]
+    frame = "L6T00000000990501"
+    await confirm_stock_in(client, sku_id, [frame])
+
+    out_res = await client.post(
+        "/api/v1/stock-out-orders/confirm",
+        json={
+            "outbound_type": "零售",
+            "outbound_at": "2026-04-12T14:00:00Z",
+            "customer_name": "状态页绑定权限客户",
+            "account_id": account["id"],
+            "handler_name": "陈学文",
+            "items": [
+                {
+                    "sku_id": sku_id,
+                    "quantity": 1,
+                    "unit_price": 4399,
+                    "frame_numbers": [frame],
+                    "vehicle_unit_inputs": [{"needs_plate": True, "needs_inspection": False}],
+                }
+            ],
+        },
+    )
+    assert out_res.status_code == 201
+
+    owner_id = await _create_customer(client, "状态页绑定权限车主", complete_plate_profile=True)
+    counterparty_headers = await _create_staff_headers(
+        client,
+        username_prefix="vehicle_status_counterparty_only",
+        role="销售",
+        permissions=["counterparties.manage"],
+    )
+    bind_res = await client.put(
+        f"/api/v1/vehicle-status/vehicle-units/{frame}/owner-counterparty",
+        json={"owner_counterparty_id": owner_id},
+        headers=counterparty_headers,
+    )
+    assert bind_res.status_code == 403
+    assert "没有权限" in bind_res.json()["detail"]
+
+    status_res = await client.get("/api/v1/vehicle-status", params={"search": frame})
+    assert status_res.status_code == 200
+    assert status_res.json()["items"][0]["profile"]["owner_counterparty_id"] is None
 
 
 @pytest.mark.asyncio

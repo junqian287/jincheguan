@@ -41,6 +41,7 @@ import type {
 } from "@/features/vehicle-status/types/vehicle-status";
 import { useAuth } from "@/shared/auth";
 import { hasPermission } from "@/shared/auth/permissions";
+import { safeExternalHref } from "@/shared/lib/safe-url";
 import { cn } from "@/shared/lib/utils";
 import { uploadAttachment } from "@/shared/storage/api/upload";
 import { PortalDropdown } from "@/shared/ui";
@@ -1112,12 +1113,13 @@ function UploadField({
   pending: boolean;
   onChange: (event: ChangeEvent<HTMLInputElement>) => void;
 }) {
+  const safeHref = safeExternalHref(href);
   return (
     <Field label={label}>
       <div className="flex min-h-9 flex-wrap items-center gap-2">
-        {href ? (
+        {safeHref ? (
           <a
-            href={href}
+            href={safeHref}
             target="_blank"
             rel="noreferrer"
             className="text-[12px] underline"

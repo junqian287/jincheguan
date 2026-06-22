@@ -133,6 +133,23 @@ async def test_update_counterparty_accepts_partial_payload_and_masked_id_card(cl
 
 
 @pytest.mark.asyncio
+async def test_counterparty_rejects_unsafe_id_card_url(client: AsyncClient):
+    res = await client.post(
+        "/api/v1/counterparties",
+        json={
+            "subject_type": "个人",
+            "name": "不安全证件 URL 客户",
+            "roles": ["客户"],
+            "id_card_front_url": "javascript:alert(1)",
+            "status": "启用",
+        },
+    )
+
+    assert res.status_code == 400
+    assert "身份证图片 URL 无效" in res.json()["detail"]
+
+
+@pytest.mark.asyncio
 async def test_stock_meta_uses_counterparties_master_data(client: AsyncClient):
     await client.post(
         "/api/v1/counterparties",

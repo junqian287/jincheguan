@@ -1,6 +1,8 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from "react";
+import { useAuth } from "@/shared/auth";
+import { buildUserStorageScope, scopedStorageKey } from "@/shared/lib/auth-scoped-storage";
 
 const PAGE_STATE_PREFIX = "jincheguan.pageState.v1";
 
@@ -30,7 +32,12 @@ export function usePersistentPageState<T>(
   key: string,
   initialState: InitialState<T>
 ): [T, Dispatch<SetStateAction<T>>] {
-  const storageKey = useMemo(() => `${PAGE_STATE_PREFIX}.${key}`, [key]);
+  const { user } = useAuth();
+  const storageScope = buildUserStorageScope(user);
+  const storageKey = useMemo(
+    () => scopedStorageKey(PAGE_STATE_PREFIX, key, storageScope),
+    [key, storageScope]
+  );
   const initialStateRef = useRef(initialState);
   initialStateRef.current = initialState;
 
@@ -63,7 +70,13 @@ export function usePersistentPageState<T>(
 export function clearPersistentPageState(key: string) {
   if (typeof window === "undefined") return;
   try {
-    window.localStorage.removeItem(`${PAGE_STATE_PREFIX}.${key}`);
+    const suffix = `.${key}`;
+    for (let index = window.localStorage.length - 1; index >= 0; index -= 1) {
+      const storageKey = window.localStorage.key(index);
+      if (storageKey?.startsWith(`${PAGE_STATE_PREFIX}.`) && storageKey.endsWith(suffix)) {
+        window.localStorage.removeItem(storageKey);
+      }
+    }
   } catch {
     // Ignore storage failures.
   }

@@ -13,6 +13,7 @@ import {
 } from "@/shared/auth/constants";
 import type { LoginPayload } from "@/shared/auth/types/auth";
 import type { User } from "@/shared/auth/types/user";
+import { clearAuthScopedBrowserState } from "@/shared/lib/auth-scoped-storage";
 
 interface AuthContextValue {
   user: User | null;
@@ -65,6 +66,7 @@ export function AuthProvider({
     } catch {
       // Switching accounts should not keep an old session if the next login fails.
     }
+    clearAuthScopedBrowserState();
     const result = await loginRequest(payload);
     setUser(result.user);
     router.replace(resolveRedirectPath(redirectTo));
@@ -76,6 +78,7 @@ export function AuthProvider({
     } catch {
       // ignore logout request failure and clear local state anyway
     }
+    clearAuthScopedBrowserState();
     setUser(null);
     router.replace(LOGIN_PATH);
   }, [router]);

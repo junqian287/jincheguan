@@ -332,7 +332,7 @@ async def test_profit_permission_and_owner_scope(client: AsyncClient, db_session
 
     client.headers["Authorization"] = f"Bearer {create_access_token(str(sales_user_id))}"
     forbidden_res = await client.get("/api/v1/profit/summary", params={"search": frame})
-    assert forbidden_res.status_code == 400
+    assert forbidden_res.status_code == 403
 
     if original_auth is not None:
         client.headers["Authorization"] = original_auth

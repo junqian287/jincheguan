@@ -1,0 +1,156 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>2026-06-11 第一轮上线前审计：安全与数据隔离</title>
+  <style>
+    :root {
+      color-scheme: light;
+      --ink: #172026;
+      --muted: #64727d;
+      --line: #d8e0e5;
+      --bg: #f7f9fa;
+      --panel: #ffffff;
+      --p1: #b42318;
+      --p2: #9a5b00;
+      --ok: #0f766e;
+    }
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--ink);
+      font: 15px/1.65 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    }
+    main {
+      max-width: 980px;
+      margin: 0 auto;
+      padding: 40px 22px 64px;
+    }
+    article {
+      background: var(--panel);
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      padding: 32px;
+    }
+    h1 {
+      margin: 0 0 10px;
+      font-size: 28px;
+      line-height: 1.25;
+    }
+    h2 {
+      margin: 32px 0 10px;
+      border-top: 1px solid var(--line);
+      padding-top: 22px;
+      font-size: 20px;
+    }
+    h3 {
+      margin: 22px 0 8px;
+      font-size: 16px;
+    }
+    p, li {
+      color: var(--ink);
+    }
+    .muted {
+      color: var(--muted);
+    }
+    .badge {
+      display: inline-block;
+      border-radius: 5px;
+      padding: 2px 8px;
+      font-size: 12px;
+      font-weight: 700;
+      color: white;
+    }
+    .p1 { background: var(--p1); }
+    .p2 { background: var(--p2); }
+    .ok { background: var(--ok); }
+    code, pre {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 13px;
+    }
+    code {
+      background: #edf2f5;
+      border-radius: 4px;
+      padding: 1px 4px;
+    }
+    pre {
+      overflow: auto;
+      background: #111820;
+      color: #f3f7fa;
+      border-radius: 6px;
+      padding: 14px;
+    }
+    ul {
+      padding-left: 20px;
+    }
+  </style>
+</head>
+<body>
+<main>
+  <article>
+    <h1>2026-06-11 第一轮上线前审计：安全与数据隔离</h1>
+    <p class="muted">范围：认证、会话、权限、公司/租户数据隔离、RLS、上传存储、敏感信息、AI 助手安全边界、前端认证与权限入口。只读审计，未修改业务代码。</p>
+
+    <h2>结论</h2>
+    <p><span class="badge ok">P0 未发现</span></p>
+    <p>没有发现“未登录可访问业务数据”“普通用户可直接读取其他公司全量数据”“平台管理接口无保护”这类明确 P0。系统已有 active user、权限依赖、生产配置强校验、RLS、租户化对象存储、PII 加密/遮蔽等关键防线。</p>
+    <p>但还不建议直接收费上线。本轮发现 3 个 P1 和多项 P2，P1 应先修复并在生产同款 Postgres/RLS 环境复验。</p>
+
+    <h2>后续修复状态（2026-06-11 10:01 +08:00）</h2>
+    <p><span class="badge ok">P1 已修</span></p>
+    <ul>
+      <li><strong>P1-1 已修：</strong><code>vehicle_units</code> RLS 已覆盖采购换货来源，并补迁移测试。</li>
+      <li><strong>P1-2 已修：</strong>登录/刷新响应体不再返回 <code>access_token</code>。</li>
+      <li><strong>P1-3 已修：</strong>助手记忆、任务上下文和审计自由文本已补嵌入式手机号/身份证脱敏。</li>
+      <li><strong>P2 多数已修：</strong>CSRF、前端本地状态隔离、权限矩阵、403、生产限流 fail-closed、公网 staging 安全校验均已补代码和测试。</li>
+      <li><strong>P2-8 已按当前获客方式收敛：</strong>公开试用申请页和订阅页已删除，登录页和营销页改为提示微信联系销售顾问，由后台统一开通账号；暂不接入 lead/CRM/邮件/通知链路。</li>
+      <li><strong>额外修复：</strong>生产巡检会把缺失 <code>PII_FERNET_KEYS</code> 判为错误；备份巡检兼容 BSD/macOS <code>stat</code>，并支持阿里云 OSS 部署跳过旧 MinIO 备份检查。</li>
+    </ul>
+
+    <h2>已验证</h2>
+    <pre>75 passed in 2.92s
+3 passed in 0.59s</pre>
+    <p>手工复现显示：AI 助手文本脱敏不会遮蔽句子里的身份证号和手机号；审计日志只遮蔽字段名命中的身份证，不遮蔽 message 中嵌入的 PII。</p>
+
+    <h2>P1</h2>
+    <h3><span class="badge p1">P1</span> vehicle_units RLS 策略落后于采购换货台账变更</h3>
+    <p><strong>影响：</strong>生产 Postgres/RLS 下，采购换货确认可能被 RLS 拒绝，或换入车架后续对普通公司用户不可见。</p>
+    <p><strong>证据：</strong><code>VehicleUnit.order_id</code> 允许为空并新增 source order 字段；0064 RLS 仍只按 <code>order_id -> stock_in_orders</code> 判断；0072 修改字段后未同步 policy；采购换货确认插入 <code>order_id=None</code> 的 <code>VehicleUnit</code>。</p>
+    <p><strong>建议：</strong>更新 <code>vehicle_units</code> RLS policy 覆盖 <code>source_order_type='purchase_exchange'</code>，或增加 <code>owner_user_id</code>；补真实 Postgres/RLS 集成测试。</p>
+
+    <h3><span class="badge p1">P1</span> 登录/刷新响应体返回 access_token</h3>
+    <p><strong>影响：</strong>虽然 cookie 是 HttpOnly，但 JSON body 仍暴露 bearer token；前端 origin 的 XSS、第三方脚本、错误日志或调试采集可能读到 token。</p>
+    <p><strong>证据：</strong><code>LoginOut</code> 包含 <code>access_token</code>，登录和刷新接口都返回它，后端也接受 <code>Authorization: Bearer</code>。</p>
+    <p><strong>建议：</strong>浏览器登录/刷新接口只返回 user；机器 bearer token 单独设计非浏览器 API。</p>
+
+    <h3><span class="badge p1">P1</span> AI/审计自由文本保留嵌入式 PII</h3>
+    <p><strong>影响：</strong>用户在 AI 对话里输入身份证号或手机号时，可能原样进入 conversation、task context 或 audit detail。</p>
+    <p><strong>建议：</strong>在助手安全模块和审计 sanitizer 中加入文本级手机号、身份证号 regex 脱敏，并补覆盖 assistant memory、task context、audit detail 的测试。</p>
+
+    <h2>P2</h2>
+    <ul>
+      <li><strong>CSRF 跳过条件和认证取 token 顺序不一致：</strong>任意 Authorization header 可让带 cookie 请求跳过 CSRF，但认证仍优先使用 cookie。</li>
+      <li><strong>VehicleUnit 全局主键和部分查询缺少显式租户过滤：</strong>SQLite 测试与 Postgres/RLS 生产行为可能不一致。</li>
+      <li><strong>前端 localStorage 页面状态未按用户/公司隔离：</strong>换账号后可能残留搜索词、对象 ID、AI 会话 ID。</li>
+      <li><strong>前端路由权限与后端接口权限不完全一致：</strong>用户可进入页面后再被接口拒绝。</li>
+      <li><strong>权限失败返回 400 而不是 403：</strong>影响审计、告警和客户端处理。</li>
+      <li><strong>登录限流 Redis 异常时降级为进程内计数：</strong>多 worker 或重启时防护强度下降。</li>
+      <li><strong>生产安全强校验只在 ENVIRONMENT=production 生效：</strong>公网 staging 若接真实数据有弱配置风险。</li>
+      <li><strong>公开申请页是假提交：</strong>用户看到提交成功，但没有 API、邮件或通知，会丢售前线索。</li>
+    </ul>
+
+    <h2>建议顺序</h2>
+    <ol>
+      <li>先修 3 个 P1，并加测试。</li>
+      <li>用生产同款 Postgres 跑 RLS 集成验证，重点覆盖 <code>vehicle_units</code>、采购换货、跨租户 ID 注入。</li>
+      <li>第二个 Goal 审计库存、采购、销售、退换货、财务联动的业务逻辑。</li>
+      <li>第三个 Goal 按老板、店长、销售、财务、仓管角色跑端到端 UX 冒烟。</li>
+      <li>上线前做生产 env 审计、migration 回滚预案、备份恢复、日志/告警、对象存储权限、Supabase 配置演练。</li>
+    </ol>
+
+    <p class="muted">完整证据和文件行号见 Markdown 报告：docs/audits/2026-06-11-security-data-isolation.md</p>
+  </article>
+</main>
+</body>
+</html>

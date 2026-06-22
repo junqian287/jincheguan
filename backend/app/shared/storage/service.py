@@ -137,6 +137,18 @@ class StorageService:
             return None
         return self.generate_presigned_download_url(candidate)
 
+    @staticmethod
+    def normalize_external_url(value: str | None) -> str | None:
+        if value is None:
+            return None
+        stripped = value.strip()
+        if not stripped:
+            return None
+        parsed = urlparse(stripped)
+        if parsed.scheme not in {"http", "https"} or not parsed.netloc:
+            raise BadRequestError("附件 URL 只支持 HTTP(S) 地址")
+        return stripped
+
     def _looks_like_object_key(self, value: str) -> bool:
         return value.startswith("tenants/") or value.startswith(LEGACY_OBJECT_KEY_PREFIXES)
 
@@ -160,7 +172,7 @@ class StorageService:
             return True
         # legacy 前缀来自迁移前的历史数据，仅在只读路径上向 owner 显示，
         # 因此对没有附带 owner 信息的 legacy key 一律视为外部资源。
-        return value.startswith(LEGACY_OBJECT_KEY_PREFIXES)
+        return False
 
     def upload_bytes(
         self,

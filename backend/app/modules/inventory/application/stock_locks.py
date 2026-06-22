@@ -39,6 +39,7 @@ async def lock_vehicle_units_by_frame_numbers(
     db: AsyncSession,
     frame_numbers: Iterable[str],
     *,
+    owner_user_id: uuid.UUID,
     status: str | None = None,
 ) -> dict[str, VehicleUnit]:
     normalized_frames = _unique_sorted(frame_numbers)
@@ -47,7 +48,11 @@ async def lock_vehicle_units_by_frame_numbers(
 
     stmt = (
         select(VehicleUnit)
-        .where(VehicleUnit.frame_number.in_(normalized_frames))
+        .join(Vehicle, Vehicle.id == VehicleUnit.vehicle_id)
+        .where(
+            VehicleUnit.frame_number.in_(normalized_frames),
+            Vehicle.owner_user_id == owner_user_id,
+        )
         .order_by(VehicleUnit.frame_number.asc())
         .with_for_update()
     )
@@ -89,6 +94,7 @@ async def lock_vehicle_units_by_skus(
     db: AsyncSession,
     sku_ids: Iterable[uuid.UUID],
     *,
+    owner_user_id: uuid.UUID,
     status: str | None = None,
 ) -> dict[uuid.UUID, list[VehicleUnit]]:
     normalized_ids = _unique_sorted(sku_ids)
@@ -97,7 +103,11 @@ async def lock_vehicle_units_by_skus(
 
     stmt = (
         select(VehicleUnit)
-        .where(VehicleUnit.sku_id.in_(normalized_ids))
+        .join(Vehicle, Vehicle.id == VehicleUnit.vehicle_id)
+        .where(
+            VehicleUnit.sku_id.in_(normalized_ids),
+            Vehicle.owner_user_id == owner_user_id,
+        )
         .order_by(
             VehicleUnit.sku_id.asc(),
             VehicleUnit.inbound_at.asc(),

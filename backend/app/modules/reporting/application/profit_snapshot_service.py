@@ -244,7 +244,12 @@ class ProfitSnapshotService:
             return {}
 
         unit_result = await self.db.execute(
-            select(VehicleUnit).where(VehicleUnit.frame_number.in_(normalized_frames))
+            select(VehicleUnit)
+            .join(Vehicle, Vehicle.id == VehicleUnit.vehicle_id)
+            .where(
+                Vehicle.owner_user_id == self.owner_user_id,
+                VehicleUnit.frame_number.in_(normalized_frames),
+            )
         )
         units = {unit.frame_number: unit for unit in unit_result.scalars().all()}
         stock_in_order_ids = {unit.order_id for unit in units.values() if unit.order_id is not None}

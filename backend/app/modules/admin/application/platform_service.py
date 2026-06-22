@@ -1,6 +1,9 @@
 import uuid
+import ipaddress
+import socket
 from datetime import datetime, timedelta, timezone
 from typing import Any
+from urllib.parse import urlparse
 
 import httpx
 from sqlalchemy import and_, delete, func, or_, select
@@ -154,6 +157,7 @@ class PlatformService:
                         real_name=normalized_real_name,
                         tenant_id=str(user_id),
                         role="超级管理员",
+                        auth_version=0,
                     ),
                 )
             except AuthProviderError as exc:
@@ -360,6 +364,7 @@ class PlatformService:
             None if settings.AUTH_PROVIDER == "supabase" else get_password_hash(data.password)
         )
         user.auth_version += 1
+        await self._sync_supabase_user_metadata(user)
         await self.db.flush()
         await log_audit_event(
             self.db,
@@ -407,7 +412,7 @@ class PlatformService:
         if "assistant_provider" in fields_set:
             item.assistant_provider = data.assistant_provider
         if "assistant_base_url" in fields_set:
-            item.assistant_base_url = data.assistant_base_url
+            item.assistant_base_url = self._normalize_assistant_base_url(data.assistant_base_url)
         if "assistant_model" in fields_set:
             item.assistant_model = data.assistant_model
 
@@ -448,11 +453,16 @@ class PlatformService:
             raise BadRequestError("请先填写 Agent Key")
         if len(raw_key) < 8:
             raise BadRequestError("AI Agent Key 长度不能少于 8 个字符")
+        if data.use_saved_key and data.assistant_base_url is not None:
+            saved_base_url = (item.assistant_base_url or "").strip() or None
+            requested_base_url = self._normalize_assistant_base_url(data.assistant_base_url)
+            if requested_base_url != saved_base_url:
+                raise BadRequestError("使用已保存 Key 测试时不能临时改写 Base URL")
         config = self._assistant_model_config_from_settings(
             item,
             api_key=raw_key,
             provider=data.assistant_provider,
-            base_url=data.assistant_base_url,
+            base_url=self._normalize_assistant_base_url(data.assistant_base_url),
             model=data.assistant_model,
         )
         if not config.model:
@@ -690,6 +700,54 @@ class PlatformService:
         )
 
     @staticmethod
+    def _normalize_assistant_base_url(value: str | None) -> str | None:
+        if value is None:
+            return None
+        normalized = value.strip().rstrip("/")
+        if not normalized:
+            return None
+        parsed = urlparse(normalized)
+        if parsed.scheme != "https" or not parsed.hostname:
+            raise BadRequestError("Assistant Base URL 必须使用 HTTPS 公网地址")
+        host = parsed.hostname.strip().lower().rstrip(".")
+        if host in {"localhost", "localhost.localdomain"} or host.endswith(".local"):
+            raise BadRequestError("Assistant Base URL 不能指向本机或内网地址")
+        try:
+            ip = ipaddress.ip_address(host)
+        except ValueError:
+            PlatformService._ensure_public_assistant_hostname(host)
+        else:
+            if not PlatformService._is_public_ip(ip):
+                raise BadRequestError("Assistant Base URL 不能指向本机或内网地址")
+        return normalized
+
+    @staticmethod
+    def _ensure_public_assistant_hostname(host: str) -> None:
+        try:
+            infos = socket.getaddrinfo(host, None, type=socket.SOCK_STREAM)
+        except socket.gaierror:
+            return
+        for info in infos:
+            address = info[4][0]
+            try:
+                ip = ipaddress.ip_address(address)
+            except ValueError:
+                continue
+            if not PlatformService._is_public_ip(ip):
+                raise BadRequestError("Assistant Base URL 不能解析到本机或内网地址")
+
+    @staticmethod
+    def _is_public_ip(ip: ipaddress._BaseAddress) -> bool:
+        return not (
+            ip.is_private
+            or ip.is_loopback
+            or ip.is_link_local
+            or ip.is_multicast
+            or ip.is_reserved
+            or ip.is_unspecified
+        )
+
+    @staticmethod
     def _audit_assistant_key_state(
         item: PlatformCompanyAssistantKeyOut,
     ) -> dict[str, object]:
@@ -904,3 +962,15 @@ class PlatformService:
                 user.auth_user_id = supabase_user.id
                 return
             raise BadRequestError("密码更新失败，请稍后重试") from exc
+
+    @staticmethod
+    async def _sync_supabase_user_metadata(user: User) -> None:
+        if settings.AUTH_PROVIDER != "supabase" or user.auth_user_id is None:
+            return
+        try:
+            await SupabaseAuthProvider().update_user(
+                user.auth_user_id,
+                metadata=build_supabase_user_metadata(user),
+            )
+        except AuthProviderError as exc:
+            raise BadRequestError("账号信息更新失败，请稍后重试") from exc

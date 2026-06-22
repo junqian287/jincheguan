@@ -170,8 +170,13 @@ npm run dev
 - Agent 入口地图：[AGENTS.md](AGENTS.md)
 - 架构总览：[ARCHITECTURE.md](ARCHITECTURE.md)
 - 产品规则：[docs/PRODUCT_RULES.md](docs/PRODUCT_RULES.md)
+- UI 规则：[docs/DESIGN.md](docs/DESIGN.md)
 - 技术债和功能缺口：[docs/TECH_DEBT.md](docs/TECH_DEBT.md)
+- AI 工作日志：[docs/AI_LOG.md](docs/AI_LOG.md)
 - 生成摘要：[docs/generated/](docs/generated/)
+- 审计报告：[docs/audits/](docs/audits/)
+- 工程图谱：[docs/diagrams/](docs/diagrams/)
+- 排障和运维：[docs/runbooks/](docs/runbooks/)
 
 本地文档和边界检查：
 
@@ -207,7 +212,10 @@ jincheguan/
 │   ├── DESIGN.md            # UI 设计系统
 │   ├── PRODUCT_RULES.md     # 库存、采购、销售、财务产品规则
 │   ├── TECH_DEBT.md         # 技术债和功能缺口
+│   ├── AI_LOG.md            # AI 跨对话工作日志
 │   ├── architecture/        # 架构细节、分支策略、模块边界
+│   ├── audits/              # 安全、数据隔离等阶段性审计报告
+│   ├── diagrams/            # Mermaid 工程图和导出图片
 │   ├── generated/           # 脚本生成的 API / DB / 路由摘要
 │   └── runbooks/            # 排障、运维、备份恢复手册
 ├── assets/

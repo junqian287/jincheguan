@@ -1,8 +1,12 @@
 from datetime import datetime, timedelta, timezone
+import uuid
 
 import pytest
 from httpx import AsyncClient
 
+from app.modules.identity.domain.user import User
+from app.modules.reporting.application.dashboard_service import DashboardService
+from app.shared.security.security import create_access_token
 from tests.helpers import with_color_group
 
 
@@ -48,6 +52,28 @@ async def create_counterparty(client: AsyncClient, *, name: str, roles: list[str
     return res.json()
 
 
+async def create_staff_headers(
+    client: AsyncClient,
+    *,
+    username_prefix: str,
+    role: str,
+    permissions: list[str],
+) -> dict[str, str]:
+    res = await client.post(
+        "/api/v1/users",
+        json={
+            "username": f"{username_prefix}_{uuid.uuid4().hex[:8]}",
+            "password": "Staff-secure-2024",
+            "real_name": f"{role}员工",
+            "role": role,
+            "permissions": permissions,
+            "status": "启用",
+        },
+    )
+    assert res.status_code == 201
+    return {"Authorization": f"Bearer {create_access_token(res.json()['id'])}"}
+
+
 async def confirm_stock_in(
     client: AsyncClient,
     *,
@@ -76,6 +102,102 @@ async def confirm_stock_in(
     )
     assert res.status_code == 201
     return res.json()
+
+
+@pytest.mark.asyncio
+async def test_dashboard_todo_items_do_not_use_per_type_count_rows(
+    client: AsyncClient,
+    db_session,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    now = datetime.now(timezone.utc)
+    happened_at = iso_z(now - timedelta(hours=1))
+    await create_counterparty(client, name="看板聚合供应商", roles=["供应商"])
+    vehicle = await create_vehicle(
+        client,
+        brand="小刀",
+        model_name="看板聚合款",
+        cost_price=2600,
+        sale_price=3600,
+        stock_warning=2,
+    )
+    purchase_order_res = await client.post(
+        "/api/v1/purchase-orders",
+        json={
+            "ordered_at": happened_at,
+            "supplier_name": "看板聚合供应商",
+            "items": [
+                {
+                    "sku_id": vehicle["skus"][0]["id"],
+                    "quantity": 1,
+                    "unit_cost": 2600,
+                }
+            ],
+        },
+    )
+    assert purchase_order_res.status_code == 201
+
+    current_user = await db_session.get(User, uuid.UUID("4d7db27f-1fcb-4a7e-99a8-6a67e3e4c100"))
+    assert current_user is not None
+    service = DashboardService(db_session, current_user)
+
+    async def fail_count_rows(*args, **kwargs):
+        raise AssertionError("_build_todo_items should use aggregate counts instead of per-type _count_rows")
+
+    monkeypatch.setattr(service, "_count_rows", fail_count_rows)
+
+    pending_count, items = await service._build_todo_items(missing_vehicle_profile_count=1)
+
+    assert pending_count >= 1
+    todo_counts = {item.key: item.count for item in items}
+    assert todo_counts["purchase_order_draft"] >= 1
+    assert todo_counts["vehicle_profile_missing"] == 1
+
+
+@pytest.mark.asyncio
+async def test_dashboard_recent_documents_uses_single_union_query(
+    db_session,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    current_user = await db_session.get(User, uuid.UUID("4d7db27f-1fcb-4a7e-99a8-6a67e3e4c100"))
+    assert current_user is not None
+    service = DashboardService(db_session, current_user)
+    original_execute = db_session.execute
+    execute_count = 0
+
+    async def spy_execute(*args, **kwargs):
+        nonlocal execute_count
+        execute_count += 1
+        return await original_execute(*args, **kwargs)
+
+    monkeypatch.setattr(db_session, "execute", spy_execute)
+
+    await service._get_recent_documents()
+
+    assert execute_count == 1
+
+
+@pytest.mark.asyncio
+async def test_dashboard_requires_finance_permission(client: AsyncClient):
+    sales_headers = await create_staff_headers(
+        client,
+        username_prefix="dashboard_sales_only",
+        role="销售",
+        permissions=["sales.manage"],
+    )
+    finance_headers = await create_staff_headers(
+        client,
+        username_prefix="dashboard_finance",
+        role="财务",
+        permissions=["finance.manage"],
+    )
+
+    forbidden_res = await client.get("/api/v1/dashboard", headers=sales_headers)
+    assert forbidden_res.status_code == 403
+    assert "没有权限" in forbidden_res.json()["detail"]
+
+    allowed_res = await client.get("/api/v1/dashboard", headers=finance_headers)
+    assert allowed_res.status_code == 200
 
 
 @pytest.mark.asyncio

@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 
-from sqlalchemy import and_, case, func, or_, select
+from sqlalchemy import and_, case, func, literal, or_, select, union_all
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.modules.finance.domain.finance import FinancialRecord
@@ -251,20 +251,26 @@ class DashboardService:
             ),
         ]
 
-        pending_document_count = 0
+        financial_todo_def = (
+            "financial_unsettled",
+            "经营收支待结清",
+            FinancialRecord,
+            FinancialRecord.status == "未结清",
+            "/finance",
+            "red",
+        )
+        counts = await self._fetch_todo_counts([*doc_todo_defs, financial_todo_def])
+        pending_document_count = sum(counts.get(key, 0) for key, *_rest in doc_todo_defs)
         todo_items: list[DashboardTodoItemOut] = []
 
-        for key, label, model, condition, href, tone in doc_todo_defs:
-            count = await self._count_rows(model, condition)
-            pending_document_count += count
+        for key, label, _model, _condition, href, tone in doc_todo_defs:
+            count = counts.get(key, 0)
             if count > 0:
                 todo_items.append(
                     DashboardTodoItemOut(key=key, label=label, count=count, href=href, tone=tone)
                 )
 
-        unsettled_record_count = await self._count_rows(
-            FinancialRecord, FinancialRecord.status == "未结清"
-        )
+        unsettled_record_count = counts.get("financial_unsettled", 0)
         if unsettled_record_count > 0:
             todo_items.append(
                 DashboardTodoItemOut(
@@ -288,6 +294,21 @@ class DashboardService:
             )
 
         return pending_document_count, todo_items
+
+    async def _fetch_todo_counts(self, definitions) -> dict[str, int]:
+        statements = [
+            select(
+                literal(key).label("todo_key"),
+                func.count().label("todo_count"),
+            )
+            .select_from(model)
+            .where(model.owner_user_id == self.owner_user_id, condition)
+            for key, _label, model, condition, _href, _tone in definitions
+        ]
+        if not statements:
+            return {}
+        result = await self.db.execute(union_all(*statements))
+        return {str(key): int(count or 0) for key, count in result.all()}
 
     async def _get_unsettled_snapshot(self) -> tuple[Decimal, int]:
         source_related_order_types = (
@@ -399,225 +420,193 @@ class DashboardService:
         return items
 
     async def _get_recent_documents(self) -> list[DashboardRecentDocumentOut]:
-        candidates: list[_RecentDocumentCandidate] = []
-
-        async def append_rows(stmt, document_type: str, href: str, kind: str | None = None) -> None:
-            result = await self.db.execute(stmt.limit(5))
-            for row in result.all():
-                row_href = f"{href}?kind={kind}&id={row.id}" if kind else href
-                candidates.append(
-                    _RecentDocumentCandidate(
-                        id=row.id,
-                        document_no=row.document_no,
-                        document_type=document_type,
-                        counterparty_name=row.counterparty_name,
-                        amount=self._to_decimal(row.amount),
-                        status=row.status,
-                        happened_at=self._as_utc(row.happened_at),
-                        href=row_href,
-                    )
+        def recent_source(
+            model,
+            *,
+            document_no,
+            document_type: str,
+            counterparty_name,
+            amount,
+            status,
+            happened_at,
+            href_base: str,
+            kind: str,
+            conditions,
+        ):
+            return (
+                select(
+                    model.id.label("id"),
+                    document_no.label("document_no"),
+                    literal(document_type).label("document_type"),
+                    counterparty_name.label("counterparty_name"),
+                    amount.label("amount"),
+                    status.label("status"),
+                    happened_at.label("happened_at"),
+                    literal(href_base).label("href_base"),
+                    literal(kind).label("kind"),
                 )
+                .select_from(model)
+                .where(model.owner_user_id == self.owner_user_id, *conditions)
+            )
 
-        await append_rows(
-            select(
-                PurchaseOrder.id.label("id"),
-                PurchaseOrder.order_no.label("document_no"),
-                PurchaseOrder.supplier_name.label("counterparty_name"),
-                PurchaseOrder.total_amount.label("amount"),
-                PurchaseOrder.status.label("status"),
-                PurchaseOrder.ordered_at.label("happened_at"),
-            )
-            .where(
-                PurchaseOrder.owner_user_id == self.owner_user_id,
-                PurchaseOrder.status != "已作废",
-            )
-            .order_by(PurchaseOrder.ordered_at.desc(), PurchaseOrder.created_at.desc()),
-            "采购下单",
-            "/purchase-documents",
-            "purchase_order",
-        )
-        await append_rows(
-            select(
-                StockInOrder.id.label("id"),
-                StockInOrder.order_no.label("document_no"),
-                StockInOrder.supplier_name.label("counterparty_name"),
-                StockInOrder.total_amount.label("amount"),
-                StockInOrder.status.label("status"),
-                StockInOrder.inbound_at.label("happened_at"),
-            )
-            .where(
-                StockInOrder.owner_user_id == self.owner_user_id,
-                StockInOrder.status != "已作废",
-            )
-            .order_by(StockInOrder.inbound_at.desc(), StockInOrder.created_at.desc()),
-            "采购入库",
-            "/purchase-documents",
-            "stock_in",
-        )
-        await append_rows(
-            select(
-                StockOutOrder.id.label("id"),
-                StockOutOrder.order_no.label("document_no"),
-                StockOutOrder.customer_name.label("counterparty_name"),
-                StockOutOrder.total_amount.label("amount"),
-                StockOutOrder.status.label("status"),
-                StockOutOrder.outbound_at.label("happened_at"),
-            )
-            .where(
-                StockOutOrder.owner_user_id == self.owner_user_id,
-                StockOutOrder.status != "已作废",
-                StockOutOrder.outbound_type == "零售",
-            )
-            .order_by(StockOutOrder.outbound_at.desc(), StockOutOrder.created_at.desc()),
-            "销售出库",
-            "/sales-documents",
-            "stock_out",
-        )
-        await append_rows(
-            select(
-                StockOutOrder.id.label("id"),
-                StockOutOrder.order_no.label("document_no"),
-                StockOutOrder.customer_name.label("counterparty_name"),
-                StockOutOrder.total_amount.label("amount"),
-                StockOutOrder.status.label("status"),
-                StockOutOrder.outbound_at.label("happened_at"),
-            )
-            .where(
-                StockOutOrder.owner_user_id == self.owner_user_id,
-                StockOutOrder.status != "已作废",
-                StockOutOrder.outbound_type == "批发",
-            )
-            .order_by(StockOutOrder.outbound_at.desc(), StockOutOrder.created_at.desc()),
-            "批发出库",
-            "/wholesale-documents",
-            "stock_out",
-        )
-        await append_rows(
-            select(
-                PurchaseReturnOrder.id.label("id"),
-                PurchaseReturnOrder.order_no.label("document_no"),
-                PurchaseReturnOrder.supplier_name.label("counterparty_name"),
-                PurchaseReturnOrder.total_amount.label("amount"),
-                PurchaseReturnOrder.status.label("status"),
-                PurchaseReturnOrder.return_at.label("happened_at"),
-            )
-            .where(
-                PurchaseReturnOrder.owner_user_id == self.owner_user_id,
-                PurchaseReturnOrder.status != "已作废",
-            )
-            .order_by(PurchaseReturnOrder.return_at.desc(), PurchaseReturnOrder.created_at.desc()),
-            "采购退货",
-            "/purchase-documents",
-            "purchase_return",
-        )
-        await append_rows(
-            select(
-                SalesReturnOrder.id.label("id"),
-                SalesReturnOrder.order_no.label("document_no"),
-                SalesReturnOrder.customer_name.label("counterparty_name"),
-                SalesReturnOrder.total_amount.label("amount"),
-                SalesReturnOrder.status.label("status"),
-                SalesReturnOrder.return_at.label("happened_at"),
-            )
-            .where(
-                SalesReturnOrder.owner_user_id == self.owner_user_id,
-                SalesReturnOrder.status != "已作废",
-                SalesReturnOrder.business_type == "零售",
-            )
-            .order_by(SalesReturnOrder.return_at.desc(), SalesReturnOrder.created_at.desc()),
-            "销售退货",
-            "/sales-documents",
-            "sales_return",
-        )
-        await append_rows(
-            select(
-                SalesReturnOrder.id.label("id"),
-                SalesReturnOrder.order_no.label("document_no"),
-                SalesReturnOrder.customer_name.label("counterparty_name"),
-                SalesReturnOrder.total_amount.label("amount"),
-                SalesReturnOrder.status.label("status"),
-                SalesReturnOrder.return_at.label("happened_at"),
-            )
-            .where(
-                SalesReturnOrder.owner_user_id == self.owner_user_id,
-                SalesReturnOrder.status != "已作废",
-                SalesReturnOrder.business_type == "批发",
-            )
-            .order_by(SalesReturnOrder.return_at.desc(), SalesReturnOrder.created_at.desc()),
-            "批发退货",
-            "/wholesale-documents",
-            "sales_return",
-        )
-        await append_rows(
-            select(
-                PurchaseExchangeOrder.id.label("id"),
-                PurchaseExchangeOrder.order_no.label("document_no"),
-                PurchaseExchangeOrder.supplier_name.label("counterparty_name"),
-                PurchaseExchangeOrder.total_difference_amount.label("amount"),
-                PurchaseExchangeOrder.status.label("status"),
-                PurchaseExchangeOrder.exchange_at.label("happened_at"),
-            )
-            .where(
-                PurchaseExchangeOrder.owner_user_id == self.owner_user_id,
-                PurchaseExchangeOrder.status != "已作废",
-            )
-            .order_by(PurchaseExchangeOrder.exchange_at.desc(), PurchaseExchangeOrder.created_at.desc()),
-            "采购换货",
-            "/purchase-documents",
-            "purchase_exchange",
-        )
-        await append_rows(
-            select(
-                SalesExchangeOrder.id.label("id"),
-                SalesExchangeOrder.order_no.label("document_no"),
-                SalesExchangeOrder.customer_name.label("counterparty_name"),
-                SalesExchangeOrder.total_difference_amount.label("amount"),
-                SalesExchangeOrder.status.label("status"),
-                SalesExchangeOrder.exchange_at.label("happened_at"),
-            )
-            .where(
-                SalesExchangeOrder.owner_user_id == self.owner_user_id,
-                SalesExchangeOrder.business_type == "零售",
-            )
-            .order_by(SalesExchangeOrder.exchange_at.desc(), SalesExchangeOrder.created_at.desc()),
-            "销售换货",
-            "/sales-documents",
-            "sales_exchange",
-        )
-        await append_rows(
-            select(
-                SalesExchangeOrder.id.label("id"),
-                SalesExchangeOrder.order_no.label("document_no"),
-                SalesExchangeOrder.customer_name.label("counterparty_name"),
-                SalesExchangeOrder.total_difference_amount.label("amount"),
-                SalesExchangeOrder.status.label("status"),
-                SalesExchangeOrder.exchange_at.label("happened_at"),
-            )
-            .where(
-                SalesExchangeOrder.owner_user_id == self.owner_user_id,
-                SalesExchangeOrder.business_type == "批发",
-            )
-            .order_by(SalesExchangeOrder.exchange_at.desc(), SalesExchangeOrder.created_at.desc()),
-            "批发换货",
-            "/wholesale-documents",
-            "sales_exchange",
-        )
-        await append_rows(
-            select(
-                FinancialRecord.id.label("id"),
-                FinancialRecord.record_no.label("document_no"),
-                FinancialRecord.counterparty_name.label("counterparty_name"),
-                FinancialRecord.amount.label("amount"),
-                FinancialRecord.status.label("status"),
-                FinancialRecord.occurred_at.label("happened_at"),
-            )
-            .where(FinancialRecord.owner_user_id == self.owner_user_id)
-            .order_by(FinancialRecord.occurred_at.desc(), FinancialRecord.created_at.desc()),
-            "经营收支",
-            "/finance",
+        sources = [
+            recent_source(
+                PurchaseOrder,
+                document_no=PurchaseOrder.order_no,
+                document_type="采购下单",
+                counterparty_name=PurchaseOrder.supplier_name,
+                amount=PurchaseOrder.total_amount,
+                status=PurchaseOrder.status,
+                happened_at=PurchaseOrder.ordered_at,
+                href_base="/purchase-documents",
+                kind="purchase_order",
+                conditions=(PurchaseOrder.status != "已作废",),
+            ),
+            recent_source(
+                StockInOrder,
+                document_no=StockInOrder.order_no,
+                document_type="采购入库",
+                counterparty_name=StockInOrder.supplier_name,
+                amount=StockInOrder.total_amount,
+                status=StockInOrder.status,
+                happened_at=StockInOrder.inbound_at,
+                href_base="/purchase-documents",
+                kind="stock_in",
+                conditions=(StockInOrder.status != "已作废",),
+            ),
+            recent_source(
+                StockOutOrder,
+                document_no=StockOutOrder.order_no,
+                document_type="销售出库",
+                counterparty_name=StockOutOrder.customer_name,
+                amount=StockOutOrder.total_amount,
+                status=StockOutOrder.status,
+                happened_at=StockOutOrder.outbound_at,
+                href_base="/sales-documents",
+                kind="stock_out",
+                conditions=(StockOutOrder.status != "已作废", StockOutOrder.outbound_type == "零售"),
+            ),
+            recent_source(
+                StockOutOrder,
+                document_no=StockOutOrder.order_no,
+                document_type="批发出库",
+                counterparty_name=StockOutOrder.customer_name,
+                amount=StockOutOrder.total_amount,
+                status=StockOutOrder.status,
+                happened_at=StockOutOrder.outbound_at,
+                href_base="/wholesale-documents",
+                kind="stock_out",
+                conditions=(StockOutOrder.status != "已作废", StockOutOrder.outbound_type == "批发"),
+            ),
+            recent_source(
+                PurchaseReturnOrder,
+                document_no=PurchaseReturnOrder.order_no,
+                document_type="采购退货",
+                counterparty_name=PurchaseReturnOrder.supplier_name,
+                amount=PurchaseReturnOrder.total_amount,
+                status=PurchaseReturnOrder.status,
+                happened_at=PurchaseReturnOrder.return_at,
+                href_base="/purchase-documents",
+                kind="purchase_return",
+                conditions=(PurchaseReturnOrder.status != "已作废",),
+            ),
+            recent_source(
+                SalesReturnOrder,
+                document_no=SalesReturnOrder.order_no,
+                document_type="销售退货",
+                counterparty_name=SalesReturnOrder.customer_name,
+                amount=SalesReturnOrder.total_amount,
+                status=SalesReturnOrder.status,
+                happened_at=SalesReturnOrder.return_at,
+                href_base="/sales-documents",
+                kind="sales_return",
+                conditions=(SalesReturnOrder.status != "已作废", SalesReturnOrder.business_type == "零售"),
+            ),
+            recent_source(
+                SalesReturnOrder,
+                document_no=SalesReturnOrder.order_no,
+                document_type="批发退货",
+                counterparty_name=SalesReturnOrder.customer_name,
+                amount=SalesReturnOrder.total_amount,
+                status=SalesReturnOrder.status,
+                happened_at=SalesReturnOrder.return_at,
+                href_base="/wholesale-documents",
+                kind="sales_return",
+                conditions=(SalesReturnOrder.status != "已作废", SalesReturnOrder.business_type == "批发"),
+            ),
+            recent_source(
+                PurchaseExchangeOrder,
+                document_no=PurchaseExchangeOrder.order_no,
+                document_type="采购换货",
+                counterparty_name=PurchaseExchangeOrder.supplier_name,
+                amount=PurchaseExchangeOrder.total_difference_amount,
+                status=PurchaseExchangeOrder.status,
+                happened_at=PurchaseExchangeOrder.exchange_at,
+                href_base="/purchase-documents",
+                kind="purchase_exchange",
+                conditions=(PurchaseExchangeOrder.status != "已作废",),
+            ),
+            recent_source(
+                SalesExchangeOrder,
+                document_no=SalesExchangeOrder.order_no,
+                document_type="销售换货",
+                counterparty_name=SalesExchangeOrder.customer_name,
+                amount=SalesExchangeOrder.total_difference_amount,
+                status=SalesExchangeOrder.status,
+                happened_at=SalesExchangeOrder.exchange_at,
+                href_base="/sales-documents",
+                kind="sales_exchange",
+                conditions=(SalesExchangeOrder.business_type == "零售",),
+            ),
+            recent_source(
+                SalesExchangeOrder,
+                document_no=SalesExchangeOrder.order_no,
+                document_type="批发换货",
+                counterparty_name=SalesExchangeOrder.customer_name,
+                amount=SalesExchangeOrder.total_difference_amount,
+                status=SalesExchangeOrder.status,
+                happened_at=SalesExchangeOrder.exchange_at,
+                href_base="/wholesale-documents",
+                kind="sales_exchange",
+                conditions=(SalesExchangeOrder.business_type == "批发",),
+            ),
+            recent_source(
+                FinancialRecord,
+                document_no=FinancialRecord.record_no,
+                document_type="经营收支",
+                counterparty_name=FinancialRecord.counterparty_name,
+                amount=FinancialRecord.amount,
+                status=FinancialRecord.status,
+                happened_at=FinancialRecord.occurred_at,
+                href_base="/finance",
+                kind="",
+                conditions=(),
+            ),
+        ]
+        recent_documents = union_all(*sources).subquery("recent_documents")
+        result = await self.db.execute(
+            select(recent_documents)
+            .order_by(recent_documents.c.happened_at.desc())
+            .limit(8)
         )
 
-        candidates.sort(key=lambda item: item.happened_at, reverse=True)
+        candidates = [
+            _RecentDocumentCandidate(
+                id=row.id,
+                document_no=row.document_no,
+                document_type=row.document_type,
+                counterparty_name=row.counterparty_name,
+                amount=self._to_decimal(row.amount),
+                status=row.status,
+                happened_at=self._as_utc(row.happened_at),
+                href=(
+                    f"{row.href_base}?kind={row.kind}&id={row.id}"
+                    if row.kind
+                    else row.href_base
+                ),
+            )
+            for row in result.all()
+        ]
         return [
             DashboardRecentDocumentOut(
                 id=item.id,

@@ -135,7 +135,7 @@ async def test_non_admin_can_list_but_cannot_manage_warehouses(client: AsyncClie
             "is_default": False,
         },
     )
-    assert create_res.status_code == 400
+    assert create_res.status_code == 403
     assert "没有权限" in create_res.json()["detail"]
 
 

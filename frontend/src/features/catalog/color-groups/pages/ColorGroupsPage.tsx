@@ -21,9 +21,9 @@ import type {
   ColorGroup,
   ColorGroupPayload,
 } from "@/features/catalog/color-groups/types/color-group";
+import { ColorTagEditor } from "@/features/catalog/color-groups/components/ColorTagEditor";
 import { setAssistantPageContextOverride } from "@/features/assistant/lib/pageContext";
 import { useBrands } from "@/features/catalog/inventory/hooks/useVehicles";
-import { isValidColorName, normalizeColor } from "@/features/catalog/color-groups/lib/colorValidation";
 import { cn } from "@/shared/lib/utils";
 import { usePersistentPageState } from "@/shared/layout/hooks/usePersistentPageState";
 import { PortalDropdown } from "@/shared/ui";
@@ -267,7 +267,6 @@ function ColorGroupDialog({
   const [name, setName] = useState(group?.name ?? "");
   const [brand, setBrand] = useState(group?.brand ?? "");
   const [colors, setColors] = useState<string[]>(group?.colors ?? []);
-  const [colorInput, setColorInput] = useState("");
   const [error, setError] = useState<string | null>(null);
 
   const selectableBrands = useMemo(() => {
@@ -291,35 +290,10 @@ function ColorGroupDialog({
     setName(group?.name ?? "");
     setBrand(group?.brand ?? "");
     setColors(group?.colors ?? []);
-    setColorInput("");
     setError(null);
   }, [group, open]);
 
   if (!open) return null;
-
-  function addColor(rawValue: string) {
-    const color = normalizeColor(rawValue);
-    if (!color) {
-      setError("请输入颜色名称");
-      return;
-    }
-    if (!isValidColorName(color)) {
-      setError("请输入中文颜色名称，例如白色、冰沙绿、冰川蓝");
-      return;
-    }
-    if (colors.some((item) => item.toLocaleLowerCase() === color.toLocaleLowerCase())) {
-      setError(`颜色“${color}”重复，请检查`);
-      return;
-    }
-    setColors((current) => [...current, color]);
-    setColorInput("");
-    setError(null);
-  }
-
-  function removeColor(color: string) {
-    setColors((current) => current.filter((item) => item !== color));
-    setError(null);
-  }
 
   async function handleSubmit() {
     const normalizedBrand = brand.trim();
@@ -428,30 +402,13 @@ function ColorGroupDialog({
             </Field>
 
             <Field label="组内颜色">
-              <div className="flex gap-2">
-                <input
-                  value={colorInput}
-                  onChange={(e) => {
-                    setColorInput(e.target.value);
-                    if (error) setError(null);
-                  }}
-                  onKeyDown={(e) => {
-                    if (e.key !== "Enter") return;
-                    e.preventDefault();
-                    addColor(colorInput);
-                  }}
-                  className="input-ink w-full"
-                  placeholder="例如：冰川蓝"
-                />
-                <button
-                  type="button"
-                  onClick={() => addColor(colorInput)}
-                  disabled={!colorInput.trim()}
-                  className={cn("btn-ink flex-shrink-0", !colorInput.trim() && "cursor-not-allowed opacity-40")}
-                >
-                  添加
-                </button>
-              </div>
+              <ColorTagEditor
+                colors={colors}
+                onChange={(nextColors) => {
+                  setColors(nextColors);
+                  if (error) setError(null);
+                }}
+              />
             </Field>
 
             {error ? (
@@ -460,46 +417,6 @@ function ColorGroupDialog({
               </p>
             ) : null}
 
-            <div
-              className="min-h-24 px-4 py-4"
-              style={{
-                borderRadius: "var(--radius-md)",
-                border: "1px dashed var(--color-hairline)",
-                backgroundColor: "var(--color-surface-muted)",
-              }}
-            >
-              {colors.length > 0 ? (
-                <div className="flex flex-wrap gap-2">
-                  {colors.map((color) => (
-                    <span
-                      key={color}
-                      className="inline-flex items-center gap-2 px-3 py-1.5 text-[12.5px]"
-                      style={{
-                        borderRadius: "var(--radius-full)",
-                        border: "1px solid var(--color-hairline)",
-                        backgroundColor: "var(--color-surface)",
-                        color: "var(--color-ink)",
-                      }}
-                    >
-                      {color}
-                      <button
-                        type="button"
-                        onClick={() => removeColor(color)}
-                        aria-label={`删除颜色 ${color}`}
-                        className="transition-colors"
-                        style={{ color: "var(--color-ink-faint)" }}
-                      >
-                        <X size={13} />
-                      </button>
-                    </span>
-                  ))}
-                </div>
-              ) : (
-                <p className="text-[12.5px]" style={{ color: "var(--color-ink-faint)" }}>
-                  暂未添加颜色。
-                </p>
-              )}
-            </div>
           </div>
 
           <div

@@ -38,6 +38,7 @@ from app.modules.assistant.application.router.route_types import (
     MainAgentDecision,
     StockInContextOverride,
 )
+from app.modules.assistant.application.security import redact_sensitive_data, redact_sensitive_text
 from app.modules.assistant.application.stock_in_agent_service import (
     AssistantStockInAgentService,
     UploadedAssistantImage,
@@ -696,7 +697,7 @@ class MainAgentService:
         response: AssistantMainMessageOut,
         runtime_context: AssistantRuntimeContext,
     ) -> None:
-        user_content = user_message or (f"上传了 {len(images)} 张图片" if images else "")
+        user_content = redact_sensitive_text(user_message) or (f"上传了 {len(images)} 张图片" if images else "")
         try:
             await self.memory.append_conversation_message(
                 conversation_id=conversation_id,
@@ -711,7 +712,7 @@ class MainAgentService:
             await self.memory.append_conversation_message(
                 conversation_id=conversation_id,
                 role="assistant",
-                content=response.message,
+                content=redact_sensitive_text(response.message),
                 intent=response.intent,
                 tool_name=decision.tool_name,
                 metadata={
@@ -2995,8 +2996,8 @@ class MainAgentService:
                     status="waiting_for_fields",
                     payload={
                         "tool_name": tool_name or _tool_name_for_intent(decision.intent),
-                        "arguments": decision.arguments,
-                        "message": tool_result.message,
+                        "arguments": redact_sensitive_data(decision.arguments),
+                        "message": redact_sensitive_text(tool_result.message),
                     },
                 )
                 return
@@ -3011,8 +3012,8 @@ class MainAgentService:
                         status=status,
                         payload={
                             "tool_name": tool_name or _tool_name_for_intent(decision.intent),
-                            "arguments": decision.arguments,
-                            "message": tool_result.message,
+                            "arguments": redact_sensitive_data(decision.arguments),
+                            "message": redact_sensitive_text(tool_result.message),
                             "draft_order": draft_order,
                         },
                     )
@@ -3041,16 +3042,16 @@ class MainAgentService:
             summary=response.message[:120],
             detail={
                 "request": {
-                    "message": message,
+                    "message": redact_sensitive_text(message),
                     "has_images": has_images,
                     "conversation_id": response.conversation_id,
                 },
                 "decision": {
                     "intent": decision.intent,
                     "tool_name": decision.tool_name,
-                    "arguments": decision.arguments,
+                    "arguments": redact_sensitive_data(decision.arguments),
                     "model": decision.model,
-                    "summary": decision.summary,
+                    "summary": redact_sensitive_text(decision.summary),
                     "prompt_versions": assistant_prompt_versions(),
                 },
                 "response": {
@@ -3075,7 +3076,7 @@ class MainAgentService:
                 },
                 "graph": {
                     "trace": graph_trace or [],
-                    "tool_result": tool_result,
+                    "tool_result": redact_sensitive_data(tool_result),
                 },
             },
         )
@@ -12544,7 +12545,7 @@ def _format_active_task_context(active_task_context: Any | None) -> str:
     if active_task_context is None:
         return "无"
     payload = getattr(active_task_context, "payload", None)
-    compact_payload = payload if isinstance(payload, dict) else {}
+    compact_payload = redact_sensitive_data(payload) if isinstance(payload, dict) else {}
     return json.dumps(
         {
             "task_type": getattr(active_task_context, "task_type", None),

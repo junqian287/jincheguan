@@ -1,6 +1,7 @@
 import asyncio
 import logging
 import secrets
+import time
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request
@@ -15,6 +16,7 @@ from app.shared.storage import storage_service
 
 setup_logging()
 logger = logging.getLogger(__name__)
+api_logger = logging.getLogger("app.api")
 
 
 _SECURITY_HEADERS = {
@@ -70,11 +72,9 @@ class CsrfProtectionMiddleware(BaseHTTPMiddleware):
             return False
         if request.url.path in _CSRF_EXEMPT_PATHS:
             return False
-        # 只保护浏览器会自动携带的 Cookie 登录态；纯 Authorization Bearer
-        # 调用不受 CSRF 影响，因为跨站表单无法伪造 Authorization header。
-        return bool(request.cookies.get(settings.AUTH_COOKIE_NAME)) and not request.headers.get(
-            "authorization"
-        )
+        # 只要本次请求携带登录 Cookie，就按浏览器会自动带上的身份处理并要求 CSRF。
+        # 纯 Authorization Bearer 且没有 Cookie 的调用不受 CSRF 影响。
+        return bool(request.cookies.get(settings.AUTH_COOKIE_NAME))
 
     @staticmethod
     def _ensure_csrf_cookie(request: Request, response: Response) -> None:
@@ -90,6 +90,26 @@ class CsrfProtectionMiddleware(BaseHTTPMiddleware):
             domain=settings.AUTH_COOKIE_DOMAIN,
             path="/",
         )
+
+
+class ApiRequestTimingMiddleware(BaseHTTPMiddleware):
+    """记录超过阈值的 API 请求耗时，便于生产排障。"""
+
+    async def dispatch(self, request: Request, call_next):
+        started_at = time.perf_counter()
+        response = await call_next(request)
+        duration_ms = (time.perf_counter() - started_at) * 1000
+        threshold_ms = settings.API_SLOW_REQUEST_THRESHOLD_MS
+        if threshold_ms >= 0 and duration_ms >= threshold_ms:
+            api_logger.info(
+                "api_request method=%s path=%s status_code=%s duration_ms=%.2f threshold_ms=%s",
+                request.method,
+                request.url.path,
+                response.status_code,
+                duration_ms,
+                threshold_ms,
+            )
+        return response
 
 
 def _is_allowed_cors_origin(origin: str) -> bool:
@@ -146,6 +166,7 @@ def create_app() -> FastAPI:
     )
     init_sentry(app)
 
+    app.add_middleware(ApiRequestTimingMiddleware)
     app.add_middleware(SecurityHeadersMiddleware)
     app.add_middleware(CsrfProtectionMiddleware)
 
@@ -167,6 +188,12 @@ def create_app() -> FastAPI:
 
     @app.exception_handler(Exception)
     async def unhandled_exception_handler(request: Request, exc: Exception) -> JSONResponse:
+        api_logger.exception(
+            "api_request_error method=%s path=%s",
+            request.method,
+            request.url.path,
+            exc_info=exc,
+        )
         logger.exception(
             "unhandled_request_exception method=%s path=%s",
             request.method,

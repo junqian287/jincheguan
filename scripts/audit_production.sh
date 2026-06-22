@@ -156,6 +156,9 @@ check_env_value() {
     "")
       fail "CORS_ORIGINS is empty"
       ;;
+    *http://*)
+      fail "CORS_ORIGINS must use HTTPS origins"
+      ;;
     *)
       ok "CORS_ORIGINS does not include localhost"
       ;;
@@ -268,7 +271,7 @@ check_secret_value() {
   elif [ -n "${PII_FERNET_KEYS:-}" ]; then
     ok "PII_FERNET_KEYS is configured"
   else
-    warn "PII_FERNET_KEYS is empty; encrypted PII fields need a durable production key"
+    fail "PII_FERNET_KEYS is required; encrypted PII fields need a durable production key"
   fi
 
   if is_placeholder_value "${INITIAL_ADMIN_USERNAME:-}"; then

@@ -11,7 +11,7 @@ export function useProfitSummary(filters: Partial<ProfitFilters>) {
   return useQuery({
     queryKey: [PROFIT_SUMMARY_KEY, filters],
     queryFn: () => fetchProfitSummary(filters),
-    staleTime: 15_000,
+    staleTime: 60_000,
   });
 }
 
@@ -19,6 +19,6 @@ export function useProfitLines(filters: Partial<ProfitFilters>) {
   return useQuery({
     queryKey: [PROFIT_LINES_KEY, filters],
     queryFn: () => fetchProfitLines(filters),
-    staleTime: 15_000,
+    staleTime: 60_000,
   });
 }

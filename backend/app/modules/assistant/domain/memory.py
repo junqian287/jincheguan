@@ -50,10 +50,17 @@ class AssistantTaskContext(Base):
     __table_args__ = (
         UniqueConstraint(
             "owner_user_id",
+            "created_by_user_id",
             "conversation_id",
-            name="uq_assistant_task_contexts_owner_conversation",
+            name="uq_assistant_task_contexts_owner_user_conversation",
         ),
         Index("ix_assistant_task_contexts_owner_status", "owner_user_id", "status"),
+        Index(
+            "ix_assistant_task_contexts_owner_created_by_conversation",
+            "owner_user_id",
+            "created_by_user_id",
+            "conversation_id",
+        ),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
@@ -61,6 +68,12 @@ class AssistantTaskContext(Base):
         UUID(as_uuid=True),
         ForeignKey("users.id", ondelete="CASCADE"),
         nullable=False,
+        index=True,
+    )
+    created_by_user_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("users.id", ondelete="SET NULL"),
+        nullable=True,
         index=True,
     )
     conversation_id: Mapped[str] = mapped_column(String(80), nullable=False)

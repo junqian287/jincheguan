@@ -274,7 +274,8 @@ async def test_color_groups_are_isolated_by_company_scope(client: AsyncClient):
     assert login_res.status_code == 200
     login = login_res.json()
 
-    client.headers["Authorization"] = f"Bearer {login['access_token']}"
+    assert "access_token" not in login
+    client.headers.pop("Authorization", None)
     isolated_res = await client.get("/api/v1/color-groups")
     assert isolated_res.status_code == 200
     assert isolated_res.json() == []

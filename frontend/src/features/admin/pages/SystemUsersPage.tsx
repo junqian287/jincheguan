@@ -24,7 +24,6 @@ import { usePersistentPageState } from "@/shared/layout/hooks/usePersistentPageS
 
 const USER_STATUSES: UserStatus[] = ["启用", "停用"];
 const DEFAULT_ROLE: UserRole = "店长";
-const DEFAULT_PASSWORD = "Staff-pass-2024";
 
 function getPresetPermissions(role: UserRole) {
   return [...ROLE_PERMISSION_PRESETS[role]];
@@ -405,7 +404,7 @@ function UserFormPage({
     user?.permissions ?? getPresetPermissions(DEFAULT_ROLE)
   );
   const [status, setStatus] = useState<UserStatus>(user?.status ?? "启用");
-  const [password, setPassword] = useState(DEFAULT_PASSWORD);
+  const [password, setPassword] = useState("");
 
   useEffect(() => {
     setUsername(user?.username ?? "");
@@ -414,7 +413,7 @@ function UserFormPage({
     setRole(user?.role ?? DEFAULT_ROLE);
     setPermissions(user?.permissions ?? getPresetPermissions(DEFAULT_ROLE));
     setStatus(user?.status ?? "启用");
-    setPassword(DEFAULT_PASSWORD);
+    setPassword("");
   }, [user, mode]);
 
   const titleMap = {
@@ -586,7 +585,7 @@ function UserFormPage({
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
                     type="password"
-                    autoComplete={mode === "create" ? "new-password" : "current-password"}
+                    autoComplete="new-password"
                     className="input-ink w-full font-mono"
                   />
                 </Field>

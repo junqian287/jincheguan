@@ -20,15 +20,27 @@ import {
   STOCK_STATS_KEY,
   VEHICLES_KEY,
 } from "@/features/catalog/inventory/hooks/useVehicles";
+import {
+  getStockOutInvalidationKeys,
+  STOCK_OUT_DETAIL_KEY,
+  STOCK_OUT_FRAME_OPTIONS_KEY,
+  STOCK_OUT_META_KEY,
+  STOCK_OUT_ORDERS_KEY,
+  STOCK_OUT_PRODUCT_OPTIONS_KEY,
+  STOCK_OUT_STATS_KEY,
+  STOCK_OUT_VEHICLE_OPTIONS_KEY,
+} from "@/features/sales/stock-out/lib/queryInvalidation";
 import type { StockOutFilters } from "@/features/sales/stock-out/types/stock-out";
 
-export const STOCK_OUT_ORDERS_KEY = "stockOutOrders";
-export const STOCK_OUT_STATS_KEY = "stockOutStats";
-export const STOCK_OUT_META_KEY = "stockOutMeta";
-export const STOCK_OUT_DETAIL_KEY = "stockOutDetail";
-export const STOCK_OUT_VEHICLE_OPTIONS_KEY = "stockOutVehicleOptions";
-export const STOCK_OUT_PRODUCT_OPTIONS_KEY = "stockOutProductOptions";
-export const STOCK_OUT_FRAME_OPTIONS_KEY = "stockOutFrameOptions";
+export {
+  STOCK_OUT_DETAIL_KEY,
+  STOCK_OUT_FRAME_OPTIONS_KEY,
+  STOCK_OUT_META_KEY,
+  STOCK_OUT_ORDERS_KEY,
+  STOCK_OUT_PRODUCT_OPTIONS_KEY,
+  STOCK_OUT_STATS_KEY,
+  STOCK_OUT_VEHICLE_OPTIONS_KEY,
+};
 
 export function useStockOutOrders(filters: Partial<StockOutFilters>) {
   return useQuery({
@@ -70,23 +82,20 @@ export function useStockOutOrder(id: string | null) {
   });
 }
 
-function useInvalidateStockOutQueries() {
+function useInvalidateStockOutQueries(scope: "draft" | "confirmed") {
   const qc = useQueryClient();
   return () => {
-    qc.invalidateQueries({ queryKey: [STOCK_OUT_ORDERS_KEY] });
-    qc.invalidateQueries({ queryKey: [STOCK_OUT_STATS_KEY] });
-    qc.invalidateQueries({ queryKey: [STOCK_OUT_META_KEY] });
-    qc.invalidateQueries({ queryKey: [STOCK_OUT_DETAIL_KEY] });
-    qc.invalidateQueries({ queryKey: [STOCK_OUT_VEHICLE_OPTIONS_KEY] });
-    qc.invalidateQueries({ queryKey: [STOCK_OUT_PRODUCT_OPTIONS_KEY] });
-    qc.invalidateQueries({ queryKey: [STOCK_OUT_FRAME_OPTIONS_KEY] });
-    qc.invalidateQueries({ queryKey: [VEHICLES_KEY] });
-    qc.invalidateQueries({ queryKey: [STOCK_STATS_KEY] });
+    for (const queryKey of getStockOutInvalidationKeys(scope, {
+      vehicles: VEHICLES_KEY,
+      stockStats: STOCK_STATS_KEY,
+    })) {
+      qc.invalidateQueries({ queryKey });
+    }
   };
 }
 
 export function useCreateStockOutDraft() {
-  const invalidate = useInvalidateStockOutQueries();
+  const invalidate = useInvalidateStockOutQueries("draft");
   return useMutation({
     mutationFn: (payload: StockOutUpsertPayload) => createStockOutDraft(payload),
     onSuccess: () => {
@@ -98,7 +107,7 @@ export function useCreateStockOutDraft() {
 }
 
 export function useUpdateStockOutDraft() {
-  const invalidate = useInvalidateStockOutQueries();
+  const invalidate = useInvalidateStockOutQueries("draft");
   return useMutation({
     mutationFn: ({ id, payload }: { id: string; payload: StockOutUpsertPayload }) =>
       updateStockOutDraft(id, payload),
@@ -111,7 +120,7 @@ export function useUpdateStockOutDraft() {
 }
 
 export function useConfirmNewStockOutOrder() {
-  const invalidate = useInvalidateStockOutQueries();
+  const invalidate = useInvalidateStockOutQueries("confirmed");
   return useMutation({
     mutationFn: (payload: StockOutUpsertPayload) => confirmNewStockOutOrder(payload),
     onSuccess: () => {
@@ -123,7 +132,7 @@ export function useConfirmNewStockOutOrder() {
 }
 
 export function useConfirmExistingStockOutOrder() {
-  const invalidate = useInvalidateStockOutQueries();
+  const invalidate = useInvalidateStockOutQueries("confirmed");
   return useMutation({
     mutationFn: ({ id, payload }: { id: string; payload?: StockOutUpsertPayload }) =>
       confirmExistingStockOutOrder(id, payload),
@@ -136,7 +145,7 @@ export function useConfirmExistingStockOutOrder() {
 }
 
 export function useDeleteStockOutDraft() {
-  const invalidate = useInvalidateStockOutQueries();
+  const invalidate = useInvalidateStockOutQueries("draft");
   return useMutation({
     mutationFn: deleteStockOutDraft,
     onSuccess: () => {

@@ -66,6 +66,36 @@ async def test_postgres_alembic_upgrade_head_succeeds_against_empty_database():
         )
 
         assert result.returncode == 0, result.stdout + result.stderr
+
+        test_engine = create_async_engine(
+            test_url,
+            pool_pre_ping=True,
+            connect_args={"timeout": 5},
+        )
+        try:
+            async with test_engine.connect() as conn:
+                columns = await conn.execute(
+                    text(
+                        """
+                        SELECT column_name
+                        FROM information_schema.columns
+                        WHERE table_schema = 'public'
+                          AND table_name = 'stock_movements'
+                          AND column_name IN (
+                              'source_order_type',
+                              'source_order_id',
+                              'source_order_no'
+                          )
+                        """
+                    )
+                )
+                assert {row[0] for row in columns} == {
+                    "source_order_type",
+                    "source_order_id",
+                    "source_order_no",
+                }
+        finally:
+            await test_engine.dispose()
     finally:
         if db_created:
             async with admin_engine.connect() as conn:

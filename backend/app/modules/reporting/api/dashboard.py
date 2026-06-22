@@ -5,7 +5,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.shared.db.database import get_db
 from app.modules.reporting.contracts.dashboard import DashboardOverviewOut
-from app.modules.identity.application.auth_service import CurrentUserDep
+from app.modules.identity.application.auth_service import ManageFinanceDep
 from app.modules.reporting.application.dashboard_service import DashboardService
 
 router = APIRouter(prefix="/dashboard", tags=["dashboard"])
@@ -13,7 +13,7 @@ router = APIRouter(prefix="/dashboard", tags=["dashboard"])
 DbDep = Annotated[AsyncSession, Depends(get_db)]
 
 
-def get_service(db: DbDep, current_user: CurrentUserDep) -> DashboardService:
+def get_service(db: DbDep, current_user: ManageFinanceDep) -> DashboardService:
     return DashboardService(db, current_user)
 
 

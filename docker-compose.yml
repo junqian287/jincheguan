@@ -71,6 +71,7 @@ services:
       CORS_ORIGINS: '${CORS_ORIGINS:-["http://localhost:3000","http://127.0.0.1:3000","http://localhost:3100","http://127.0.0.1:3100"]}'
       DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-erp}:${POSTGRES_PASSWORD:-erp_secret}@db:5432/${POSTGRES_DB:-erp_db}
       SQL_SLOW_QUERY_THRESHOLD_MS: ${SQL_SLOW_QUERY_THRESHOLD_MS:-200}
+      API_SLOW_REQUEST_THRESHOLD_MS: ${API_SLOW_REQUEST_THRESHOLD_MS:-500}
       REDIS_URL: redis://redis:6379/0
       S3_ENDPOINT_URL: http://minio:9000
       S3_PUBLIC_ENDPOINT_URL: ${S3_PUBLIC_ENDPOINT_URL:-http://localhost:9002}
@@ -196,6 +197,7 @@ services:
       # 容器之间访问数据库走服务名 db 和容器内端口 5432。
       DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-erp}:${POSTGRES_PASSWORD:-erp_secret}@db:5432/${POSTGRES_DB:-erp_db}
       SQL_SLOW_QUERY_THRESHOLD_MS: ${SQL_SLOW_QUERY_THRESHOLD_MS:-200}
+      API_SLOW_REQUEST_THRESHOLD_MS: ${API_SLOW_REQUEST_THRESHOLD_MS:-500}
       # 容器之间访问 Redis 走服务名 redis 和容器内端口 6379。
       REDIS_URL: redis://redis:6379/0
       # 后端容器内部访问 MinIO 走服务名 minio。

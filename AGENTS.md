@@ -26,6 +26,9 @@
 - 产品规则：[docs/PRODUCT_RULES.md](docs/PRODUCT_RULES.md)
 - UI 规则：[docs/DESIGN.md](docs/DESIGN.md)
 - 技术债和功能缺口：[docs/TECH_DEBT.md](docs/TECH_DEBT.md)
+- AI 工作日志：[docs/AI_LOG.md](docs/AI_LOG.md)
+- 审计报告：[docs/audits/](docs/audits/)
+- 工程图谱：[docs/diagrams/](docs/diagrams/)
 - 自动生成的事实：[docs/generated/](docs/generated/)
 - 排障和运维：[docs/runbooks/](docs/runbooks/)
 
@@ -47,6 +50,7 @@
 - 不要重新创建旧式全局桶目录，例如全局 `services`、`components`、`lib`、`types`。
 - 改动范围收敛在本次需求和所属模块内。
 - 新增或修改写接口时，补最窄的 create/update/delete API 测试。
+- 完成非平凡代码、测试、文档或配置改动后，追加更新 `docs/AI_LOG.md`，记录时间、范围、结果、验证和遗留问题，保持简短。
 
 ## 高风险区域
 碰到这些地方要额外验证：
@@ -77,6 +81,9 @@ npm run lint
 - 架构：`ARCHITECTURE.md` 和 `docs/architecture/`
 - 产品规则：`docs/PRODUCT_RULES.md`
 - 技术债和功能缺口：`docs/TECH_DEBT.md`
+- AI 工作日志：`docs/AI_LOG.md`
+- 审计报告：`docs/audits/`
+- 工程图谱：`docs/diagrams/`
 - 自动生成事实：`docs/generated/`
 - UI 规则：`docs/DESIGN.md`
 

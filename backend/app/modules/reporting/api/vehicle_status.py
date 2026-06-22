@@ -3,7 +3,10 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.modules.identity.application.auth_service import ManageCounterpartiesDep, ManageSalesDep
+from app.modules.identity.application.auth_service import (
+    ManageSalesAndCounterpartiesDep,
+    ManageSalesDep,
+)
 from app.modules.reporting.application.vehicle_status_service import VehicleStatusService
 from app.modules.reporting.contracts.vehicle_status import (
     VehicleOwnerCounterpartyBindIn,
@@ -27,7 +30,7 @@ ServiceDep = Annotated[VehicleStatusService, Depends(get_service)]
 
 def get_counterparty_service(
     db: DbDep,
-    current_user: ManageCounterpartiesDep,
+    current_user: ManageSalesAndCounterpartiesDep,
 ) -> VehicleStatusService:
     return VehicleStatusService(db, current_user)
 

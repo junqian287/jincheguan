@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { cloneElement, isValidElement, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import {
   Bell,
@@ -11,15 +11,15 @@ import {
   LogOut,
   PanelLeftClose,
   Settings,
+  Sparkles,
   UserRound,
 } from "lucide-react";
 import { usePathname, useSearchParams } from "next/navigation";
 import { UserAvatar, useAuth } from "@/shared/auth";
-import { AssistantFloatingEntry } from "@/shared/layout/AssistantFloatingEntry";
 import { Sidebar } from "@/shared/layout/Sidebar";
-import { PRICING_PATH } from "@/shared/auth";
 import { canAccessPath } from "@/shared/auth/permissions";
 import { ProductLogo } from "@/shared/ui/ProductLogo";
+import { cn } from "@/shared/lib/utils";
 
 const SCROLL_STATE_PREFIX = "jincheguan.pageScroll.v1";
 
@@ -104,6 +104,7 @@ export function AppShell({
   const { user, logout } = useAuth();
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
   const [desktopSidebarCollapsed, setDesktopSidebarCollapsed] = useState(false);
+  const [assistantDrawerOpen, setAssistantDrawerOpen] = useState(false);
   const mainRef = useRef<HTMLElement | null>(null);
   const canAccess = canAccessPath(user, pathname);
   const companyAccessBlocked = isCompanyAccessBlocked(user);
@@ -115,10 +116,17 @@ export function AppShell({
   const isSettingsWorkspace = pathname === "/settings" || pathname.startsWith("/settings/");
   const isAssistantWorkspace = pathname === "/assistant" || pathname.startsWith("/assistant/");
   const showAssistant = Boolean(user) && !companyAccessBlocked && !isAssistantWorkspace;
+  const assistantAvailable = showAssistant && Boolean(assistantPanel);
 
   useEffect(() => {
     setMobileSidebarOpen(false);
   }, [pathname]);
+
+  useEffect(() => {
+    if (!assistantAvailable) {
+      setAssistantDrawerOpen(false);
+    }
+  }, [assistantAvailable]);
 
   function handleMenuClick() {
     if (window.matchMedia("(min-width: 768px)").matches) {
@@ -182,7 +190,6 @@ export function AppShell({
             <NoAccessState />
           )}
         </main>
-        {showAssistant && assistantPanel ? <AssistantFloatingEntry panel={assistantPanel} /> : null}
       </div>
     );
   }
@@ -193,7 +200,10 @@ export function AppShell({
         breadcrumbItems={getBreadcrumbItems(pathname)}
         user={user}
         sidebarCollapsed={desktopSidebarCollapsed}
+        assistantAvailable={assistantAvailable}
+        assistantOpen={assistantDrawerOpen}
         onMenuClick={handleMenuClick}
+        onAssistantToggle={() => setAssistantDrawerOpen((open) => !open)}
         onLogout={logout}
       />
 
@@ -241,7 +251,13 @@ export function AppShell({
           )}
         </main>
       </div>
-      {showAssistant && assistantPanel ? <AssistantFloatingEntry panel={assistantPanel} /> : null}
+      {assistantPanel ? (
+        <AssistantSideDrawer
+          open={assistantAvailable && assistantDrawerOpen}
+          panel={assistantPanel}
+          onClose={() => setAssistantDrawerOpen(false)}
+        />
+      ) : null}
     </div>
   );
 }
@@ -250,13 +266,19 @@ function TopBar({
   breadcrumbItems,
   user,
   sidebarCollapsed,
+  assistantAvailable,
+  assistantOpen,
   onMenuClick,
+  onAssistantToggle,
   onLogout,
 }: {
   breadcrumbItems: BreadcrumbItem[];
   user: ReturnType<typeof useAuth>["user"];
   sidebarCollapsed: boolean;
+  assistantAvailable: boolean;
+  assistantOpen: boolean;
   onMenuClick: () => void;
+  onAssistantToggle: () => void;
   onLogout: () => Promise<void>;
 }) {
   const displayName = user?.real_name || user?.username || "未登录";
@@ -310,7 +332,7 @@ function TopBar({
         ) : (
           <>
             <Link
-              href="/assistant"
+              href="/dashboard"
               aria-label="金车管首页"
               className="group flex min-w-0 items-center rounded-md px-1 py-1 transition-colors duration-[var(--duration-fast)] hover:bg-[var(--color-surface-muted)]"
             >
@@ -361,6 +383,22 @@ function TopBar({
         </nav>
 
         <div className="flex shrink-0 items-center gap-2 sm:gap-3">
+          {assistantAvailable ? (
+            <button
+              type="button"
+              aria-label={assistantOpen ? "关闭 AI 助理" : "打开 AI 助理"}
+              title={assistantOpen ? "关闭 AI 助理" : "打开 AI 助理"}
+              onClick={onAssistantToggle}
+              className={cn(
+                "inline-flex h-9 w-9 items-center justify-center rounded-md transition-colors duration-[var(--duration-fast)]",
+                assistantOpen
+                  ? "bg-[var(--color-ink)] text-white"
+                  : "text-[var(--color-ink-muted)] hover:bg-[var(--color-surface-muted)] hover:text-[var(--color-ink)]"
+              )}
+            >
+              <Sparkles size={20} strokeWidth={1.8} />
+            </button>
+          ) : null}
           <button
             type="button"
             aria-label="通知，暂未开放"
@@ -449,6 +487,57 @@ function TopBar({
   );
 }
 
+function AssistantSideDrawer({
+  open,
+  panel,
+  onClose,
+}: {
+  open: boolean;
+  panel: React.ReactNode;
+  onClose: () => void;
+}) {
+  useEffect(() => {
+    if (!open) return;
+    function handleKeyDown(event: KeyboardEvent) {
+      if (event.key === "Escape") {
+        onClose();
+      }
+    }
+    document.addEventListener("keydown", handleKeyDown);
+    return () => document.removeEventListener("keydown", handleKeyDown);
+  }, [onClose, open]);
+
+  return (
+    <div className={cn("fixed inset-0 z-50", open ? "" : "pointer-events-none")}>
+      <button
+        type="button"
+        aria-label="关闭 AI 助理抽屉"
+        onClick={onClose}
+        className={cn(
+          "absolute inset-0 bg-[color:hsl(220_14%_10%_/_0.20)] backdrop-blur-[2px] transition-opacity duration-300",
+          open ? "opacity-100" : "opacity-0"
+        )}
+      />
+      <aside
+        aria-label="AI 助理抽屉"
+        className={cn(
+          "absolute inset-y-0 right-0 flex w-[min(460px,100vw)] flex-col border-l border-[var(--color-hairline)] bg-[var(--color-surface)] shadow-[0_24px_80px_rgb(15_23_42_/_0.24)] transition-transform duration-300 ease-[cubic-bezier(0.16,1,0.3,1)]",
+          open ? "translate-x-0" : "translate-x-full"
+        )}
+      >
+        {renderAssistantPanel(panel, onClose)}
+      </aside>
+    </div>
+  );
+}
+
+function renderAssistantPanel(panel: React.ReactNode, onClose: () => void) {
+  if (isValidElement<{ onClose?: () => void }>(panel)) {
+    return cloneElement(panel, { onClose });
+  }
+  return panel;
+}
+
 function UserMenuLink({
   href,
   icon,
@@ -481,9 +570,7 @@ function CompanyAccessBlockedState() {
         <p className="mx-auto mt-3 max-w-xs text-[13.5px] leading-6 text-[var(--color-ink-muted)] text-balance">
           试用已结束或公司账号已停用，请联系平台开通后继续使用。
         </p>
-        <Link href={PRICING_PATH} className="btn-outline mt-6">
-          查看订阅方案
-        </Link>
+        <p className="mt-6 text-[13px] font-medium text-[var(--color-ink)]">请微信联系平台开通。</p>
       </div>
     </div>
   );
@@ -514,15 +601,9 @@ function TrialBanner({ daysRemaining }: { daysRemaining: number }) {
             )}
           </span>
         </div>
-        <Link
-          href={PRICING_PATH}
-          className="group inline-flex items-center gap-1.5 self-start rounded-full px-3 py-1 text-[12px] font-medium text-[var(--color-accent)] transition-colors duration-[var(--duration-fast)] hover:text-[var(--color-accent-pressed)] md:self-auto"
-        >
-          查看订阅方案
-          <span aria-hidden className="transition-transform duration-[var(--duration-fast)] group-hover:translate-x-0.5">
-            →
-          </span>
-        </Link>
+        <span className="self-start rounded-full px-3 py-1 text-[12px] font-medium text-[var(--color-accent)] md:self-auto">
+          微信联系开通
+        </span>
       </div>
     </div>
   );

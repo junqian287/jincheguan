@@ -18,7 +18,7 @@ import {
   Wallet,
   Warehouse,
 } from "lucide-react";
-import { LOGIN_PATH, PRICING_PATH } from "@/shared/auth";
+import { LOGIN_PATH } from "@/shared/auth";
 import { ProductLogo } from "@/shared/ui/ProductLogo";
 
 const metrics = [
@@ -218,12 +218,11 @@ export function ColorBendsHero() {
             </p>
           </div>
           <div className="flex flex-col gap-3 sm:flex-row">
-            <Link
-              href={PRICING_PATH}
+            <span
               className="inline-flex h-11 items-center justify-center rounded-md bg-rail-ink px-5 text-[14px] font-medium text-rail transition hover:bg-white"
             >
-              查看订阅方案
-            </Link>
+              微信联系开通
+            </span>
             <Link
               href={LOGIN_PATH}
               className="inline-flex h-11 items-center justify-center gap-2 rounded-md border border-rail-hairline px-5 text-[14px] font-medium text-rail-ink transition hover:bg-rail-elevated"
@@ -253,9 +252,6 @@ function HeroNav() {
           <a href="#workflow" className="text-[13px] font-medium text-ink-muted transition hover:text-ink">
             业务流转
           </a>
-          <Link href={PRICING_PATH} className="text-[13px] font-medium text-ink-muted transition hover:text-ink">
-            订阅方案
-          </Link>
           <Link href={LOGIN_PATH} className="btn-ink">
             登录
           </Link>

@@ -270,14 +270,14 @@ async def test_non_platform_admin_cannot_open_company(client: AsyncClient):
             "trial_days": 7,
         },
     )
-    assert res.status_code == 400
+    assert res.status_code == 403
     assert "平台管理员" in res.json()["detail"]
 
     list_res = await client.get(
         "/api/v1/platform/companies",
         headers={"Authorization": f"Bearer {create_access_token(normal_admin['id'])}"},
     )
-    assert list_res.status_code == 400
+    assert list_res.status_code == 403
     assert "平台管理员" in list_res.json()["detail"]
 
 
@@ -312,7 +312,9 @@ async def test_expired_trial_blocks_business_api_but_allows_me(
         json={"username": "expired-owner@example.com", "password": "Expired-owner-2026"},
     )
     assert login_res.status_code == 200
-    token = login_res.json()["access_token"]
+    token = login_res.cookies.get("ev_erp_access_token")
+    assert token
+    client.cookies.clear()
 
     me_res = await client.get("/api/v1/auth/me", headers={"Authorization": f"Bearer {token}"})
     assert me_res.status_code == 200
@@ -405,7 +407,8 @@ async def test_platform_can_reset_company_admin_password(
         json={"username": "reset-owner@example.com", "password": "Reset-owner-2026"},
     )
     assert login_res.status_code == 200
-    old_token = login_res.json()["access_token"]
+    old_token = login_res.cookies.get("ev_erp_access_token")
+    assert old_token
     client.cookies.clear()
 
     reset_res = await client.put(
@@ -463,6 +466,7 @@ async def test_platform_supabase_reset_company_admin_password_updates_auth_user(
     await db_session.flush()
 
     calls: list[tuple[uuid.UUID, str]] = []
+    metadata_calls: list[dict[str, object]] = []
 
     async def update_user_password(
         self,
@@ -472,9 +476,14 @@ async def test_platform_supabase_reset_company_admin_password_updates_auth_user(
         calls.append((next_auth_user_id, password))
         return SupabaseAuthUser(id=next_auth_user_id, email="supabase-reset-owner@example.com")
 
+    async def update_user(self, next_auth_user_id: uuid.UUID, **kwargs) -> SupabaseAuthUser:
+        metadata_calls.append({"auth_user_id": next_auth_user_id, **kwargs})
+        return SupabaseAuthUser(id=next_auth_user_id, email="supabase-reset-owner@example.com")
+
     monkeypatch.setattr(settings, "AUTH_PROVIDER", "supabase")
     await enable_supabase_platform_admin_session(db_session, monkeypatch)
     monkeypatch.setattr(SupabaseAuthProvider, "update_user_password", update_user_password)
+    monkeypatch.setattr(SupabaseAuthProvider, "update_user", update_user)
 
     reset_res = await client.put(
         f"/api/v1/platform/companies/{company_id}/admin-password",
@@ -483,6 +492,8 @@ async def test_platform_supabase_reset_company_admin_password_updates_auth_user(
 
     assert reset_res.status_code == 204
     assert calls == [(auth_user_id, "Supabase-reset-owner-9876")]
+    assert metadata_calls[0]["auth_user_id"] == auth_user_id
+    assert metadata_calls[0]["metadata"]["auth_version"] == 1
     await db_session.refresh(user)
     assert user.password_hash is None
     assert user.auth_version == 1
@@ -513,14 +524,20 @@ async def test_platform_supabase_reset_company_admin_password_creates_missing_au
 
     created_auth_user_id = uuid.uuid4()
     calls: list[dict[str, object]] = []
+    metadata_calls: list[dict[str, object]] = []
 
     async def create_user(self, **kwargs) -> SupabaseAuthUser:
         calls.append(kwargs)
         return SupabaseAuthUser(id=created_auth_user_id, email=str(kwargs["email"]))
 
+    async def update_user(self, next_auth_user_id: uuid.UUID, **kwargs) -> SupabaseAuthUser:
+        metadata_calls.append({"auth_user_id": next_auth_user_id, **kwargs})
+        return SupabaseAuthUser(id=next_auth_user_id, email="supabase-missing-owner@example.com")
+
     monkeypatch.setattr(settings, "AUTH_PROVIDER", "supabase")
     await enable_supabase_platform_admin_session(db_session, monkeypatch)
     monkeypatch.setattr(SupabaseAuthProvider, "create_user", create_user)
+    monkeypatch.setattr(SupabaseAuthProvider, "update_user", update_user)
 
     reset_res = await client.put(
         f"/api/v1/platform/companies/{company_id}/admin-password",
@@ -538,7 +555,10 @@ async def test_platform_supabase_reset_company_admin_password_creates_missing_au
         "real_name": "Supabase 未迁移管理员",
         "tenant_id": str(company_id),
         "role": "超级管理员",
+        "auth_version": 0,
     }
+    assert metadata_calls[0]["auth_user_id"] == created_auth_user_id
+    assert metadata_calls[0]["metadata"]["auth_version"] == 1
     await db_session.refresh(user)
     assert user.auth_user_id == created_auth_user_id
     assert user.password_hash is None
@@ -574,6 +594,7 @@ async def test_platform_supabase_reset_company_admin_password_recreates_stale_au
     replacement_auth_user_id = uuid.uuid4()
     update_calls: list[uuid.UUID] = []
     create_calls: list[dict[str, object]] = []
+    metadata_calls: list[dict[str, object]] = []
 
     async def update_user_password(
         self,
@@ -587,10 +608,15 @@ async def test_platform_supabase_reset_company_admin_password_recreates_stale_au
         create_calls.append(kwargs)
         return SupabaseAuthUser(id=replacement_auth_user_id, email=str(kwargs["email"]))
 
+    async def update_user(self, next_auth_user_id: uuid.UUID, **kwargs) -> SupabaseAuthUser:
+        metadata_calls.append({"auth_user_id": next_auth_user_id, **kwargs})
+        return SupabaseAuthUser(id=next_auth_user_id, email="supabase-stale-owner@example.com")
+
     monkeypatch.setattr(settings, "AUTH_PROVIDER", "supabase")
     await enable_supabase_platform_admin_session(db_session, monkeypatch)
     monkeypatch.setattr(SupabaseAuthProvider, "update_user_password", update_user_password)
     monkeypatch.setattr(SupabaseAuthProvider, "create_user", create_user)
+    monkeypatch.setattr(SupabaseAuthProvider, "update_user", update_user)
 
     reset_res = await client.put(
         f"/api/v1/platform/companies/{company_id}/admin-password",
@@ -602,6 +628,9 @@ async def test_platform_supabase_reset_company_admin_password_recreates_stale_au
     assert len(create_calls) == 1
     assert create_calls[0]["password"] == "Supabase-stale-owner-9876"
     assert create_calls[0]["phone"] == "13900009010"
+    assert create_calls[0]["metadata"]["auth_version"] == 0
+    assert metadata_calls[0]["auth_user_id"] == replacement_auth_user_id
+    assert metadata_calls[0]["metadata"]["auth_version"] == 1
     await db_session.refresh(user)
     assert user.auth_user_id == replacement_auth_user_id
     assert user.password_hash is None
@@ -716,6 +745,71 @@ async def test_platform_admin_can_clear_saved_assistant_model_overrides(
     assert item.assistant_provider == "dashscope"
     assert item.assistant_base_url is None
     assert item.assistant_model is None
+
+
+@pytest.mark.asyncio
+async def test_platform_assistant_base_url_rejects_internal_hosts(client: AsyncClient):
+    create_res = await client.post(
+        "/api/v1/platform/companies",
+        json={
+            "company_name": "内网 Base URL 公司",
+            "username": "internal-base-url-owner@example.com",
+            "password": "Internal-base-owner-2026",
+            "real_name": "内网管理员",
+            "access_status": "正式",
+        },
+    )
+    assert create_res.status_code == 201
+    company_id = uuid.UUID(create_res.json()["id"])
+
+    update_res = await client.put(
+        f"/api/v1/platform/companies/{company_id}/assistant-key",
+        json={
+            "assistant_provider": "custom_openai",
+            "assistant_base_url": "http://127.0.0.1:11434/v1",
+        },
+    )
+
+    assert update_res.status_code == 400
+    assert "HTTPS 公网地址" in update_res.json()["detail"]
+
+
+@pytest.mark.asyncio
+async def test_platform_assistant_key_test_saved_key_rejects_base_url_override(
+    client: AsyncClient,
+):
+    create_res = await client.post(
+        "/api/v1/platform/companies",
+        json={
+            "company_name": "Saved Key 防 SSRF 公司",
+            "username": "saved-key-ssrf-owner@example.com",
+            "password": "Saved-key-ssrf-2026",
+            "real_name": "Saved Key 管理员",
+            "access_status": "正式",
+        },
+    )
+    assert create_res.status_code == 201
+    company_id = uuid.UUID(create_res.json()["id"])
+    update_res = await client.put(
+        f"/api/v1/platform/companies/{company_id}/assistant-key",
+        json={
+            "assistant_api_key": "dummy-saved-ssrf-key-1234",
+            "assistant_provider": "custom_openai",
+            "assistant_base_url": "https://llm.example.com/v1",
+        },
+    )
+    assert update_res.status_code == 200
+
+    test_res = await client.post(
+        f"/api/v1/platform/companies/{company_id}/assistant-key/test",
+        json={
+            "use_saved_key": True,
+            "assistant_base_url": "https://evil.example.com/v1",
+        },
+    )
+
+    assert test_res.status_code == 400
+    assert "不能临时改写 Base URL" in test_res.json()["detail"]
 
 
 @pytest.mark.asyncio
@@ -990,7 +1084,7 @@ async def test_non_platform_admin_cannot_manage_company_assistant_key(
         json={"assistant_api_key": "dummy-forbidden-key-1234"},
     )
 
-    assert res.status_code == 400
+    assert res.status_code == 403
     assert "平台管理员" in res.json()["detail"]
 
     test_res = await client.post(
@@ -999,7 +1093,7 @@ async def test_non_platform_admin_cannot_manage_company_assistant_key(
         json={"assistant_api_key": "dummy-forbidden-key-1234"},
     )
 
-    assert test_res.status_code == 400
+    assert test_res.status_code == 403
     assert "平台管理员" in test_res.json()["detail"]
 
 

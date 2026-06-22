@@ -376,7 +376,11 @@ class SalesReturnService:
     ) -> dict[uuid.UUID, list[VehicleUnit]]:
         stmt = (
             select(VehicleUnit)
-            .where(VehicleUnit.status == "out_stock")
+            .join(Vehicle, Vehicle.id == VehicleUnit.vehicle_id)
+            .where(
+                Vehicle.owner_user_id == self.owner_user_id,
+                VehicleUnit.status == "out_stock",
+            )
             .order_by(VehicleUnit.outbound_at.asc(), VehicleUnit.frame_number.asc())
         )
         if customer_name:
@@ -395,7 +399,9 @@ class SalesReturnService:
     ) -> list[SalesReturnSourceOrderOption]:
         stmt = (
             select(VehicleUnit)
+            .join(Vehicle, Vehicle.id == VehicleUnit.vehicle_id)
             .where(
+                Vehicle.owner_user_id == self.owner_user_id,
                 VehicleUnit.status == "out_stock",
                 VehicleUnit.customer_name == customer_name,
                 VehicleUnit.outbound_order_id.is_not(None),
@@ -573,6 +579,7 @@ class SalesReturnService:
         outbound_units_by_frame = await lock_vehicle_units_by_frame_numbers(
             self.db,
             frame_numbers,
+            owner_user_id=self.owner_user_id,
             status="out_stock",
         )
         for item in order.items:
@@ -700,7 +707,12 @@ class SalesReturnService:
     async def _load_outbound_units(self, sku_ids: list[uuid.UUID]) -> dict[uuid.UUID, list[VehicleUnit]]:
         result = await self.db.execute(
             select(VehicleUnit)
-            .where(VehicleUnit.sku_id.in_(sku_ids), VehicleUnit.status == "out_stock")
+            .join(Vehicle, Vehicle.id == VehicleUnit.vehicle_id)
+            .where(
+                Vehicle.owner_user_id == self.owner_user_id,
+                VehicleUnit.sku_id.in_(sku_ids),
+                VehicleUnit.status == "out_stock",
+            )
             .order_by(VehicleUnit.outbound_at.asc(), VehicleUnit.frame_number.asc())
         )
         grouped: dict[uuid.UUID, list[VehicleUnit]] = {}
@@ -711,7 +723,11 @@ class SalesReturnService:
     async def _load_outbound_units_by_sku(self) -> dict[uuid.UUID, list[VehicleUnit]]:
         result = await self.db.execute(
             select(VehicleUnit)
-            .where(VehicleUnit.status == "out_stock")
+            .join(Vehicle, Vehicle.id == VehicleUnit.vehicle_id)
+            .where(
+                Vehicle.owner_user_id == self.owner_user_id,
+                VehicleUnit.status == "out_stock",
+            )
             .order_by(VehicleUnit.outbound_at.asc(), VehicleUnit.frame_number.asc())
         )
         grouped: dict[uuid.UUID, list[VehicleUnit]] = {}
@@ -724,7 +740,12 @@ class SalesReturnService:
             return {}
 
         result = await self.db.execute(
-            select(VehicleUnit).where(VehicleUnit.frame_number.in_(frame_numbers))
+            select(VehicleUnit)
+            .join(Vehicle, Vehicle.id == VehicleUnit.vehicle_id)
+            .where(
+                Vehicle.owner_user_id == self.owner_user_id,
+                VehicleUnit.frame_number.in_(frame_numbers),
+            )
         )
         rows = list(result.scalars().all())
         return {row.frame_number: row for row in rows}

@@ -7,6 +7,7 @@ import type { SalesExchangeOrderDetail } from "@/features/sales/sales-exchange/t
 import type { SalesReturnOrderDetail } from "@/features/sales/sales-return/types/sales-return";
 import type { StockInOrderDetail } from "@/features/procurement/stock-in/types/stock-in";
 import type { StockOutOrderDetail } from "@/features/sales/stock-out/types/stock-out";
+import { downloadCsvFile } from "@/shared/lib/csv";
 import { formatPrice } from "@/shared/lib/utils";
 
 function formatDateTime(value: string | null | undefined) {
@@ -27,24 +28,6 @@ function escapeHtml(value: string) {
     .replaceAll(">", "&gt;")
     .replaceAll('"', "&quot;")
     .replaceAll("'", "&#39;");
-}
-
-function downloadCsv(filename: string, rows: Array<Array<string | number>>) {
-  const csv = rows
-    .map((row) =>
-      row
-        .map((cell) => `"${String(cell ?? "").replace(/"/g, '""')}"`)
-        .join(",")
-    )
-    .join("\n");
-
-  const blob = new Blob([`\uFEFF${csv}`], { type: "text/csv;charset=utf-8;" });
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement("a");
-  link.href = url;
-  link.download = filename;
-  link.click();
-  URL.revokeObjectURL(url);
 }
 
 function printStructuredDocument({
@@ -139,7 +122,7 @@ function printStructuredDocument({
 }
 
 export function exportPurchaseOrderDetailCsv(order: PurchaseOrderDetail) {
-  downloadCsv(`purchase-order-${order.order_no}.csv`, [
+  downloadCsvFile(`purchase-order-${order.order_no}.csv`, [
     ["采购下单明细"],
     ["单号", order.order_no],
     ["状态", order.status],
@@ -193,7 +176,7 @@ export function printPurchaseOrder(order: PurchaseOrderDetail) {
 }
 
 export function exportStockInOrderDetailCsv(order: StockInOrderDetail) {
-  downloadCsv(`stock-in-${order.order_no}.csv`, [
+  downloadCsvFile(`stock-in-${order.order_no}.csv`, [
     ["入库单明细"],
     ["单号", order.order_no],
     ["状态", order.status],
@@ -247,7 +230,7 @@ export function printStockInOrder(order: StockInOrderDetail) {
 }
 
 export function exportStockOutOrderDetailCsv(order: StockOutOrderDetail) {
-  downloadCsv(`stock-out-${order.order_no}.csv`, [
+  downloadCsvFile(`stock-out-${order.order_no}.csv`, [
     ["出库单明细"],
     ["单号", order.order_no],
     ["状态", order.status],
@@ -309,7 +292,7 @@ export function printStockOutOrder(order: StockOutOrderDetail) {
 }
 
 export function exportPurchaseReturnOrderDetailCsv(order: PurchaseReturnOrderDetail) {
-  downloadCsv(`purchase-return-${order.order_no}.csv`, [
+  downloadCsvFile(`purchase-return-${order.order_no}.csv`, [
     ["采购退货单明细"],
     ["单号", order.order_no],
     ["状态", order.status],
@@ -366,7 +349,7 @@ export function printPurchaseReturnOrder(order: PurchaseReturnOrderDetail) {
 }
 
 export function exportPurchaseExchangeOrderDetailCsv(order: PurchaseExchangeOrderDetail) {
-  downloadCsv(`purchase-exchange-${order.order_no}.csv`, [
+  downloadCsvFile(`purchase-exchange-${order.order_no}.csv`, [
     ["采购换货单明细"],
     ["单号", order.order_no],
     ["状态", order.status],
@@ -428,7 +411,7 @@ export function exportSalesReturnOrderDetailCsv(
   moduleLabel = "销售",
   filenamePrefix = "sales-return"
 ) {
-  downloadCsv(`${filenamePrefix}-${order.order_no}.csv`, [
+  downloadCsvFile(`${filenamePrefix}-${order.order_no}.csv`, [
     [`${moduleLabel}退货单明细`],
     ["单号", order.order_no],
     ["状态", order.status],
@@ -491,7 +474,7 @@ export function exportSalesExchangeOrderDetailCsv(
   moduleLabel = "销售",
   filenamePrefix = "sales-exchange"
 ) {
-  downloadCsv(`${filenamePrefix}-${order.order_no}.csv`, [
+  downloadCsvFile(`${filenamePrefix}-${order.order_no}.csv`, [
     [`${moduleLabel}换货单明细`],
     ["单号", order.order_no],
     ["状态", order.status],

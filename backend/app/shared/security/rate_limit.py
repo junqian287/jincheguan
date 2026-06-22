@@ -1,7 +1,7 @@
 """基于 Redis 的简易滑动窗口限流。
 
 设计原则：
-- 限流依赖外部 Redis；当 Redis 不可达时，限流静默放过（记录 warning），不影响业务。
+- 限流依赖外部 Redis；非生产环境 Redis 不可达时使用进程内兜底，生产环境 fail-closed。
 - 适用于登录失败与注册请求等"少量、敏感"的接口；
   常规业务限流应当放在反向代理 / API 网关层。
 """
@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import hashlib
 import logging
+from datetime import datetime, timedelta, timezone
 from typing import Optional
 
 from app.shared.config.settings import settings
@@ -25,6 +26,7 @@ except ImportError:  # pragma: no cover - 仅在 redis 包缺失时
 
 _redis_client: Optional["Redis"] = None
 _redis_unavailable_logged = False
+_fallback_buckets: dict[str, tuple[int, datetime]] = {}
 
 
 def _get_client() -> "Redis | None":
@@ -46,7 +48,8 @@ def _get_client() -> "Redis | None":
 async def _incr_with_window(key: str, *, window_seconds: int) -> int | None:
     client = _get_client()
     if client is None:
-        return None
+        _raise_if_rate_limit_backend_required()
+        return _fallback_incr_with_window(key, window_seconds=window_seconds)
     try:
         pipe = client.pipeline()
         pipe.incr(key)
@@ -59,13 +62,15 @@ async def _incr_with_window(key: str, *, window_seconds: int) -> int | None:
         if not _redis_unavailable_logged:
             logger.warning("rate_limit_redis_call_failed", exc_info=True)
             _redis_unavailable_logged = True
-        return None
+        _raise_if_rate_limit_backend_required()
+        return _fallback_incr_with_window(key, window_seconds=window_seconds)
 
 
 async def _get_count(key: str) -> int | None:
     client = _get_client()
     if client is None:
-        return None
+        _raise_if_rate_limit_backend_required()
+        return _fallback_get_count(key)
     try:
         raw = await client.get(key)
         return int(raw) if raw is not None else 0
@@ -74,7 +79,38 @@ async def _get_count(key: str) -> int | None:
         if not _redis_unavailable_logged:
             logger.warning("rate_limit_redis_call_failed", exc_info=True)
             _redis_unavailable_logged = True
-        return None
+        _raise_if_rate_limit_backend_required()
+        return _fallback_get_count(key)
+
+
+def _raise_if_rate_limit_backend_required() -> None:
+    if settings.ENVIRONMENT == "production":
+        raise BadRequestError("安全校验暂时不可用，请稍后再试")
+
+
+def _fallback_incr_with_window(key: str, *, window_seconds: int) -> int:
+    _fallback_prune_expired()
+    now = datetime.now(timezone.utc)
+    count, expires_at = _fallback_buckets.get(key, (0, now + timedelta(seconds=window_seconds)))
+    if expires_at <= now:
+        count = 0
+        expires_at = now + timedelta(seconds=window_seconds)
+    count += 1
+    _fallback_buckets[key] = (count, expires_at)
+    return count
+
+
+def _fallback_get_count(key: str) -> int:
+    _fallback_prune_expired()
+    row = _fallback_buckets.get(key)
+    return row[0] if row is not None else 0
+
+
+def _fallback_prune_expired() -> None:
+    now = datetime.now(timezone.utc)
+    expired = [key for key, (_, expires_at) in _fallback_buckets.items() if expires_at <= now]
+    for key in expired:
+        _fallback_buckets.pop(key, None)
 
 
 def _fingerprint(value: str) -> str:
@@ -114,6 +150,8 @@ async def record_login_failure(*, identifier: str, client_ip: str | None) -> Non
 async def reset_login_rate_limit(*, identifier: str) -> None:
     client = _get_client()
     if client is None:
+        for key in _login_rate_limit_keys(identifier=identifier, client_ip=None):
+            _fallback_buckets.pop(key, None)
         return
     try:
         await client.delete(*_login_rate_limit_keys(identifier=identifier, client_ip=None))
@@ -126,8 +164,6 @@ async def enforce_register_rate_limit(*, client_ip: str | None) -> None:
     if limit <= 0:
         return
     client = _get_client()
-    if client is None:
-        return
     if not client_ip:
         return
     key = f"ratelimit:register:ip:{client_ip}"

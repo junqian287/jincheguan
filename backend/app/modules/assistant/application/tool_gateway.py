@@ -22,6 +22,11 @@ from app.modules.assistant.application.policy_engine import (
     AssistantPolicyEngine,
     AssistantToolPolicy,
 )
+from app.modules.assistant.application.security import (
+    contains_sensitive_value,
+    redact_sensitive_data,
+    redact_sensitive_text,
+)
 from app.modules.assistant.application.stock_in_agent_service import (
     AssistantStockInAgentService,
     UploadedAssistantImage,
@@ -44,6 +49,16 @@ from app.shared.security.permissions import has_permission
 logger = logging.getLogger(__name__)
 
 AssistantToolStatus = Literal["completed", "denied", "failed", "needs_confirmation"]
+
+PASSWORD_SUBMISSION_TOOL_NAMES = frozenset(
+    {
+        "profile_password_update",
+        "admin_user_create",
+        "admin_user_password_reset",
+        "platform_company_create",
+        "platform_company_admin_password_reset",
+    }
+)
 
 
 class InventoryLookupInput(BaseModel):
@@ -1338,7 +1353,7 @@ class AssistantToolGateway:
                 intent="business_overview",
                 description="查询经营看板概况、待处理事项、库存风险和收入支出趋势。",
                 input_model=BusinessOverviewInput,
-                policy=AssistantToolPolicy(risk_level="L1"),
+                policy=AssistantToolPolicy(required_permissions=("finance.manage",), risk_level="L1"),
                 handler_name="_handle_business_overview",
             ),
             AssistantToolSpec(
@@ -2080,7 +2095,7 @@ class AssistantToolGateway:
                 intent="todo_query",
                 description="查询当前待办、待处理单据和需要跟进的事项。",
                 input_model=TodoLookupInput,
-                policy=AssistantToolPolicy(risk_level="L1"),
+                policy=AssistantToolPolicy(required_permissions=("finance.manage",), risk_level="L1"),
                 handler_name="_handle_todo_lookup",
             ),
             AssistantToolSpec(
@@ -3783,6 +3798,17 @@ class AssistantToolGateway:
         arguments: dict[str, Any],
         request: AssistantToolExecutionRequest,
     ) -> AssistantToolResult:
+        if spec.name in PASSWORD_SUBMISSION_TOOL_NAMES or contains_sensitive_value(arguments):
+            return AssistantToolResult(
+                status="denied",
+                message="出于安全原因，密码不能通过 AI 助手提交或暂存。请到账号管理页面完成密码相关操作。",
+                data={
+                    "tool_name": spec.name,
+                    "risk_level": spec.policy.risk_level,
+                    "requires_confirmation": False,
+                    "arguments": redact_sensitive_data(arguments),
+                },
+            )
         message = _format_write_confirmation_message(spec=spec, arguments=arguments)
         await self.memory.save_task_context(
             conversation_id=request.conversation_id,
@@ -3790,9 +3816,9 @@ class AssistantToolGateway:
             status="waiting_for_confirmation",
             payload={
                 "tool_name": spec.name,
-                "arguments": arguments,
-                "message": request.message,
-                "confirmation_message": message,
+                "arguments": redact_sensitive_data(arguments),
+                "message": redact_sensitive_text(request.message),
+                "confirmation_message": redact_sensitive_text(message),
             },
         )
         await self.db.flush()
@@ -3825,7 +3851,7 @@ class AssistantToolGateway:
             action="assistant.tool_call",
             resource_type=spec.audit_resource_type if spec is not None else "assistant_tool",
             resource_name=spec.name if spec is not None else str(arguments.get("tool_name") or "unknown"),
-            summary=result.message[:120],
+            summary=redact_sensitive_text(result.message)[:120],
             detail={
                 "tool_name": spec.name if spec is not None else None,
                 "module": spec.module if spec is not None else None,
@@ -4068,22 +4094,12 @@ def _requires_write_confirmation(spec: AssistantToolSpec) -> bool:
 
 
 def _redact_sensitive_tool_arguments(arguments: dict[str, Any]) -> dict[str, Any]:
-    redacted = dict(arguments)
-    for key in ("password", "current_password", "new_password"):
-        if key in redacted and redacted[key]:
-            redacted[key] = "***"
-    return redacted
+    redacted = redact_sensitive_data(arguments)
+    return redacted if isinstance(redacted, dict) else {}
 
 
 def _redact_sensitive_tool_result(value: Any) -> Any:
-    if isinstance(value, dict):
-        return {
-            key: ("***" if key in {"password", "current_password", "new_password"} and item else _redact_sensitive_tool_result(item))
-            for key, item in value.items()
-        }
-    if isinstance(value, list):
-        return [_redact_sensitive_tool_result(item) for item in value]
-    return value
+    return redact_sensitive_data(value)
 
 
 def _same_arguments(left: dict[str, Any], right: dict[str, Any]) -> bool:

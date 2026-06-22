@@ -28,6 +28,7 @@ import {
 import { setAssistantPageContextOverride } from "@/features/assistant/lib/pageContext";
 import { useFinancialStatement } from "@/features/finance";
 import { PortalDropdown } from "@/shared/ui";
+import { safeExternalHref } from "@/shared/lib/safe-url";
 import { cn, formatPrice } from "@/shared/lib/utils";
 import { uploadAttachment } from "@/shared/storage/api/upload";
 import { usePersistentPageState } from "@/shared/layout/hooks/usePersistentPageState";
@@ -201,6 +202,9 @@ export default function CounterpartiesPage() {
         : [...prev.roles, role],
     }));
   }
+
+  const idCardFrontHref = safeExternalHref(form.id_card_front_url);
+  const idCardBackHref = safeExternalHref(form.id_card_back_url);
 
   return (
     <div className="flex h-full flex-col" style={{ backgroundColor: "var(--color-canvas)" }}>
@@ -537,9 +541,9 @@ export default function CounterpartiesPage() {
                   </Field>
                   <Field label="身份证正面">
                     <div className="flex flex-wrap items-center gap-2">
-                      {form.id_card_front_url ? (
+                      {idCardFrontHref ? (
                         <a
-                          href={form.id_card_front_url}
+                          href={idCardFrontHref}
                           target="_blank"
                           rel="noreferrer"
                           className="text-[12px] underline"
@@ -575,9 +579,9 @@ export default function CounterpartiesPage() {
                   </Field>
                   <Field label="身份证反面">
                     <div className="flex flex-wrap items-center gap-2">
-                      {form.id_card_back_url ? (
+                      {idCardBackHref ? (
                         <a
-                          href={form.id_card_back_url}
+                          href={idCardBackHref}
                           target="_blank"
                           rel="noreferrer"
                           className="text-[12px] underline"

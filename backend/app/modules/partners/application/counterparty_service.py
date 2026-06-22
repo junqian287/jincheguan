@@ -233,6 +233,19 @@ class CounterpartyService:
             except BadRequestError as exc:
                 raise BadRequestError("身份证图片不属于当前账户") from exc
             payload[field] = normalized
+        for field in ("id_card_front_url", "id_card_back_url"):
+            value = payload.get(field)
+            if value is None:
+                continue
+            try:
+                normalized = storage_service.normalize_object_reference(
+                    value, expected_owner_user_id=self.owner_user_id
+                )
+                if normalized == value.strip():
+                    normalized = storage_service.normalize_external_url(value)
+            except BadRequestError as exc:
+                raise BadRequestError("身份证图片 URL 无效") from exc
+            payload[field] = normalized
 
     @staticmethod
     def _normalize_payload(payload: dict, *, partial: bool = False) -> dict:

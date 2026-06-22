@@ -59,6 +59,7 @@ class UserService:
         await self._ensure_unique(None, normalized_username, normalized_phone)
         await self._ensure_current_user_company_scope()
         permission_codes = self._normalize_permissions(data.role, data.permissions)
+        self._ensure_permission_assignment_allowed(data.role, permission_codes)
         user_id = uuid.uuid4()
         supabase_user_id: uuid.UUID | None = None
         supabase_provider: SupabaseAuthProvider | None = None
@@ -76,6 +77,7 @@ class UserService:
                         real_name=data.real_name.strip(),
                         tenant_id=str(self.company_id),
                         role=data.role,
+                        auth_version=0,
                     ),
                 )
             except AuthProviderError as exc:
@@ -128,6 +130,7 @@ class UserService:
         old_phone = user.phone
         await self._ensure_company_admin_guard(user, next_role, next_status)
         self._ensure_self_management_guard(user, next_permissions, next_status)
+        self._ensure_permission_assignment_allowed(next_role, next_permissions, target_user=user)
         if data.phone is not None:
             user.phone = self._normalize_optional_text(data.phone)
         if data.real_name is not None:
@@ -178,6 +181,7 @@ class UserService:
             None if settings.AUTH_PROVIDER == "supabase" else get_password_hash(data.password)
         )
         user.auth_version += 1
+        await self._sync_supabase_user_identity(user, sync_phone=False)
         await self.db.flush()
         await log_audit_event(
             self.db,
@@ -261,6 +265,24 @@ class UserService:
             raise BadRequestError("不能停用当前登录账号")
         if not has_permission(next_permissions, "users.manage"):
             raise BadRequestError("不能移除当前登录账号的账号管理权限")
+
+    def _ensure_permission_assignment_allowed(
+        self,
+        role: str,
+        permission_codes: list[str],
+        *,
+        target_user: User | None = None,
+    ) -> None:
+        if self.current_user.is_platform_admin:
+            return
+        current_permissions = set(self.current_user.permissions)
+        if role == "超级管理员" and self.current_user.role != "超级管理员":
+            raise BadRequestError("不能分配高于当前账号的角色")
+        extra_permissions = sorted(set(permission_codes) - current_permissions)
+        if extra_permissions:
+            raise BadRequestError("不能分配当前账号不具备的权限")
+        if target_user is not None and target_user.id == self.current_user.id:
+            return
 
     @staticmethod
     def _normalize_permissions(role: str, permissions: list[str] | None) -> list[str]:

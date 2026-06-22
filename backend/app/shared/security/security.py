@@ -36,6 +36,8 @@ _PASSWORD_BLOCKLIST = frozenset(
         "p@ssw0rd",
         "p@ssw0rd1",
         "passw0rd123",
+        "staff-pass-2024",
+        "owner-pass-2026",
     }
 )
 

@@ -164,7 +164,9 @@ class VehicleService:
 
         result = await self.db.execute(
             select(VehicleUnit)
+            .join(Vehicle, Vehicle.id == VehicleUnit.vehicle_id)
             .where(
+                Vehicle.owner_user_id == self.owner_user_id,
                 VehicleUnit.vehicle_id == vehicle_id,
                 VehicleUnit.status == "in_stock",
             )
@@ -253,7 +255,10 @@ class VehicleService:
         )
 
         result = await self.db.execute(
-            select(VehicleUnit).where(
+            select(VehicleUnit)
+            .join(Vehicle, Vehicle.id == VehicleUnit.vehicle_id)
+            .where(
+                Vehicle.owner_user_id == self.owner_user_id,
                 VehicleUnit.vehicle_id == vehicle_id,
                 VehicleUnit.frame_number.in_(frame_numbers),
                 VehicleUnit.status == "in_stock",
@@ -337,7 +342,9 @@ class VehicleService:
         if await self._has_stock_in_order_items_table():
             result = await self.db.execute(
                 select(VehicleUnit)
+                .join(Vehicle, Vehicle.id == VehicleUnit.vehicle_id)
                 .where(
+                    Vehicle.owner_user_id == self.owner_user_id,
                     VehicleUnit.vehicle_id == vehicle_id,
                     VehicleUnit.sku_id == data.sku_id,
                     VehicleUnit.status == "in_stock",

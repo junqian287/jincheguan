@@ -34,6 +34,9 @@ ServiceDep = Annotated[AuthService, Depends(get_service)]
 
 
 def _client_ip(request: Request) -> str | None:
+    real_ip = request.headers.get("x-real-ip") if settings.TRUST_PROXY_HEADERS else None
+    if real_ip and real_ip.strip():
+        return real_ip.strip()
     forwarded = request.headers.get("x-forwarded-for") if settings.TRUST_PROXY_HEADERS else None
     if forwarded:
         return forwarded.split(",")[0].strip()
@@ -50,16 +53,16 @@ async def login(
     client_ip = _client_ip(request)
     await enforce_login_rate_limit(identifier=data.username, client_ip=client_ip)
     try:
-        result, session = await service.login_session(data)
+        issued = await service.login_session(data)
     except BadRequestError:
         await record_login_failure(identifier=data.username, client_ip=client_ip)
         raise
     await reset_login_rate_limit(identifier=data.username)
-    if session is not None:
-        set_supabase_session_cookies(response, session)
+    if issued.session is not None:
+        set_supabase_session_cookies(response, issued.session)
     else:
-        set_auth_cookie(response, result.access_token)
-    return result
+        set_auth_cookie(response, issued.access_token)
+    return issued.response
 
 
 @router.post("/refresh", response_model=LoginOut)
@@ -71,9 +74,11 @@ async def refresh_session(
     refresh_token = request.cookies.get(settings.AUTH_REFRESH_COOKIE_NAME)
     if not refresh_token:
         raise BadRequestError("登录状态已失效，请重新登录")
-    result, session = await service.refresh_supabase_session(refresh_token)
-    set_supabase_session_cookies(response, session)
-    return result
+    issued = await service.refresh_supabase_session(refresh_token)
+    if issued.session is None:
+        raise BadRequestError("登录状态已失效，请重新登录")
+    set_supabase_session_cookies(response, issued.session)
+    return issued.response
 
 
 @router.get("/me", response_model=UserOut)

@@ -54,6 +54,7 @@ export async function dispatchAssistantMessage(input: {
   warehouse_name?: string;
   conversation_id?: string;
   context?: AssistantPageContext;
+  signal?: AbortSignal;
 }): Promise<AssistantMainMessageResponse> {
   const formData = new FormData();
   input.files.forEach((file) => formData.append("files", file));
@@ -68,6 +69,7 @@ export async function dispatchAssistantMessage(input: {
     body: formData,
     credentials: "include",
     headers: buildAuthHeaders(),
+    signal: input.signal,
   });
 
   if (!res.ok) {

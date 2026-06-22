@@ -5,6 +5,7 @@ import { Loader2, X } from "lucide-react";
 import { useEffect, useState } from "react";
 import { fetchCounterparties, updateCounterparty } from "@/features/partners/api/counterparties";
 import type { CounterpartyPayload } from "@/features/partners/types/counterparty";
+import { safeExternalHref } from "@/shared/lib/safe-url";
 import { uploadAttachment } from "@/shared/storage/api/upload";
 
 export function CounterpartyPlateEditDialog({
@@ -78,6 +79,9 @@ export function CounterpartyPlateEditDialog({
     }
   }
 
+  const idCardFrontHref = safeExternalHref(form.id_card_front_url);
+  const idCardBackHref = safeExternalHref(form.id_card_back_url);
+
   if (!open) return null;
 
   return (
@@ -134,9 +138,9 @@ export function CounterpartyPlateEditDialog({
               </Field>
               <Field label="身份证正面">
                 <div className="flex flex-wrap items-center gap-2">
-                  {form.id_card_front_url ? (
+                  {idCardFrontHref ? (
                     <a
-                      href={form.id_card_front_url}
+                      href={idCardFrontHref}
                       target="_blank"
                       rel="noreferrer"
                       className="text-[12px] underline"
@@ -172,9 +176,9 @@ export function CounterpartyPlateEditDialog({
               </Field>
               <Field label="身份证反面">
                 <div className="flex flex-wrap items-center gap-2">
-                  {form.id_card_back_url ? (
+                  {idCardBackHref ? (
                     <a
-                      href={form.id_card_back_url}
+                      href={idCardBackHref}
                       target="_blank"
                       rel="noreferrer"
                       className="text-[12px] underline"

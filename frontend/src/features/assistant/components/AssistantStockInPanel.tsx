@@ -3,6 +3,7 @@
 import {
   type ChangeEvent,
   type KeyboardEvent,
+  type ReactNode,
   type RefObject,
   useEffect,
   useMemo,
@@ -12,15 +13,15 @@ import {
 import Link from "next/link";
 import { usePathname, useSearchParams } from "next/navigation";
 import {
-  Bot,
   CheckCircle2,
   ExternalLink,
   Loader2,
   Paperclip,
   Plus,
   Save,
-  Send,
+  ArrowUp,
   Sparkles,
+  Square,
   X,
 } from "lucide-react";
 import { toast } from "sonner";
@@ -35,24 +36,26 @@ import {
   type AssistantDraftActionResponse,
   type AssistantEditableDraft,
   type AssistantStockInPrepareResponse,
-  type AssistantStockInPreparedRow,
 } from "@/features/assistant";
-import { useConfirmExistingStockInOrder } from "@/features/procurement/stock-in";
+import { useConfirmExistingStockInOrder, useStockInMeta } from "@/features/procurement/stock-in";
 import { useConfirmExistingStockOutOrder } from "@/features/sales/stock-out";
+import { buildWarehouseOptions } from "@/features/inventory/warehouses/lib/warehouse-options";
 import {
-  buildAssistantContextualPrompts,
-  type AssistantContextualPrompt,
-} from "@/features/assistant/lib/contextualPrompts";
+  getAssistantTimeGreeting,
+} from "@/features/assistant/lib/greeting";
 import {
   buildStockInDraftFormState,
   buildStockInDraftUpdatePayload,
   isStockInDraftFormDirty,
-  stockInDraftErrorsForRow,
+  stockInDraftTopLevelErrors,
+  stockInDraftValidationErrorsForRow,
   type AssistantStockInDraftForm,
 } from "@/features/assistant/lib/editableDrafts";
 import { useAssistantPageContext } from "@/features/assistant/lib/useAssistantPageContext";
 import { type User, UserAvatar, useAuth } from "@/shared/auth";
+import { buildUserStorageScope } from "@/shared/lib/auth-scoped-storage";
 import { cn } from "@/shared/lib/utils";
+import { PortalDropdown, type PortalDropdownOption } from "@/shared/ui";
 
 type SelectedAttachment = {
   id: string;
@@ -90,12 +93,24 @@ function nextId(prefix: string) {
 }
 
 function getInitialConversationId() {
+  return nextId("conversation");
+}
+
+function getAssistantConversationStorageKey(user: User | null | undefined) {
+  return `${ASSISTANT_CONVERSATION_STORAGE_KEY}.${buildUserStorageScope(user)}`;
+}
+
+function loadOrCreateConversationId(storageKey: string) {
   if (typeof window === "undefined") return nextId("conversation");
-  const stored = window.localStorage.getItem(ASSISTANT_CONVERSATION_STORAGE_KEY);
+  const stored = window.localStorage.getItem(storageKey);
   if (stored) return stored;
   const id = nextId("conversation");
-  window.localStorage.setItem(ASSISTANT_CONVERSATION_STORAGE_KEY, id);
+  window.localStorage.setItem(storageKey, id);
   return id;
+}
+
+function isAbortError(error: unknown) {
+  return error instanceof DOMException && error.name === "AbortError";
 }
 
 export function AssistantStockInPanel({ compact = false, onClose }: AssistantStockInPanelProps) {
@@ -105,6 +120,7 @@ export function AssistantStockInPanel({ compact = false, onClose }: AssistantSto
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const objectUrlsRef = useRef<Set<string>>(new Set());
+  const assistantRequestAbortRef = useRef<AbortController | null>(null);
   const confirmExistingStockIn = useConfirmExistingStockInOrder();
   const confirmExistingStockOut = useConfirmExistingStockOutOrder();
   const [message, setMessage] = useState("");
@@ -114,19 +130,22 @@ export function AssistantStockInPanel({ compact = false, onClose }: AssistantSto
   const [confirmingStockInOrderId, setConfirmingStockInOrderId] = useState<string | null>(null);
   const [confirmingStockOutOrderId, setConfirmingStockOutOrderId] = useState<string | null>(null);
   const [conversationId, setConversationId] = useState(getInitialConversationId);
+  const conversationStorageKey = useMemo(() => getAssistantConversationStorageKey(user), [user]);
 
-  const greetingName = useMemo(() => {
+  useEffect(() => {
+    setConversationId(loadOrCreateConversationId(conversationStorageKey));
+    setMessages([]);
+    setAttachments([]);
+  }, [conversationStorageKey]);
+
+  const assistantDisplayName = useMemo(() => {
     const name = user?.real_name || user?.username;
     if (!name) return "";
-    return name.length > 8 ? "" : `，${name}`;
+    return name.trim();
   }, [user]);
 
   const hasMessages = messages.length > 0;
   const pageContext = useAssistantPageContext(pathname, searchParams);
-  const contextualPrompts = useMemo(
-    () => buildAssistantContextualPrompts(pageContext),
-    [pageContext]
-  );
 
   useEffect(() => {
     const scrollRoot = scrollRef.current;
@@ -137,6 +156,7 @@ export function AssistantStockInPanel({ compact = false, onClose }: AssistantSto
   useEffect(() => {
     const urls = objectUrlsRef.current;
     return () => {
+      assistantRequestAbortRef.current?.abort();
       urls.forEach((url) => URL.revokeObjectURL(url));
       urls.clear();
     };
@@ -183,7 +203,7 @@ export function AssistantStockInPanel({ compact = false, onClose }: AssistantSto
       return;
     }
 
-    const prompt = trimmed || "入库";
+    const requestPrompt = trimmed || "入库";
     const filesForRequest = attachments.map((item) => item.file);
     const chatAttachments = attachments.map((item) => ({
       id: item.id,
@@ -196,38 +216,19 @@ export function AssistantStockInPanel({ compact = false, onClose }: AssistantSto
       {
         id: nextId("user"),
         role: "user",
-        content: prompt,
+        content: trimmed,
         attachments: chatAttachments,
       },
     ]);
     setMessage("");
     setAttachments([]);
 
-    await runAssistantMessage(filesForRequest, prompt);
-  }
-
-  async function submitSuggestedPrompt(prompt: string) {
-    if (pending) return;
-    setMessage("");
-    setAttachments((current) => {
-      current.forEach((item) => {
-        URL.revokeObjectURL(item.url);
-        objectUrlsRef.current.delete(item.url);
-      });
-      return [];
-    });
-    setMessages((current) => [
-      ...current,
-      {
-        id: nextId("user"),
-        role: "user",
-        content: prompt,
-      },
-    ]);
-    await runAssistantMessage([], prompt);
+    await runAssistantMessage(filesForRequest, requestPrompt);
   }
 
   async function runAssistantMessage(files: File[], prompt: string) {
+    const abortController = new AbortController();
+    assistantRequestAbortRef.current = abortController;
     setPending(true);
     try {
       const response = await dispatchAssistantMessage({
@@ -235,10 +236,11 @@ export function AssistantStockInPanel({ compact = false, onClose }: AssistantSto
         message: prompt,
         conversation_id: conversationId,
         context: pageContext,
+        signal: abortController.signal,
       });
       if (response.conversation_id && response.conversation_id !== conversationId) {
         setConversationId(response.conversation_id);
-        window.localStorage.setItem(ASSISTANT_CONVERSATION_STORAGE_KEY, response.conversation_id);
+        window.localStorage.setItem(conversationStorageKey, response.conversation_id);
       }
       setMessages((current) => [
         ...current,
@@ -254,6 +256,9 @@ export function AssistantStockInPanel({ compact = false, onClose }: AssistantSto
         },
       ]);
     } catch (error) {
+      if (isAbortError(error)) {
+        return;
+      }
       const detail = error instanceof Error ? error.message : "AI 助手处理失败";
       toast.error(detail);
       setMessages((current) => [
@@ -265,8 +270,15 @@ export function AssistantStockInPanel({ compact = false, onClose }: AssistantSto
         },
       ]);
     } finally {
-      setPending(false);
+      if (assistantRequestAbortRef.current === abortController) {
+        assistantRequestAbortRef.current = null;
+        setPending(false);
+      }
     }
+  }
+
+  function stopAssistantMessage() {
+    assistantRequestAbortRef.current?.abort();
   }
 
   function appendAssistantDraftResult(result: AssistantDraftActionResponse) {
@@ -354,9 +366,7 @@ export function AssistantStockInPanel({ compact = false, onClose }: AssistantSto
           {!hasMessages ? (
             <EmptyChatState
               compact={compact}
-              greetingName={greetingName}
-              prompts={contextualPrompts}
-              onPromptSelect={(prompt) => void submitSuggestedPrompt(prompt)}
+              assistantDisplayName={assistantDisplayName}
             />
           ) : (
             <ChatThread
@@ -384,6 +394,7 @@ export function AssistantStockInPanel({ compact = false, onClose }: AssistantSto
         onFileChange={handleFileChange}
         onRemoveAttachment={removeAttachment}
         onSubmit={() => void submitMessage()}
+        onStop={stopAssistantMessage}
         onKeyDown={handleComposerKeyDown}
       />
     </div>
@@ -418,43 +429,19 @@ function CompactHeader({ onClose }: { onClose?: () => void }) {
 
 function EmptyChatState({
   compact,
-  greetingName,
-  prompts,
-  onPromptSelect,
+  assistantDisplayName,
 }: {
   compact: boolean;
-  greetingName: string;
-  prompts: AssistantContextualPrompt[];
-  onPromptSelect: (prompt: string) => void;
+  assistantDisplayName: string;
 }) {
+  const greeting = getAssistantTimeGreeting();
+  const greetingText = assistantDisplayName ? `${greeting}，${assistantDisplayName}` : greeting;
+
   return (
-    <div className={cn("flex flex-1 flex-col items-center justify-center text-center", compact ? "pb-8" : "pb-20")}>
-      <div className={cn("mb-5 flex items-center justify-center rounded-full bg-[var(--color-ink)] text-white", compact ? "h-11 w-11" : "h-14 w-14")}>
-        <Bot size={compact ? 21 : 26} />
-      </div>
-      <h1 className={cn("font-display font-medium tracking-tight text-[var(--color-ink)]", compact ? "text-[22px]" : "text-[32px]")}>
-        金车管 AI 助手
-      </h1>
-      <p className={cn("mt-3 text-[var(--color-ink-muted)]", compact ? "text-[12px]" : "text-[14px]")}>
-        你好{greetingName}。
+    <div className={cn("flex flex-1 items-center justify-center text-center", compact ? "pb-8" : "pb-20")}>
+      <p className={cn("font-medium text-[var(--color-ink)]", compact ? "text-[18px]" : "text-[28px]")}>
+        {greetingText}
       </p>
-      {prompts.length > 0 ? (
-        <div className={cn("mt-5 flex flex-wrap justify-center gap-2", compact ? "max-w-[280px]" : "max-w-[520px]")}>
-          {prompts.map((item) => (
-            <button
-              key={`${item.label}-${item.prompt}`}
-              type="button"
-              onClick={() => onPromptSelect(item.prompt)}
-              className={cn(
-                "rounded-full border border-[var(--color-hairline)] bg-[var(--color-surface)] px-3 py-1.5 font-medium text-[var(--color-ink)] shadow-sm transition hover:border-[var(--color-ink)] hover:bg-[var(--color-surface-muted)]",
-                compact ? "text-[12px]" : "text-[13px]"
-              )}
-            >
-              {item.label}
-            </button>
-          ))}
-        </div>
-      ) : null}
     </div>
   );
 }
@@ -537,8 +524,10 @@ function ChatMessageRow({
     <div className={cn("flex", isUser ? "justify-end" : "justify-start")}>
       <div
         className={cn(
-          "flex max-w-[min(100%,760px)] items-start gap-2.5",
-          isUser ? "ml-5 flex-row-reverse" : "mr-5"
+          "flex items-start gap-2.5",
+          isUser
+            ? "ml-5 max-w-[min(100%,760px)] flex-row-reverse"
+            : "mr-5 w-full max-w-[min(100%,960px)]"
         )}
       >
         {isUser ? (
@@ -606,6 +595,7 @@ function ChatBubble({
         isUser
           ? "bg-[var(--color-ink)] text-white shadow-[0_14px_34px_rgb(15_23_42_/_0.18)]"
           : "border border-[var(--color-hairline)] bg-[var(--color-surface)] text-[var(--color-ink)]",
+        !isUser && "w-full",
         compact && "text-[13px]"
       )}
     >
@@ -619,7 +609,7 @@ function ChatBubble({
           ))}
         </div>
       ) : null}
-      <p className="whitespace-pre-wrap break-words">{message.content}</p>
+      {message.content.trim() ? <p className="whitespace-pre-wrap break-words">{message.content}</p> : null}
       {!isUser && (message.stockIn || message.stockInAuto) ? (
         <StockInResultPanel
           stockIn={message.stockIn ?? null}
@@ -639,7 +629,9 @@ function ChatBubble({
           onConfirmStockOutDraft={onConfirmStockOutDraft}
         />
       ) : null}
-      {!isUser && message.confirmation ? <ConfirmationResultPanel confirmation={message.confirmation} /> : null}
+      {!isUser && message.confirmation && message.confirmation.type !== "stock_in_auto" ? (
+        <ConfirmationResultPanel confirmation={message.confirmation} />
+      ) : null}
     </div>
   );
 }
@@ -681,45 +673,36 @@ function StockInResultPanel({
   onAssistantDraftConfirmed: (result: AssistantDraftActionResponse) => void;
 }) {
   const rows = stockIn?.rows ?? [];
-  const statusLabel = getStockInAutoStatusLabel(stockInAuto?.status);
   const draftOrderId = stockInAuto?.order_id ?? null;
   const canConfirmDraft = stockInAuto?.status === "draft_created" && Boolean(draftOrderId);
   const editHref = draftOrderId ? `/stock-in?order_id=${encodeURIComponent(draftOrderId)}` : "/stock-in";
   const isConfirming = draftOrderId !== null && confirmingStockInOrderId === draftOrderId;
+  const hasEditableDraft = editableDraft?.action_type === "stock_in_auto" && editableDraft.status !== "draft_created";
 
   return (
     <div className="mt-3 border-t border-[var(--color-hairline)] pt-3">
-      <div className="flex flex-wrap items-center gap-2 text-[12px] text-[var(--color-ink-muted)]">
-        {statusLabel ? (
-          <span className="rounded-full bg-[var(--color-surface-muted)] px-2 py-1 font-medium text-[var(--color-ink)]">
-            {statusLabel}
-          </span>
-        ) : null}
-        {stockIn?.matched_count !== undefined ? <span>匹配 {stockIn.matched_count}</span> : null}
-        {stockIn?.issue_count !== undefined ? <span>待处理 {stockIn.issue_count}</span> : null}
-        {stockInAuto?.order_no ? <span>单号 {stockInAuto.order_no}</span> : null}
-      </div>
+      {stockInAuto?.order_no ? (
+        <div className="text-[12px] text-[var(--color-ink-muted)]">单号 {stockInAuto.order_no}</div>
+      ) : null}
 
-      {rows.length > 0 ? (
+      {rows.length > 0 && !hasEditableDraft ? (
         <div className="mt-3 max-h-72 overflow-auto rounded-lg border border-[var(--color-hairline)]">
-          <table className="min-w-[620px] text-left text-[12px]">
+          <table className="min-w-[560px] text-left text-[12px]">
             <thead className="sticky top-0 bg-[var(--color-surface-muted)] text-[var(--color-ink-muted)]">
               <tr>
-                <th className="px-3 py-2 font-medium">图片</th>
+                <th className="px-3 py-2 font-medium">车辆</th>
                 <th className="px-3 py-2 font-medium">车型</th>
                 <th className="px-3 py-2 font-medium">颜色</th>
                 <th className="px-3 py-2 font-medium">车架号</th>
-                <th className="px-3 py-2 font-medium">状态</th>
               </tr>
             </thead>
             <tbody>
               {rows.map((row, index) => (
-                <tr key={`${row.file_name}-${row.frame_number ?? index}`} className="border-t border-[var(--color-hairline)]">
-                  <td className="px-3 py-2 text-[var(--color-ink-muted)]">{row.file_name}</td>
+                <tr key={`${row.frame_number ?? index}`} className="border-t border-[var(--color-hairline)]">
+                  <td className="px-3 py-2 text-[var(--color-ink-muted)]">车辆 {index + 1}</td>
                   <td className="px-3 py-2">{row.system_model_name || row.model_name || "未识别"}</td>
                   <td className="px-3 py-2">{row.system_color || row.color || "未识别"}</td>
                   <td className="px-3 py-2 font-mono">{row.frame_number || row.raw_frame_number || "-"}</td>
-                  <td className="px-3 py-2">{getStockInRowStatusLabel(row)}</td>
                 </tr>
               ))}
             </tbody>
@@ -727,17 +710,17 @@ function StockInResultPanel({
         </div>
       ) : null}
 
-      {stockInAuto?.issues.length ? (
+      {stockInAuto?.issues.length && !hasEditableDraft ? (
         <div className="mt-3 space-y-1 text-[12px] text-[var(--color-danger)]">
           {stockInAuto.issues.map((issue, index) => (
-            <div key={`${issue.file_name}-${index}`} className="break-words">
-              {issue.file_name}：{issue.reason}
+            <div key={`${issue.frame_number ?? index}`} className="break-words">
+              车辆 {index + 1}：{issue.reason}
             </div>
           ))}
         </div>
       ) : null}
 
-      {editableDraft?.action_type === "stock_in_auto" && editableDraft.status !== "draft_created" ? (
+      {hasEditableDraft ? (
         <EditableStockInDraftCard
           initialDraft={editableDraft}
           actionDisabled={actionDisabled}
@@ -780,22 +763,57 @@ function EditableStockInDraftCard({
   const [saving, setSaving] = useState(false);
   const [confirming, setConfirming] = useState(false);
   const [cancelling, setCancelling] = useState(false);
+  const [showAllRows, setShowAllRows] = useState(false);
+  const stockInMeta = useStockInMeta();
 
   useEffect(() => {
     setDraft(initialDraft);
     setForm(buildStockInDraftFormState(initialDraft));
+    setShowAllRows(false);
   }, [initialDraft]);
 
   const hasErrors = draft.validation_errors.length > 0;
+  const hasBlockingRowErrors = draft.validation_errors.some((error) => error.field === "rows");
   const isCancelled = draft.status === "cancelled";
   const controlsDisabled = actionDisabled || saving || confirming || cancelling || isCancelled;
   const isDirty = useMemo(() => isStockInDraftFormDirty(draft, form), [draft, form]);
+  const topLevelErrors = useMemo(() => stockInDraftTopLevelErrors(draft), [draft]);
+  const allRowIndexes = useMemo(() => form.rows.map((_, index) => index), [form.rows]);
+  const rowErrorIndexes = useMemo(
+    () =>
+      new Set(
+        draft.validation_errors
+          .map((error) => error.row_index)
+          .filter((index): index is number => typeof index === "number")
+      ),
+    [draft.validation_errors]
+  );
+  const primaryRowIndexes = useMemo(() => {
+    const rowsWithErrors = allRowIndexes.filter((index) => rowErrorIndexes.has(index));
+    return rowsWithErrors.length > 0 ? rowsWithErrors : allRowIndexes;
+  }, [allRowIndexes, rowErrorIndexes]);
+  const visibleRowIndexes = showAllRows ? allRowIndexes : primaryRowIndexes.slice(0, 8);
+  const hiddenRowCount = showAllRows ? 0 : Math.max(allRowIndexes.length - visibleRowIndexes.length, 0);
+  const confirmDisabled = controlsDisabled || hasBlockingRowErrors || (!isDirty && hasErrors);
+  const confirmButtonText = hasBlockingRowErrors ? "补全信息后入库" : hasErrors ? "补全后入库" : "确认入库";
+  const supplierOptions = useMemo(
+    () => buildNameOptions(stockInMeta.data?.suppliers, form.supplier_name, "当前供应商"),
+    [form.supplier_name, stockInMeta.data?.suppliers]
+  );
+  const warehouseOptions = useMemo(
+    () => buildWarehouseOptions(stockInMeta.data?.warehouses, form.warehouse_name),
+    [form.warehouse_name, stockInMeta.data?.warehouses]
+  );
 
   function updateTopLevel(field: "supplier_name" | "warehouse_name", value: string) {
     setForm((current) => ({ ...current, [field]: value }));
   }
 
-  function updateRow(index: number, field: keyof AssistantStockInDraftForm["rows"][number], value: string) {
+  function updateRow<K extends keyof AssistantStockInDraftForm["rows"][number]>(
+    index: number,
+    field: K,
+    value: AssistantStockInDraftForm["rows"][number][K]
+  ) {
     setForm((current) => ({
       ...current,
       rows: current.rows.map((row, rowIndex) => (rowIndex === index ? { ...row, [field]: value } : row)),
@@ -821,7 +839,7 @@ function EditableStockInDraftCard({
   }
 
   async function confirmDraft() {
-    if (controlsDisabled || (!isDirty && hasErrors)) return;
+    if (confirmDisabled) return;
     setConfirming(true);
     try {
       let draftToConfirm = draft;
@@ -868,123 +886,320 @@ function EditableStockInDraftCard({
   }
 
   return (
-    <div className="mt-3 rounded-lg border border-[var(--color-hairline)] bg-[var(--color-surface-muted)] p-3">
+    <div className="mt-3 space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div>
-          <div className="text-[13px] font-semibold text-[var(--color-ink)]">入库草稿</div>
-          <div className="mt-0.5 text-[12px] text-[var(--color-ink-muted)]">{draft.display_summary}</div>
-        </div>
-        <span className="rounded-full bg-white px-2 py-1 text-[12px] text-[var(--color-ink-muted)]">
-          {getEditableDraftStatusLabel(draft.status)}
-        </span>
+        <div className="text-[13px] font-semibold text-[var(--color-ink)]">入库确认</div>
       </div>
 
-      <div className="mt-3 grid gap-2 sm:grid-cols-2">
-        <label className="grid gap-1 text-[12px] text-[var(--color-ink-muted)]">
+      <div className="grid gap-2 xl:grid-cols-2">
+        <div className="grid min-w-0 gap-1 text-[12px] text-[var(--color-ink-muted)]">
           供应商
-          <input
+          <PortalDropdown
             value={form.supplier_name}
-            onChange={(event) => updateTopLevel("supplier_name", event.target.value)}
+            onChange={(value) => updateTopLevel("supplier_name", value)}
+            options={supplierOptions}
             disabled={controlsDisabled}
-            className="h-9 rounded-md border border-[var(--color-hairline)] bg-white px-2 text-[13px] text-[var(--color-ink)] outline-none focus:border-[var(--color-brand)]"
+            loading={stockInMeta.isLoading}
+            placeholder="选择供应商"
+            className="h-9 w-full min-w-0 rounded-md border border-[var(--color-hairline)] bg-white px-2 text-[13px] text-[var(--color-ink)] outline-none focus:border-[var(--color-brand)]"
+            picker={{
+              title: "选择供应商",
+              searchPlaceholder: "搜索供应商",
+              emptyText: "暂无可选供应商",
+              loadingText: "供应商加载中...",
+              columns: [
+                {
+                  key: "supplier",
+                  header: "供应商",
+                  render: (option) => (
+                    <span className="font-medium text-[var(--color-ink)]">{option.label}</span>
+                  ),
+                },
+              ],
+            }}
           />
-        </label>
-        <label className="grid gap-1 text-[12px] text-[var(--color-ink-muted)]">
+        </div>
+        <div className="grid min-w-0 gap-1 text-[12px] text-[var(--color-ink-muted)]">
           仓库
-          <input
+          <PortalDropdown
             value={form.warehouse_name}
-            onChange={(event) => updateTopLevel("warehouse_name", event.target.value)}
+            onChange={(value) => updateTopLevel("warehouse_name", value)}
+            options={warehouseOptions}
             disabled={controlsDisabled}
-            className="h-9 rounded-md border border-[var(--color-hairline)] bg-white px-2 text-[13px] text-[var(--color-ink)] outline-none focus:border-[var(--color-brand)]"
+            loading={stockInMeta.isLoading}
+            placeholder="选择仓库"
+            className="h-9 w-full min-w-0 rounded-md border border-[var(--color-hairline)] bg-white px-2 text-[13px] text-[var(--color-ink)] outline-none focus:border-[var(--color-brand)]"
+            picker={{
+              title: "选择仓库",
+              searchPlaceholder: "搜索仓库",
+              emptyText: "暂无可选仓库",
+              loadingText: "仓库加载中...",
+              columns: [
+                {
+                  key: "warehouse",
+                  header: "仓库名称",
+                  render: (option) => (
+                    <span className="font-medium text-[var(--color-ink)]">{option.label}</span>
+                  ),
+                },
+              ],
+            }}
           />
-        </label>
+        </div>
       </div>
 
-      {form.rows.length > 0 ? (
-        <div className="mt-3 max-h-80 overflow-auto rounded-lg border border-[var(--color-hairline)] bg-white">
-          <table className="min-w-[940px] text-left text-[12px]">
-            <thead className="sticky top-0 bg-[var(--color-surface-muted)] text-[var(--color-ink-muted)]">
-              <tr>
-                <th className="px-2 py-2 font-medium">图片</th>
-                <th className="px-2 py-2 font-medium">车型</th>
-                <th className="px-2 py-2 font-medium">品牌</th>
-                <th className="px-2 py-2 font-medium">颜色</th>
-                <th className="px-2 py-2 font-medium">车架号</th>
-                <th className="px-2 py-2 font-medium">大类</th>
-                <th className="px-2 py-2 font-medium">分类</th>
-                <th className="px-2 py-2 font-medium">进价</th>
-              </tr>
-            </thead>
-            <tbody>
-              {form.rows.map((row, index) => {
-                const rowErrors = stockInDraftErrorsForRow(draft, index);
-                return (
-                  <tr key={`${row.file_name}-${index}`} className="border-t border-[var(--color-hairline)] align-top">
-                    <td className="px-2 py-2 text-[var(--color-ink-muted)]">{row.file_name}</td>
-                    <td className="px-2 py-2">
-                      <DraftInput value={row.model_name} disabled={controlsDisabled} onChange={(value) => updateRow(index, "model_name", value)} />
-                      <DraftRowErrors errors={rowErrors} />
-                    </td>
-                    <td className="px-2 py-2">
-                      <DraftInput value={row.brand} disabled={controlsDisabled} onChange={(value) => updateRow(index, "brand", value)} />
-                    </td>
-                    <td className="px-2 py-2">
-                      <DraftInput value={row.color} disabled={controlsDisabled} onChange={(value) => updateRow(index, "color", value)} />
-                    </td>
-                    <td className="px-2 py-2">
-                      <DraftInput value={row.frame_number} disabled={controlsDisabled} monospace onChange={(value) => updateRow(index, "frame_number", value)} />
-                    </td>
-                    <td className="px-2 py-2">
-                      <DraftSelect
-                        value={row.vehicle_category}
-                        disabled={controlsDisabled}
-                        options={["", "两轮车", "三轮车"]}
-                        onChange={(value) => updateRow(index, "vehicle_category", value)}
-                      />
-                    </td>
-                    <td className="px-2 py-2">
-                      <DraftSelect
-                        value={row.vehicle_type}
-                        disabled={controlsDisabled}
-                        options={["", "休闲", "三开", "半棚", "全棚"]}
-                        onChange={(value) => updateRow(index, "vehicle_type", value)}
-                      />
-                    </td>
-                    <td className="px-2 py-2">
-                      <DraftInput value={row.unit_cost} disabled={controlsDisabled} inputMode="decimal" onChange={(value) => updateRow(index, "unit_cost", value)} />
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
-      ) : null}
-
-      {draft.validation_errors.length > 0 ? (
-        <div className="mt-3 space-y-1 text-[12px] text-[var(--color-danger)]">
-          {draft.validation_errors.slice(0, 8).map((error, index) => (
-            <div key={`${error.field}-${error.row_index ?? "top"}-${index}`}>{error.message}</div>
+      {topLevelErrors.length > 0 ? (
+        <div className="space-y-1 text-[12px] text-[var(--color-danger)]">
+          {topLevelErrors.map((error, index) => (
+            <div key={`${error}-${index}`}>{error}</div>
           ))}
         </div>
       ) : null}
 
-      <div className="mt-3 flex flex-wrap gap-2">
-        <button type="button" disabled={controlsDisabled} onClick={() => void saveDraft()} className="btn-secondary h-8 px-3 text-[12px]">
-          {saving ? <Loader2 size={14} className="animate-spin" /> : <Save size={14} />}
-          保存修改
+      {visibleRowIndexes.length > 0 ? (
+        <div className="text-[12px] text-[var(--color-ink-muted)]">
+          共 {form.rows.length} 辆{rowErrorIndexes.size > 0 ? `，${rowErrorIndexes.size} 辆待补` : "，可确认"}
+        </div>
+      ) : null}
+
+      {visibleRowIndexes.length > 0 ? (
+        <div className="max-h-[420px] overflow-auto border-y border-[var(--color-hairline)]">
+          <div className="grid min-w-[760px] grid-cols-[44px_minmax(220px,1.4fr)_minmax(190px,1fr)_minmax(120px,0.7fr)_96px] gap-2 border-b border-[var(--color-hairline)] bg-white px-3 py-2 text-[12px] text-[var(--color-ink-muted)]">
+            <div>序号</div>
+            <div>车型 / 颜色</div>
+            <div>车架号</div>
+            <div>进价</div>
+            <div>状态</div>
+          </div>
+          {visibleRowIndexes.map((rowIndex) => {
+            const row = form.rows[rowIndex];
+            const rowErrors = stockInDraftValidationErrorsForRow(draft, rowIndex);
+            return (
+              <StockInDraftReviewRow
+                key={`${row.frame_number || rowIndex}`}
+                row={row}
+                rowIndex={rowIndex}
+                errors={rowErrors}
+                controlsDisabled={controlsDisabled}
+                onChange={updateRow}
+              />
+            );
+          })}
+        </div>
+      ) : (
+        <div className="border-y border-dashed border-[var(--color-hairline)] px-3 py-4 text-[12px] text-[var(--color-ink-muted)]">
+          暂无车辆。
+        </div>
+      )}
+
+      {hiddenRowCount > 0 ? (
+        <button
+          type="button"
+          onClick={() => setShowAllRows(true)}
+          className="text-[12px] text-[var(--color-brand)]"
+        >
+          显示其余 {hiddenRowCount} 辆
         </button>
-        <button type="button" disabled={controlsDisabled || (!isDirty && hasErrors)} onClick={() => void confirmDraft()} className="btn-primary h-8 px-3 text-[12px]">
-          {confirming ? <Loader2 size={14} className="animate-spin" /> : <CheckCircle2 size={14} />}
-          确认执行
-        </button>
+      ) : null}
+
+      <div className="flex flex-wrap gap-2">
         <button type="button" disabled={controlsDisabled} onClick={() => void cancelDraft()} className="btn-secondary h-8 px-3 text-[12px]">
           {cancelling ? <Loader2 size={14} className="animate-spin" /> : <X size={14} />}
           取消
         </button>
+        {isDirty ? (
+          <button type="button" disabled={controlsDisabled} onClick={() => void saveDraft()} className="btn-secondary h-8 px-3 text-[12px]">
+            {saving ? <Loader2 size={14} className="animate-spin" /> : <Save size={14} />}
+            保存草稿
+          </button>
+        ) : null}
+        <button type="button" disabled={confirmDisabled} onClick={() => void confirmDraft()} className="btn-primary h-8 px-3 text-[12px]">
+          {confirming ? <Loader2 size={14} className="animate-spin" /> : <CheckCircle2 size={14} />}
+          {confirmButtonText}
+        </button>
       </div>
     </div>
   );
+}
+
+function StockInDraftReviewRow({
+  row,
+  rowIndex,
+  errors,
+  controlsDisabled,
+  onChange,
+}: {
+  row: AssistantStockInDraftForm["rows"][number];
+  rowIndex: number;
+  errors: Array<{ field: string; message: string }>;
+  controlsDisabled: boolean;
+  onChange: <K extends keyof AssistantStockInDraftForm["rows"][number]>(
+    index: number,
+    field: K,
+    value: AssistantStockInDraftForm["rows"][number][K]
+  ) => void;
+}) {
+  const issueLabels = draftIssueLabels(errors);
+  const matchedLabel = [row.matched_model_name, row.matched_color].filter(Boolean).join(" / ");
+  const ocrLabel = [row.ocr_model_name, row.ocr_color].filter(Boolean).join(" / ");
+  const displayLabel = matchedLabel || ocrLabel || "车型待确认";
+  const hasSkuMatch = Boolean(row.sku_id);
+  const hasIssue = errors.length > 0;
+  const candidateOptions = row.candidates.map((candidate) => ({
+    value: candidate.vehicle_id,
+    label: [
+      `${candidate.brand} ${candidate.model_name}`,
+      candidate.colors.filter(Boolean).join(" / "),
+    ].filter(Boolean).join(" · "),
+    searchText: `${candidate.brand} ${candidate.model_name} ${candidate.colors.join(" ")}`,
+  }));
+  return (
+    <div className="border-b border-[var(--color-hairline)] last:border-b-0">
+      <div className="grid min-w-[760px] grid-cols-[44px_minmax(220px,1.4fr)_minmax(190px,1fr)_minmax(120px,0.7fr)_96px] items-center gap-2 px-3 py-2">
+        <div className="text-[12px] font-medium text-[var(--color-ink)]">{rowIndex + 1}</div>
+        <div className="min-w-0">
+          <div className="truncate text-[13px] text-[var(--color-ink)]">{displayLabel}</div>
+          {hasIssue ? (
+            <div className="mt-0.5 truncate text-[12px] text-[var(--color-danger)]">
+              {issueLabels.join("、")}
+            </div>
+          ) : null}
+        </div>
+        <DraftInput value={row.frame_number} disabled={controlsDisabled} monospace onChange={(value) => onChange(rowIndex, "frame_number", value)} />
+        {hasSkuMatch ? (
+          <DraftInput value={row.unit_cost} disabled={controlsDisabled} inputMode="decimal" onChange={(value) => onChange(rowIndex, "unit_cost", value)} />
+        ) : (
+          <span className="text-[12px] text-[var(--color-ink-muted)]">-</span>
+        )}
+        <div className={cn("text-[12px]", hasIssue ? "text-[var(--color-danger)]" : "text-[var(--color-ink-muted)]")}>
+          {hasIssue ? "待补" : "正常"}
+        </div>
+      </div>
+
+      {hasIssue ? (
+        <div className="min-w-[760px] border-t border-[var(--color-hairline)] bg-[var(--color-surface-muted)] px-3 py-3">
+          <div>
+            {row.status === "color_not_found" ? (
+              <div className="grid gap-2 md:grid-cols-[minmax(180px,1fr)_auto] md:items-end">
+                <DraftField label="颜色">
+                  <DraftInput value={row.corrected_color} disabled={controlsDisabled} onChange={(value) => onChange(rowIndex, "corrected_color", value)} />
+                </DraftField>
+                <label className="inline-flex h-8 items-center gap-2 text-[12px] text-[var(--color-ink)]">
+                  <input
+                    type="checkbox"
+                    checked={row.add_missing_color}
+                    disabled={controlsDisabled}
+                    onChange={(event) => onChange(rowIndex, "add_missing_color", event.target.checked)}
+                  />
+                  确认时新增这个颜色
+                </label>
+              </div>
+            ) : null}
+
+            {row.status === "vehicle_ambiguous" && candidateOptions.length > 0 ? (
+              <div className="mt-3 grid gap-1 text-[12px] text-[var(--color-ink-muted)]">
+                选择车型
+                <PortalDropdown
+                  value={row.selected_vehicle_id}
+                  onChange={(value) => onChange(rowIndex, "selected_vehicle_id", value)}
+                  options={candidateOptions}
+                  disabled={controlsDisabled}
+                  placeholder="选择系统车型"
+                  className="h-9 rounded-md border border-[var(--color-hairline)] bg-white px-2 text-[13px] text-[var(--color-ink)] outline-none focus:border-[var(--color-brand)]"
+                  picker={{
+                    title: "选择系统车型",
+                    searchPlaceholder: "搜索车型",
+                    emptyText: "暂无候选车型",
+                    columns: [
+                      {
+                        key: "vehicle",
+                        header: "车型",
+                        render: (option) => (
+                          <span className="font-medium text-[var(--color-ink)]">{option.label}</span>
+                        ),
+                      },
+                    ],
+                  }}
+                />
+              </div>
+            ) : null}
+
+            {row.status === "vehicle_not_found" ? (
+              <div className="mt-3 text-[12px] text-[var(--color-ink-muted)]">
+                系统中没有这个车型，请先在商品资料维护车型后再入库。
+              </div>
+            ) : null}
+
+            {row.status === "duplicate_frame" ? (
+              <div className="mt-3 text-[12px] text-[var(--color-danger)]">
+                车架号已存在，不能重复入库。
+              </div>
+            ) : null}
+
+            {row.status === "invalid_frame" || row.status === "extraction_failed" ? (
+              <div className="mt-3 text-[12px] text-[var(--color-ink-muted)]">
+                请根据图片手动修正车架号。
+              </div>
+            ) : null}
+
+            {errors.length > 0 ? (
+              <div className="mt-3 text-[12px] text-[var(--color-danger)]">
+                {errors.map((error) => error.message).join("；")}
+              </div>
+            ) : null}
+          </div>
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+function DraftField({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <label className="grid gap-1 text-[12px] text-[var(--color-ink-muted)]">
+      {label}
+      {children}
+    </label>
+  );
+}
+
+function draftIssueLabels(errors: Array<{ field: string; message: string }>) {
+  const labels = new Set<string>();
+  for (const error of errors) {
+    if (error.field === "unit_cost") {
+      labels.add("请填进价");
+    } else if (error.field === "frame_number") {
+      labels.add("检查车架号");
+    } else if (error.field === "rows") {
+      labels.add(error.message || "待补信息");
+    } else {
+      labels.add(error.message);
+    }
+  }
+  return Array.from(labels);
+}
+
+function buildNameOptions(
+  names: string[] | undefined,
+  currentValue: string,
+  currentLabel: string
+): PortalDropdownOption[] {
+  const normalizedCurrent = currentValue.trim();
+  const seen = new Set<string>();
+  const options: PortalDropdownOption[] = [];
+  for (const name of names ?? []) {
+    const normalizedName = name.trim();
+    if (!normalizedName || seen.has(normalizedName)) continue;
+    seen.add(normalizedName);
+    options.push({ value: normalizedName, label: normalizedName });
+  }
+  if (normalizedCurrent && !seen.has(normalizedCurrent)) {
+    options.push({
+      value: normalizedCurrent,
+      label: `${normalizedCurrent}（${currentLabel}）`,
+    });
+  }
+  return options;
 }
 
 function DraftInput({
@@ -1012,38 +1227,6 @@ function DraftInput({
       )}
     />
   );
-}
-
-function DraftSelect({
-  value,
-  disabled,
-  options,
-  onChange,
-}: {
-  value: string;
-  disabled: boolean;
-  options: string[];
-  onChange: (value: string) => void;
-}) {
-  return (
-    <select
-      value={value}
-      disabled={disabled}
-      onChange={(event) => onChange(event.target.value)}
-      className="h-8 w-full min-w-20 rounded-md border border-[var(--color-hairline)] bg-white px-2 text-[12px] text-[var(--color-ink)] outline-none focus:border-[var(--color-brand)] disabled:bg-[var(--color-surface-muted)]"
-    >
-      {options.map((option) => (
-        <option key={option || "empty"} value={option}>
-          {option || "未选"}
-        </option>
-      ))}
-    </select>
-  );
-}
-
-function DraftRowErrors({ errors }: { errors: string[] }) {
-  if (errors.length === 0) return null;
-  return <div className="mt-1 text-[11px] leading-4 text-[var(--color-danger)]">{errors[0]}</div>;
 }
 
 function DraftOrderResultPanel({
@@ -1130,49 +1313,6 @@ function DraftOrderResultPanel({
   );
 }
 
-function getStockInAutoStatusLabel(status?: AssistantAutoStockInResponse["status"]) {
-  if (!status) return null;
-  const labels: Record<AssistantAutoStockInResponse["status"], string> = {
-    completed: "已完成",
-    draft_created: "草稿已创建",
-    waiting_for_vehicle_info: "待补车型",
-    waiting_for_supplier: "待补供应商",
-    waiting_for_unit_cost: "待补进价",
-    waiting_for_confirmation: "待确认",
-    failed: "处理失败",
-  };
-  return labels[status];
-}
-
-function getEditableDraftStatusLabel(status: AssistantEditableDraft["status"]) {
-  const labels: Record<AssistantEditableDraft["status"], string> = {
-    waiting_for_vehicle_info: "待补车辆",
-    waiting_for_supplier: "待补供应商",
-    waiting_for_unit_cost: "待补进价",
-    waiting_for_confirmation: "待确认",
-    draft_created: "草稿已创建",
-    cancelled: "已取消",
-    unsupported: "暂不支持",
-  };
-  return labels[status];
-}
-
-function getStockInRowStatusLabel(row: AssistantStockInPreparedRow) {
-  if (row.status === "matched") return "已匹配";
-  if (row.warnings.length > 0) return row.warnings.join("；");
-  const labels: Record<AssistantStockInPreparedRow["status"], string> = {
-    matched: "已匹配",
-    extraction_failed: "识别失败",
-    vehicle_not_found: "车型不存在",
-    vehicle_ambiguous: "车型不唯一",
-    color_not_found: "颜色不存在",
-    duplicate_frame: "车架号重复",
-    invalid_frame: "车架号异常",
-    needs_review: "需复核",
-  };
-  return labels[row.status];
-}
-
 function ChatComposer({
   compact,
   message,
@@ -1183,6 +1323,7 @@ function ChatComposer({
   onFileChange,
   onRemoveAttachment,
   onSubmit,
+  onStop,
   onKeyDown,
 }: {
   compact: boolean;
@@ -1194,6 +1335,7 @@ function ChatComposer({
   onFileChange: (event: ChangeEvent<HTMLInputElement>) => void;
   onRemoveAttachment: (id: string) => void;
   onSubmit: () => void;
+  onStop: () => void;
   onKeyDown: (event: KeyboardEvent<HTMLTextAreaElement>) => void;
 }) {
   return (
@@ -1257,13 +1399,16 @@ function ChatComposer({
             </button>
             <button
               type="button"
-              onClick={onSubmit}
-              disabled={pending}
-              className="flex h-9 w-9 items-center justify-center rounded-full bg-[var(--color-ink)] text-white shadow-[0_10px_24px_rgb(15_23_42_/_0.20)] transition hover:scale-[1.03] disabled:opacity-60"
-              aria-label="发送"
-              title="发送"
+              onClick={pending ? onStop : onSubmit}
+              className="flex h-10 w-10 items-center justify-center rounded-full bg-[var(--color-ink)] text-white shadow-[0_10px_24px_rgb(15_23_42_/_0.20)] transition hover:scale-[1.03]"
+              aria-label={pending ? "停止生成" : "发送"}
+              title={pending ? "停止生成" : "发送"}
             >
-              {pending ? <Loader2 size={16} className="animate-spin" /> : <Send size={16} />}
+              {pending ? (
+                <Square size={13} fill="currentColor" strokeWidth={0} />
+              ) : (
+                <ArrowUp size={21} strokeWidth={2.4} />
+              )}
             </button>
           </div>
         </div>

@@ -55,15 +55,6 @@ def _tool_result_state(*, tool_name: str, tool_result: AssistantToolResult) -> d
 
 
 def _confirmation_from_tool_result(*, tool_name: str, tool_result: AssistantToolResult) -> AssistantConfirmationOut | None:
-    if tool_result.stock_in_auto is not None and tool_result.stock_in_auto.status == "waiting_for_confirmation":
-        return AssistantConfirmationOut(
-            type="stock_in_auto",
-            title="确认入库草稿",
-            summary=tool_result.stock_in_auto.message,
-            risk_level="L3",
-            confirm_action="assistant_draft_confirm",
-            confirmable=True,
-        )
     if tool_result.status == "needs_confirmation":
         return AssistantConfirmationOut(
             type=tool_name,
@@ -96,6 +87,26 @@ def _confirmation_from_tool_result(*, tool_name: str, tool_result: AssistantTool
             confirmable=confirm_action is not None,
         )
     return None
+
+
+def _stock_in_editable_message(*, tool_result: AssistantToolResult, editable_draft: Any | None) -> str:
+    if tool_result.stock_in_auto is None or editable_draft is None:
+        return tool_result.message
+    if tool_result.stock_in_auto.status not in {
+        "waiting_for_vehicle_info",
+        "waiting_for_supplier",
+        "waiting_for_unit_cost",
+        "waiting_for_confirmation",
+    }:
+        return tool_result.message
+
+    stock_in = getattr(editable_draft, "stock_in", None)
+    rows = getattr(stock_in, "rows", []) if stock_in is not None else []
+    total = len(rows)
+    errors = getattr(editable_draft, "validation_errors", []) or []
+    if errors:
+        return f"有 {total} 辆车需要确认信息。"
+    return "请确认入库信息。"
 
 
 async def execute_tool_update(
@@ -316,12 +327,16 @@ async def execute_decision(
     return (
         AssistantMainMessageOut(
             intent="stock_in",
-            message=tool_result.message,
+            message=_stock_in_editable_message(tool_result=tool_result, editable_draft=editable_draft),
             agent_trace=trace,
             stock_in=tool_result.stock_in,
             stock_in_auto=tool_result.stock_in_auto,
             editable_draft=editable_draft,
-            confirmation=_confirmation_from_tool_result(tool_name=tool_name, tool_result=tool_result),
+            confirmation=(
+                None
+                if editable_draft is not None
+                else _confirmation_from_tool_result(tool_name=tool_name, tool_result=tool_result)
+            ),
             conversation_id=state["conversation_id"],
         ),
         decision,

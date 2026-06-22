@@ -134,6 +134,14 @@ def test_resolve_access_url_rejects_cross_tenant_keys(monkeypatch: pytest.Monkey
         is None
     )
 
+    assert (
+        storage_service.resolve_access_url(
+            "financial-attachments/legacy.pdf",
+            expected_owner_user_id=owner,
+        )
+        is None
+    )
+
 
 def test_normalize_object_reference_passes_external_urls():
     owner = uuid.UUID("00000000-0000-0000-0000-000000000020")
@@ -144,3 +152,8 @@ def test_normalize_object_reference_passes_external_urls():
         )
         == external
     )
+
+
+def test_normalize_external_url_rejects_unsafe_schemes():
+    with pytest.raises(BadRequestError):
+        storage_service.normalize_external_url("javascript:alert(1)")

@@ -100,7 +100,7 @@ async def _create_staff_headers(
 ) -> dict[str, str]:
     payload = {
         "username": username,
-        "password": "Staff-pass-2024",
+        "password": "Staff-secure-2024",
         "real_name": f"{role}员工",
         "role": role,
         "status": "启用",
@@ -7793,7 +7793,7 @@ async def test_assistant_knowledge_write_requires_business_settings_permission(c
         },
     )
 
-    assert res.status_code == 400
+    assert res.status_code == 403
     assert "没有权限" in res.json()["detail"]
 
 
@@ -10408,7 +10408,7 @@ async def test_main_agent_resumes_profile_update_when_user_only_supplies_missing
 
 
 @pytest.mark.asyncio
-async def test_main_agent_updates_current_password_after_confirmation(client, db_session):
+async def test_main_agent_denies_current_password_update_via_chat(client, db_session):
     admin_user = (
         await db_session.execute(select(User).where(User.username == "admin"))
     ).scalar_one()
@@ -10425,30 +10425,24 @@ async def test_main_agent_updates_current_password_after_confirmation(client, db
             data={"message": "把我的密码从 admin123 改成 Admin-pass-2026"},
         )
         assert res.status_code == 200
-        await db_session.refresh(admin_user)
-        assert verify_password("admin123", admin_user.password_hash or "")
-        confirm_res = await _confirm_assistant_action(client, res.json().get("conversation_id"))
     finally:
         monkeypatch.undo()
 
-    pending_body = res.json()
-    assert pending_body["intent"] == "profile_password_update"
-    assert "修改当前账号密码" in pending_body["message"]
-    assert "当前密码：已填写" in pending_body["message"]
-    assert "新密码：已填写" in pending_body["message"]
-    assert "admin123" not in pending_body["message"]
-    assert "Admin-pass-2026" not in pending_body["message"]
-
-    assert confirm_res.status_code == 200
-    body = confirm_res.json()
+    body = res.json()
     assert body["intent"] == "profile_password_update"
-    assert "已修改当前账号密码" in body["message"]
+    assert "密码不能通过 AI 助手提交" in body["message"]
     assert "admin123" not in body["message"]
     assert "Admin-pass-2026" not in body["message"]
 
     await db_session.refresh(admin_user)
-    assert verify_password("Admin-pass-2026", admin_user.password_hash or "")
-    assert not verify_password("admin123", admin_user.password_hash or "")
+    assert verify_password("admin123", admin_user.password_hash or "")
+
+    context_result = await db_session.execute(
+        select(AssistantTaskContext).where(
+            AssistantTaskContext.conversation_id == body["conversation_id"]
+        )
+    )
+    assert context_result.scalar_one_or_none() is None
 
 
 @pytest.mark.asyncio
@@ -10535,25 +10529,19 @@ async def test_main_agent_resumes_profile_password_update_when_user_only_supplie
     assert second_res.status_code == 200
     pending_body = second_res.json()
     assert pending_body["intent"] == "profile_password_update"
-    assert "修改当前账号密码" in pending_body["message"]
-    assert "当前密码：已填写" in pending_body["message"]
-    assert "新密码：已填写" in pending_body["message"]
+    assert "密码不能通过 AI 助手提交" in pending_body["message"]
     assert "admin123" not in pending_body["message"]
     assert "Admin-pass-2026" not in pending_body["message"]
-    assert "确认后我再提交" in pending_body["message"]
     assert any(step["action"] == "repair_pending_fields" for step in pending_body["agent_trace"])
     assert old_password_still_valid
 
     assert confirm_res.status_code == 200
     body = confirm_res.json()
-    assert body["intent"] == "profile_password_update"
-    assert "已修改当前账号密码" in body["message"]
     assert "admin123" not in body["message"]
     assert "Admin-pass-2026" not in body["message"]
 
     await db_session.refresh(admin_user)
-    assert verify_password("Admin-pass-2026", admin_user.password_hash or "")
-    assert not verify_password("admin123", admin_user.password_hash or "")
+    assert verify_password("admin123", admin_user.password_hash or "")
 
 
 @pytest.mark.asyncio
@@ -11707,28 +11695,17 @@ async def test_main_agent_creates_admin_user_after_confirmation(client, db_sessi
 
     pending_body = res.json()
     assert pending_body["intent"] == "admin_user_create"
-    assert "创建后台账号" in pending_body["message"]
-    assert "登录账号：xiaoli" in pending_body["message"]
-    assert "姓名：小李" in pending_body["message"]
-    assert "角色：销售" in pending_body["message"]
-    assert "初始密码：已填写" in pending_body["message"]
+    assert "密码不能通过 AI 助手提交" in pending_body["message"]
     assert "Sales-pass-2024" not in pending_body["message"]
 
     assert confirm_res.status_code == 200
     body = confirm_res.json()
-    assert body["intent"] == "admin_user_create"
-    assert "已创建后台账号 xiaoli" in body["message"]
-    assert "姓名：小李" in body["message"]
-    assert "角色：销售" in body["message"]
     assert "Sales-pass-2024" not in body["message"]
 
     created = (
         await db_session.execute(select(User).where(User.username == "xiaoli"))
-    ).scalar_one()
-    assert created.real_name == "小李"
-    assert created.role == "销售"
-    assert created.phone == "13900006666"
-    assert created.status == "启用"
+    ).scalar_one_or_none()
+    assert created is None
 
 
 @pytest.mark.asyncio
@@ -11819,31 +11796,19 @@ async def test_main_agent_resumes_admin_user_create_when_user_only_supplies_miss
     assert second_res.status_code == 200
     pending_body = second_res.json()
     assert pending_body["intent"] == "admin_user_create"
-    assert "创建后台账号" in pending_body["message"]
-    assert "登录账号：xiaoli_create_repair" in pending_body["message"]
-    assert "姓名：小李创建恢复" in pending_body["message"]
-    assert "角色：销售" in pending_body["message"]
-    assert "手机号：13900006666" in pending_body["message"]
-    assert "初始密码：已填写" in pending_body["message"]
+    assert "密码不能通过 AI 助手提交" in pending_body["message"]
     assert "Sales-pass-2024" not in pending_body["message"]
-    assert "确认后我再提交" in pending_body["message"]
     assert any(step["action"] == "repair_pending_fields" for step in pending_body["agent_trace"])
     assert before_confirm is None
 
     assert confirm_res.status_code == 200
     body = confirm_res.json()
-    assert body["intent"] == "admin_user_create"
-    assert "已创建后台账号 xiaoli_create_repair" in body["message"]
-    assert "姓名：小李创建恢复" in body["message"]
-    assert "角色：销售" in body["message"]
     assert "Sales-pass-2024" not in body["message"]
 
     created = (
         await db_session.execute(select(User).where(User.username == "xiaoli_create_repair"))
-    ).scalar_one()
-    assert created.real_name == "小李创建恢复"
-    assert created.role == "销售"
-    assert created.phone == "13900006666"
+    ).scalar_one_or_none()
+    assert created is None
 
 
 @pytest.mark.asyncio
@@ -12106,20 +12071,15 @@ async def test_main_agent_resets_admin_user_password_after_confirmation(client, 
 
     pending_body = res.json()
     assert pending_body["intent"] == "admin_user_password_reset"
-    assert "重置后台账号密码" in pending_body["message"]
-    assert "账号：xiaoli_reset" in pending_body["message"]
-    assert "新密码：已填写" in pending_body["message"]
+    assert "密码不能通过 AI 助手提交" in pending_body["message"]
     assert "Reset-pass-2026" not in pending_body["message"]
 
     assert confirm_res.status_code == 200
     body = confirm_res.json()
-    assert body["intent"] == "admin_user_password_reset"
-    assert "已重置后台账号 xiaoli_reset 的密码" in body["message"]
     assert "Reset-pass-2026" not in body["message"]
 
     await db_session.refresh(user)
-    assert verify_password("Reset-pass-2026", user.password_hash or "")
-    assert not verify_password("Xiaoli-reset-2024", user.password_hash or "")
+    assert verify_password("Xiaoli-reset-2024", user.password_hash or "")
 
 
 @pytest.mark.asyncio
@@ -12170,19 +12130,15 @@ async def test_main_agent_uses_context_for_admin_user_password_reset(client, db_
 
     pending_body = res.json()
     assert pending_body["intent"] == "admin_user_password_reset"
-    assert "重置后台账号密码" in pending_body["message"]
-    assert "账号：xiaoli_reset" in pending_body["message"]
-    assert "新密码：已填写" in pending_body["message"]
+    assert "密码不能通过 AI 助手提交" in pending_body["message"]
     assert "Reset-pass-2026" not in pending_body["message"]
 
     assert confirm_res.status_code == 200
     body = confirm_res.json()
-    assert body["intent"] == "admin_user_password_reset"
-    assert "已重置后台账号 xiaoli_reset 的密码" in body["message"]
     assert "Reset-pass-2026" not in body["message"]
 
     await db_session.refresh(user)
-    assert verify_password("Reset-pass-2026", user.password_hash or "")
+    assert verify_password("Xiaoli-reset-2024", user.password_hash or "")
 
 
 @pytest.mark.asyncio
@@ -12282,23 +12238,17 @@ async def test_main_agent_resumes_admin_user_password_reset_when_user_only_suppl
     assert second_res.status_code == 200
     pending_body = second_res.json()
     assert pending_body["intent"] == "admin_user_password_reset"
-    assert "重置后台账号密码" in pending_body["message"]
-    assert "账号：xiaoli_reset_repair" in pending_body["message"]
-    assert "新密码：已填写" in pending_body["message"]
+    assert "密码不能通过 AI 助手提交" in pending_body["message"]
     assert "Reset-pass-2026" not in pending_body["message"]
-    assert "确认后我再提交" in pending_body["message"]
     assert any(step["action"] == "repair_pending_fields" for step in pending_body["agent_trace"])
     assert old_password_still_valid
 
     assert confirm_res.status_code == 200
     body = confirm_res.json()
-    assert body["intent"] == "admin_user_password_reset"
-    assert "已重置后台账号 xiaoli_reset_repair 的密码" in body["message"]
     assert "Reset-pass-2026" not in body["message"]
 
     await db_session.refresh(user)
-    assert verify_password("Reset-pass-2026", user.password_hash or "")
-    assert not verify_password("Xiaoli-reset-2024", user.password_hash or "")
+    assert verify_password("Xiaoli-reset-2024", user.password_hash or "")
 
 
 @pytest.mark.asyncio
@@ -24315,8 +24265,7 @@ async def test_main_agent_platform_admin_can_create_update_and_reset_customer_co
         assert create_res.status_code == 200
         create_pending = create_res.json()
         assert create_pending["intent"] == "platform_company_create"
-        assert "确认后我再提交" in create_pending["message"]
-        assert "初始密码：已填写" in create_pending["message"]
+        assert "密码不能通过 AI 助手提交" in create_pending["message"]
         assert "Platform-write-2026" not in create_pending["message"]
         before_create = (
             await db_session.execute(select(User).where(User.company_name == "AI平台写入公司"))
@@ -24326,8 +24275,25 @@ async def test_main_agent_platform_admin_can_create_update_and_reset_customer_co
         create_confirm = await _confirm_assistant_action(client, create_pending["conversation_id"])
         assert create_confirm.status_code == 200
         create_body = create_confirm.json()
-        assert "已开通客户公司 AI平台写入公司" in create_body["message"]
         assert "Platform-write-2026" not in create_body["message"]
+        after_denied_create = (
+            await db_session.execute(select(User).where(User.company_name == "AI平台写入公司"))
+        ).scalar_one_or_none()
+        assert after_denied_create is None
+
+        direct_create_res = await client.post(
+            "/api/v1/platform/companies",
+            json={
+                "company_name": "AI平台写入公司",
+                "username": "ai-platform-write@example.com",
+                "password": "Platform-write-2026",
+                "real_name": "写入管理员",
+                "phone": "13900009102",
+                "access_status": "试用",
+                "trial_days": 14,
+            },
+        )
+        assert direct_create_res.status_code == 201
 
         update_res = await client.post(
             "/api/v1/assistant/messages",
@@ -24348,7 +24314,7 @@ async def test_main_agent_platform_admin_can_create_update_and_reset_customer_co
         assert reset_res.status_code == 200
         reset_pending = reset_res.json()
         assert reset_pending["intent"] == "platform_company_admin_password_reset"
-        assert "新密码：已填写" in reset_pending["message"]
+        assert "密码不能通过 AI 助手提交" in reset_pending["message"]
         assert "Reset-platform-2026" not in reset_pending["message"]
         reset_confirm = await _confirm_assistant_action(client, reset_pending["conversation_id"])
     finally:
@@ -24356,7 +24322,6 @@ async def test_main_agent_platform_admin_can_create_update_and_reset_customer_co
 
     assert reset_confirm.status_code == 200
     reset_body = reset_confirm.json()
-    assert "已重置客户公司 AI平台写入公司 的管理员密码" in reset_body["message"]
     assert "Reset-platform-2026" not in reset_body["message"]
 
     list_res = await client.get("/api/v1/platform/companies", params={"search": "AI平台写入公司"})
@@ -24370,12 +24335,13 @@ async def test_main_agent_platform_admin_can_create_update_and_reset_customer_co
         "/api/v1/auth/login",
         json={"username": "ai-platform-write@example.com", "password": "Platform-write-2026"},
     )
-    assert old_login.status_code == 400
+    assert old_login.status_code == 200
+    client.cookies.clear()
     new_login = await client.post(
         "/api/v1/auth/login",
         json={"username": "ai-platform-write@example.com", "password": "Reset-platform-2026"},
     )
-    assert new_login.status_code == 200
+    assert new_login.status_code == 400
     client.cookies.clear()
 
 
@@ -24547,15 +24513,11 @@ async def test_main_agent_uses_context_for_platform_company_admin_password_reset
 
     pending_body = res.json()
     assert pending_body["intent"] == "platform_company_admin_password_reset"
-    assert "重置客户公司管理员密码" in pending_body["message"]
-    assert "客户公司：AI平台写入公司" in pending_body["message"]
-    assert "新密码：已填写" in pending_body["message"]
+    assert "密码不能通过 AI 助手提交" in pending_body["message"]
     assert "Reset-platform-2026" not in pending_body["message"]
 
     assert confirm_res.status_code == 200
     body = confirm_res.json()
-    assert body["intent"] == "platform_company_admin_password_reset"
-    assert "已重置客户公司 AI平台写入公司 的管理员密码" in body["message"]
     assert "Reset-platform-2026" not in body["message"]
 
     client.cookies.clear()
@@ -24563,12 +24525,13 @@ async def test_main_agent_uses_context_for_platform_company_admin_password_reset
         "/api/v1/auth/login",
         json={"username": "ai-platform-context-reset@example.com", "password": "Platform-reset-old-2026"},
     )
-    assert old_login.status_code == 400
+    assert old_login.status_code == 200
+    client.cookies.clear()
     new_login = await client.post(
         "/api/v1/auth/login",
         json={"username": "ai-platform-context-reset@example.com", "password": "Reset-platform-2026"},
     )
-    assert new_login.status_code == 200
+    assert new_login.status_code == 400
     client.cookies.clear()
 
 
@@ -24694,31 +24657,19 @@ async def test_main_agent_resumes_platform_company_create_when_user_only_supplie
     assert second_res.status_code == 200
     pending_body = second_res.json()
     assert pending_body["intent"] == "platform_company_create"
-    assert "开通客户公司" in pending_body["message"]
-    assert "公司名称：AI平台恢复公司" in pending_body["message"]
-    assert "管理员账号：ai-platform-repair@example.com" in pending_body["message"]
-    assert "联系人：平台恢复管理员" in pending_body["message"]
-    assert "手机号：13900009103" in pending_body["message"]
-    assert "试用天数：14" in pending_body["message"]
-    assert "初始密码：已填写" in pending_body["message"]
+    assert "密码不能通过 AI 助手提交" in pending_body["message"]
     assert "Platform-repair-2026" not in pending_body["message"]
-    assert "确认后我再提交" in pending_body["message"]
     assert any(step["action"] == "repair_pending_fields" for step in pending_body["agent_trace"])
     assert before_confirm is None
 
     assert confirm_res.status_code == 200
     body = confirm_res.json()
-    assert body["intent"] == "platform_company_create"
-    assert "已开通客户公司 AI平台恢复公司" in body["message"]
-    assert "管理员账号：ai-platform-repair@example.com" in body["message"]
     assert "Platform-repair-2026" not in body["message"]
 
     created = (
         await db_session.execute(select(User).where(User.username == "ai-platform-repair@example.com"))
-    ).scalar_one()
-    assert created.company_name == "AI平台恢复公司"
-    assert created.real_name == "平台恢复管理员"
-    assert created.phone == "13900009103"
+    ).scalar_one_or_none()
+    assert created is None
 
 
 @pytest.mark.asyncio
@@ -24887,23 +24838,17 @@ async def test_main_agent_resumes_platform_company_admin_password_reset_when_use
     assert second_res.status_code == 200
     pending_body = second_res.json()
     assert pending_body["intent"] == "platform_company_admin_password_reset"
-    assert "重置客户公司管理员密码" in pending_body["message"]
-    assert "客户公司：AI平台恢复重置公司" in pending_body["message"]
-    assert "新密码：已填写" in pending_body["message"]
+    assert "密码不能通过 AI 助手提交" in pending_body["message"]
     assert "Reset-platform-2026" not in pending_body["message"]
-    assert "确认后我再提交" in pending_body["message"]
     assert any(step["action"] == "repair_pending_fields" for step in pending_body["agent_trace"])
     assert old_password_still_valid
 
     assert confirm_res.status_code == 200
     body = confirm_res.json()
-    assert body["intent"] == "platform_company_admin_password_reset"
-    assert "已重置客户公司 AI平台恢复重置公司 的管理员密码" in body["message"]
     assert "Reset-platform-2026" not in body["message"]
 
     await db_session.refresh(user)
-    assert verify_password("Reset-platform-2026", user.password_hash or "")
-    assert not verify_password("Platform-reset-old-2026", user.password_hash or "")
+    assert verify_password("Platform-reset-old-2026", user.password_hash or "")
 
 
 @pytest.mark.asyncio
@@ -25209,7 +25154,7 @@ async def test_assistant_task_context_is_tenant_isolated(db_session):
     loaded = await service.load_task_context(conversation_id)
     assert loaded is not None
     assert loaded.owner_user_id == current_owner_id
-    assert loaded.payload == {"secret": "当前租户草稿状态"}
+    assert loaded.payload == {"secret": "***"}
 
 
 @pytest.mark.asyncio
@@ -25405,8 +25350,18 @@ async def test_stock_in_agent_defaults_supplier_from_latest_confirmed_stock_in(c
     assert body["stock_in"]["draft_payload"]["supplier_name"] == "历史供应商"
     assert body["stock_in"]["draft_payload"]["warehouse_name"] == "主仓库"
     assert body["stock_in"]["can_confirm"] is True
-    assert body["stock_in_auto"]["status"] == "waiting_for_unit_cost"
-    assert "请补充本次入库进价" in body["message"]
+    assert body["stock_in_auto"]["status"] == "waiting_for_confirmation"
+    assert body["message"] == "请确认入库信息。"
+    assert body["stock_in_auto"]["records"] == [
+        {
+            "model_name": "金戈150-409D5",
+            "color": "银白",
+            "frame_number": "LBUDWDTE2T1778301",
+            "unit_cost": "2600.00",
+        }
+    ]
+    assert body["editable_draft"]["submit_payload"]["rows"][0]["unit_cost"] == "2600.00"
+    assert body["editable_draft"]["validation_errors"] == []
 
 
 @pytest.mark.asyncio
@@ -25467,7 +25422,8 @@ async def test_main_agent_waits_for_confirmation_before_stock_in_when_cost_is_pr
             "unit_cost": "2600",
         }
     ]
-    assert "确认后只保存草稿" in body["message"]
+    assert body["message"] == "请确认入库信息。"
+    assert body["confirmation"] is None
     vehicle_res = await client.get(f"/api/v1/vehicles/{vehicle['id']}")
     assert vehicle_res.status_code == 200
     assert vehicle_res.json()["skus"][0]["stock"] == 1
@@ -25709,7 +25665,7 @@ async def test_tool_gateway_replay_logs_raw_and_normalized_stock_in_auto_argumen
 
 
 @pytest.mark.asyncio
-async def test_main_agent_creates_missing_vehicle_then_auto_confirms(client, db_session):
+async def test_main_agent_does_not_create_missing_vehicle_for_stock_in(client, db_session):
     conversation_id = "test-stock-in-context"
 
     async def classify(self, *, message, has_images):
@@ -25737,7 +25693,7 @@ async def test_main_agent_creates_missing_vehicle_then_auto_confirms(client, db_
         assert ask_res.status_code == 200
         ask_body = ask_res.json()
         assert ask_body["stock_in_auto"]["status"] == "waiting_for_vehicle_info"
-        assert "系统里还没有这些车型" in ask_body["message"]
+        assert ask_body["message"] == "有 1 辆车需要确认信息。"
         saved_context = (
             await db_session.execute(
                 select(AssistantTaskContext).where(
@@ -25760,26 +25716,49 @@ async def test_main_agent_creates_missing_vehicle_then_auto_confirms(client, db_
 
     assert confirm_res.status_code == 200
     confirm_body = confirm_res.json()
-    assert confirm_body["stock_in_auto"]["status"] == "waiting_for_confirmation"
-    assert "确认后会写入商品资料" in confirm_body["message"]
-    vehicle_before_confirm = (
+    assert confirm_body["stock_in_auto"]["status"] == "waiting_for_vehicle_info"
+    assert any(error["field"] == "rows" for error in confirm_body["editable_draft"]["validation_errors"])
+    submit_payload_text = json.dumps(confirm_body["editable_draft"]["submit_payload"], ensure_ascii=False)
+    assert "vehicle_input" not in submit_payload_text
+    assert "vehicle_category" not in submit_payload_text
+    vehicle_after_followup = (
         await db_session.execute(
             select(Vehicle).where(Vehicle.model_name == "金戈150-409D5")
         )
     ).scalar_one_or_none()
-    assert vehicle_before_confirm is None
+    assert vehicle_after_followup is None
 
-    final_res = await _confirm_assistant_action(client, conversation_id)
-    assert final_res.status_code == 200
-    final_body = final_res.json()
-    assert final_body["stock_in_auto"]["status"] == "draft_created"
-    assert final_body["stock_in_auto"]["records"][0]["model_name"] == "金戈150-409D5"
-    assert final_body["stock_in_auto"]["records"][0]["frame_number"] == "LBUDWDTE2T1778309"
+    final_res = await client.post(
+        f"/api/v1/assistant/drafts/{conversation_id}/confirm",
+        json={"version": confirm_body["editable_draft"]["version"]},
+    )
+    assert final_res.status_code == 400
+    assert "请先修正草稿" in final_res.json()["detail"]
+    vehicle_after_confirm = (
+        await db_session.execute(
+            select(Vehicle).where(Vehicle.model_name == "金戈150-409D5")
+        )
+    ).scalar_one_or_none()
+    assert vehicle_after_confirm is None
 
 
 @pytest.mark.asyncio
 async def test_main_agent_applies_corrected_vehicle_model_name_before_stock_in_confirm(client, db_session):
     conversation_id = "test-stock-in-corrected-vehicle-name"
+    payload = {
+        "brand": "金彭",
+        "model_name": "开拓者2-110-405D5标准版",
+        "vehicle_category": "三轮车",
+        "vehicle_type": "三开",
+        "battery_spec": "60V20Ah",
+        "cost_price": 2600,
+        "sale_price": 3200,
+        "status": "在售",
+        "skus": [{"color": "冰川蓝"}],
+    }
+    vehicle_res = await client.post("/api/v1/vehicles", json=await with_color_group(client, payload))
+    assert vehicle_res.status_code == 201
+    existing_vehicle = vehicle_res.json()
 
     async def extract(self, image):
         return VehicleLabelExtraction(
@@ -25801,8 +25780,9 @@ async def test_main_agent_applies_corrected_vehicle_model_name_before_stock_in_c
         )
         assert ask_res.status_code == 200
         ask_body = ask_res.json()
-        assert ask_body["stock_in_auto"]["status"] == "waiting_for_vehicle_info"
-        assert "开拓者2-110-40505标准版" in ask_body["message"]
+        assert ask_body["stock_in_auto"]["status"] == "waiting_for_supplier"
+        assert ask_body["editable_draft"]["stock_in"]["rows"][0]["model_name"] == "开拓者2-110-40505标准版"
+        assert ask_body["editable_draft"]["stock_in"]["rows"][0]["system_model_name"] == "开拓者2-110-405D5标准版"
 
         correction_res = await client.post(
             "/api/v1/assistant/messages",
@@ -25817,9 +25797,10 @@ async def test_main_agent_applies_corrected_vehicle_model_name_before_stock_in_c
     assert correction_res.status_code == 200
     correction_body = correction_res.json()
     assert correction_body["stock_in_auto"]["status"] == "waiting_for_confirmation"
-    assert "开拓者2-110-405D5标准版" in correction_body["message"]
+    assert correction_body["editable_draft"]["stock_in"]["rows"][0]["model_name"] == "开拓者2-110-40505标准版"
+    assert correction_body["editable_draft"]["stock_in"]["rows"][0]["system_model_name"] == "开拓者2-110-405D5标准版"
     assert "开拓者2-110-40505标准版" not in correction_body["message"]
-    assert correction_body["stock_in"]["rows"][0]["model_name"] == "开拓者2-110-405D5标准版"
+    assert correction_body["stock_in"]["rows"][0]["system_model_name"] == "开拓者2-110-405D5标准版"
 
     final_res = await _confirm_assistant_action(client, conversation_id)
     assert final_res.status_code == 200
@@ -25840,10 +25821,68 @@ async def test_main_agent_applies_corrected_vehicle_model_name_before_stock_in_c
     ).scalar_one_or_none()
     assert wrong_vehicle is None
     assert corrected_vehicle is not None
+    assert str(corrected_vehicle.id) == existing_vehicle["id"]
 
 
 @pytest.mark.asyncio
-async def test_assistant_draft_update_corrects_stock_in_vehicle_before_confirm(client, db_session):
+async def test_main_agent_matches_existing_vehicle_when_ocr_drops_model_code_letter(client):
+    payload = {
+        "brand": "金彭",
+        "model_name": "开拓者2-110-405D5标准版",
+        "vehicle_category": "三轮车",
+        "vehicle_type": "三开",
+        "battery_spec": "60V20Ah",
+        "cost_price": 2600,
+        "sale_price": 3200,
+        "status": "在售",
+        "skus": [{"color": "星河灰"}],
+    }
+    vehicle_res = await client.post("/api/v1/vehicles", json=await with_color_group(client, payload))
+    assert vehicle_res.status_code == 201
+    vehicle = vehicle_res.json()
+    sku_id = vehicle["skus"][0]["id"]
+
+    async def classify(self, *, message, has_images):
+        return _test_main_agent_decision(message=message, has_images=has_images)
+
+    async def extract(self, image):
+        return VehicleLabelExtraction(
+            raw_frame_number="LBUDWDTC9T8945579",
+            model_name="开拓者2-110-4055标准版",
+            color="星河灰",
+            label_date="2026-05-06",
+            confidence=96,
+            warnings=[],
+        )
+
+    monkeypatch = pytest.MonkeyPatch()
+    monkeypatch.setattr(DashScopeMainAgentClient, "classify", classify)
+    monkeypatch.setattr(stock_in_agent_service.DashScopeVehicleLabelClient, "extract", extract)
+    try:
+        res = await client.post(
+            "/api/v1/assistant/messages",
+            files={"files": ("label.jpg", b"image-bytes", "image/jpeg")},
+            data={"message": "入库，供应商是测试供应商，进价2600"},
+        )
+    finally:
+        monkeypatch.undo()
+
+    assert res.status_code == 200
+    body = res.json()
+    assert body["stock_in_auto"]["status"] == "waiting_for_confirmation"
+    row = body["stock_in"]["rows"][0]
+    assert row["status"] == "matched"
+    assert row["model_name"] == "开拓者2-110-4055标准版"
+    assert row["system_model_name"] == "开拓者2-110-405D5标准版"
+    assert row["system_color"] == "星河灰"
+    assert row["sku_id"] == sku_id
+    assert any("车型按系统资料纠正为" in warning for warning in row["warnings"])
+    assert body["editable_draft"]["validation_errors"] == []
+    assert body["stock_in_auto"]["records"][0]["model_name"] == "开拓者2-110-405D5标准版"
+
+
+@pytest.mark.asyncio
+async def test_assistant_draft_update_does_not_accept_catalog_fields(client, db_session):
     conversation_id = "test-editable-stock-in-draft-correct-model"
 
     async def extract(self, image):
@@ -25897,20 +25936,20 @@ async def test_assistant_draft_update_corrects_stock_in_vehicle_before_confirm(c
     assert update_res.status_code == 200
     updated = update_res.json()
     assert updated["version"] != draft["version"]
-    assert updated["status"] == "waiting_for_confirmation"
-    assert updated["validation_errors"] == []
-    assert updated["stock_in"]["rows"][0]["model_name"] == "开拓者2-110-405D5标准版"
-    assert "开拓者2-110-40505标准版" not in json.dumps(updated, ensure_ascii=False)
+    assert updated["status"] == "waiting_for_vehicle_info"
+    assert any(error["field"] == "rows" for error in updated["validation_errors"])
+    assert updated["stock_in"]["rows"][0]["model_name"] == "开拓者2-110-40505标准版"
+    submit_payload_text = json.dumps(updated["submit_payload"], ensure_ascii=False)
+    assert "vehicle_input" not in submit_payload_text
+    assert "vehicle_category" not in submit_payload_text
+    assert "vehicle_type" not in submit_payload_text
 
     confirm_res = await client.post(
         f"/api/v1/assistant/drafts/{conversation_id}/confirm",
         json={"version": updated["version"]},
     )
-    assert confirm_res.status_code == 200
-    confirm_body = confirm_res.json()
-    assert confirm_body["stock_in_auto"]["status"] == "draft_created"
-    assert confirm_body["stock_in_auto"]["records"][0]["model_name"] == "开拓者2-110-405D5标准版"
-    assert confirm_body["stock_in_auto"]["records"][0]["frame_number"] == "LBUDWDT01T8945814"
+    assert confirm_res.status_code == 400
+    assert "请先修正草稿" in confirm_res.json()["detail"]
 
     wrong_vehicle = (
         await db_session.execute(
@@ -25922,14 +25961,8 @@ async def test_assistant_draft_update_corrects_stock_in_vehicle_before_confirm(c
             select(Vehicle).where(Vehicle.model_name == "开拓者2-110-405D5标准版")
         )
     ).scalar_one_or_none()
-    draft_order = (
-        await db_session.execute(
-            select(StockInOrder).where(StockInOrder.order_no == confirm_body["stock_in_auto"]["order_no"])
-        )
-    ).scalar_one()
     assert wrong_vehicle is None
-    assert corrected_vehicle is not None
-    assert draft_order.status == "草稿"
+    assert corrected_vehicle is None
 
     audit_rows = (
         await db_session.execute(
@@ -25942,32 +25975,25 @@ async def test_assistant_draft_update_corrects_stock_in_vehicle_before_confirm(c
         )
     ).scalars().all()
     update_log = next(item for item in audit_rows if item.action == "assistant.draft_update")
-    confirm_log = next(item for item in audit_rows if item.action == "assistant.draft_confirm")
-    assert update_log.detail["before"]["rows"][0]["input_model_name"] == "开拓者2-110-40505标准版"
-    assert update_log.detail["after"]["rows"][0]["input_model_name"] == "开拓者2-110-405D5标准版"
-    assert confirm_log.detail["final_values"]["rows"][0]["input_model_name"] == "开拓者2-110-405D5标准版"
+    assert update_log.detail["before"]["rows"][0]["ocr_model_name"] == "开拓者2-110-40505标准版"
+    assert update_log.detail["after"]["rows"][0]["ocr_model_name"] == "开拓者2-110-40505标准版"
 
 
 @pytest.mark.asyncio
-async def test_assistant_draft_update_returns_validation_errors_for_missing_unit_cost(client):
-    vehicle = await _create_vehicle(client)
-    sku_id = vehicle["skus"][0]["id"]
-    prior_res = await client.post(
-        "/api/v1/stock-in-orders/confirm",
-        json={
-            "supplier_name": "历史供应商",
-            "warehouse_name": "主仓库",
-            "items": [
-                {
-                    "sku_id": sku_id,
-                    "quantity": 1,
-                    "unit_cost": 2600,
-                    "frame_numbers": ["LBUDWDTE2T1778300"],
-                }
-            ],
-        },
-    )
-    assert prior_res.status_code == 201
+async def test_assistant_draft_update_defaults_missing_unit_cost_to_zero(client):
+    payload = {
+        "brand": "金彭",
+        "model_name": "金戈150-409D5",
+        "vehicle_category": "三轮车",
+        "vehicle_type": "三开",
+        "battery_spec": "60V20Ah",
+        "cost_price": None,
+        "sale_price": 3200,
+        "status": "在售",
+        "skus": [{"color": "银白"}],
+    }
+    vehicle_res = await client.post("/api/v1/vehicles", json=await with_color_group(client, payload))
+    assert vehicle_res.status_code == 201
 
     async def extract(self, image):
         return VehicleLabelExtraction(
@@ -25992,6 +26018,7 @@ async def test_assistant_draft_update_returns_validation_errors_for_missing_unit
 
     assert ask_res.status_code == 200
     draft = ask_res.json()["editable_draft"]
+    assert draft["submit_payload"]["rows"][0]["unit_cost"] == "0"
     update_res = await client.patch(
         "/api/v1/assistant/drafts/test-editable-stock-in-draft-missing-cost",
         json={
@@ -26013,14 +26040,25 @@ async def test_assistant_draft_update_returns_validation_errors_for_missing_unit
     )
     assert update_res.status_code == 200
     body = update_res.json()
-    assert any(error["field"] == "unit_cost" for error in body["validation_errors"])
+    assert body["status"] == "waiting_for_confirmation"
+    assert body["submit_payload"]["rows"][0]["unit_cost"] == "0"
+    assert not any(error["field"] == "unit_cost" for error in body["validation_errors"])
 
     confirm_res = await client.post(
         "/api/v1/assistant/drafts/test-editable-stock-in-draft-missing-cost/confirm",
         json={"version": body["version"]},
     )
-    assert confirm_res.status_code == 400
-    assert "请先修正草稿" in confirm_res.json()["detail"]
+    assert confirm_res.status_code == 200
+    confirm_body = confirm_res.json()
+    assert confirm_body["stock_in_auto"]["status"] == "draft_created"
+    assert confirm_body["stock_in_auto"]["records"] == [
+        {
+            "model_name": "金戈150-409D5",
+            "color": "银白",
+            "frame_number": "LBUDWDTE2T1778321",
+            "unit_cost": "0",
+        }
+    ]
 
 
 @pytest.mark.asyncio
@@ -26189,11 +26227,10 @@ async def test_main_agent_resumes_stock_in_vehicle_info_when_main_model_unavaila
         )
         assert partial_res.status_code == 200
         partial_body = partial_res.json()
-        assert partial_body["stock_in_auto"]["status"] == "waiting_for_confirmation"
+        assert partial_body["stock_in_auto"]["status"] == "waiting_for_vehicle_info"
+        assert partial_body["message"] == "有 1 辆车需要确认信息。"
         assert main_agent_service.MAIN_AGENT_UNAVAILABLE_MESSAGE not in partial_body["message"]
-        assert "品牌：金彭" in partial_body["message"]
-        assert "车辆大类：三轮车" in partial_body["message"]
-        assert "车型分类：三开" in partial_body["message"]
+        assert partial_body["editable_draft"]["action_type"] == "stock_in_auto"
     finally:
         monkeypatch.undo()
 
@@ -26241,11 +26278,11 @@ async def test_main_agent_does_not_confirm_stock_in_when_user_changes_subject(cl
     follow_body = follow_res.json()
     assert follow_body["stock_in_auto"]["status"] == "waiting_for_confirmation"
     assert follow_body["stock_in_auto"]["order_no"] is None
-    assert "请回复“确认”创建草稿" in follow_body["message"]
+    assert follow_body["message"] == "请确认入库信息。"
 
 
 @pytest.mark.asyncio
-async def test_main_agent_adds_missing_vehicle_color_then_auto_confirms(client):
+async def test_main_agent_does_not_add_missing_vehicle_color_for_stock_in(client):
     vehicle = await _create_vehicle(client)
     sku_id = vehicle["skus"][0]["id"]
     prior_res = await client.post(
@@ -26292,15 +26329,110 @@ async def test_main_agent_adds_missing_vehicle_color_then_auto_confirms(client):
 
     assert res.status_code == 200
     body = res.json()
-    assert body["stock_in_auto"]["status"] == "waiting_for_confirmation"
-    assert "确认后会写入商品资料" in body["message"]
+    assert body["stock_in_auto"]["status"] == "waiting_for_vehicle_info"
+    assert body["message"] == "有 1 辆车需要确认信息。"
+    assert not any(error["field"] == "unit_cost" for error in body["editable_draft"]["validation_errors"])
+    assert any(error["field"] == "rows" for error in body["editable_draft"]["validation_errors"])
     assert body["stock_in"]["draft_payload"]["supplier_name"] == "历史供应商"
     vehicle_res = await client.get(f"/api/v1/vehicles/{vehicle['id']}")
     assert vehicle_res.status_code == 200
     stock_by_color = {sku["color"]: sku["stock"] for sku in vehicle_res.json()["skus"]}
     assert stock_by_color == {"银白": 1}
 
-    confirm_res = await _confirm_assistant_action(client, body["conversation_id"])
+    confirm_res = await client.post(
+        f"/api/v1/assistant/drafts/{body['conversation_id']}/confirm",
+        json={"version": body["editable_draft"]["version"]},
+    )
+    assert confirm_res.status_code == 400
+    assert "请先修正草稿" in confirm_res.json()["detail"]
+
+    vehicle_res = await client.get(f"/api/v1/vehicles/{vehicle['id']}")
+    assert vehicle_res.status_code == 200
+    vehicle_body = vehicle_res.json()
+    stock_by_color = {sku["color"]: sku["stock"] for sku in vehicle_body["skus"]}
+    assert stock_by_color == {"银白": 1}
+
+
+@pytest.mark.asyncio
+async def test_assistant_draft_can_add_missing_vehicle_color_before_stock_in(client):
+    vehicle = await _create_vehicle(client)
+    sku_id = vehicle["skus"][0]["id"]
+    prior_res = await client.post(
+        "/api/v1/stock-in-orders/confirm",
+        json={
+            "supplier_name": "历史供应商",
+            "warehouse_name": "主仓库",
+            "items": [
+                {
+                    "sku_id": sku_id,
+                    "quantity": 1,
+                    "unit_cost": 2600,
+                    "frame_numbers": ["LBUDWDTE2T1778330"],
+                }
+            ],
+        },
+    )
+    assert prior_res.status_code == 201
+
+    async def classify(self, *, message, has_images):
+        return _test_main_agent_decision(message=message, has_images=has_images)
+
+    async def extract(self, image):
+        return VehicleLabelExtraction(
+            raw_frame_number="LBUDWDTE2T1778331",
+            model_name="金戈150-409D5",
+            color="红色",
+            label_date="2026-05-16",
+            confidence=96,
+            warnings=[],
+        )
+
+    monkeypatch = pytest.MonkeyPatch()
+    monkeypatch.setattr(DashScopeMainAgentClient, "classify", classify)
+    monkeypatch.setattr(stock_in_agent_service.DashScopeVehicleLabelClient, "extract", extract)
+    try:
+        ask_res = await client.post(
+            "/api/v1/assistant/messages",
+            files={"files": ("label.jpg", b"image-bytes", "image/jpeg")},
+            data={"message": "入库，进价2700"},
+        )
+    finally:
+        monkeypatch.undo()
+
+    assert ask_res.status_code == 200
+    ask_body = ask_res.json()
+    assert ask_body["stock_in_auto"]["status"] == "waiting_for_vehicle_info"
+    draft = ask_body["editable_draft"]
+    assert any(error["field"] == "rows" for error in draft["validation_errors"])
+
+    update_res = await client.patch(
+        f"/api/v1/assistant/drafts/{ask_body['conversation_id']}",
+        json={
+            "version": draft["version"],
+            "supplier_name": "历史供应商",
+            "warehouse_name": "主仓库",
+            "rows": [
+                {
+                    "row_index": 0,
+                    "frame_number": "LBUDWDTE2T1778331",
+                    "unit_cost": 2700,
+                    "corrected_color": "红色",
+                    "add_missing_color": True,
+                }
+            ],
+        },
+    )
+    assert update_res.status_code == 200
+    updated = update_res.json()
+    assert updated["status"] == "waiting_for_confirmation"
+    assert updated["validation_errors"] == []
+    assert updated["submit_payload"]["rows"][0]["add_missing_color"] is True
+    assert updated["submit_payload"]["rows"][0]["missing_color"] == "红色"
+
+    confirm_res = await client.post(
+        f"/api/v1/assistant/drafts/{ask_body['conversation_id']}/confirm",
+        json={"version": updated["version"]},
+    )
     assert confirm_res.status_code == 200
     confirm_body = confirm_res.json()
     assert confirm_body["stock_in_auto"]["status"] == "draft_created"
@@ -26308,17 +26440,15 @@ async def test_main_agent_adds_missing_vehicle_color_then_auto_confirms(client):
         {
             "model_name": "金戈150-409D5",
             "color": "红色",
-            "frame_number": "LBUDWDTE2T1778321",
-            "unit_cost": "2700",
+            "frame_number": "LBUDWDTE2T1778331",
+            "unit_cost": "2700.0",
         }
     ]
 
     vehicle_res = await client.get(f"/api/v1/vehicles/{vehicle['id']}")
     assert vehicle_res.status_code == 200
-    vehicle_body = vehicle_res.json()
-    stock_by_color = {sku["color"]: sku["stock"] for sku in vehicle_body["skus"]}
-    assert stock_by_color["银白"] == 1
-    assert stock_by_color["红色"] == 0
+    stock_by_color = {sku["color"]: sku["stock"] for sku in vehicle_res.json()["skus"]}
+    assert stock_by_color == {"银白": 1, "红色": 0}
 
 
 @pytest.mark.asyncio
@@ -26377,7 +26507,7 @@ async def test_main_agent_auto_stock_in_keeps_failed_image_marked(client):
     assert body["stock_in_auto"]["status"] == "waiting_for_confirmation"
     assert len(body["stock_in_auto"]["records"]) == 1
     assert body["stock_in_auto"]["issues"][0]["file_name"] == "bad.jpg"
-    assert "不会写入草稿 1 项" in body["message"]
+    assert body["message"] == "有 2 辆车需要确认信息。"
 
     confirm_res = await _confirm_assistant_action(client, body["conversation_id"])
     assert confirm_res.status_code == 200
@@ -26732,6 +26862,79 @@ async def test_visual_assist_merges_partial_result_with_aliyun_ocr(monkeypatch):
     assert extraction.color == "银白"
     assert extraction.label_date == "2026-05-16"
     assert extraction.warnings == ["OCR 原始警告", "模型补全车型"]
+
+
+@pytest.mark.asyncio
+async def test_visual_assist_corrects_complete_aliyun_ocr_result(monkeypatch):
+    calls: list[dict] = []
+
+    def fake_aliyun_extract(image):
+        return VehicleLabelExtraction(
+            raw_frame_number="LBUDWDTC9T8945579",
+            model_name="开拓者2-110-4055标准版",
+            color="星河灰",
+            label_date="2026-05-06",
+            confidence=92,
+            warnings=["OCR 可能漏读车型编码"],
+        )
+
+    class FakeResponse:
+        def raise_for_status(self):
+            return None
+
+        def json(self):
+            return {
+                "choices": [
+                    {
+                        "message": {
+                            "content": (
+                                '{"frame_number":"LBUDWDTC9T8945579",'
+                                '"model_name":"开拓者2-110-405D5标准版",'
+                                '"color":"星河灰","label_date":"2026-05-06",'
+                                '"confidence":98,"warnings":["视觉模型纠正车型编码"]}'
+                            )
+                        }
+                    }
+                ]
+            }
+
+    class FakeAsyncClient:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, exc_type, exc, traceback):
+            return None
+
+        async def post(self, *args, **kwargs):
+            calls.append(kwargs.get("json", {}))
+            return FakeResponse()
+
+    monkeypatch.setattr(stock_in_agent_service, "_extract_label_with_aliyun_ocr", fake_aliyun_extract)
+    monkeypatch.setattr(stock_in_agent_service.httpx, "AsyncClient", FakeAsyncClient)
+    monkeypatch.setattr(stock_in_agent_service.settings, "VIN_OCR_ASSIST_ENABLED", True)
+    monkeypatch.setattr(stock_in_agent_service.settings, "VIN_OCR_ASSIST_MODEL", "qwen3-vl-plus")
+
+    extraction = await DashScopeVehicleLabelClient(api_key="test-key").extract(
+        UploadedAssistantImage(
+            file_name="label.jpg",
+            content_type="image/jpeg",
+            image_bytes=b"image-bytes",
+        )
+    )
+
+    assert calls, "完整 OCR 结果也应该调用视觉模型复核"
+    assert calls[0]["enable_thinking"] is False
+    prompt_text = calls[0]["messages"][0]["content"][1]["text"]
+    assert "开拓者2-110-4055标准版" in prompt_text
+    assert extraction.raw_frame_number == "LBUDWDTC9T8945579"
+    assert extraction.model_name == "开拓者2-110-405D5标准版"
+    assert extraction.color == "星河灰"
+    assert extraction.label_date == "2026-05-06"
+    assert extraction.confidence == 98
+    assert extraction.warnings == ["OCR 可能漏读车型编码", "视觉模型纠正车型编码"]
 
 
 @pytest.mark.asyncio

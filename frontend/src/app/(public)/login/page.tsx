@@ -16,14 +16,8 @@ import {
 import {
   useAuth,
   DEFAULT_AUTHENTICATED_PATH,
-  REGISTER_PATH,
 } from "@/shared/auth";
 import { ProductLogo } from "@/shared/ui/ProductLogo";
-
-function buildRegisterHref(search: { toString(): string }) {
-  const params = new URLSearchParams(search.toString());
-  return `${REGISTER_PATH}${params.toString() ? `?${params.toString()}` : ""}`;
-}
 
 /* ───────────────────────────────────────────────────────────────────────────
    Login Page — 安静、沉浸、品牌氛围
@@ -49,7 +43,6 @@ function LoginPageContent() {
   const [passwordHelpOpen, setPasswordHelpOpen] = useState(false);
 
   const redirectTo = searchParams.get("next") || DEFAULT_AUTHENTICATED_PATH;
-  const registerHref = buildRegisterHref(searchParams);
 
   /* ── Mouse parallax for left tagline ── */
   useEffect(() => {
@@ -206,6 +199,7 @@ function LoginPageContent() {
                     strokeWidth={1.5}
                   />
                   <input
+                    id="signin-account"
                     type="text"
                     value={username}
                     onChange={(e) => setUsername(e.target.value)}
@@ -236,6 +230,7 @@ function LoginPageContent() {
                     strokeWidth={1.5}
                   />
                   <input
+                    id="signin-password"
                     type={showPassword ? "text" : "password"}
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
@@ -312,13 +307,7 @@ function LoginPageContent() {
 
           <div className="mt-6">
             <p className="text-[14px]" style={{ color: "rgba(0,0,0,0.42)" }}>
-              还没有账号？{" "}
-              <Link
-                href={registerHref}
-                className="font-medium text-[#111111] underline underline-offset-4 decoration-neutral-300 transition hover:decoration-[#111111]"
-              >
-                去获取账号
-              </Link>
+              还没有账号？微信联系销售顾问，由后台开通账号后再登录。
             </p>
           </div>
         </div>

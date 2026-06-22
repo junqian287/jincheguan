@@ -773,6 +773,7 @@ class StockOutService:
         available_units_by_frame = await lock_vehicle_units_by_frame_numbers(
             self.db,
             frame_numbers,
+            owner_user_id=self.owner_user_id,
             status="in_stock",
         )
         occupied_frames = await self._load_confirmed_frame_owners(
@@ -821,6 +822,13 @@ class StockOutService:
                     f"{item.vehicle_name}{f' · {item.sku_color}' if item.sku_color else ''} 无需选择车架号"
                 )
 
+        requested_owner_counterparty_ids = self._collect_requested_owner_counterparty_ids(order)
+        enabled_owner_counterparty_ids = await self._load_enabled_owner_counterparty_ids(
+            requested_owner_counterparty_ids
+        )
+        if requested_owner_counterparty_ids - enabled_owner_counterparty_ids:
+            raise BadRequestError("车主档案不存在或已停用")
+
         default_counterparty_id = await self._resolve_counterparty_id(order.customer_name)
 
         for item in order.items:
@@ -863,12 +871,9 @@ class StockOutService:
                 flags = StockOutService._get_unit_flags_from_item(item, idx)
                 needs_plate = bool(flags.get("needs_plate"))
                 needs_insp = bool(flags.get("needs_inspection"))
-                owner_raw = flags.get("owner_counterparty_id")
-                owner_id: uuid.UUID | None
-                if owner_raw in (None, ""):
-                    owner_id = None
-                else:
-                    owner_id = uuid.UUID(str(owner_raw)) if not isinstance(owner_raw, uuid.UUID) else owner_raw
+                owner_id = self._parse_owner_counterparty_id(flags.get("owner_counterparty_id"))
+                if owner_id is not None and owner_id not in enabled_owner_counterparty_ids:
+                    raise BadRequestError("车主档案不存在或已停用")
                 unit.status = "out_stock"
                 unit.outbound_order_id = order.id
                 unit.outbound_order_no = order.order_no
@@ -928,7 +933,8 @@ class StockOutService:
     ) -> dict[uuid.UUID, list[VehicleUnit]]:
         if not sku_ids:
             return {}
-        stmt = select(VehicleUnit).where(
+        stmt = select(VehicleUnit).join(Vehicle, Vehicle.id == VehicleUnit.vehicle_id).where(
+            Vehicle.owner_user_id == self.owner_user_id,
             VehicleUnit.sku_id.in_(sku_ids),
             VehicleUnit.status == "in_stock",
         )
@@ -948,7 +954,12 @@ class StockOutService:
             return {}
         result = await self.db.execute(
             select(VehicleUnit.sku_id, func.count(VehicleUnit.frame_number))
-            .where(VehicleUnit.sku_id.in_(sku_ids), VehicleUnit.status == "in_stock")
+            .join(Vehicle, Vehicle.id == VehicleUnit.vehicle_id)
+            .where(
+                Vehicle.owner_user_id == self.owner_user_id,
+                VehicleUnit.sku_id.in_(sku_ids),
+                VehicleUnit.status == "in_stock",
+            )
             .group_by(VehicleUnit.sku_id)
         )
         return {sku_id: int(count) for sku_id, count in result.all()}
@@ -956,7 +967,12 @@ class StockOutService:
     async def _load_outbound_units(self, order_id: uuid.UUID) -> dict[uuid.UUID, list[VehicleUnit]]:
         result = await self.db.execute(
             select(VehicleUnit)
-            .where(VehicleUnit.outbound_order_id == order_id, VehicleUnit.status == "out_stock")
+            .join(Vehicle, Vehicle.id == VehicleUnit.vehicle_id)
+            .where(
+                Vehicle.owner_user_id == self.owner_user_id,
+                VehicleUnit.outbound_order_id == order_id,
+                VehicleUnit.status == "out_stock",
+            )
             .order_by(VehicleUnit.frame_number.asc())
         )
         rows = list(result.scalars().all())
@@ -1210,6 +1226,43 @@ class StockOutService:
         )
         counterparty = result.scalar_one_or_none()
         return counterparty.id if counterparty is not None else None
+
+    def _collect_requested_owner_counterparty_ids(self, order: StockOutOrder) -> set[uuid.UUID]:
+        owner_counterparty_ids: set[uuid.UUID] = set()
+        for item in order.items:
+            for index, _ in enumerate(item.frame_numbers or []):
+                owner_id = self._parse_owner_counterparty_id(
+                    self._get_unit_flags_from_item(item, index).get("owner_counterparty_id")
+                )
+                if owner_id is not None:
+                    owner_counterparty_ids.add(owner_id)
+        return owner_counterparty_ids
+
+    async def _load_enabled_owner_counterparty_ids(
+        self,
+        owner_counterparty_ids: set[uuid.UUID],
+    ) -> set[uuid.UUID]:
+        if not owner_counterparty_ids:
+            return set()
+        result = await self.db.execute(
+            select(Counterparty.id).where(
+                Counterparty.id.in_(list(owner_counterparty_ids)),
+                Counterparty.owner_user_id == self.owner_user_id,
+                Counterparty.status == "启用",
+            )
+        )
+        return set(result.scalars().all())
+
+    @staticmethod
+    def _parse_owner_counterparty_id(raw: object) -> uuid.UUID | None:
+        if raw in (None, ""):
+            return None
+        if isinstance(raw, uuid.UUID):
+            return raw
+        try:
+            return uuid.UUID(str(raw))
+        except (AttributeError, TypeError, ValueError) as exc:
+            raise BadRequestError("车主档案不存在或已停用") from exc
 
     @staticmethod
     def _get_unit_flags_from_item(item: StockOutOrderItem, index: int) -> dict:
