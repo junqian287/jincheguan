@@ -186,6 +186,82 @@ async def test_supabase_bearer_token_rejects_stale_auth_version(
 
 
 @pytest.mark.asyncio
+async def test_supabase_password_login_repairs_stale_auth_version_metadata(
+    unauth_client: AsyncClient,
+    db_session: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    auth_user_id = uuid.uuid4()
+    local_user = User(
+        id=uuid.uuid4(),
+        auth_user_id=auth_user_id,
+        tenant_id=uuid.uuid4(),
+        username="supabase_stale_login_user",
+        password_hash=None,
+        real_name="Stale Login 用户",
+        role="店长",
+        status="启用",
+        auth_version=2,
+    )
+    db_session.add(local_user)
+    await db_session.commit()
+
+    async def sign_in_with_password(self, identifier: str, password: str) -> SupabaseAuthSession:
+        assert identifier == "supabase_stale_login_user"
+        assert password == "Fresh-pass-2026"
+        return SupabaseAuthSession(
+            access_token="fresh-access-token",
+            refresh_token="fresh-refresh-token",
+            expires_in=3600,
+            token_type="bearer",
+            user=SupabaseAuthUser(
+                id=auth_user_id,
+                email="stale-login@example.com",
+                metadata={"auth_version": 1},
+            ),
+        )
+
+    calls: list[dict[str, object]] = []
+
+    async def update_user(self, next_auth_user_id: uuid.UUID, **kwargs) -> SupabaseAuthUser:
+        calls.append({"auth_user_id": next_auth_user_id, **kwargs})
+        return SupabaseAuthUser(
+            id=next_auth_user_id,
+            email="stale-login@example.com",
+            metadata=kwargs.get("metadata"),
+        )
+
+    monkeypatch.setattr(settings, "AUTH_PROVIDER", "supabase")
+    monkeypatch.setattr(SupabaseAuthProvider, "sign_in_with_password", sign_in_with_password)
+    monkeypatch.setattr(SupabaseAuthProvider, "update_user", update_user)
+
+    res = await unauth_client.post(
+        "/api/v1/auth/login",
+        json={"username": "supabase_stale_login_user", "password": "Fresh-pass-2026"},
+    )
+
+    assert res.status_code == 200
+    assert res.json()["user"]["username"] == "supabase_stale_login_user"
+    set_cookie = res.headers.get("set-cookie", "")
+    assert "ev_erp_access_token=fresh-access-token" in set_cookie
+    assert "ev_erp_refresh_token=fresh-refresh-token" in set_cookie
+    assert calls == [
+        {
+            "auth_user_id": auth_user_id,
+            "metadata": {
+                "local_user_id": str(local_user.id),
+                "username": "supabase_stale_login_user",
+                "phone": None,
+                "real_name": "Stale Login 用户",
+                "tenant_id": str(local_user.company_id),
+                "role": "店长",
+                "auth_version": 2,
+            },
+        }
+    ]
+
+
+@pytest.mark.asyncio
 async def test_supabase_refresh_cookie_issues_new_session(
     unauth_client: AsyncClient,
     db_session: AsyncSession,

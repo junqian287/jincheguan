@@ -229,8 +229,22 @@ class AuthService:
         if user is None:
             raise BadRequestError("账号或密码错误")
         await set_rls_context_for_user(self.db, user)
-        self._ensure_supabase_auth_version_matches(session.user, user)
+        await self._sync_supabase_auth_version_after_password_login(provider, session.user, user)
         return session, user
+
+    async def _sync_supabase_auth_version_after_password_login(
+        self,
+        provider: SupabaseAuthProvider,
+        supabase_user: SupabaseAuthUser,
+        user: User,
+    ) -> None:
+        try:
+            self._ensure_supabase_auth_version_matches(supabase_user, user)
+        except BadRequestError:
+            await provider.update_user(
+                user.auth_user_id or supabase_user.id,
+                metadata=build_supabase_user_metadata(user),
+            )
 
     async def _bind_supabase_user(self, user: User, supabase_user: SupabaseAuthUser) -> None:
         if user.auth_user_id is not None and user.auth_user_id != supabase_user.id:
