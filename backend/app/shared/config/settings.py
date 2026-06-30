@@ -80,6 +80,8 @@ class Settings(BaseSettings):
     VIN_OCR_ASSIST_ENABLED: bool = True
     VIN_OCR_ASSIST_MODEL: str = "qwen3-vl-plus"
     VIN_OCR_ASSIST_TIMEOUT_SECONDS: float = 20.0
+    MOBILE_LABEL_RECOGNITION_MODEL: str = "qwen3-vl-plus"
+    MOBILE_LABEL_RECOGNITION_TIMEOUT_SECONDS: float = 20.0
     # PII 对称加密（Fernet）。逗号分隔多钥：首钥加密，全部可解密。生成：
     # python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
     PII_FERNET_KEYS: str = ""
@@ -128,6 +130,7 @@ class Settings(BaseSettings):
         "ASSISTANT_MAIN_AGENT_BASE_URL",
         "ASSISTANT_MAIN_AGENT_MODEL",
         "VIN_OCR_ASSIST_MODEL",
+        "MOBILE_LABEL_RECOGNITION_MODEL",
     )
     @classmethod
     def normalize_optional_string(cls, value: str | None) -> str | None:

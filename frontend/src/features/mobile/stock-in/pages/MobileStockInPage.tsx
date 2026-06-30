@@ -19,20 +19,43 @@ import {
 import { toast } from "sonner";
 import {
   confirmNewStockInOrder,
+  createMobileLabelProduct,
   createStockInDraft,
   fetchStockInMeta,
-  recognizeStockInVinFromImage,
+  fetchStockInProductOptions,
+  fetchStockInVehicleOptions,
+  recognizeMobileLabelFromImage,
 } from "@/features/procurement/stock-in/api/stock-in";
-import { STOCK_IN_META_KEY } from "@/features/procurement/stock-in/hooks/useStockInOrders";
+import {
+  STOCK_IN_META_KEY,
+  STOCK_IN_PRODUCT_OPTIONS_KEY,
+  STOCK_IN_VEHICLE_OPTIONS_KEY,
+} from "@/features/procurement/stock-in/hooks/useStockInOrders";
 import type {
+  MobileLabelConfidence,
+  MobileLabelCreateProductPayload,
+  MobileLabelFields,
+  MobileLabelProductMatch,
+  MobileLabelRecognizeResult,
   StockInOrderDetail,
   StockInProductOption,
-  StockInVinOcrResult,
+  StockInVehicleOption,
 } from "@/features/procurement/stock-in/types/stock-in";
 import { useAuth } from "@/shared/auth";
 import { hasPermission } from "@/shared/auth/permissions";
 
-type FrameSource = "ocr" | "manual" | "review";
+type FrameSource = "label" | "ocr" | "manual" | "review";
+type MobileVehicleCategory = "两轮车" | "三轮车";
+
+interface MobileLabelCreateDraft {
+  brand: string;
+  model_name: string;
+  vehicle_category: MobileVehicleCategory;
+  vehicle_type: "" | "休闲" | "三开" | "半棚" | "全棚";
+  battery_spec: string;
+  color: string;
+  cost_price: string;
+}
 
 interface FrameEntry {
   id: string;
@@ -57,12 +80,17 @@ interface MobileLine {
 
 interface ReviewItem {
   id: string;
-  product: StockInProductOption;
+  product: StockInProductOption | null;
   candidate: string;
   editValue: string;
   fileName: string;
-  result: StockInVinOcrResult | null;
+  result: MobileLabelRecognizeResult | null;
   warnings: string[];
+  fields: MobileLabelFields | null;
+  confidence: MobileLabelConfidence | null;
+  corrections: string[];
+  rawText: string | null;
+  createDraft: MobileLabelCreateDraft;
 }
 
 const TRACKED_CATEGORIES = new Set(["两轮车", "三轮车"]);
@@ -113,6 +141,32 @@ function buildVehicleLabel(product: Pick<StockInProductOption, "brand" | "model_
     .join(" ");
 }
 
+function buildVehicleOptionLabel(
+  option: Pick<StockInVehicleOption, "brand" | "model_name" | "vehicle_type" | "battery_spec">
+) {
+  return [option.brand, option.model_name, option.vehicle_type, option.battery_spec]
+    .filter(Boolean)
+    .join(" ");
+}
+
+function productFromMobileLabelMatch(match: MobileLabelProductMatch): StockInProductOption {
+  return {
+    sku_id: match.sku_id,
+    vehicle_id: match.vehicle_id,
+    label: buildVehicleLabel(match),
+    brand: match.brand,
+    model_name: match.model_name,
+    vehicle_category: match.vehicle_category,
+    vehicle_type: match.vehicle_type,
+    battery_spec: match.battery_spec,
+    color: match.color,
+    current_stock: 0,
+    default_unit_cost: match.default_unit_cost == null ? null : String(match.default_unit_cost),
+    available: true,
+    unavailable_reason: null,
+  };
+}
+
 function toNumberOrUndefined(value: string | null) {
   if (value == null || value === "") return undefined;
   const next = Number(value);
@@ -145,6 +199,52 @@ function createFrameEntry(
     source,
     confidence,
     fileName,
+  };
+}
+
+function confidenceToPercent(value: number | null | undefined) {
+  if (value == null) return null;
+  return value <= 1 ? value * 100 : value;
+}
+
+function formatFrameSource(frame: FrameEntry) {
+  const confidence = confidenceToPercent(frame.confidence);
+  const suffix = confidence == null ? "" : ` · ${Math.round(confidence)}%`;
+  if (frame.source === "label") return `模型识别${suffix}`;
+  if (frame.source === "ocr") return `OCR${suffix}`;
+  if (frame.source === "review") return "人工确认";
+  return "手动录入";
+}
+
+function uniqueMessages(messages: string[]) {
+  return Array.from(new Set(messages.filter(Boolean)));
+}
+
+function createDraftFromFields(
+  fields: MobileLabelFields | null | undefined,
+  product: StockInProductOption | null
+): MobileLabelCreateDraft {
+  const category = product?.vehicle_category === "三轮车" ? "三轮车" : "两轮车";
+  return {
+    brand: fields?.brand ?? product?.brand ?? "",
+    model_name: fields?.model_name ?? product?.model_name ?? "",
+    vehicle_category: category,
+    vehicle_type: "",
+    battery_spec: product?.battery_spec ?? "",
+    color: fields?.color ?? product?.color ?? "",
+    cost_price: product?.default_unit_cost ?? "",
+  };
+}
+
+function createPayloadFromDraft(draft: MobileLabelCreateDraft): MobileLabelCreateProductPayload {
+  return {
+    brand: draft.brand.trim(),
+    model_name: draft.model_name.trim(),
+    vehicle_category: draft.vehicle_category,
+    vehicle_type: draft.vehicle_type || null,
+    battery_spec: draft.battery_spec.trim() || null,
+    color: draft.color.trim(),
+    cost_price: draft.cost_price.trim() || null,
   };
 }
 
@@ -220,39 +320,68 @@ export function MobileStockInPage() {
   const [supplierName, setSupplierName] = useState("");
   const [handlerName, setHandlerName] = useState("");
   const [warehouseName, setWarehouseName] = useState("");
+  const [vehicleSearch, setVehicleSearch] = useState("");
   const [vehicleId, setVehicleId] = useState("");
   const [skuId, setSkuId] = useState("");
   const [manualFrameNumber, setManualFrameNumber] = useState("");
   const [lines, setLines] = useState<MobileLine[]>([]);
   const [reviewItems, setReviewItems] = useState<ReviewItem[]>([]);
   const [recognizing, setRecognizing] = useState(false);
+  const [creatingProductId, setCreatingProductId] = useState<string | null>(null);
   const [submittingMode, setSubmittingMode] = useState<"draft" | "confirm" | null>(null);
 
   const canManagePurchases = hasPermission(user, "purchase.manage");
-  const { data: meta, isLoading, isError, refetch } = useQuery({
+  const {
+    data: meta,
+    isLoading: metaLoading,
+    isError: metaIsError,
+    refetch: refetchMeta,
+  } = useQuery({
     queryKey: [STOCK_IN_META_KEY, "mobile"],
     queryFn: fetchStockInMeta,
     enabled: canManagePurchases,
   });
+  const {
+    data: vehicleOptionData,
+    isLoading: vehicleOptionsLoading,
+    isFetching: vehicleOptionsFetching,
+    isError: vehicleOptionsIsError,
+    refetch: refetchVehicleOptions,
+  } = useQuery({
+    queryKey: [STOCK_IN_VEHICLE_OPTIONS_KEY, "mobile", vehicleSearch.trim()],
+    queryFn: () => fetchStockInVehicleOptions(vehicleSearch.trim() || undefined),
+    enabled: canManagePurchases,
+    staleTime: 30_000,
+  });
+  const {
+    data: productOptionData,
+    isLoading: productOptionsLoading,
+    isError: productOptionsIsError,
+    refetch: refetchProductOptions,
+  } = useQuery({
+    queryKey: [STOCK_IN_PRODUCT_OPTIONS_KEY, "mobile", vehicleId],
+    queryFn: () => fetchStockInProductOptions(vehicleId),
+    enabled: canManagePurchases && Boolean(vehicleId),
+    staleTime: 30_000,
+  });
 
   const trackedProducts = useMemo(
     () =>
-      (meta?.product_options ?? []).filter(
+      (productOptionData ?? []).filter(
         (product) =>
           product.available !== false && requiresFrameNumberTracking(product.vehicle_category)
       ),
-    [meta?.product_options]
+    [productOptionData]
   );
 
-  const vehicleOptions = useMemo(() => {
-    const map = new Map<string, StockInProductOption>();
-    for (const product of trackedProducts) {
-      if (!map.has(product.vehicle_id)) {
-        map.set(product.vehicle_id, product);
-      }
-    }
-    return Array.from(map.values());
-  }, [trackedProducts]);
+  const vehicleOptions = useMemo(
+    () =>
+      (vehicleOptionData ?? []).filter(
+        (option) =>
+          option.available !== false && requiresFrameNumberTracking(option.vehicle_category)
+      ),
+    [vehicleOptionData]
+  );
 
   const colorOptions = useMemo(
     () => trackedProducts.filter((product) => product.vehicle_id === vehicleId),
@@ -267,6 +396,9 @@ export function MobileStockInPage() {
   const frameOwners = useMemo(() => collectFrameOwners(lines), [lines]);
   const totalFrames = countFrames(lines);
   const hasReviewItems = reviewItems.length > 0;
+  const productOptionsError = Boolean(vehicleId) && productOptionsIsError;
+  const mobileOptionsLoading = metaLoading || vehicleOptionsLoading;
+  const mobileOptionsError = metaIsError || vehicleOptionsIsError || productOptionsError;
 
   useEffect(() => {
     if (!handlerName && user?.real_name) {
@@ -309,8 +441,15 @@ export function MobileStockInPage() {
 
   function handleVehicleChange(nextVehicleId: string) {
     setVehicleId(nextVehicleId);
-    const firstSku = trackedProducts.find((product) => product.vehicle_id === nextVehicleId);
-    setSkuId(firstSku?.sku_id ?? "");
+    setSkuId("");
+  }
+
+  function refetchMobileOptions() {
+    void refetchMeta();
+    void refetchVehicleOptions();
+    if (vehicleId) {
+      void refetchProductOptions();
+    }
   }
 
   function handleAddManualFrame() {
@@ -330,50 +469,77 @@ export function MobileStockInPage() {
     toast.success("已加入待入库列表");
   }
 
-  async function handleOcrFiles(event: ChangeEvent<HTMLInputElement>) {
+  async function handleLabelFiles(event: ChangeEvent<HTMLInputElement>) {
     const files = Array.from(event.target.files ?? []);
     event.target.value = "";
 
     if (files.length === 0) return;
-    if (!activeProduct) {
-      toast.error("请选择车型和颜色");
-      return;
-    }
 
     const existingFrames = new Set(frameOwners.keys());
-    const additions: FrameEntry[] = [];
+    const additionsByProduct = new Map<
+      string,
+      { product: StockInProductOption; frames: FrameEntry[] }
+    >();
     const nextReviewItems: ReviewItem[] = [];
+    let autoAddedCount = 0;
 
     setRecognizing(true);
     try {
       for (const file of files) {
         try {
-          const result = await recognizeStockInVinFromImage(file);
-          const candidate = normalizeFrameNumber(result.normalized_vin ?? result.raw_vin);
+          const result = await recognizeMobileLabelFromImage(file, Array.from(existingFrames));
+          const product = result.matched_product
+            ? productFromMobileLabelMatch(result.matched_product)
+            : null;
+          const candidate = normalizeFrameNumber(result.fields.frame_number);
           const warnings = [...result.warnings];
-          const formatError = frameValidationError(candidate, activeProduct.vehicle_category);
 
+          if (!candidate) {
+            warnings.push("未识别到车架号");
+          }
           if (candidate && existingFrames.has(candidate)) {
             warnings.push("当前批次已包含该车架号");
           }
-          if (formatError) {
-            warnings.push(formatError);
+          if (product) {
+            const formatError = frameValidationError(candidate, product.vehicle_category);
+            if (formatError) {
+              warnings.push(formatError);
+            }
+          } else {
+            warnings.push("未匹配到现有车型或颜色");
           }
 
-          if (result.can_apply && candidate && warnings.length === 0) {
+          if (result.status === "matched" && product && candidate && warnings.length === 0) {
             existingFrames.add(candidate);
-            additions.push(createFrameEntry(candidate, "ocr", result.confidence, file.name));
+            const entry = createFrameEntry(
+              candidate,
+              "label",
+              result.confidence.frame_number,
+              file.name
+            );
+            const current = additionsByProduct.get(product.sku_id);
+            if (current) {
+              current.frames.push(entry);
+            } else {
+              additionsByProduct.set(product.sku_id, { product, frames: [entry] });
+            }
+            autoAddedCount += 1;
             continue;
           }
 
           nextReviewItems.push({
             id: makeId("review"),
-            product: activeProduct,
+            product,
             candidate,
             editValue: candidate,
             fileName: file.name,
             result,
-            warnings: warnings.length > 0 ? Array.from(new Set(warnings)) : ["需要人工确认"],
+            warnings: warnings.length > 0 ? uniqueMessages(warnings) : ["需要人工确认"],
+            fields: result.fields,
+            confidence: result.confidence,
+            corrections: result.corrections,
+            rawText: result.raw_text,
+            createDraft: createDraftFromFields(result.fields, product),
           });
         } catch (error) {
           nextReviewItems.push({
@@ -384,16 +550,23 @@ export function MobileStockInPage() {
             fileName: file.name,
             result: null,
             warnings: [error instanceof Error ? error.message : "车架号识别失败"],
+            fields: null,
+            confidence: null,
+            corrections: [],
+            rawText: null,
+            createDraft: createDraftFromFields(null, activeProduct),
           });
         }
       }
 
-      appendFrames(activeProduct, additions);
+      for (const addition of additionsByProduct.values()) {
+        appendFrames(addition.product, addition.frames);
+      }
       if (nextReviewItems.length > 0) {
         setReviewItems((current) => [...nextReviewItems, ...current]);
       }
-      if (additions.length > 0) {
-        toast.success(`已识别 ${additions.length} 个车架号`);
+      if (autoAddedCount > 0) {
+        toast.success(`已识别 ${autoAddedCount} 台车`);
       }
       if (nextReviewItems.length > 0) {
         toast.warning(`${nextReviewItems.length} 张照片需要人工确认`);
@@ -411,11 +584,24 @@ export function MobileStockInPage() {
     );
   }
 
+  function updateReviewCreateDraft(id: string, patch: Partial<MobileLabelCreateDraft>) {
+    setReviewItems((current) =>
+      current.map((item) =>
+        item.id === id ? { ...item, createDraft: { ...item.createDraft, ...patch } } : item
+      )
+    );
+  }
+
   function removeReviewItem(id: string) {
     setReviewItems((current) => current.filter((item) => item.id !== id));
   }
 
   function confirmReviewItem(item: ReviewItem) {
+    if (!item.product) {
+      toast.error("请先临时创建商品");
+      return;
+    }
+
     const normalized = normalizeFrameNumber(item.editValue);
     const formatError = frameValidationError(normalized, item.product.vehicle_category);
     if (formatError) {
@@ -428,10 +614,59 @@ export function MobileStockInPage() {
     }
 
     appendFrames(item.product, [
-      createFrameEntry(normalized, "review", item.result?.confidence ?? null, item.fileName),
+      createFrameEntry(normalized, "review", item.confidence?.frame_number ?? null, item.fileName),
     ]);
     removeReviewItem(item.id);
     toast.success("已确认加入");
+  }
+
+  async function createProductFromReviewItem(item: ReviewItem) {
+    const payload = createPayloadFromDraft(item.createDraft);
+    if (!payload.brand || !payload.model_name || !payload.color) {
+      toast.error("品牌、车型和颜色不能为空");
+      return;
+    }
+
+    setCreatingProductId(item.id);
+    try {
+      const match = await createMobileLabelProduct(payload);
+      const product = productFromMobileLabelMatch(match);
+      const normalized = normalizeFrameNumber(item.editValue || item.candidate);
+      const formatError = frameValidationError(normalized, product.vehicle_category);
+
+      setVehicleId(product.vehicle_id);
+      setSkuId(product.sku_id);
+      void refetchMeta();
+      void refetchVehicleOptions();
+
+      if (normalized && !formatError && !frameOwners.has(normalized)) {
+        appendFrames(product, [
+          createFrameEntry(normalized, "review", item.confidence?.frame_number ?? null, item.fileName),
+        ]);
+        removeReviewItem(item.id);
+        toast.success("已临时创建并加入待入库");
+        return;
+      }
+
+      setReviewItems((current) =>
+        current.map((currentItem) =>
+          currentItem.id === item.id
+            ? {
+                ...currentItem,
+                product,
+                createDraft: createDraftFromFields(currentItem.fields, product),
+                warnings: uniqueMessages([
+                  ...currentItem.warnings.filter((warning) => warning !== "未匹配到现有车型或颜色"),
+                  formatError ?? "商品已创建，请确认车架号",
+                ]),
+              }
+            : currentItem
+        )
+      );
+      toast.success("商品已临时创建");
+    } finally {
+      setCreatingProductId(null);
+    }
   }
 
   function removeFrame(lineId: string, frameId: string) {
@@ -533,7 +768,7 @@ export function MobileStockInPage() {
         capture="environment"
         multiple
         className="hidden"
-        onChange={(event) => void handleOcrFiles(event)}
+        onChange={(event) => void handleLabelFiles(event)}
       />
 
       <main className="mx-auto flex w-full max-w-[520px] flex-col gap-4 px-4 pb-[calc(96px+env(safe-area-inset-bottom))] pt-4">
@@ -560,7 +795,7 @@ export function MobileStockInPage() {
               id="mobile-warehouse"
               label="仓库"
               value={warehouseName}
-              disabled={isLoading}
+              disabled={metaLoading}
               onChange={setWarehouseName}
             >
               <option value="">选择仓库</option>
@@ -610,10 +845,10 @@ export function MobileStockInPage() {
         <section className="space-y-3 rounded-[8px] bg-[var(--color-surface)] p-4 shadow-[inset_0_0_0_1px_var(--color-hairline)]">
           <div className="flex items-center justify-between gap-3">
             <h2 className="text-[15px] font-semibold text-[var(--color-ink)]">车型与颜色</h2>
-            {isError ? (
+            {mobileOptionsError ? (
               <button
                 type="button"
-                onClick={() => void refetch()}
+                onClick={refetchMobileOptions}
                 className="btn-ghost h-8 px-2 text-[12px]"
               >
                 <RefreshCw size={14} />
@@ -622,14 +857,25 @@ export function MobileStockInPage() {
             ) : null}
           </div>
 
-          {isLoading ? (
+          <label htmlFor="mobile-vehicle-search" className="space-y-1.5">
+            <span className="label-caps text-[var(--color-ink-muted)]">搜索车型</span>
+            <input
+              id="mobile-vehicle-search"
+              value={vehicleSearch}
+              onChange={(event) => setVehicleSearch(event.target.value)}
+              placeholder="输入品牌、车型或规格"
+              className="input-ink h-11 text-[13.5px]"
+            />
+          </label>
+
+          {mobileOptionsLoading ? (
             <div className="flex h-28 items-center justify-center text-[13px] text-[var(--color-ink-muted)]">
               <Loader2 className="mr-2 h-4 w-4 animate-spin" />
               正在加载入库资料…
             </div>
-          ) : trackedProducts.length === 0 ? (
+          ) : vehicleOptions.length === 0 ? (
             <div className="rounded-[8px] bg-[var(--color-warning-wash)] px-3 py-3 text-[13px] leading-6 text-[var(--color-ink-muted)]">
-              暂无可录车架号的整车商品。
+              {vehicleSearch.trim() ? "没有匹配的可录车架号车型。" : "暂无可录车架号的整车商品。"}
             </div>
           ) : (
             <div className="grid grid-cols-1 gap-3">
@@ -637,18 +883,31 @@ export function MobileStockInPage() {
                 id="mobile-vehicle"
                 label="车型"
                 value={vehicleId}
+                disabled={vehicleOptionsFetching}
                 onChange={handleVehicleChange}
               >
                 <option value="">选择车型</option>
-                {vehicleOptions.map((product) => (
-                  <option key={product.vehicle_id} value={product.vehicle_id}>
-                    {buildVehicleLabel(product)}
+                {vehicleOptions.map((option) => (
+                  <option key={option.vehicle_id} value={option.vehicle_id}>
+                    {buildVehicleOptionLabel(option)}
                   </option>
                 ))}
               </ProductSelect>
 
-              <ProductSelect id="mobile-color" label="颜色" value={skuId} onChange={setSkuId}>
-                <option value="">选择颜色</option>
+              <ProductSelect
+                id="mobile-color"
+                label="颜色"
+                value={skuId}
+                disabled={!vehicleId || productOptionsLoading || trackedProducts.length === 0}
+                onChange={setSkuId}
+              >
+                <option value="">
+                  {productOptionsLoading
+                    ? "加载颜色中"
+                    : trackedProducts.length === 0
+                      ? "该车型暂无可录颜色"
+                      : "选择颜色"}
+                </option>
                 {colorOptions.map((product) => (
                   <option key={product.sku_id} value={product.sku_id}>
                     {product.color ?? "默认颜色"}
@@ -671,11 +930,11 @@ export function MobileStockInPage() {
             <button
               type="button"
               onClick={() => fileInputRef.current?.click()}
-              disabled={!activeProduct || recognizing}
+              disabled={recognizing}
               className="btn-ink h-12 text-[14px] disabled:cursor-not-allowed disabled:opacity-55"
             >
               {recognizing ? <Loader2 size={17} className="animate-spin" /> : <Camera size={17} />}
-              拍照识别
+              拍标签识别
             </button>
             <button
               type="button"
@@ -730,9 +989,15 @@ export function MobileStockInPage() {
                       <p className="truncate text-[12px] text-[var(--color-ink-muted)]">
                         {item.fileName}
                       </p>
-                      <p className="mt-1 text-[12px] text-[var(--color-ink-subtle)]">
-                        {buildVehicleLabel(item.product)} · {item.product.color ?? "默认颜色"}
-                      </p>
+                      {item.product ? (
+                        <p className="mt-1 text-[12px] text-[var(--color-ink-subtle)]">
+                          {buildVehicleLabel(item.product)} · {item.product.color ?? "默认颜色"}
+                        </p>
+                      ) : (
+                        <p className="mt-1 text-[12px] text-[var(--color-warning)]">
+                          未匹配到现有商品
+                        </p>
+                      )}
                     </div>
                     <button
                       type="button"
@@ -760,10 +1025,94 @@ export function MobileStockInPage() {
                     </button>
                   </div>
 
+                  {item.fields ? (
+                    <div className="mt-2 grid grid-cols-3 gap-1.5 text-[11px] text-[var(--color-ink-subtle)]">
+                      <span className="truncate rounded-[6px] bg-[var(--color-surface-muted)] px-2 py-1">
+                        {item.fields.brand || "品牌待补"}
+                      </span>
+                      <span className="truncate rounded-[6px] bg-[var(--color-surface-muted)] px-2 py-1">
+                        {item.fields.model_name || "车型待补"}
+                      </span>
+                      <span className="truncate rounded-[6px] bg-[var(--color-surface-muted)] px-2 py-1">
+                        {item.fields.color || "颜色待补"}
+                      </span>
+                    </div>
+                  ) : null}
+
+                  {!item.product ? (
+                    <div className="mt-3 space-y-2 rounded-[8px] bg-[var(--color-surface-muted)] p-2.5">
+                      <div className="grid grid-cols-2 gap-2">
+                        <label className="space-y-1">
+                          <span className="label-caps text-[var(--color-ink-muted)]">品牌</span>
+                          <input
+                            value={item.createDraft.brand}
+                            onChange={(event) =>
+                              updateReviewCreateDraft(item.id, { brand: event.target.value })
+                            }
+                            className="input-ink h-9 text-[12px]"
+                          />
+                        </label>
+                        <label className="space-y-1">
+                          <span className="label-caps text-[var(--color-ink-muted)]">车型</span>
+                          <input
+                            value={item.createDraft.model_name}
+                            onChange={(event) =>
+                              updateReviewCreateDraft(item.id, { model_name: event.target.value })
+                            }
+                            className="input-ink h-9 text-[12px]"
+                          />
+                        </label>
+                        <label className="space-y-1">
+                          <span className="label-caps text-[var(--color-ink-muted)]">颜色</span>
+                          <input
+                            value={item.createDraft.color}
+                            onChange={(event) =>
+                              updateReviewCreateDraft(item.id, { color: event.target.value })
+                            }
+                            className="input-ink h-9 text-[12px]"
+                          />
+                        </label>
+                        <label className="space-y-1">
+                          <span className="label-caps text-[var(--color-ink-muted)]">类别</span>
+                          <select
+                            value={item.createDraft.vehicle_category}
+                            onChange={(event) =>
+                              updateReviewCreateDraft(item.id, {
+                                vehicle_category: event.target.value as MobileVehicleCategory,
+                              })
+                            }
+                            className="input-ink h-9 appearance-none bg-[var(--color-surface)] text-[12px]"
+                          >
+                            <option value="两轮车">两轮车</option>
+                            <option value="三轮车">三轮车</option>
+                          </select>
+                        </label>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => void createProductFromReviewItem(item)}
+                        disabled={creatingProductId === item.id}
+                        className="btn-outline h-10 w-full text-[13px] disabled:cursor-not-allowed disabled:opacity-55"
+                      >
+                        {creatingProductId === item.id ? (
+                          <Loader2 size={15} className="animate-spin" />
+                        ) : (
+                          <Plus size={15} />
+                        )}
+                        临时创建
+                      </button>
+                    </div>
+                  ) : null}
+
                   <div className="mt-2 flex flex-wrap gap-1.5">
                     {item.warnings.map((warning) => (
                       <span key={warning} className="pill pill-warning">
                         {warning}
+                      </span>
+                    ))}
+                    {item.corrections.map((correction) => (
+                      <span key={correction} className="pill pill-warning">
+                        {correction}
                       </span>
                     ))}
                   </div>
@@ -815,11 +1164,7 @@ export function MobileStockInPage() {
                             {frame.value}
                           </p>
                           <p className="mt-0.5 text-[11px] text-[var(--color-ink-subtle)]">
-                            {frame.source === "ocr"
-                              ? `OCR${frame.confidence == null ? "" : ` · ${Math.round(frame.confidence)}%`}`
-                              : frame.source === "review"
-                                ? "人工确认"
-                                : "手动录入"}
+                            {formatFrameSource(frame)}
                           </p>
                         </div>
                         <button

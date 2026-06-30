@@ -123,6 +123,64 @@ export interface StockInVinOcrAssistResult {
   warnings: string[];
 }
 
+export type MobileLabelRecognitionStatus =
+  | "matched"
+  | "needs_confirm"
+  | "needs_create"
+  | "duplicate_frame"
+  | "invalid_image"
+  | "no_text";
+
+export interface MobileLabelFields {
+  brand: string | null;
+  model_name: string | null;
+  color: string | null;
+  frame_number: string | null;
+}
+
+export interface MobileLabelConfidence {
+  brand: number | null;
+  model_name: number | null;
+  color: number | null;
+  frame_number: number | null;
+}
+
+export interface MobileLabelProductMatch {
+  vehicle_id: string;
+  sku_id: string;
+  brand: string;
+  model_name: string;
+  vehicle_category: string;
+  vehicle_type: string | null;
+  battery_spec: string | null;
+  color: string | null;
+  default_unit_cost: string | null;
+}
+
+export interface MobileLabelRecognizeResult {
+  provider: string;
+  model: string | null;
+  request_id: string | null;
+  status: MobileLabelRecognitionStatus;
+  raw_text: string | null;
+  fields: MobileLabelFields;
+  confidence: MobileLabelConfidence;
+  corrections: string[];
+  matched_product: MobileLabelProductMatch | null;
+  candidates: MobileLabelProductMatch[];
+  warnings: string[];
+}
+
+export interface MobileLabelCreateProductPayload {
+  brand: string;
+  model_name: string;
+  vehicle_category: "两轮车" | "三轮车";
+  vehicle_type?: "休闲" | "三开" | "半棚" | "全棚" | null;
+  battery_spec?: string | null;
+  color: string;
+  cost_price?: string | number | null;
+}
+
 export interface StockInFilters {
   status: string;
   supplier_name: string;

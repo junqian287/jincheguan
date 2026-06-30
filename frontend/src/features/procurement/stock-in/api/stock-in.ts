@@ -1,5 +1,8 @@
 import { apiClient, buildApiUrl, buildAuthHeaders, withIdempotency } from "@/shared/lib/api/client";
 import type {
+  MobileLabelCreateProductPayload,
+  MobileLabelProductMatch,
+  MobileLabelRecognizeResult,
   StockInFilters,
   StockInMeta,
   StockInOrderDetail,
@@ -91,6 +94,47 @@ export async function recognizeStockInVinFromImage(file: File): Promise<StockInV
   }
 
   return (await res.json()) as StockInVinOcrResult;
+}
+
+export async function recognizeMobileLabelFromImage(
+  file: File,
+  currentBatchFrameNumbers: string[] = []
+): Promise<MobileLabelRecognizeResult> {
+  const formData = new FormData();
+  formData.append("file", file);
+  if (currentBatchFrameNumbers.length > 0) {
+    formData.append("current_batch_frame_numbers", JSON.stringify(currentBatchFrameNumbers));
+  }
+
+  const res = await fetch(buildApiUrl(`${BASE}/mobile-label/recognize`), {
+    method: "POST",
+    body: formData,
+    credentials: "include",
+    headers: buildAuthHeaders(),
+  });
+
+  if (!res.ok) {
+    let detail = "车辆标签识别失败";
+    try {
+      const body = await res.json();
+      detail = body.detail ?? detail;
+    } catch {
+      // ignore parse failure and use default detail
+    }
+    throw new Error(detail);
+  }
+
+  return (await res.json()) as MobileLabelRecognizeResult;
+}
+
+export async function createMobileLabelProduct(
+  payload: MobileLabelCreateProductPayload
+): Promise<MobileLabelProductMatch> {
+  const res = await apiClient.post<MobileLabelProductMatch>(
+    `${BASE}/mobile-label/create-product`,
+    payload
+  );
+  return res.data;
 }
 
 export async function getStockInOrder(id: string): Promise<StockInOrderDetail> {

@@ -2,7 +2,7 @@ import uuid
 from datetime import date
 from typing import Annotated
 
-from fastapi import APIRouter, Body, Depends, File, Query, UploadFile
+from fastapi import APIRouter, Body, Depends, File, Form, Query, UploadFile
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.shared.web.date_range import to_business_day_end, to_business_day_start
@@ -17,8 +17,17 @@ from app.modules.procurement.contracts.stock_in import (
     StockInStatsOut,
     StockInVehicleOption,
 )
+from app.modules.procurement.contracts.mobile_label_recognition import (
+    MobileLabelCreateProductIn,
+    MobileLabelProductMatch,
+    MobileLabelRecognizeResult,
+)
 from app.modules.procurement.contracts.vin_ocr import StockInVinOcrResult
 from app.modules.identity.application.auth_service import ManagePurchasesDep
+from app.modules.procurement.application.mobile_label_recognition_service import (
+    MobileLabelRecognitionService,
+    parse_current_batch_frame_numbers,
+)
 from app.modules.procurement.application.stock_in_service import StockInService
 from app.modules.procurement.application.vin_ocr_service import (
     StockInVinOcrService,
@@ -38,8 +47,18 @@ def get_vin_ocr_service(db: DbDep, current_user: ManagePurchasesDep) -> StockInV
     return StockInVinOcrService(db, current_user)
 
 
+def get_mobile_label_recognition_service(
+    db: DbDep, current_user: ManagePurchasesDep
+) -> MobileLabelRecognitionService:
+    return MobileLabelRecognitionService(db, current_user)
+
+
 ServiceDep = Annotated[StockInService, Depends(get_service)]
 VinOcrServiceDep = Annotated[StockInVinOcrService, Depends(get_vin_ocr_service)]
+MobileLabelRecognitionServiceDep = Annotated[
+    MobileLabelRecognitionService,
+    Depends(get_mobile_label_recognition_service),
+]
 
 @router.get("", response_model=StockInOrderListResponse)
 async def list_stock_in_orders(
@@ -102,6 +121,35 @@ async def recognize_stock_in_vin(
         read_chunk=file.read,
     )
     return await service.recognize(image_bytes, content_type=content_type)
+
+
+@router.post("/mobile-label/recognize", response_model=MobileLabelRecognizeResult)
+async def recognize_mobile_stock_in_label(
+    service: MobileLabelRecognitionServiceDep,
+    file: UploadFile = File(..., description="车辆标签照片"),
+    current_batch_frame_numbers: str | None = Form(default=None),
+) -> MobileLabelRecognizeResult:
+    content_type = (file.content_type or "").strip().lower()
+    image_bytes = await read_vin_ocr_image_bytes(
+        filename=file.filename,
+        content_type=content_type,
+        read_chunk=file.read,
+    )
+    return await service.recognize(
+        image_bytes=image_bytes,
+        content_type=content_type,
+        current_batch_frame_numbers=parse_current_batch_frame_numbers(
+            current_batch_frame_numbers
+        ),
+    )
+
+
+@router.post("/mobile-label/create-product", response_model=MobileLabelProductMatch)
+async def create_mobile_stock_in_label_product(
+    data: MobileLabelCreateProductIn,
+    service: MobileLabelRecognitionServiceDep,
+) -> MobileLabelProductMatch:
+    return await service.create_product(data)
 
 
 @router.post("", response_model=StockInOrderDetailOut, status_code=201)
