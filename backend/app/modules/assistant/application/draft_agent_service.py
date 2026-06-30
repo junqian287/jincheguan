@@ -25,7 +25,9 @@ from app.modules.admin.contracts.navigation import (
     NAVIGATION_ITEM_OPTIONS,
     NavigationItemOrderUpdateItem,
 )
+from app.modules.catalog.application.brand_service import BrandService
 from app.modules.catalog.application.color_group_service import ColorGroupService
+from app.modules.catalog.contracts.brand import BrandCreate, BrandUpdate
 from app.modules.catalog.application.vehicle_service import VehicleService
 from app.modules.catalog.contracts.color_group import ColorGroupUpsert
 from app.modules.catalog.contracts.vehicle import (
@@ -224,6 +226,25 @@ class AssistantDraftAgentService:
         self.current_user = current_user
         self.owner_user_id = current_user.scope_owner_user_id
 
+    async def _ensure_writable_brand(self, brand: str) -> str:
+        service = BrandService(self.db, self.current_user)
+        key = BrandService.normalize_name_key(brand)
+        existing = next(
+            (
+                item
+                for item in await service.list_brands(status="全部")
+                if BrandService.normalize_name_key(item.name) == key
+            ),
+            None,
+        )
+        if existing is None:
+            created = await service.create_brand(BrandCreate(name=brand))
+            return created.name
+        if existing.status != "启用":
+            updated = await service.update_brand(existing.id, BrandUpdate(status="启用"))
+            return updated.name
+        return existing.name
+
     async def create_product(self, arguments: dict[str, Any]) -> str:
         product_type = _normalize_product_type(arguments.get("product_type"))
         brand = _normalize_optional_text(arguments.get("brand"))
@@ -266,6 +287,7 @@ class AssistantDraftAgentService:
                 ]
             )
 
+        brand = await self._ensure_writable_brand(brand)
         color_group_id = None
         if product_type == "整车":
             color_group_id = await self._resolve_or_create_color_group_id(brand=brand, colors=colors)
@@ -580,6 +602,7 @@ class AssistantDraftAgentService:
                 ]
             )
 
+        brand = await self._ensure_writable_brand(brand)
         payload = ColorGroupUpsert(brand=brand, name=name, colors=colors)
         try:
             item = await ColorGroupService(self.db, self.current_user).create_color_group(payload)

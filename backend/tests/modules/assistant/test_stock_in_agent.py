@@ -48,7 +48,7 @@ from app.modules.partners.domain.counterparty import Counterparty
 from app.shared.security.secret_crypto import decrypt_secret_value, encrypt_secret_value
 from app.shared.security.security import create_access_token, verify_password
 from app.shared.web.exceptions import NotFoundError
-from tests.helpers import with_color_group
+from tests.helpers import create_brand, with_color_group
 from tests.modules.sales.test_stock_out import (
     confirm_stock_in,
     create_account,
@@ -89,6 +89,22 @@ async def _create_second_vehicle(client: AsyncClient):
     res = await client.post("/api/v1/vehicles", json=await with_color_group(client, payload))
     assert res.status_code == 201
     return res.json()
+
+
+async def _create_color_group(
+    client: AsyncClient,
+    *,
+    brand: str,
+    name: str,
+    colors: list[str],
+):
+    await create_brand(client, brand)
+    res = await client.post(
+        "/api/v1/color-groups",
+        json={"brand": brand, "name": name, "colors": colors},
+    )
+    assert res.status_code == 201
+    return res
 
 
 async def _create_staff_headers(
@@ -2724,6 +2740,7 @@ async def test_main_agent_treats_vehicle_price_phrase_as_product_query(client):
 @pytest.mark.asyncio
 async def test_main_agent_answers_product_brand_question(client):
     await _create_vehicle(client)
+    await create_brand(client, "天能")
     battery_res = await client.post(
         "/api/v1/vehicles",
         json={
@@ -3431,11 +3448,12 @@ async def test_main_agent_resumes_vehicle_type_order_update_when_user_only_suppl
 
 @pytest.mark.asyncio
 async def test_main_agent_answers_color_group_question(client):
-    create_res = await client.post(
-        "/api/v1/color-groups",
-        json={"brand": "金彭", "name": "三开颜色组", "colors": ["白色", "冰川蓝"]},
+    await _create_color_group(
+        client,
+        brand="金彭",
+        name="三开颜色组",
+        colors=["白色", "冰川蓝"],
     )
-    assert create_res.status_code == 201
 
     async def classify(self, *, message, has_images):
         return _test_main_agent_decision(message=message, has_images=has_images)
@@ -3496,11 +3514,12 @@ async def test_main_agent_creates_color_group_after_confirmation(client, db_sess
 
 @pytest.mark.asyncio
 async def test_main_agent_updates_color_group_after_confirmation(client):
-    create_res = await client.post(
-        "/api/v1/color-groups",
-        json={"brand": "金彭", "name": "三开颜色组", "colors": ["白色", "冰川蓝"]},
+    await _create_color_group(
+        client,
+        brand="金彭",
+        name="三开颜色组",
+        colors=["白色", "冰川蓝"],
     )
-    assert create_res.status_code == 201
 
     async def classify(self, *, message, has_images):
         return _test_main_agent_decision(message=message, has_images=has_images)
@@ -3535,11 +3554,12 @@ async def test_main_agent_updates_color_group_after_confirmation(client):
 
 @pytest.mark.asyncio
 async def test_main_agent_uses_context_for_color_group_update(client):
-    create_res = await client.post(
-        "/api/v1/color-groups",
-        json={"brand": "金彭", "name": "三开颜色组", "colors": ["白色", "冰川蓝"]},
+    await _create_color_group(
+        client,
+        brand="金彭",
+        name="三开颜色组",
+        colors=["白色", "冰川蓝"],
     )
-    assert create_res.status_code == 201
 
     async def classify(self, *, message, has_images):
         return _test_main_agent_decision(message=message, has_images=has_images)
@@ -3587,11 +3607,12 @@ async def test_main_agent_uses_context_for_color_group_update(client):
 
 @pytest.mark.asyncio
 async def test_main_agent_uses_page_resource_id_for_color_group_update(client, db_session):
-    create_res = await client.post(
-        "/api/v1/color-groups",
-        json={"brand": "金彭", "name": "页面颜色组", "colors": ["白色", "冰川蓝"]},
+    create_res = await _create_color_group(
+        client,
+        brand="金彭",
+        name="页面颜色组",
+        colors=["白色", "冰川蓝"],
     )
-    assert create_res.status_code == 201
     group_id = create_res.json()["id"]
 
     async def classify(self, *, message, has_images):
@@ -3642,11 +3663,12 @@ async def test_main_agent_uses_page_resource_id_for_color_group_update(client, d
 
 @pytest.mark.asyncio
 async def test_main_agent_deletes_color_group_after_confirmation(client):
-    create_res = await client.post(
-        "/api/v1/color-groups",
-        json={"brand": "金彭", "name": "三开颜色组", "colors": ["白色", "冰川蓝"]},
+    await _create_color_group(
+        client,
+        brand="金彭",
+        name="三开颜色组",
+        colors=["白色", "冰川蓝"],
     )
-    assert create_res.status_code == 201
 
     async def classify(self, *, message, has_images):
         return _test_main_agent_decision(message=message, has_images=has_images)
@@ -3681,11 +3703,12 @@ async def test_main_agent_deletes_color_group_after_confirmation(client):
 
 @pytest.mark.asyncio
 async def test_main_agent_uses_context_for_color_group_delete(client):
-    create_res = await client.post(
-        "/api/v1/color-groups",
-        json={"brand": "金彭", "name": "三开颜色组", "colors": ["白色", "冰川蓝"]},
+    await _create_color_group(
+        client,
+        brand="金彭",
+        name="三开颜色组",
+        colors=["白色", "冰川蓝"],
     )
-    assert create_res.status_code == 201
 
     async def classify(self, *, message, has_images):
         return _test_main_agent_decision(message=message, has_images=has_images)
@@ -3827,11 +3850,12 @@ async def test_main_agent_resumes_color_group_create_when_user_only_supplies_mis
 @pytest.mark.asyncio
 async def test_main_agent_resumes_color_group_update_when_user_only_supplies_missing_fields(client, db_session):
     conversation_id = "assistant-color-group-update-repair-pending-fields"
-    create_res = await client.post(
-        "/api/v1/color-groups",
-        json={"brand": "金彭", "name": "三开颜色组", "colors": ["白色", "冰川蓝"]},
+    await _create_color_group(
+        client,
+        brand="金彭",
+        name="三开颜色组",
+        colors=["白色", "冰川蓝"],
     )
-    assert create_res.status_code == 201
 
     async def classify(
         self,
@@ -3900,11 +3924,12 @@ async def test_main_agent_resumes_color_group_update_when_user_only_supplies_mis
 @pytest.mark.asyncio
 async def test_main_agent_resumes_color_group_delete_when_user_only_supplies_missing_fields(client, db_session):
     conversation_id = "assistant-color-group-delete-repair-pending-fields"
-    create_res = await client.post(
-        "/api/v1/color-groups",
-        json={"brand": "金彭", "name": "三开颜色组", "colors": ["白色", "冰川蓝"]},
+    await _create_color_group(
+        client,
+        brand="金彭",
+        name="三开颜色组",
+        colors=["白色", "冰川蓝"],
     )
-    assert create_res.status_code == 201
 
     async def classify(
         self,

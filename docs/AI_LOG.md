@@ -20,6 +20,14 @@
 - 遗留：...
 ```
 
+## 2026-06-30 17:12 +08:00
+
+- 范围：catalog 品牌主数据 / CI 阻断修复
+- 做了什么：助手创建整车商品和颜色组前先确保品牌主数据存在且启用；补齐采购、入库、销售和助手相关测试夹具中的品牌创建，避免商品/颜色组接口因品牌不存在返回 400。
+- 关键文件：`backend/app/modules/assistant/application/draft_agent_service.py`、`backend/tests/modules/assistant/test_stock_in_agent.py`、`backend/tests/modules/procurement/test_purchase_order.py`、`backend/tests/modules/procurement/test_stock_in.py`、`backend/tests/modules/sales/test_stock_out.py`
+- 验证：运行 `cd backend && .venv/bin/python -m pytest tests/modules/assistant/test_stock_in_agent.py tests/modules/procurement/test_purchase_order.py tests/modules/procurement/test_stock_in.py tests/modules/sales/test_stock_out.py -q`，496 passed；`cd backend && .venv/bin/python -m pytest -q` 本机仍有 2 个平台后台模型配置测试因本机安全配置返回 400，GitHub 上这两项此前通过。
+- 遗留：需等待 GitHub CI 在 main 上重新跑完并触发生产部署；本轮未提交 README、生成文档和计划文档漂移。
+
 ## 2026-06-30 16:23 +08:00
 
 - 范围：手机端采购入库底部操作区

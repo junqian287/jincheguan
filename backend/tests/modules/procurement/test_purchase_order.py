@@ -1,7 +1,7 @@
 import pytest
 from httpx import AsyncClient
 
-from tests.helpers import with_color_group
+from tests.helpers import create_brand, with_color_group
 
 
 async def create_vehicle_with_sku(client: AsyncClient):
@@ -22,6 +22,7 @@ async def create_vehicle_with_sku(client: AsyncClient):
 
 
 async def create_battery_product(client: AsyncClient):
+    await create_brand(client, "天能")
     res = await client.post(
         "/api/v1/vehicles",
         json={

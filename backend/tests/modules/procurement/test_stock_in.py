@@ -10,7 +10,7 @@ from app.shared.security.security import create_access_token, get_password_hash
 from app.main import app
 from app.modules.identity.domain.user import User
 from app.modules.inventory.domain.warehouse import WarehouseStockBalance
-from tests.helpers import with_color_group
+from tests.helpers import create_brand, with_color_group
 
 TEST_DB_URL = "sqlite+aiosqlite:///:memory:"
 
@@ -76,6 +76,7 @@ async def create_vehicle_with_sku(client: AsyncClient, model_name: str = "福悦
 
 
 async def create_battery_product(client: AsyncClient):
+    await create_brand(client, "超威")
     res = await client.post(
         "/api/v1/vehicles",
         json={
@@ -92,6 +93,7 @@ async def create_battery_product(client: AsyncClient):
 
 
 async def create_accessory_product(client: AsyncClient):
+    await create_brand(client, "原厂件")
     res = await client.post(
         "/api/v1/vehicles",
         json={
