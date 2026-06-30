@@ -170,6 +170,7 @@ class MobileLabelRecognitionService:
                 vehicle_category=data.vehicle_category,
                 vehicle_type=data.vehicle_type,
                 battery_spec=data.battery_spec,
+                motor_power=data.motor_power,
                 cost_price=data.cost_price,
                 skus=[SKUCreate(color=color)],
             )

@@ -177,6 +177,7 @@ export interface MobileLabelCreateProductPayload {
   vehicle_category: "两轮车" | "三轮车";
   vehicle_type?: "休闲" | "三开" | "半棚" | "全棚" | null;
   battery_spec?: string | null;
+  motor_power?: string | number | null;
   color: string;
   cost_price?: string | number | null;
 }

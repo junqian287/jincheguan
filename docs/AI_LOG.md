@@ -20,6 +20,38 @@
 - 遗留：...
 ```
 
+## 2026-06-30 16:23 +08:00
+
+- 范围：手机端采购入库底部操作区
+- 做了什么：把底部相机入口从内容层悬浮改为保存草稿和确认入库之间的小圆按钮，底部栏改为不透明三列操作区，避免遮挡输入框和明细内容；补充底部操作区可访问标签和源级测试约束。
+- 关键文件：`frontend/src/features/mobile/stock-in/pages/MobileStockInPage.tsx`、`frontend/src/features/mobile/stock-in/pages/MobileStockInPage.test.ts`
+- 验证：先调整测试并确认失败，再运行 `cd frontend && node --import tsx --test src/features/mobile/stock-in/pages/MobileStockInPage.test.ts`、`cd frontend && npm run test`、`cd frontend && npm run lint`、`git diff --check`；另用 mock API 在 390x844 和 1280x720 视口验证底部栏、手动加入明细、确认按钮启用和控制台无报错。
+- 遗留：尚未用真实手机浏览器、真实摄像头权限和真实模型图片做端到端验收。
+
+## 2026-06-30 16:06 +08:00
+
+- 范围：手机端采购入库车辆信息表单 / 临时创建整车
+- 做了什么：把大块“整车信息识别”模块改为底部悬浮圆形相机按钮；上方新增车辆信息表单，包含品牌、车型名称、车辆大类、车型分类、颜色、车架号、电池规格和电机功率；拍照识别只回填表单，确认加入由用户手动触发；手机临时创建整车接口新增 `motor_power` 保存。
+- 关键文件：`frontend/src/features/mobile/stock-in/pages/MobileStockInPage.tsx`、`frontend/src/features/procurement/stock-in/types/stock-in.ts`、`backend/app/modules/procurement/contracts/mobile_label_recognition.py`、`backend/app/modules/procurement/application/mobile_label_recognition_service.py`
+- 验证：先新增/调整测试并确认失败，再运行 `cd backend && .venv/bin/python -m pytest tests/modules/procurement/test_mobile_label_recognition.py -q`、`cd frontend && node --import tsx --test src/features/mobile/stock-in/pages/MobileStockInPage.test.ts`、`cd frontend && npm run test`、`cd frontend && npm run lint`；另用 mock API 在 390x844 和 1280x720 浏览器视口验证车辆信息表单、圆形相机按钮、手动加入明细和控制台无报错。
+- 遗留：尚未用真实账号、真实图片、真实模型 key 和真实后端数据做端到端验收；当前模型识别字段仍只回传品牌、车型、颜色和车架号，电池/电机需要人工补或后续扩展模型输出。
+
+## 2026-06-30 15:25 +08:00
+
+- 范围：手机端采购入库 UI 二次收敛
+- 做了什么：按浏览器评论删除顶部入库统计卡，入库信息卡只保留供应商和当前账号经办人；隐藏仓库选择但保留默认仓库提交；车型/颜色字段改为统一横向对齐；识别区改为“整车信息识别”，明确识别车型名、颜色和车架号。
+- 关键文件：`frontend/src/features/mobile/stock-in/pages/MobileStockInPage.tsx`、`frontend/src/features/mobile/stock-in/pages/MobileStockInPage.test.ts`
+- 验证：运行 `cd frontend && node --import tsx --test src/features/mobile/stock-in/pages/MobileStockInPage.test.ts`、`cd frontend && npm run test`、`cd frontend && npm run lint`；另用 mock API 在 390x844 和 1280x720 浏览器视口验证 `/mobile` 删除顶部统计卡、入库信息卡、整车信息识别、手动加入和控制台无报错。
+- 遗留：尚未用真实账号、真实图片、真实模型 key 和真实后端数据做端到端验收。
+
+## 2026-06-30 15:11 +08:00
+
+- 范围：手机端采购入库 UI
+- 做了什么：按蓝白功能对齐版重排 `/mobile` 入库页，保留真实的仓库/供应商/经办人、车型/颜色选择、相机拍照/相册上传、手动加入、待人工确认、临时创建、保存草稿和确认入库流程。
+- 关键文件：`frontend/src/features/mobile/stock-in/pages/MobileStockInPage.tsx`、`frontend/src/features/mobile/stock-in/pages/MobileStockInPage.test.ts`
+- 验证：先新增测试并确认失败，再运行 `node --import tsx --test src/features/mobile/stock-in/pages/MobileStockInPage.test.ts`、`cd frontend && npm run test`、`cd frontend && npm run lint`；另用 mock API 在 390x844 和 1280x720 浏览器视口验证 `/mobile` 加载、手动加入车架号和控制台无报错。
+- 遗留：尚未用真实账号、真实图片、真实模型 key 和真实后端数据做端到端验收。
+
 ## 2026-06-11 11:07 +08:00
 
 - 范围：前端公开获客入口

@@ -1,9 +1,10 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState, type ChangeEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type ChangeEvent, type KeyboardEvent } from "react";
 import { useQuery } from "@tanstack/react-query";
 import {
   AlertTriangle,
+  ArrowLeft,
   Camera,
   Check,
   ClipboardList,
@@ -39,20 +40,21 @@ import type {
   MobileLabelRecognizeResult,
   StockInOrderDetail,
   StockInProductOption,
-  StockInVehicleOption,
 } from "@/features/procurement/stock-in/types/stock-in";
 import { useAuth } from "@/shared/auth";
 import { hasPermission } from "@/shared/auth/permissions";
 
 type FrameSource = "label" | "ocr" | "manual" | "review";
 type MobileVehicleCategory = "两轮车" | "三轮车";
+type MobileVehicleType = "" | "休闲" | "三开" | "半棚" | "全棚";
 
 interface MobileLabelCreateDraft {
   brand: string;
   model_name: string;
   vehicle_category: MobileVehicleCategory;
-  vehicle_type: "" | "休闲" | "三开" | "半棚" | "全棚";
+  vehicle_type: MobileVehicleType;
   battery_spec: string;
+  motor_power: string;
   color: string;
   cost_price: string;
 }
@@ -94,6 +96,17 @@ interface ReviewItem {
 }
 
 const TRACKED_CATEGORIES = new Set(["两轮车", "三轮车"]);
+const MOBILE_VEHICLE_TYPES: Exclude<MobileVehicleType, "">[] = ["休闲", "三开", "半棚", "全棚"];
+
+interface VehicleEntryForm {
+  brand: string;
+  model_name: string;
+  vehicle_category: MobileVehicleCategory;
+  vehicle_type: MobileVehicleType;
+  color: string;
+  battery_spec: string;
+  motor_power: string;
+}
 
 function makeId(prefix: string) {
   const random =
@@ -141,14 +154,6 @@ function buildVehicleLabel(product: Pick<StockInProductOption, "brand" | "model_
     .join(" ");
 }
 
-function buildVehicleOptionLabel(
-  option: Pick<StockInVehicleOption, "brand" | "model_name" | "vehicle_type" | "battery_spec">
-) {
-  return [option.brand, option.model_name, option.vehicle_type, option.battery_spec]
-    .filter(Boolean)
-    .join(" ");
-}
-
 function productFromMobileLabelMatch(match: MobileLabelProductMatch): StockInProductOption {
   return {
     sku_id: match.sku_id,
@@ -165,6 +170,63 @@ function productFromMobileLabelMatch(match: MobileLabelProductMatch): StockInPro
     available: true,
     unavailable_reason: null,
   };
+}
+
+function vehicleCategoryFromValue(value: string | null | undefined): MobileVehicleCategory {
+  return value === "三轮车" ? "三轮车" : "两轮车";
+}
+
+function normalizeCompare(value: string | null | undefined) {
+  return (value ?? "").trim().toLocaleLowerCase();
+}
+
+function formFromProduct(product: StockInProductOption): VehicleEntryForm {
+  return {
+    brand: product.brand,
+    model_name: product.model_name,
+    vehicle_category: vehicleCategoryFromValue(product.vehicle_category),
+    vehicle_type:
+      product.vehicle_type === "休闲" ||
+      product.vehicle_type === "三开" ||
+      product.vehicle_type === "半棚" ||
+      product.vehicle_type === "全棚"
+        ? product.vehicle_type
+        : "",
+    color: product.color ?? "",
+    battery_spec: product.battery_spec ?? "",
+    motor_power: "",
+  };
+}
+
+function productMatchesVehicleEntry(product: StockInProductOption, form: VehicleEntryForm) {
+  if (!normalizeCompare(form.model_name) || !normalizeCompare(form.color)) {
+    return false;
+  }
+  if (normalizeCompare(form.brand) && normalizeCompare(product.brand) !== normalizeCompare(form.brand)) {
+    return false;
+  }
+  if (
+    normalizeCompare(form.model_name) &&
+    normalizeCompare(product.model_name) !== normalizeCompare(form.model_name)
+  ) {
+    return false;
+  }
+  if (vehicleCategoryFromValue(product.vehicle_category) !== form.vehicle_category) {
+    return false;
+  }
+  if (form.vehicle_type && normalizeCompare(product.vehicle_type) !== normalizeCompare(form.vehicle_type)) {
+    return false;
+  }
+  if (normalizeCompare(form.color) && normalizeCompare(product.color) !== normalizeCompare(form.color)) {
+    return false;
+  }
+  if (
+    normalizeCompare(form.battery_spec) &&
+    normalizeCompare(product.battery_spec) !== normalizeCompare(form.battery_spec)
+  ) {
+    return false;
+  }
+  return true;
 }
 
 function toNumberOrUndefined(value: string | null) {
@@ -231,6 +293,7 @@ function createDraftFromFields(
     vehicle_category: category,
     vehicle_type: "",
     battery_spec: product?.battery_spec ?? "",
+    motor_power: "",
     color: fields?.color ?? product?.color ?? "",
     cost_price: product?.default_unit_cost ?? "",
   };
@@ -243,6 +306,7 @@ function createPayloadFromDraft(draft: MobileLabelCreateDraft): MobileLabelCreat
     vehicle_category: draft.vehicle_category,
     vehicle_type: draft.vehicle_type || null,
     battery_spec: draft.battery_spec.trim() || null,
+    motor_power: draft.motor_power.trim() || null,
     color: draft.color.trim(),
     cost_price: draft.cost_price.trim() || null,
   };
@@ -299,14 +363,14 @@ function ProductSelect({
   onChange: (value: string) => void;
 }) {
   return (
-    <label htmlFor={id} className="space-y-1.5">
-      <span className="label-caps text-[var(--color-ink-muted)]">{label}</span>
+    <label htmlFor={id} className="flex items-center gap-2">
+      <span className="w-20 shrink-0 text-[13px] font-medium text-[#475467]">{label}</span>
       <select
         id={id}
         value={value}
         disabled={disabled}
         onChange={(event) => onChange(event.target.value)}
-        className="input-ink h-11 appearance-none bg-[var(--color-surface)] text-[13.5px] disabled:bg-[var(--color-surface-sunken)] disabled:text-[var(--color-ink-faint)]"
+        className="h-11 min-w-0 flex-1 appearance-none rounded-[6px] border border-[#D0D7E2] bg-white px-3 text-[13.5px] text-[#111827] outline-none transition focus:border-[#0B45C6] focus:bg-[#F8FBFF] disabled:bg-[#F2F4F7] disabled:text-[#98A2B3]"
       >
         {children}
       </select>
@@ -318,11 +382,20 @@ export function MobileStockInPage() {
   const { user, logout } = useAuth();
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [supplierName, setSupplierName] = useState("");
-  const [handlerName, setHandlerName] = useState("");
   const [warehouseName, setWarehouseName] = useState("");
   const [vehicleSearch, setVehicleSearch] = useState("");
   const [vehicleId, setVehicleId] = useState("");
   const [skuId, setSkuId] = useState("");
+  const [vehicleForm, setVehicleForm] = useState<VehicleEntryForm>({
+    brand: "",
+    model_name: "",
+    vehicle_category: "两轮车",
+    vehicle_type: "",
+    color: "",
+    battery_spec: "",
+    motor_power: "",
+  });
+  const [recognizedProduct, setRecognizedProduct] = useState<StockInProductOption | null>(null);
   const [manualFrameNumber, setManualFrameNumber] = useState("");
   const [lines, setLines] = useState<MobileLine[]>([]);
   const [reviewItems, setReviewItems] = useState<ReviewItem[]>([]);
@@ -344,7 +417,6 @@ export function MobileStockInPage() {
   const {
     data: vehicleOptionData,
     isLoading: vehicleOptionsLoading,
-    isFetching: vehicleOptionsFetching,
     isError: vehicleOptionsIsError,
     refetch: refetchVehicleOptions,
   } = useQuery({
@@ -355,7 +427,6 @@ export function MobileStockInPage() {
   });
   const {
     data: productOptionData,
-    isLoading: productOptionsLoading,
     isError: productOptionsIsError,
     refetch: refetchProductOptions,
   } = useQuery({
@@ -388,10 +459,10 @@ export function MobileStockInPage() {
     [trackedProducts, vehicleId]
   );
 
-  const activeProduct = useMemo(
-    () => trackedProducts.find((product) => product.sku_id === skuId) ?? null,
-    [skuId, trackedProducts]
-  );
+  const matchedEntryProduct = useMemo(() => {
+    const products = recognizedProduct ? [recognizedProduct, ...trackedProducts] : trackedProducts;
+    return products.find((product) => productMatchesVehicleEntry(product, vehicleForm)) ?? null;
+  }, [recognizedProduct, trackedProducts, vehicleForm]);
 
   const frameOwners = useMemo(() => collectFrameOwners(lines), [lines]);
   const totalFrames = countFrames(lines);
@@ -399,12 +470,7 @@ export function MobileStockInPage() {
   const productOptionsError = Boolean(vehicleId) && productOptionsIsError;
   const mobileOptionsLoading = metaLoading || vehicleOptionsLoading;
   const mobileOptionsError = metaIsError || vehicleOptionsIsError || productOptionsError;
-
-  useEffect(() => {
-    if (!handlerName && user?.real_name) {
-      setHandlerName(user.real_name);
-    }
-  }, [handlerName, user?.real_name]);
+  const currentHandlerName = user?.real_name?.trim() || user?.username?.trim() || "";
 
   useEffect(() => {
     if (!warehouseName && meta?.warehouses?.length) {
@@ -439,11 +505,6 @@ export function MobileStockInPage() {
     return null;
   }
 
-  function handleVehicleChange(nextVehicleId: string) {
-    setVehicleId(nextVehicleId);
-    setSkuId("");
-  }
-
   function refetchMobileOptions() {
     void refetchMeta();
     void refetchVehicleOptions();
@@ -452,125 +513,170 @@ export function MobileStockInPage() {
     }
   }
 
-  function handleAddManualFrame() {
-    if (!activeProduct) {
-      toast.error("请选择车型和颜色");
-      return;
+  function updateVehicleForm(patch: Partial<VehicleEntryForm>) {
+    setVehicleForm((current) => {
+      const next = { ...current, ...patch };
+      if (next.vehicle_category === "两轮车") {
+        next.vehicle_type = "";
+      }
+      return next;
+    });
+    if (patch.model_name != null || patch.brand != null || patch.battery_spec != null) {
+      const search = [patch.brand ?? vehicleForm.brand, patch.model_name ?? vehicleForm.model_name, patch.battery_spec ?? vehicleForm.battery_spec]
+        .filter(Boolean)
+        .join(" ");
+      setVehicleSearch(search);
     }
+  }
+
+  function fillVehicleFormFromRecognition(
+    result: MobileLabelRecognizeResult,
+    product: StockInProductOption | null
+  ) {
+    const nextForm: VehicleEntryForm = product
+      ? formFromProduct(product)
+      : {
+          ...vehicleForm,
+          brand: result.fields.brand ?? vehicleForm.brand,
+          model_name: result.fields.model_name ?? vehicleForm.model_name,
+          color: result.fields.color ?? vehicleForm.color,
+        };
+
+    setVehicleForm(nextForm);
+    setManualFrameNumber(normalizeFrameNumber(result.fields.frame_number));
+    setRecognizedProduct(product);
+    setVehicleSearch([nextForm.brand, nextForm.model_name, nextForm.battery_spec].filter(Boolean).join(" "));
+
+    if (product) {
+      setVehicleId(product.vehicle_id);
+      setSkuId(product.sku_id);
+      void refetchVehicleOptions();
+      void refetchProductOptions();
+    } else {
+      setVehicleId("");
+      setSkuId("");
+    }
+  }
+
+  function validateVehicleEntryFields() {
+    if (!vehicleForm.brand.trim()) return "品牌不能为空";
+    if (!vehicleForm.model_name.trim()) return "车型名称不能为空";
+    if (!vehicleForm.color.trim()) return "颜色不能为空";
+    if (vehicleForm.vehicle_category === "三轮车" && !vehicleForm.vehicle_type) {
+      return "三轮车请选择车型分类";
+    }
+    return null;
+  }
+
+  async function handleAddVehicleEntry() {
     const normalized = normalizeFrameNumber(manualFrameNumber);
-    const error = validateFrameForProduct(activeProduct, normalized);
-    if (error) {
-      toast.error(error);
+    if (!normalized) {
+      toast.error("请填写车架号");
       return;
     }
 
-    appendFrames(activeProduct, [createFrameEntry(normalized, "manual")]);
-    setManualFrameNumber("");
-    toast.success("已加入待入库列表");
+    const product = matchedEntryProduct;
+    if (product) {
+      const error = validateFrameForProduct(product, normalized);
+      if (error) {
+        toast.error(error);
+        return;
+      }
+
+      appendFrames(product, [createFrameEntry(normalized, "manual")]);
+      setManualFrameNumber("");
+      toast.success("已加入待入库列表");
+      return;
+    }
+
+    const fieldError = validateVehicleEntryFields();
+    if (fieldError) {
+      toast.error(fieldError);
+      return;
+    }
+
+    const draft: MobileLabelCreateDraft = {
+      brand: vehicleForm.brand,
+      model_name: vehicleForm.model_name,
+      vehicle_category: vehicleForm.vehicle_category,
+      vehicle_type: vehicleForm.vehicle_type,
+      battery_spec: vehicleForm.battery_spec,
+      motor_power: vehicleForm.motor_power,
+      color: vehicleForm.color,
+      cost_price: "",
+    };
+
+    setCreatingProductId("vehicle-entry");
+    try {
+      const match = await createMobileLabelProduct(createPayloadFromDraft(draft));
+      const createdProduct = productFromMobileLabelMatch(match);
+      const error = validateFrameForProduct(createdProduct, normalized);
+      if (error) {
+        toast.error(error);
+        return;
+      }
+
+      setRecognizedProduct(createdProduct);
+      setVehicleId(createdProduct.vehicle_id);
+      setSkuId(createdProduct.sku_id);
+      setVehicleForm((current) => ({
+        ...formFromProduct(createdProduct),
+        motor_power: current.motor_power,
+      }));
+      void refetchMeta();
+      void refetchVehicleOptions();
+      appendFrames(createdProduct, [createFrameEntry(normalized, "manual")]);
+      setManualFrameNumber("");
+      toast.success("已临时创建商品并加入待入库列表");
+    } finally {
+      setCreatingProductId(null);
+    }
+  }
+
+  function handleVehicleEntryKeyDown(event: KeyboardEvent<HTMLInputElement>) {
+    if (event.key !== "Enter") return;
+    event.preventDefault();
+    void handleAddVehicleEntry();
   }
 
   async function handleLabelFiles(event: ChangeEvent<HTMLInputElement>) {
-    const files = Array.from(event.target.files ?? []);
+    const [file] = Array.from(event.target.files ?? []);
     event.target.value = "";
 
-    if (files.length === 0) return;
-
-    const existingFrames = new Set(frameOwners.keys());
-    const additionsByProduct = new Map<
-      string,
-      { product: StockInProductOption; frames: FrameEntry[] }
-    >();
-    const nextReviewItems: ReviewItem[] = [];
-    let autoAddedCount = 0;
+    if (!file) return;
 
     setRecognizing(true);
     try {
-      for (const file of files) {
-        try {
-          const result = await recognizeMobileLabelFromImage(file, Array.from(existingFrames));
-          const product = result.matched_product
-            ? productFromMobileLabelMatch(result.matched_product)
-            : null;
-          const candidate = normalizeFrameNumber(result.fields.frame_number);
-          const warnings = [...result.warnings];
+      const result = await recognizeMobileLabelFromImage(file, Array.from(frameOwners.keys()));
+      const product = result.matched_product
+        ? productFromMobileLabelMatch(result.matched_product)
+        : null;
+      const candidate = normalizeFrameNumber(result.fields.frame_number);
+      const warnings = [...result.warnings];
 
-          if (!candidate) {
-            warnings.push("未识别到车架号");
-          }
-          if (candidate && existingFrames.has(candidate)) {
-            warnings.push("当前批次已包含该车架号");
-          }
-          if (product) {
-            const formatError = frameValidationError(candidate, product.vehicle_category);
-            if (formatError) {
-              warnings.push(formatError);
-            }
-          } else {
-            warnings.push("未匹配到现有车型或颜色");
-          }
-
-          if (result.status === "matched" && product && candidate && warnings.length === 0) {
-            existingFrames.add(candidate);
-            const entry = createFrameEntry(
-              candidate,
-              "label",
-              result.confidence.frame_number,
-              file.name
-            );
-            const current = additionsByProduct.get(product.sku_id);
-            if (current) {
-              current.frames.push(entry);
-            } else {
-              additionsByProduct.set(product.sku_id, { product, frames: [entry] });
-            }
-            autoAddedCount += 1;
-            continue;
-          }
-
-          nextReviewItems.push({
-            id: makeId("review"),
-            product,
-            candidate,
-            editValue: candidate,
-            fileName: file.name,
-            result,
-            warnings: warnings.length > 0 ? uniqueMessages(warnings) : ["需要人工确认"],
-            fields: result.fields,
-            confidence: result.confidence,
-            corrections: result.corrections,
-            rawText: result.raw_text,
-            createDraft: createDraftFromFields(result.fields, product),
-          });
-        } catch (error) {
-          nextReviewItems.push({
-            id: makeId("review"),
-            product: activeProduct,
-            candidate: "",
-            editValue: "",
-            fileName: file.name,
-            result: null,
-            warnings: [error instanceof Error ? error.message : "车架号识别失败"],
-            fields: null,
-            confidence: null,
-            corrections: [],
-            rawText: null,
-            createDraft: createDraftFromFields(null, activeProduct),
-          });
+      if (!candidate) {
+        warnings.push("未识别到车架号");
+      }
+      if (candidate && frameOwners.has(candidate)) {
+        warnings.push("当前批次已包含该车架号");
+      }
+      if (product) {
+        const formatError = frameValidationError(candidate, product.vehicle_category);
+        if (formatError) {
+          warnings.push(formatError);
         }
+      } else {
+        warnings.push("未匹配到现有商品，确认字段后可临时创建");
       }
 
-      for (const addition of additionsByProduct.values()) {
-        appendFrames(addition.product, addition.frames);
+      fillVehicleFormFromRecognition(result, product);
+      if (warnings.length > 0) {
+        toast.warning(uniqueMessages(warnings).join("；"));
+      } else {
+        toast.success("已识别车辆信息，请确认后加入明细");
       }
-      if (nextReviewItems.length > 0) {
-        setReviewItems((current) => [...nextReviewItems, ...current]);
-      }
-      if (autoAddedCount > 0) {
-        toast.success(`已识别 ${autoAddedCount} 台车`);
-      }
-      if (nextReviewItems.length > 0) {
-        toast.warning(`${nextReviewItems.length} 张照片需要人工确认`);
-      }
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "车辆信息识别失败");
     } finally {
       setRecognizing(false);
     }
@@ -700,7 +806,7 @@ export function MobileStockInPage() {
     return {
       inbound_at: new Date().toISOString(),
       supplier_name: supplierName.trim() || undefined,
-      handler_name: handlerName.trim() || undefined,
+      handler_name: currentHandlerName || undefined,
       warehouse_name: warehouseName.trim() || undefined,
       items,
     };
@@ -719,7 +825,7 @@ export function MobileStockInPage() {
       toast.error("确认入库前必须填写供应商");
       return;
     }
-    if (mode === "confirm" && !handlerName.trim()) {
+    if (mode === "confirm" && !currentHandlerName) {
       toast.error("确认入库前必须填写经办人");
       return;
     }
@@ -743,7 +849,7 @@ export function MobileStockInPage() {
 
   if (!canManagePurchases) {
     return (
-      <MobileFrame userName={user?.real_name} onLogout={() => void logout()}>
+      <MobileFrame userName={currentHandlerName} onLogout={() => void logout()}>
         <div className="flex min-h-[70dvh] items-center justify-center px-5">
           <div className="w-full rounded-[8px] bg-[var(--color-surface)] p-5 text-center shadow-[inset_0_0_0_1px_var(--color-hairline)]">
             <AlertTriangle className="mx-auto h-7 w-7 text-[var(--color-warning)]" />
@@ -760,61 +866,29 @@ export function MobileStockInPage() {
   }
 
   return (
-    <MobileFrame userName={user?.real_name} onLogout={() => void logout()}>
+    <MobileFrame userName={currentHandlerName} onLogout={() => void logout()}>
       <input
         ref={fileInputRef}
         type="file"
         accept="image/*"
         capture="environment"
-        multiple
         className="hidden"
         onChange={(event) => void handleLabelFiles(event)}
       />
 
-      <main className="mx-auto flex w-full max-w-[520px] flex-col gap-4 px-4 pb-[calc(96px+env(safe-area-inset-bottom))] pt-4">
-        <section className="rounded-[8px] bg-[var(--color-rail)] px-4 py-4 text-white shadow-md">
-          <div className="flex items-start justify-between gap-4">
-            <div>
-              <h1 className="font-sans text-[22px] font-semibold leading-tight tracking-normal">
-                入库录入
-              </h1>
-              <p className="mt-1 text-[12px] text-white/60">
-                {warehouseName || "未选仓库"} · {totalFrames} 台待入库
-              </p>
-            </div>
-            <div className="rounded-[8px] bg-white/10 px-3 py-2 text-right">
-              <div className="text-[22px] font-semibold leading-none tabular-nums">{totalFrames}</div>
-              <div className="mt-1 text-[11px] text-white/58">车架号</div>
-            </div>
-          </div>
-        </section>
-
-        <section className="space-y-3 rounded-[8px] bg-[var(--color-surface)] p-4 shadow-[inset_0_0_0_1px_var(--color-hairline)]">
+      <main className="mx-auto flex w-full max-w-[520px] flex-col gap-3 px-4 pb-[calc(128px+env(safe-area-inset-bottom))] pt-4">
+        <section className="space-y-3 rounded-[8px] border border-[#D9E2F1] bg-white p-4">
+          <h2 className="text-[15px] font-semibold text-[#111827]">入库信息</h2>
           <div className="grid grid-cols-1 gap-3">
-            <ProductSelect
-              id="mobile-warehouse"
-              label="仓库"
-              value={warehouseName}
-              disabled={metaLoading}
-              onChange={setWarehouseName}
-            >
-              <option value="">选择仓库</option>
-              {(meta?.warehouses ?? []).map((warehouse) => (
-                <option key={warehouse} value={warehouse}>
-                  {warehouse}
-                </option>
-              ))}
-            </ProductSelect>
-
-            <label htmlFor="mobile-supplier" className="space-y-1.5">
-              <span className="label-caps text-[var(--color-ink-muted)]">供应商</span>
+            <label htmlFor="mobile-supplier" className="flex items-center gap-2">
+              <span className="w-16 shrink-0 text-[13px] font-medium text-[#475467]">供应商</span>
               <input
                 id="mobile-supplier"
                 value={supplierName}
                 list="mobile-supplier-options"
                 onChange={(event) => setSupplierName(event.target.value)}
                 placeholder="输入或选择供应商"
-                className="input-ink h-11 text-[13.5px]"
+                className="h-11 min-w-0 flex-1 rounded-[6px] border border-[#D0D7E2] bg-white px-3 text-[13.5px] text-[#111827] outline-none transition focus:border-[#0B45C6] focus:bg-[#F8FBFF]"
               />
               <datalist id="mobile-supplier-options">
                 {(meta?.suppliers ?? []).map((supplier) => (
@@ -823,166 +897,177 @@ export function MobileStockInPage() {
               </datalist>
             </label>
 
-            <label htmlFor="mobile-handler" className="space-y-1.5">
-              <span className="label-caps text-[var(--color-ink-muted)]">经办人</span>
-              <input
-                id="mobile-handler"
-                value={handlerName}
-                list="mobile-handler-options"
-                onChange={(event) => setHandlerName(event.target.value)}
-                placeholder="经办人"
-                className="input-ink h-11 text-[13.5px]"
-              />
-              <datalist id="mobile-handler-options">
-                {(meta?.handlers ?? []).map((handler) => (
-                  <option key={handler} value={handler} />
-                ))}
-              </datalist>
-            </label>
+            <div className="flex items-center gap-2">
+              <span className="w-16 shrink-0 text-[13px] font-medium text-[#475467]">经办人</span>
+              <div className="flex h-11 min-w-0 flex-1 items-center rounded-[6px] border border-[#D9E2F1] bg-[#F8FAFC] px-3 text-[13.5px] text-[#111827]">
+                {currentHandlerName || "当前账号"}
+              </div>
+            </div>
           </div>
         </section>
 
-        <section className="space-y-3 rounded-[8px] bg-[var(--color-surface)] p-4 shadow-[inset_0_0_0_1px_var(--color-hairline)]">
+        <section className="space-y-3 rounded-[8px] border border-[#D9E2F1] bg-white p-4">
           <div className="flex items-center justify-between gap-3">
-            <h2 className="text-[15px] font-semibold text-[var(--color-ink)]">车型与颜色</h2>
+            <h2 className="text-[15px] font-semibold text-[#111827]">车辆信息</h2>
             {mobileOptionsError ? (
               <button
                 type="button"
                 onClick={refetchMobileOptions}
-                className="btn-ghost h-8 px-2 text-[12px]"
+                className="inline-flex h-8 items-center gap-1 rounded-[6px] px-2 text-[12px] font-medium text-[#0B45C6] hover:bg-[#EEF5FF]"
               >
                 <RefreshCw size={14} />
                 重试
               </button>
+            ) : matchedEntryProduct ? (
+              <span className="rounded-[4px] bg-[#EEF5FF] px-2 py-1 text-[11px] font-medium text-[#0B45C6]">
+                已匹配
+              </span>
+            ) : mobileOptionsLoading ? (
+              <span className="rounded-[4px] bg-[#F2F4F7] px-2 py-1 text-[11px] font-medium text-[#667085]">
+                匹配中
+              </span>
             ) : null}
           </div>
 
-          <label htmlFor="mobile-vehicle-search" className="space-y-1.5">
-            <span className="label-caps text-[var(--color-ink-muted)]">搜索车型</span>
-            <input
-              id="mobile-vehicle-search"
-              value={vehicleSearch}
-              onChange={(event) => setVehicleSearch(event.target.value)}
-              placeholder="输入品牌、车型或规格"
-              className="input-ink h-11 text-[13.5px]"
-            />
-          </label>
+          <div className="grid grid-cols-1 gap-3">
+            <label htmlFor="mobile-entry-brand" className="flex items-center gap-2">
+              <span className="w-20 shrink-0 text-[13px] font-medium text-[#475467]">品牌</span>
+              <input
+                id="mobile-entry-brand"
+                value={vehicleForm.brand}
+                onChange={(event) => updateVehicleForm({ brand: event.target.value })}
+                placeholder="识别或输入品牌"
+                className="h-11 min-w-0 flex-1 rounded-[6px] border border-[#D0D7E2] bg-white px-3 text-[13.5px] text-[#111827] outline-none transition focus:border-[#0B45C6] focus:bg-[#F8FBFF]"
+              />
+            </label>
 
-          {mobileOptionsLoading ? (
-            <div className="flex h-28 items-center justify-center text-[13px] text-[var(--color-ink-muted)]">
-              <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-              正在加载入库资料…
-            </div>
-          ) : vehicleOptions.length === 0 ? (
-            <div className="rounded-[8px] bg-[var(--color-warning-wash)] px-3 py-3 text-[13px] leading-6 text-[var(--color-ink-muted)]">
-              {vehicleSearch.trim() ? "没有匹配的可录车架号车型。" : "暂无可录车架号的整车商品。"}
-            </div>
-          ) : (
-            <div className="grid grid-cols-1 gap-3">
-              <ProductSelect
-                id="mobile-vehicle"
-                label="车型"
-                value={vehicleId}
-                disabled={vehicleOptionsFetching}
-                onChange={handleVehicleChange}
-              >
-                <option value="">选择车型</option>
-                {vehicleOptions.map((option) => (
-                  <option key={option.vehicle_id} value={option.vehicle_id}>
-                    {buildVehicleOptionLabel(option)}
-                  </option>
-                ))}
-              </ProductSelect>
+            <label htmlFor="mobile-entry-model" className="flex items-center gap-2">
+              <span className="w-20 shrink-0 text-[13px] font-medium text-[#475467]">车型名称</span>
+              <input
+                id="mobile-entry-model"
+                value={vehicleForm.model_name}
+                onChange={(event) => updateVehicleForm({ model_name: event.target.value })}
+                placeholder="识别或输入车型"
+                className="h-11 min-w-0 flex-1 rounded-[6px] border border-[#D0D7E2] bg-white px-3 text-[13.5px] text-[#111827] outline-none transition focus:border-[#0B45C6] focus:bg-[#F8FBFF]"
+              />
+            </label>
 
-              <ProductSelect
-                id="mobile-color"
-                label="颜色"
-                value={skuId}
-                disabled={!vehicleId || productOptionsLoading || trackedProducts.length === 0}
-                onChange={setSkuId}
-              >
-                <option value="">
-                  {productOptionsLoading
-                    ? "加载颜色中"
-                    : trackedProducts.length === 0
-                      ? "该车型暂无可录颜色"
-                      : "选择颜色"}
+            <ProductSelect
+              id="mobile-entry-category"
+              label="车辆大类"
+              value={vehicleForm.vehicle_category}
+              onChange={(value) =>
+                updateVehicleForm({ vehicle_category: value as MobileVehicleCategory })
+              }
+            >
+              <option value="两轮车">两轮车</option>
+              <option value="三轮车">三轮车</option>
+            </ProductSelect>
+
+            <ProductSelect
+              id="mobile-entry-type"
+              label="车型分类"
+              value={vehicleForm.vehicle_type}
+              disabled={vehicleForm.vehicle_category !== "三轮车"}
+              onChange={(value) => updateVehicleForm({ vehicle_type: value as MobileVehicleType })}
+            >
+              <option value="">两轮车可不填</option>
+              {MOBILE_VEHICLE_TYPES.map((type) => (
+                <option key={type} value={type}>
+                  {type}
                 </option>
-                {colorOptions.map((product) => (
-                  <option key={product.sku_id} value={product.sku_id}>
-                    {product.color ?? "默认颜色"}
-                  </option>
-                ))}
-              </ProductSelect>
-            </div>
-          )}
-        </section>
+              ))}
+            </ProductSelect>
 
-        <section className="space-y-3 rounded-[8px] bg-[var(--color-surface)] p-4 shadow-[inset_0_0_0_1px_var(--color-hairline)]">
-          <div className="flex items-center justify-between gap-3">
-            <h2 className="text-[15px] font-semibold text-[var(--color-ink)]">车架号采集</h2>
-            {activeProduct ? (
-              <span className="pill pill-accent">{activeProduct.vehicle_category}</span>
-            ) : null}
-          </div>
+            <label htmlFor="mobile-entry-color" className="flex items-center gap-2">
+              <span className="w-20 shrink-0 text-[13px] font-medium text-[#475467]">颜色</span>
+              <input
+                id="mobile-entry-color"
+                value={vehicleForm.color}
+                onChange={(event) => updateVehicleForm({ color: event.target.value })}
+                placeholder="识别或输入颜色"
+                className="h-11 min-w-0 flex-1 rounded-[6px] border border-[#D0D7E2] bg-white px-3 text-[13.5px] text-[#111827] outline-none transition focus:border-[#0B45C6] focus:bg-[#F8FBFF]"
+              />
+            </label>
 
-          <div className="grid grid-cols-2 gap-2">
-            <button
-              type="button"
-              onClick={() => fileInputRef.current?.click()}
-              disabled={recognizing}
-              className="btn-ink h-12 text-[14px] disabled:cursor-not-allowed disabled:opacity-55"
-            >
-              {recognizing ? <Loader2 size={17} className="animate-spin" /> : <Camera size={17} />}
-              拍标签识别
-            </button>
-            <button
-              type="button"
-              onClick={handleAddManualFrame}
-              disabled={!activeProduct}
-              className="btn-outline h-12 text-[14px] disabled:cursor-not-allowed disabled:opacity-55"
-            >
-              <Plus size={17} />
-              手动加入
-            </button>
-          </div>
+            <label htmlFor="mobile-entry-frame" className="flex items-center gap-2">
+              <span className="w-20 shrink-0 text-[13px] font-medium text-[#475467]">车架号</span>
+              <input
+                id="mobile-entry-frame"
+                value={manualFrameNumber}
+                onChange={(event) => setManualFrameNumber(normalizeFrameNumber(event.target.value))}
+                onKeyDown={handleVehicleEntryKeyDown}
+                placeholder="识别或输入车架号"
+                autoCapitalize="characters"
+                spellCheck={false}
+                className="h-11 min-w-0 flex-1 rounded-[6px] border border-[#D0D7E2] bg-white px-3 font-mono text-[14px] text-[#111827] uppercase outline-none transition focus:border-[#0B45C6] focus:bg-[#F8FBFF]"
+              />
+            </label>
 
-          <div className="flex gap-2">
-            <input
-              value={manualFrameNumber}
-              onChange={(event) => setManualFrameNumber(normalizeFrameNumber(event.target.value))}
-              onKeyDown={(event) => {
-                if (event.key === "Enter") {
-                  event.preventDefault();
-                  handleAddManualFrame();
+            <label htmlFor="mobile-entry-battery" className="flex items-center gap-2">
+              <span className="w-20 shrink-0 text-[13px] font-medium text-[#475467]">电池规格</span>
+              <input
+                id="mobile-entry-battery"
+                value={vehicleForm.battery_spec}
+                onChange={(event) => updateVehicleForm({ battery_spec: event.target.value })}
+                placeholder="如 60V"
+                className="h-11 min-w-0 flex-1 rounded-[6px] border border-[#D0D7E2] bg-white px-3 text-[13.5px] text-[#111827] outline-none transition focus:border-[#0B45C6] focus:bg-[#F8FBFF]"
+              />
+            </label>
+
+            <label htmlFor="mobile-entry-motor" className="flex items-center gap-2">
+              <span className="w-20 shrink-0 text-[13px] font-medium text-[#475467]">电机功率</span>
+              <input
+                id="mobile-entry-motor"
+                value={vehicleForm.motor_power}
+                onChange={(event) =>
+                  updateVehicleForm({ motor_power: event.target.value.replace(/[^0-9]/g, "") })
                 }
-              }}
-              placeholder="手动输入车架号"
-              autoCapitalize="characters"
-              spellCheck={false}
-              className="input-ink h-11 flex-1 font-mono text-[14px] uppercase"
-            />
+                placeholder="如 800"
+                inputMode="numeric"
+                className="h-11 min-w-0 flex-1 rounded-[6px] border border-[#D0D7E2] bg-white px-3 text-[13.5px] text-[#111827] outline-none transition focus:border-[#0B45C6] focus:bg-[#F8FBFF]"
+              />
+            </label>
+
+            <button
+              type="button"
+              onClick={() => void handleAddVehicleEntry()}
+              disabled={creatingProductId === "vehicle-entry"}
+              className="inline-flex h-11 items-center justify-center gap-2 rounded-[6px] border border-[#BFD0EA] bg-white px-3 text-[13px] font-semibold text-[#0B45C6] transition active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-55"
+            >
+              {creatingProductId === "vehicle-entry" ? (
+                <Loader2 size={15} className="animate-spin" />
+              ) : (
+                <Plus size={15} />
+              )}
+              加入明细
+            </button>
           </div>
 
-          {activeProduct ? (
-            <p className="text-[12px] leading-5 text-[var(--color-ink-muted)]">
-              {buildVehicleLabel(activeProduct)} · {activeProduct.color ?? "默认颜色"}
-            </p>
-          ) : null}
+          <p className="text-[12px] leading-5 text-[#667085]">
+            {matchedEntryProduct
+              ? `${buildVehicleLabel(matchedEntryProduct)} · ${matchedEntryProduct.color ?? "默认颜色"}`
+              : "未匹配到现有商品时，加入明细会按当前字段临时创建整车商品。"}
+          </p>
         </section>
 
         {reviewItems.length > 0 ? (
-          <section className="space-y-3 rounded-[8px] bg-[var(--color-warning-wash)] p-4 shadow-[inset_0_0_0_1px_hsl(35_85%_88%)]">
+          <section className="space-y-3 rounded-[8px] border border-[#F3CA76] bg-[#FFF8E6] p-4">
             <div className="flex items-center gap-2">
-              <AlertTriangle size={17} className="text-[var(--color-warning)]" />
-              <h2 className="text-[15px] font-semibold text-[var(--color-ink)]">待人工确认</h2>
+              <AlertTriangle size={17} className="text-[#B54708]" />
+              <div className="min-w-0">
+                <h2 className="text-[15px] font-semibold text-[#111827]">待人工确认</h2>
+                <p className="mt-0.5 text-[12px] text-[#8A5A00]">
+                  {reviewItems.length} 条识别结果待确认，确认后才能入库。
+                </p>
+              </div>
             </div>
 
             <div className="space-y-2">
               {reviewItems.map((item) => (
                 <div
                   key={item.id}
-                  className="rounded-[8px] bg-[var(--color-surface)] p-3 shadow-[inset_0_0_0_1px_hsl(35_85%_88%)]"
+                  className="rounded-[8px] border border-[#F3CA76] bg-white p-3"
                 >
                   <div className="flex items-start justify-between gap-3">
                     <div className="min-w-0">
@@ -1014,12 +1099,12 @@ export function MobileStockInPage() {
                       value={item.editValue}
                       onChange={(event) => updateReviewValue(item.id, event.target.value)}
                       placeholder="修正车架号"
-                      className="input-ink h-10 flex-1 font-mono text-[13px]"
+                      className="h-10 min-w-0 flex-1 rounded-[6px] border border-[#D0D7E2] bg-white px-3 font-mono text-[13px] text-[#111827] outline-none focus:border-[#0B45C6]"
                     />
                     <button
                       type="button"
                       onClick={() => confirmReviewItem(item)}
-                      className="btn-ink h-10 px-3"
+                      className="inline-flex h-10 items-center justify-center rounded-[6px] bg-[#0B45C6] px-3 text-white"
                     >
                       <Check size={15} />
                     </button>
@@ -1040,7 +1125,7 @@ export function MobileStockInPage() {
                   ) : null}
 
                   {!item.product ? (
-                    <div className="mt-3 space-y-2 rounded-[8px] bg-[var(--color-surface-muted)] p-2.5">
+                    <div className="mt-3 space-y-2 rounded-[8px] border border-[#D9E2F1] bg-[#F8FAFC] p-2.5">
                       <div className="grid grid-cols-2 gap-2">
                         <label className="space-y-1">
                           <span className="label-caps text-[var(--color-ink-muted)]">品牌</span>
@@ -1049,7 +1134,7 @@ export function MobileStockInPage() {
                             onChange={(event) =>
                               updateReviewCreateDraft(item.id, { brand: event.target.value })
                             }
-                            className="input-ink h-9 text-[12px]"
+                            className="h-9 w-full rounded-[6px] border border-[#D0D7E2] bg-white px-2 text-[12px] text-[#111827] outline-none focus:border-[#0B45C6]"
                           />
                         </label>
                         <label className="space-y-1">
@@ -1059,7 +1144,7 @@ export function MobileStockInPage() {
                             onChange={(event) =>
                               updateReviewCreateDraft(item.id, { model_name: event.target.value })
                             }
-                            className="input-ink h-9 text-[12px]"
+                            className="h-9 w-full rounded-[6px] border border-[#D0D7E2] bg-white px-2 text-[12px] text-[#111827] outline-none focus:border-[#0B45C6]"
                           />
                         </label>
                         <label className="space-y-1">
@@ -1069,7 +1154,7 @@ export function MobileStockInPage() {
                             onChange={(event) =>
                               updateReviewCreateDraft(item.id, { color: event.target.value })
                             }
-                            className="input-ink h-9 text-[12px]"
+                            className="h-9 w-full rounded-[6px] border border-[#D0D7E2] bg-white px-2 text-[12px] text-[#111827] outline-none focus:border-[#0B45C6]"
                           />
                         </label>
                         <label className="space-y-1">
@@ -1081,7 +1166,7 @@ export function MobileStockInPage() {
                                 vehicle_category: event.target.value as MobileVehicleCategory,
                               })
                             }
-                            className="input-ink h-9 appearance-none bg-[var(--color-surface)] text-[12px]"
+                            className="h-9 w-full appearance-none rounded-[6px] border border-[#D0D7E2] bg-white px-2 text-[12px] text-[#111827] outline-none focus:border-[#0B45C6]"
                           >
                             <option value="两轮车">两轮车</option>
                             <option value="三轮车">三轮车</option>
@@ -1092,7 +1177,7 @@ export function MobileStockInPage() {
                         type="button"
                         onClick={() => void createProductFromReviewItem(item)}
                         disabled={creatingProductId === item.id}
-                        className="btn-outline h-10 w-full text-[13px] disabled:cursor-not-allowed disabled:opacity-55"
+                        className="inline-flex h-10 w-full items-center justify-center gap-2 rounded-[6px] border border-[#BFD0EA] bg-white text-[13px] font-semibold text-[#0B45C6] disabled:cursor-not-allowed disabled:opacity-55"
                       >
                         {creatingProductId === item.id ? (
                           <Loader2 size={15} className="animate-spin" />
@@ -1122,19 +1207,23 @@ export function MobileStockInPage() {
           </section>
         ) : null}
 
-        <section className="space-y-3 rounded-[8px] bg-[var(--color-surface)] p-4 shadow-[inset_0_0_0_1px_var(--color-hairline)]">
+        <section className="space-y-3 rounded-[8px] border border-[#D9E2F1] bg-white p-4">
           <div className="flex items-center justify-between">
-            <h2 className="text-[15px] font-semibold text-[var(--color-ink)]">待入库明细</h2>
+            <h2 className="text-[15px] font-semibold text-[#111827]">待入库明细</h2>
             {lines.length > 0 ? (
-              <button type="button" onClick={resetBatch} className="btn-ghost h-8 px-2 text-[12px]">
+              <button
+                type="button"
+                onClick={resetBatch}
+                className="h-8 rounded-[6px] px-2 text-[12px] font-medium text-[#667085] hover:bg-[#F2F4F7]"
+              >
                 清空
               </button>
             ) : null}
           </div>
 
           {lines.length === 0 ? (
-            <div className="flex h-32 flex-col items-center justify-center rounded-[8px] bg-[var(--color-surface-muted)] text-center text-[13px] text-[var(--color-ink-muted)]">
-              <ClipboardList className="mb-2 h-6 w-6 text-[var(--color-ink-faint)]" />
+            <div className="flex h-32 flex-col items-center justify-center rounded-[8px] border border-dashed border-[#C9D5E7] bg-[#F8FAFC] text-center text-[13px] text-[#667085]">
+              <ClipboardList className="mb-2 h-6 w-6 text-[#98A2B3]" />
               暂无待入库车架号
             </div>
           ) : (
@@ -1143,34 +1232,36 @@ export function MobileStockInPage() {
                 <div key={line.id} className="space-y-2">
                   <div className="flex items-start justify-between gap-3 border-b border-[var(--color-hairline)] pb-2">
                     <div className="min-w-0">
-                      <h3 className="truncate text-[14px] font-semibold text-[var(--color-ink)]">
+                      <h3 className="truncate text-[14px] font-semibold text-[#111827]">
                         {line.vehicle_label}
                       </h3>
-                      <p className="mt-0.5 text-[12px] text-[var(--color-ink-muted)]">
+                      <p className="mt-0.5 text-[12px] text-[#667085]">
                         {line.color ?? "默认颜色"} · {line.frames.length} 台
                       </p>
                     </div>
-                    <span className="pill pill-success shrink-0">{line.frames.length}</span>
+                    <span className="shrink-0 rounded-[4px] bg-[#ECFDF3] px-2 py-1 text-[11px] font-semibold text-[#027A48]">
+                      {line.frames.length}
+                    </span>
                   </div>
 
                   <div className="space-y-1.5">
                     {line.frames.map((frame) => (
                       <div
                         key={frame.id}
-                        className="flex min-h-10 items-center justify-between gap-2 rounded-[8px] bg-[var(--color-surface-muted)] px-3 py-2"
+                        className="flex min-h-10 items-center justify-between gap-2 rounded-[8px] bg-[#F8FAFC] px-3 py-2"
                       >
                         <div className="min-w-0">
-                          <p className="truncate font-mono text-[13px] text-[var(--color-ink)]">
+                          <p className="truncate font-mono text-[13px] text-[#111827]">
                             {frame.value}
                           </p>
-                          <p className="mt-0.5 text-[11px] text-[var(--color-ink-subtle)]">
+                          <p className="mt-0.5 text-[11px] text-[#667085]">
                             {formatFrameSource(frame)}
                           </p>
                         </div>
                         <button
                           type="button"
                           onClick={() => removeFrame(line.id, frame.id)}
-                          className="btn-ghost h-8 w-8 shrink-0 p-0 text-[var(--color-danger)]"
+                          className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-[6px] p-0 text-[#B42318] hover:bg-[#FEF3F2]"
                           aria-label="删除车架号"
                         >
                           <Trash2 size={15} />
@@ -1185,22 +1276,45 @@ export function MobileStockInPage() {
         </section>
       </main>
 
-      <footer className="fixed inset-x-0 bottom-0 z-20 border-t border-[var(--color-hairline)] bg-[var(--color-surface)]/94 px-4 pb-[calc(10px+env(safe-area-inset-bottom))] pt-3 backdrop-blur">
-        <div className="mx-auto grid w-full max-w-[520px] grid-cols-2 gap-2">
+      <footer
+        aria-label="底部入库操作"
+        className="fixed inset-x-0 bottom-0 z-20 border-t border-[#D9E2F1] bg-white px-4 pb-[calc(10px+env(safe-area-inset-bottom))] pt-3 shadow-[0_-10px_28px_rgba(15,23,42,0.06)]"
+      >
+        {hasReviewItems ? (
+          <div className="mx-auto mb-2 w-full max-w-[520px] rounded-[6px] bg-[#FFF8E6] px-3 py-2 text-center text-[12px] text-[#8A5A00]">
+            先处理待确认，再确认入库
+          </div>
+        ) : null}
+        <div className="mx-auto grid w-full max-w-[520px] grid-cols-[minmax(0,1fr)_58px_minmax(0,1fr)] items-end gap-2">
           <button
             type="button"
             onClick={() => void submit("draft")}
             disabled={submittingMode !== null || totalFrames === 0}
-            className="btn-outline h-12 text-[14px] disabled:cursor-not-allowed disabled:opacity-55"
+            aria-label="保存入库草稿"
+            className="inline-flex h-11 min-w-0 items-center justify-center gap-1.5 rounded-[8px] border border-[#BFD0EA] bg-white px-2 text-[13px] font-semibold text-[#0B45C6] shadow-[0_1px_2px_rgba(15,23,42,0.04)] transition active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-55"
           >
             {submittingMode === "draft" ? <Loader2 size={17} className="animate-spin" /> : <Save size={17} />}
             保存草稿
           </button>
+
+          <div role="group" aria-label="底部拍照识别入口" className="flex justify-center">
+            <button
+              type="button"
+              onClick={() => fileInputRef.current?.click()}
+              disabled={recognizing}
+              aria-label="拍照识别整车信息"
+              className="flex h-12 w-12 -translate-y-1 items-center justify-center rounded-full border-[5px] border-white bg-[#0B45C6] text-white shadow-[0_10px_24px_rgba(11,69,198,0.30)] ring-1 ring-[#D7E5FF] transition active:scale-[0.96] disabled:cursor-not-allowed disabled:bg-[#8AA7D8]"
+            >
+              {recognizing ? <Loader2 size={22} className="animate-spin" /> : <Camera size={22} />}
+            </button>
+          </div>
+
           <button
             type="button"
             onClick={() => void submit("confirm")}
             disabled={submittingMode !== null || totalFrames === 0 || hasReviewItems}
-            className="btn-ink h-12 text-[14px] disabled:cursor-not-allowed disabled:opacity-55"
+            aria-label="确认采购入库"
+            className="inline-flex h-11 min-w-0 items-center justify-center gap-1.5 rounded-[8px] bg-[#0B45C6] px-2 text-[13px] font-semibold text-white shadow-[0_6px_14px_rgba(11,69,198,0.20)] transition active:scale-[0.98] disabled:cursor-not-allowed disabled:bg-[#98A2B3] disabled:shadow-none"
           >
             {submittingMode === "confirm" ? (
               <Loader2 size={17} className="animate-spin" />
@@ -1225,19 +1339,24 @@ function MobileFrame({
   children: React.ReactNode;
 }) {
   return (
-    <div className="min-h-[100dvh] bg-[var(--color-canvas)]">
-      <header className="sticky top-0 z-20 border-b border-[var(--color-hairline)] bg-[var(--color-canvas)]/92 px-4 pt-[calc(10px+env(safe-area-inset-top))] backdrop-blur">
+    <div className="min-h-[100dvh] bg-[#F5F7FA]">
+      <header className="sticky top-0 z-20 border-b border-[#D9E2F1] bg-white/94 px-4 pt-[calc(10px+env(safe-area-inset-top))] backdrop-blur">
         <div className="mx-auto flex h-12 w-full max-w-[520px] items-center justify-between gap-3">
           <div className="min-w-0">
             <div className="flex items-center gap-2">
-              <span className="flex h-8 w-8 items-center justify-center rounded-[8px] bg-[var(--color-ink)] text-[13px] font-semibold text-white">
-                C
-              </span>
+              <button
+                type="button"
+                onClick={() => window.history.back()}
+                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-[8px] text-[#0B45C6] hover:bg-[#EEF5FF]"
+                aria-label="返回"
+              >
+                <ArrowLeft size={17} />
+              </button>
               <div className="min-w-0">
-                <p className="truncate text-[14px] font-semibold text-[var(--color-ink)]">
-                  金车管移动端
+                <p className="truncate text-[15px] font-semibold text-[#0B45C6]">
+                  采购入库
                 </p>
-                <p className="truncate text-[11px] text-[var(--color-ink-muted)]">
+                <p className="truncate text-[11px] text-[#667085]">
                   {userName || "当前账号"}
                 </p>
               </div>
@@ -1246,7 +1365,7 @@ function MobileFrame({
           <button
             type="button"
             onClick={onLogout}
-            className="btn-ghost h-9 w-9 shrink-0 p-0"
+            className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-[8px] p-0 text-[#667085] hover:bg-[#F2F4F7] hover:text-[#0B45C6]"
             aria-label="退出登录"
           >
             <LogOut size={16} />

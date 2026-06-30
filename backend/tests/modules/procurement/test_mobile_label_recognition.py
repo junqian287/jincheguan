@@ -2,6 +2,7 @@ from datetime import datetime, timezone
 import uuid
 
 import pytest
+from sqlalchemy import select
 
 from app.modules.admin.application.company_settings_service import ensure_company_settings
 from app.modules.catalog.domain.brand import Brand
@@ -313,6 +314,7 @@ async def test_mobile_label_create_product_creates_vehicle_and_sku(client, db_se
             "vehicle_category": "两轮车",
             "vehicle_type": None,
             "battery_spec": "60V",
+            "motor_power": 800,
             "color": "蓝色",
             "cost_price": "3100.00",
         },
@@ -325,6 +327,11 @@ async def test_mobile_label_create_product_creates_vehicle_and_sku(client, db_se
     assert body["vehicle_category"] == "两轮车"
     assert body["color"] == "蓝色"
     assert body["default_unit_cost"] == "3100.00"
+    vehicle = await db_session.scalar(
+        select(Vehicle).where(Vehicle.id == uuid.UUID(body["vehicle_id"]))
+    )
+    assert vehicle is not None
+    assert vehicle.motor_power == 800
 
 
 @pytest.mark.asyncio
