@@ -6,7 +6,7 @@ export {
   VehicleCard,
   VehicleDrawer,
   VehicleGrid,
-  VehicleTypeOrderDialog,
+  VehicleTypeManagementDialog,
 } from "@/features/catalog/inventory/components";
 export * from "./api/vehicles";
 export * from "./hooks/useVehicles";

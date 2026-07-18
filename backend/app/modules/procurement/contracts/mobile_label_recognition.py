@@ -45,7 +45,7 @@ class MobileLabelCreateProductIn(BaseModel):
     brand: str = Field(..., min_length=1, max_length=50)
     model_name: str = Field(..., min_length=1, max_length=100)
     vehicle_category: Literal["两轮车", "三轮车"]
-    vehicle_type: Literal["休闲", "三开", "半棚", "全棚"] | None = None
+    vehicle_type: str | None = Field(None, max_length=20)
     battery_spec: str | None = Field(None, max_length=50)
     motor_power: int | None = Field(None, ge=0)
     color: str = Field(..., min_length=1, max_length=50)

@@ -56,12 +56,26 @@ async def create_color_group(
     return res.json()
 
 
+async def create_vehicle_type(client: AsyncClient, name: str) -> dict[str, Any]:
+    list_res = await client.get("/api/v1/vehicle-types")
+    assert list_res.status_code == 200
+    vehicle_type = next((item for item in list_res.json() if item["name"] == name), None)
+    if vehicle_type is None:
+        res = await client.post("/api/v1/vehicle-types", json={"name": name})
+        assert res.status_code == 201
+        vehicle_type = res.json()
+    return vehicle_type
+
+
 async def with_color_group(
     client: AsyncClient,
     payload: dict[str, Any],
     *,
     name: str | None = None,
 ) -> dict[str, Any]:
+    vehicle_type = str(payload.get("vehicle_type") or "").strip()
+    if vehicle_type:
+        await create_vehicle_type(client, vehicle_type)
     colors = [
         str(sku.get("color", "")).strip()
         for sku in payload.get("skus", [])

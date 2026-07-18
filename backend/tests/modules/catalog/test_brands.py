@@ -104,7 +104,6 @@ async def test_brand_rename_updates_current_products_and_color_groups(client: As
             "model_name": "品牌同步电池",
             "product_type": "电池",
             "battery_spec": "48V24Ah",
-            "status": "在售",
         },
     )
     assert vehicle_res.status_code == 201

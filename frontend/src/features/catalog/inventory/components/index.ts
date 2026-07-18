@@ -5,4 +5,4 @@ export { ProductManagementPage } from "./ProductManagementPage";
 export { VehicleCard } from "./VehicleCard";
 export { VehicleDrawer } from "./VehicleDrawer";
 export { VehicleGrid } from "./VehicleGrid";
-export { VehicleTypeOrderDialog } from "./VehicleTypeOrderDialog";
+export { VehicleTypeManagementDialog } from "./VehicleTypeOrderDialog";

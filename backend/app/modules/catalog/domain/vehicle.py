@@ -56,14 +56,6 @@ class Vehicle(Base):
             "vehicle_category IN ('两轮车', '三轮车') OR vehicle_category IS NULL",
             name="ck_vehicles_vehicle_category",
         ),
-        CheckConstraint(
-            "vehicle_type IN ('休闲', '三开', '半棚', '全棚') OR vehicle_type IS NULL",
-            name="ck_vehicles_vehicle_type",
-        ),
-        CheckConstraint(
-            "status IN ('在售', '停售')",
-            name="ck_vehicles_status",
-        ),
         Index(
             "uq_vehicles_owner_model_name_normalized",
             "owner_user_id",
@@ -120,10 +112,6 @@ class Vehicle(Base):
     # 主封面图
     image_url: Mapped[str | None] = mapped_column(String(500), nullable=True)
 
-    status: Mapped[str] = mapped_column(
-        String(10), nullable=False, default="在售", server_default="在售"
-    )
-
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )
@@ -138,16 +126,3 @@ class Vehicle(Base):
         lazy="selectin",
     )
     color_group: Mapped["ColorGroup | None"] = relationship("ColorGroup")
-
-
-class VehicleTypeOrder(Base):
-    __tablename__ = "vehicle_type_orders"
-
-    owner_user_id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True),
-        ForeignKey("users.id", ondelete="CASCADE"),
-        primary_key=True,
-    )
-    key: Mapped[str] = mapped_column(String(20), primary_key=True)
-    label: Mapped[str] = mapped_column(String(20), nullable=False)
-    sort_order: Mapped[int] = mapped_column(Integer, nullable=False, index=True)

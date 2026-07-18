@@ -94,6 +94,45 @@ async def test_postgres_alembic_upgrade_head_succeeds_against_empty_database():
                     "source_order_id",
                     "source_order_no",
                 }
+
+                vehicle_status_column = await conn.execute(
+                    text(
+                        """
+                        SELECT column_name
+                        FROM information_schema.columns
+                        WHERE table_schema = 'public'
+                          AND table_name = 'vehicles'
+                          AND column_name = 'status'
+                        """
+                    )
+                )
+                assert vehicle_status_column.first() is None
+
+                vehicle_type_table = await conn.execute(
+                    text(
+                        """
+                        SELECT table_name
+                        FROM information_schema.tables
+                        WHERE table_schema = 'public'
+                          AND table_name = 'vehicle_type_definitions'
+                        """
+                    )
+                )
+                assert vehicle_type_table.scalar_one() == "vehicle_type_definitions"
+
+                vehicle_type_policy = await conn.execute(
+                    text(
+                        """
+                        SELECT policyname
+                        FROM pg_policies
+                        WHERE schemaname = 'public'
+                          AND tablename = 'vehicle_type_definitions'
+                        """
+                    )
+                )
+                assert vehicle_type_policy.scalar_one() == (
+                    "vehicle_type_definitions_tenant_isolation"
+                )
         finally:
             await test_engine.dispose()
     finally:

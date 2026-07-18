@@ -157,13 +157,10 @@ class DashboardService:
                     func.sum(
                         case(
                             (
-                                and_(
-                                    Vehicle.status == "在售",
-                                    or_(
-                                        Vehicle.image_url.is_(None),
-                                        Vehicle.cost_price.is_(None),
-                                        Vehicle.sale_price.is_(None),
-                                    ),
+                                or_(
+                                    Vehicle.image_url.is_(None),
+                                    Vehicle.cost_price.is_(None),
+                                    Vehicle.sale_price.is_(None),
                                 ),
                                 1,
                             ),
@@ -409,7 +406,6 @@ class DashboardService:
             .outerjoin(stock_totals, stock_totals.c.vehicle_id == Vehicle.id)
             .where(
                 Vehicle.owner_user_id == self.owner_user_id,
-                Vehicle.status == "在售",
                 or_(total_stock_expr == 0, and_(total_stock_expr > 0, total_stock_expr <= Vehicle.stock_warning)),
             )
             .order_by(

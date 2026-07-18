@@ -27,7 +27,6 @@ async def _add_vehicle_unit(
         vehicle_category="三轮车",
         vehicle_type="三开",
         battery_spec="60V45Ah",
-        status="在售",
     )
     db_session.add(vehicle)
     await db_session.flush()

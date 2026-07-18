@@ -2,7 +2,7 @@ import type {
   VehicleFilters,
   VehicleListResponse,
   Vehicle,
-  VehicleTypeOrderItem,
+  VehicleTypeDefinition,
   VehicleSkuStocktakePayload,
   VehicleUnitTransferPayload,
   StockStats,
@@ -36,7 +36,6 @@ export async function fetchVehicles(
   if (typeof filters.product_type === "string" && filters.product_type) {
     params.product_type = filters.product_type;
   }
-  if (filters.status && filters.status !== "全部") params.status = filters.status;
   if (filters.vehicle_category && filters.vehicle_category !== "全部")
     params.vehicle_category = filters.vehicle_category;
   if (filters.vehicle_type && filters.vehicle_type !== "全部")
@@ -136,15 +135,32 @@ export async function fetchBrands(productType?: string): Promise<string[]> {
   return res.data;
 }
 
-export async function fetchVehicleTypeOrders(): Promise<VehicleTypeOrderItem[]> {
-  const res = await apiClient.get<VehicleTypeOrderItem[]>(`${BASE}/type-orders`);
+export async function fetchVehicleTypes(): Promise<VehicleTypeDefinition[]> {
+  const res = await apiClient.get<VehicleTypeDefinition[]>("/api/v1/vehicle-types");
   return res.data;
 }
 
-export async function updateVehicleTypeOrders(
-  items: Array<Pick<VehicleTypeOrderItem, "key" | "sort_order">>
-): Promise<VehicleTypeOrderItem[]> {
-  const res = await apiClient.put<VehicleTypeOrderItem[]>(`${BASE}/type-orders`, items);
+export async function createVehicleType(name: string): Promise<VehicleTypeDefinition> {
+  const res = await apiClient.post<VehicleTypeDefinition>("/api/v1/vehicle-types", { name });
+  return res.data;
+}
+
+export async function updateVehicleType(
+  id: string,
+  name: string
+): Promise<VehicleTypeDefinition> {
+  const res = await apiClient.put<VehicleTypeDefinition>(`/api/v1/vehicle-types/${id}`, { name });
+  return res.data;
+}
+
+export async function deleteVehicleType(id: string): Promise<void> {
+  await apiClient.delete(`/api/v1/vehicle-types/${id}`);
+}
+
+export async function reorderVehicleTypes(
+  items: Array<Pick<VehicleTypeDefinition, "id" | "sort_order">>
+): Promise<VehicleTypeDefinition[]> {
+  const res = await apiClient.put<VehicleTypeDefinition[]>("/api/v1/vehicle-types/reorder", items);
   return res.data;
 }
 

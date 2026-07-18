@@ -7,8 +7,6 @@ import type { VehicleFilters, VehicleType } from "@/features/catalog/inventory/t
 import {
   PRODUCT_TYPES,
   VEHICLE_CATEGORIES,
-  VEHICLE_STATUSES,
-  VEHICLE_TYPES,
   getProductTypeLabel,
 } from "@/features/catalog/inventory/types/vehicle";
 
@@ -24,7 +22,7 @@ export function FilterBar({
   filters,
   onChange,
   onReset,
-  vehicleTypes = VEHICLE_TYPES,
+  vehicleTypes = [],
   hideProductTypeFilter = false,
 }: FilterBarProps) {
   return (
@@ -42,12 +40,6 @@ export function FilterBar({
           })}
         />
       )}
-      <CustomSelect
-        label="商品状态"
-        value={filters.status}
-        options={["全部", ...VEHICLE_STATUSES]}
-        onChange={(v) => onChange({ status: v })}
-      />
       {filters.product_type === "整车" && (
         <CustomSelect
           label="车型大类"

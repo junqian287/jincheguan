@@ -10,12 +10,12 @@ from sqlalchemy.orm import selectinload
 from app.shared.web.exceptions import BadRequestError, NotFoundError
 from app.modules.procurement.domain.stock_in import StockInOrderItem, VehicleUnit
 from app.modules.identity.domain.user import User
-from app.modules.catalog.domain.vehicle import Vehicle, VehicleSKU, VehicleTypeOrder
+from app.modules.catalog.domain.vehicle import Vehicle, VehicleSKU
 from app.modules.catalog.application.brand_service import BrandService
 from app.modules.catalog.application.color_group_service import ColorGroupService
+from app.modules.catalog.application.vehicle_type_service import VehicleTypeService
 from app.modules.catalog.contracts.color_group import ColorGroupUpsert
 from app.modules.catalog.contracts.vehicle import (
-    VEHICLE_TYPE_OPTIONS,
     StockStatsOut,
     VehicleCreate,
     VehicleListResponse,
@@ -25,8 +25,6 @@ from app.modules.catalog.contracts.vehicle import (
     VehicleUnitRecordOut,
     VehicleUnitTransferInput,
     VehicleUnitsOut,
-    VehicleTypeOrderItem,
-    VehicleTypeOrderUpdateItem,
     VehicleUpdate,
 )
 from app.modules.admin.application.company_settings_service import CompanySettingsService
@@ -40,7 +38,6 @@ from app.modules.inventory.application.stock_balance_service import (
 from app.modules.inventory.application.warehouse_service import resolve_warehouse_name
 
 StockFilter = Literal["全部", "库存正常", "低库存", "缺货"]
-StatusFilter = Literal["全部", "在售", "停售"]
 ProductTypeFilter = Literal["全部", "整车", "电池", "配件"]
 
 
@@ -70,7 +67,6 @@ class VehicleService:
         self,
         brand: str | None = None,
         product_type: ProductTypeFilter = "整车",
-        status: StatusFilter = "全部",
         vehicle_category: str | None = None,
         vehicle_type: str | None = None,
         stock_status: StockFilter = "全部",
@@ -97,8 +93,6 @@ class VehicleService:
             base_stmt = base_stmt.where(Vehicle.brand == brand)
         if product_type != "全部":
             base_stmt = base_stmt.where(Vehicle.product_type == product_type)
-        if status != "全部":
-            base_stmt = base_stmt.where(Vehicle.status == status)
         if vehicle_category and vehicle_category != "全部":
             base_stmt = base_stmt.where(Vehicle.vehicle_category == vehicle_category)
         if vehicle_type and vehicle_type != "全部":
@@ -502,6 +496,9 @@ class VehicleService:
         product_fields["brand"] = await self._brand_service().ensure_active_brand(
             product_fields["brand"]
         )
+        product_fields["vehicle_type"] = await self._resolve_vehicle_type(
+            product_fields
+        )
         model_name_normalized = self._normalize_model_name_key(product_fields["model_name"])
         if product_fields["product_type"] == "整车":
             await self._ensure_vehicle_model_name_unique(model_name_normalized)
@@ -537,7 +534,6 @@ class VehicleService:
             sale_price=data.sale_price,
             wholesale_price=data.wholesale_price,
             image_url=self._normalize_asset_reference(data.image_url),
-            status=data.status,
         )
         self.db.add(vehicle)
         try:
@@ -635,6 +631,9 @@ class VehicleService:
         prepared_fields["brand"] = await self._brand_service().ensure_active_brand(
             prepared_fields["brand"]
         )
+        prepared_fields["vehicle_type"] = await self._resolve_vehicle_type(
+            prepared_fields
+        )
         model_name_normalized = self._normalize_model_name_key(prepared_fields["model_name"])
         if prepared_fields["product_type"] == "整车":
             await self._ensure_vehicle_model_name_unique(
@@ -691,9 +690,6 @@ class VehicleService:
             vehicle.stock_warning = data.stock_warning
         if data.image_url is not None:
             vehicle.image_url = self._normalize_asset_reference(data.image_url)
-        if data.status is not None:
-            vehicle.status = data.status
-
         if sku_payloads is not None:
             for sku in list(vehicle.skus):
                 await self.db.delete(sku)
@@ -790,68 +786,6 @@ class VehicleService:
         brands = await self._brand_service().list_brands(status="启用")
         return [brand.name for brand in brands]
 
-    async def list_vehicle_type_orders(self) -> list[VehicleTypeOrderItem]:
-        await self._ensure_vehicle_type_orders()
-        result = await self.db.execute(
-            select(VehicleTypeOrder)
-            .where(VehicleTypeOrder.owner_user_id == self.current_user.id)
-            .order_by(VehicleTypeOrder.sort_order, VehicleTypeOrder.key)
-        )
-        rows = list(result.scalars().all())
-        return [
-            VehicleTypeOrderItem(
-                key=row.key,
-                label=row.label,
-                sort_order=row.sort_order,
-            )
-            for row in rows
-        ]
-
-    async def update_vehicle_type_orders(
-        self, items: list[VehicleTypeOrderUpdateItem]
-    ) -> list[VehicleTypeOrderItem]:
-        await self._ensure_vehicle_type_orders()
-
-        payload_by_key = {item.key: item.sort_order for item in items}
-        if set(payload_by_key) != set(VEHICLE_TYPE_OPTIONS):
-            raise ValueError("车型分类顺序配置不完整")
-
-        result = await self.db.execute(
-            select(VehicleTypeOrder).where(
-                VehicleTypeOrder.owner_user_id == self.current_user.id
-            )
-        )
-        rows = {row.key: row for row in result.scalars().all()}
-        for key, sort_order in payload_by_key.items():
-            rows[key].sort_order = sort_order
-
-        await self.db.flush()
-        return await self.list_vehicle_type_orders()
-
-    async def _ensure_vehicle_type_orders(self) -> None:
-        result = await self.db.execute(
-            select(VehicleTypeOrder).where(
-                VehicleTypeOrder.owner_user_id == self.current_user.id
-            )
-        )
-        rows = {row.key: row for row in result.scalars().all()}
-        changed = False
-
-        for index, key in enumerate(VEHICLE_TYPE_OPTIONS):
-            if key not in rows:
-                self.db.add(
-                    VehicleTypeOrder(
-                        owner_user_id=self.current_user.id,
-                        key=key,
-                        label=key,
-                        sort_order=index,
-                    )
-                )
-                changed = True
-
-        if changed:
-            await self.db.flush()
-
     async def _get_or_404(self, vehicle_id: uuid.UUID) -> Vehicle:
         result = await self.db.execute(
             select(Vehicle)
@@ -880,6 +814,8 @@ class VehicleService:
                 raise BadRequestError("请选择车辆大类")
             if vehicle_category == "三轮车" and not vehicle_type:
                 raise BadRequestError("三轮车请选择车型分类")
+            if vehicle_category == "两轮车":
+                vehicle_type = None
             compatible_model = None
         elif product_type == "电池":
             if not battery_spec:
@@ -1105,6 +1041,19 @@ class VehicleService:
 
     def _brand_service(self) -> BrandService:
         return BrandService(self.db, self.current_user)
+
+    def _vehicle_type_service(self) -> VehicleTypeService:
+        return VehicleTypeService(self.db, self.current_user)
+
+    async def _resolve_vehicle_type(self, product_fields: dict) -> str | None:
+        if (
+            product_fields["product_type"] != "整车"
+            or product_fields["vehicle_category"] != "三轮车"
+        ):
+            return None
+        return await self._vehicle_type_service().ensure_vehicle_type(
+            product_fields.get("vehicle_type")
+        )
 
     def _color_group_service(self) -> ColorGroupService:
         return ColorGroupService(self.db, self.current_user)

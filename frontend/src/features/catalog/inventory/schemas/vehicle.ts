@@ -23,10 +23,7 @@ export const vehicleFormSchema = z
     compatible_model: z.string().max(100).optional().or(z.literal("")),
     vehicle_category: z.enum(["两轮车", "三轮车"]).nullable().optional(),
     // 三轮车必填，两轮车可为空
-    vehicle_type: z
-      .enum(["休闲", "三开", "半棚", "全棚"])
-      .nullable()
-      .optional(),
+    vehicle_type: z.string().max(20).nullable().optional(),
     motor_power: z.union([z.string(), z.number()]).optional().nullable(),
     battery_spec: z.string().max(50).optional().or(z.literal("")),
     // 价格（车型级别）
@@ -34,7 +31,6 @@ export const vehicleFormSchema = z
     sale_price: z.union([z.string(), z.number()]).optional().nullable(),
     wholesale_price: z.union([z.string(), z.number()]).optional().nullable(),
     image_url: z.string().optional().nullable().or(z.literal("")),
-    status: z.enum(["在售", "停售"]),
     skus: z.array(skuFormSchema).default([]),
   })
   .superRefine((data, ctx) => {

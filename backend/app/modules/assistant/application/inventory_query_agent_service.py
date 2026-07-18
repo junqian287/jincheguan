@@ -25,7 +25,6 @@ class InventorySkuSummary:
 class InventoryVehicleSummary:
     brand: str
     model_name: str
-    status: str
     total_stock: int
     skus: list[InventorySkuSummary]
 
@@ -106,17 +105,14 @@ class InventoryQueryAgentService:
             sku_text = _format_sku_breakdown(item.skus)
             if sku_text:
                 lines.append(f"明细：{sku_text}。")
-            if item.status != "在售":
-                lines.append(f"注意：这个车型当前状态是“{item.status}”。")
             return "\n".join(lines)
 
         visible_summaries = summaries[:8]
         lines = [f"找到 {len(matches)} 个可能车型，先不替你选择，当前候选库存如下："]
         for index, item in enumerate(visible_summaries, start=1):
-            status_suffix = "" if item.status == "在售" else f"（{item.status}）"
             sku_text = _format_sku_breakdown(item.skus)
             detail = f"（{sku_text}）" if sku_text else ""
-            lines.append(f"{index}. {item.model_name}{status_suffix}：{item.total_stock} 辆{detail}")
+            lines.append(f"{index}. {item.model_name}：{item.total_stock} 辆{detail}")
         if len(summaries) > len(visible_summaries):
             lines.append(f"还有 {len(summaries) - len(visible_summaries)} 个匹配车型未展开，可以把车型名说得更完整一点。")
         lines.append("请确认具体车型后，我再按单一车型查询。")
@@ -325,7 +321,6 @@ def _build_vehicle_summary(vehicle: Vehicle, *, color_filter: str | None) -> Inv
     return InventoryVehicleSummary(
         brand=vehicle.brand,
         model_name=vehicle.model_name,
-        status=vehicle.status,
         total_stock=sum(sku.stock for sku in skus),
         skus=skus,
     )
@@ -411,8 +406,6 @@ def _format_available_frame_numbers_answer(
         else:
             lines.append("当前没有可销售车架号。")
         lines.extend(f"- {line}" for line in stock_without_units[:5])
-        if item.status != "在售":
-            lines.append(f"注意：这个车型当前状态是“{item.status}”。")
         return "\n".join(lines)
 
     lines = [f"找到 {len(matches)} 个相关车型，当前合计 {total_stock} 辆。"]

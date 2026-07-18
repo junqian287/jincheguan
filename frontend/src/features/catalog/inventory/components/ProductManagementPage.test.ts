@@ -21,6 +21,15 @@ const filterBarPath = join(
   "components",
   "FilterBar.tsx"
 );
+const vehicleTypeDialogPath = join(
+  process.cwd(),
+  "src",
+  "features",
+  "catalog",
+  "inventory",
+  "components",
+  "VehicleTypeOrderDialog.tsx"
+);
 
 const appRoot = join(process.cwd(), "src", "app", "(app)", "inventory");
 
@@ -55,10 +64,10 @@ test("product management routes no longer pass visible page titles", () => {
   }
 });
 
-test("product management keeps create and sort actions after removing the title row", () => {
+test("product management keeps create and vehicle type management actions after removing the title row", () => {
   const source = readFileSync(componentPath, "utf8");
 
-  assert.match(source, /车型分类排序/);
+  assert.match(source, /车型分类管理/);
   assert.match(source, /\{addButtonLabel\}/);
   assert.match(source, /handleAddNew/);
 });
@@ -68,4 +77,16 @@ test("vehicle product route uses model wording for the create action", () => {
 
   assert.match(source, /addButtonLabel="新建车型"/);
   assert.equal(source.includes('addButtonLabel="新增整车"'), false);
+});
+
+test("vehicle type management supports create rename delete and reorder", () => {
+  const source = readFileSync(vehicleTypeDialogPath, "utf8");
+
+  assert.match(source, /useCreateVehicleType/);
+  assert.match(source, /useUpdateVehicleType/);
+  assert.match(source, /useDeleteVehicleType/);
+  assert.match(source, /useReorderVehicleTypes/);
+  assert.match(source, /新建分类/);
+  assert.match(source, /修改分类名称/);
+  assert.match(source, /删除分类/);
 });

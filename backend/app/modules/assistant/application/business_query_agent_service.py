@@ -977,7 +977,6 @@ class BusinessQueryAgentService:
         if "missing_profile" in scopes:
             all_response = await VehicleService(self.db, self.current_user).list_vehicles(
                 product_type="整车",
-                status="在售",
                 search=normalized_query,
                 limit=100,
             )

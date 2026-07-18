@@ -15,7 +15,6 @@ async def create_vehicle_with_sku(client: AsyncClient):
         "cost_price": 2800,
         "sale_price": 3599,
         "wholesale_price": 3180,
-        "status": "在售",
         "skus": [{"color": "白色"}],
     }
     res = await client.post("/api/v1/vehicles", json=await with_color_group(client, payload))

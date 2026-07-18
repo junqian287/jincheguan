@@ -35,7 +35,6 @@ def _add_vehicle_with_sku(
             model_name=model_name,
             model_name_normalized=" ".join(model_name.strip().split()).casefold(),
             vehicle_category=vehicle_category,
-            status="在售",
             cost_price=3200,
         )
     )

@@ -30,7 +30,8 @@ from app.modules.admin.domain.navigation import NavigationItemOrder
 from app.modules.audit.application.audit_log_service import log_audit_event
 from app.modules.audit.domain.audit_log import AuditLog
 from app.modules.catalog.domain.color_group import ColorGroup
-from app.modules.catalog.domain.vehicle import Vehicle, VehicleTypeOrder
+from app.modules.catalog.domain.vehicle import Vehicle
+from app.modules.catalog.domain.vehicle_type_definition import VehicleTypeDefinition
 from app.modules.finance.domain.account import Account
 from app.modules.finance.domain.finance import FinancialRecord
 from app.modules.identity.application.auth_providers import (
@@ -556,7 +557,7 @@ class PlatformService:
         for model in (
             IdempotencyRequest,
             NavigationItemOrder,
-            VehicleTypeOrder,
+            VehicleTypeDefinition,
             Warehouse,
             CompanySettings,
             CompanyAccess,

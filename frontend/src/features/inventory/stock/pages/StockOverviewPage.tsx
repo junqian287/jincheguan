@@ -17,6 +17,7 @@ import { VehicleUnitsModal } from "@/features/inventory/stock/components";
 import {
   useVehicles,
   useBrands,
+  useVehicleTypes,
 } from "@/features/catalog/inventory/hooks/useVehicles";
 import type {
   Vehicle,
@@ -25,7 +26,6 @@ import type {
 import {
   VEHICLE_CATEGORIES,
   PRODUCT_TYPES,
-  VEHICLE_TYPES,
   STOCK_STATUSES,
   getProductTypeLabel,
   getTotalStock,
@@ -41,11 +41,11 @@ const PRIORITY_BRAND = "金彭";
 const PRODUCT_TYPE_ORDER = ["整车", "电池", "配件"];
 const CATEGORY_ORDER = ["三轮车", "两轮车"];
 
-function getVehicleTypeSortOrder(vehicle: Vehicle) {
+function getVehicleTypeSortOrder(vehicle: Vehicle, vehicleTypes: string[]) {
   if (vehicle.vehicle_category !== "三轮车") return -1;
-  if (!vehicle.vehicle_type) return VEHICLE_TYPES.length;
-  const index = VEHICLE_TYPES.indexOf(vehicle.vehicle_type);
-  return index === -1 ? VEHICLE_TYPES.length : index;
+  if (!vehicle.vehicle_type) return vehicleTypes.length;
+  const index = vehicleTypes.indexOf(vehicle.vehicle_type);
+  return index === -1 ? vehicleTypes.length : index;
 }
 
 function StockStatusHelp() {
@@ -125,7 +125,6 @@ function HelpRow({
 
 const DEFAULT_FILTERS: VehicleFilters = {
   product_type: "全部",
-  status: "全部",
   vehicle_category: "全部",
   vehicle_type: "全部",
   stock_status: "全部",
@@ -139,6 +138,11 @@ export default function StockPage() {
   const [selectedVehicle, setSelectedVehicle] = useState<Vehicle | null>(null);
 
   const { data: brandsData = [] } = useBrands(filters.product_type ?? "全部");
+  const { data: vehicleTypeDefinitions = [] } = useVehicleTypes();
+  const vehicleTypes = useMemo(
+    () => vehicleTypeDefinitions.map((item) => item.name),
+    [vehicleTypeDefinitions]
+  );
 
   const queryFilters = {
     ...filters,
@@ -185,8 +189,8 @@ export default function StockPage() {
           return leftCategoryOrder - rightCategoryOrder;
         }
 
-        const leftTypeOrder = getVehicleTypeSortOrder(left);
-        const rightTypeOrder = getVehicleTypeSortOrder(right);
+        const leftTypeOrder = getVehicleTypeSortOrder(left, vehicleTypes);
+        const rightTypeOrder = getVehicleTypeSortOrder(right, vehicleTypes);
         if (leftTypeOrder !== rightTypeOrder) {
           return leftTypeOrder - rightTypeOrder;
         }
@@ -194,7 +198,7 @@ export default function StockPage() {
 
       return left.model_name.localeCompare(right.model_name, "zh-CN");
     });
-  }, [vehicles]);
+  }, [vehicleTypes, vehicles]);
 
   const totalFiltered = sortedVehicles.length;
   const totalPages = Math.max(1, Math.ceil(totalFiltered / PAGE_SIZE));
@@ -257,7 +261,7 @@ export default function StockPage() {
                 <FilterSelect
                   label="子类型"
                   value={filters.vehicle_type}
-                  options={["全部", ...VEHICLE_TYPES]}
+                  options={["全部", ...vehicleTypes]}
                   onChange={(v) => {
                     setFilters((f) => ({ ...f, vehicle_type: v }));
                     setPage(0);

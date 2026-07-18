@@ -1,7 +1,7 @@
 import uuid
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.shared.db.database import get_db
@@ -14,13 +14,10 @@ from app.modules.catalog.contracts.vehicle import (
     VehicleUnitLookupOut,
     VehicleUnitTransferInput,
     VehicleUnitsOut,
-    VehicleTypeOrderItem,
-    VehicleTypeOrderUpdateItem,
     VehicleUpdate,
 )
 from app.modules.catalog.application.vehicle_service import (
     ProductTypeFilter,
-    StatusFilter,
     StockFilter,
     VehicleService,
 )
@@ -64,7 +61,6 @@ async def list_vehicles(
     service: ServiceDep,
     brand: str | None = Query(None, description="品牌，传 '全部' 或留空表示不过滤"),
     product_type: ProductTypeFilter = Query("整车", description="商品类型：整车/电池/配件"),
-    status: StatusFilter = Query("全部"),
     vehicle_category: str | None = Query(None, description="车辆大类：两轮车/三轮车"),
     vehicle_type: str | None = Query(None),
     stock_status: StockFilter = Query("全部"),
@@ -75,7 +71,6 @@ async def list_vehicles(
     return await service.list_vehicles(
         brand=brand,
         product_type=product_type,
-        status=status,
         vehicle_category=vehicle_category,
         vehicle_type=vehicle_type,
         stock_status=stock_status,
@@ -96,11 +91,6 @@ async def list_brands(
     product_type: ProductTypeFilter = Query("整车", description="商品类型：整车/电池/配件"),
 ) -> list[str]:
     return await service.list_brands(product_type=product_type)
-
-
-@router.get("/type-orders", response_model=list[VehicleTypeOrderItem])
-async def list_vehicle_type_orders(service: ServiceDep) -> list[VehicleTypeOrderItem]:
-    return await service.list_vehicle_type_orders()
 
 
 @router.get("/units/by-frame", response_model=VehicleUnitLookupOut)
@@ -132,16 +122,6 @@ async def stocktake_vehicle_sku(
     service: ServiceDep,
 ) -> VehicleUnitsOut:
     return await service.stocktake_vehicle_sku(vehicle_id, data)
-
-
-@router.put("/type-orders", response_model=list[VehicleTypeOrderItem])
-async def update_vehicle_type_orders(
-    data: list[VehicleTypeOrderUpdateItem], service: ServiceDep
-) -> list[VehicleTypeOrderItem]:
-    try:
-        return await service.update_vehicle_type_orders(data)
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 @router.get("/{vehicle_id}", response_model=VehicleOut)

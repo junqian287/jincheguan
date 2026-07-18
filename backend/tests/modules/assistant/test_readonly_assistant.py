@@ -96,7 +96,6 @@ async def test_assistant_inventory_query_remains_available(
         vehicle_category="三轮车",
         vehicle_type="三开",
         battery_spec="60V45Ah",
-        status="在售",
     )
     db_session.add(vehicle)
     await db_session.flush()
@@ -130,7 +129,6 @@ async def test_assistant_inventory_query_understands_colloquial_model_name(
         vehicle_category="三轮车",
         vehicle_type="三开",
         battery_spec="60V45Ah",
-        status="在售",
     )
     db_session.add(vehicle)
     await db_session.flush()
@@ -164,7 +162,6 @@ async def test_assistant_inventory_query_understands_store_availability_question
         vehicle_category="三轮车",
         vehicle_type="三开",
         battery_spec="60V45Ah",
-        status="在售",
     )
     db_session.add(vehicle)
     await db_session.flush()
@@ -198,7 +195,6 @@ async def test_assistant_inventory_query_uses_catalog_subject_for_availability_p
         vehicle_category="三轮车",
         vehicle_type="三开",
         battery_spec="60V45Ah",
-        status="在售",
     )
     db_session.add(vehicle)
     await db_session.flush()
@@ -232,7 +228,6 @@ async def test_assistant_inventory_query_asks_to_confirm_ambiguous_model_name(
         vehicle_category="三轮车",
         vehicle_type="三开",
         battery_spec="60V45Ah",
-        status="在售",
     )
     plus = Vehicle(
         owner_user_id=OWNER_USER_ID,
@@ -243,7 +238,6 @@ async def test_assistant_inventory_query_asks_to_confirm_ambiguous_model_name(
         vehicle_category="三轮车",
         vehicle_type="三开",
         battery_spec="60V52Ah",
-        status="在售",
     )
     db_session.add_all([pro, plus])
     await db_session.flush()
@@ -282,7 +276,6 @@ async def test_assistant_inventory_query_does_not_continue_after_ambiguous_candi
         vehicle_category="三轮车",
         vehicle_type="三开",
         battery_spec="60V45Ah",
-        status="在售",
     )
     plus = Vehicle(
         owner_user_id=OWNER_USER_ID,
@@ -293,7 +286,6 @@ async def test_assistant_inventory_query_does_not_continue_after_ambiguous_candi
         vehicle_category="三轮车",
         vehicle_type="三开",
         battery_spec="60V52Ah",
-        status="在售",
     )
     db_session.add_all([pro, plus])
     await db_session.flush()
@@ -494,7 +486,6 @@ async def _create_vehicle_with_available_unit(
         vehicle_category="三轮车",
         vehicle_type="三开",
         battery_spec="60V45Ah",
-        status="在售",
     )
     db_session.add(vehicle)
     await db_session.flush()
@@ -540,7 +531,6 @@ async def _create_outbound_vehicle_waiting_for_inspection_return(
         vehicle_category="三轮车",
         vehicle_type="三开",
         battery_spec="60V45Ah",
-        status="在售",
     )
     db_session.add(vehicle)
     await db_session.flush()

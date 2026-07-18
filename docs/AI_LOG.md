@@ -20,6 +20,14 @@
 - 遗留：...
 ```
 
+## 2026-07-18 13:12 +08:00
+
+- 范围：车型分类自定义与商品销售状态移除
+- 做了什么：新增公司级车型分类管理，支持创建、改名、删除和排序；现有分类按公司迁移为可编辑数据，分类改名同步当前车型且不改历史单据快照；移除商品“在售/停售”字段、筛选、标记、仪表盘和 AI 查询依赖；保留两轮车/三轮车及车架号规则。
+- 关键文件：`backend/alembic/versions/0081_customize_vehicle_types_and_remove_sale_status.py`、`backend/app/modules/catalog/`、`frontend/src/features/catalog/inventory/`、`frontend/src/features/mobile/stock-in/pages/MobileStockInPage.tsx`、`docs/PRODUCT_RULES.md`
+- 验证：`cd backend && .venv/bin/pytest -q`（319 passed）；Alembic 迁移测试 3 passed；`cd frontend && npm run lint && npm test && npx tsc --noEmit`（146 passed）；`python3 scripts/generate_docs.py --check` 通过。
+- 遗留：`python3 scripts/check_docs.py` 仍被历史 `docs/AI_LOG.md` 中的旧 `ebike-erp` 文本拦截，本次未改写历史日志；未在登录后的真实页面进行点击验收。
+
 ## 2026-07-04 17:31 +08:00
 
 - 范围：销售出库先选商品后补客户

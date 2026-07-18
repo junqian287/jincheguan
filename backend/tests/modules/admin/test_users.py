@@ -372,7 +372,6 @@ async def test_company_employee_shares_business_data_scope(client: AsyncClient):
         "battery_spec": "60V20Ah",
         "cost_price": 4100,
         "sale_price": 4699,
-        "status": "在售",
         "skus": [{"color": "星夜黑"}],
     }
     vehicle_res = await client.post("/api/v1/vehicles", json=await with_color_group(client, payload))

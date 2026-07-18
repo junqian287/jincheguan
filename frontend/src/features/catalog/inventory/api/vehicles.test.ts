@@ -52,7 +52,6 @@ test("buildVehicleCreatePayload omits blank prices before JSON serialization", (
     sale_price: "",
     wholesale_price: "",
     image_url: "",
-    status: "在售",
     skus: [{ color: "银白" }],
   });
 

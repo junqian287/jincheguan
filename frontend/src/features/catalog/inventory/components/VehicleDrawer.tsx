@@ -12,7 +12,7 @@ import { AccessoryVehiclePickerDialog } from "@/features/catalog/inventory/compo
 import { cn } from "@/shared/lib/utils";
 import { PortalDropdown } from "@/shared/ui";
 import { vehicleFormSchema, type VehicleFormValues } from "@/features/catalog/inventory/schemas/vehicle";
-import { PRODUCT_TYPES, VEHICLE_TYPES, VEHICLE_STATUSES, getProductTypeLabel } from "@/features/catalog/inventory/types/vehicle";
+import { PRODUCT_TYPES, getProductTypeLabel } from "@/features/catalog/inventory/types/vehicle";
 import type { ProductType, Vehicle, VehicleType } from "@/features/catalog/inventory/types/vehicle";
 import { fetchVehicles } from "@/features/catalog/inventory/api/vehicles";
 import type { ColorGroup } from "@/features/catalog/color-groups/types/color-group";
@@ -137,7 +137,7 @@ export function VehicleDrawer({
   open,
   onClose,
   vehicle,
-  vehicleTypes = VEHICLE_TYPES,
+  vehicleTypes = [],
   defaultProductType = "整车",
   lockProductType = false,
 }: VehicleDrawerProps) {
@@ -197,7 +197,6 @@ export function VehicleDrawer({
         sale_price: vehicle.sale_price ?? "",
         wholesale_price: vehicle.wholesale_price ?? "",
         image_url: vehicle.image_url ?? "",
-        status: vehicle.status,
         skus: vehicle.skus.map((s) => ({
           color: s.color ?? "",
         })),
@@ -218,7 +217,6 @@ export function VehicleDrawer({
         sale_price: "",
         wholesale_price: "",
         image_url: "",
-        status: "在售",
         skus: [],
       });
       setCoverPreview(null);
@@ -560,9 +558,9 @@ export function VehicleDrawer({
                             setValue("vehicle_type", null);
                             setValue("motor_power", undefined as unknown as number);
                           }
-                        if (nextType !== "电池") {
-                          setValue("battery_spec", "");
-                        }
+                          if (nextType !== "电池") {
+                            setValue("battery_spec", "");
+                          }
                           if (nextType !== "配件") {
                             setValue("compatible_model", "");
                           }
@@ -574,20 +572,6 @@ export function VehicleDrawer({
                     )}
                   />
                 )}
-              </Field>
-              <Field label="商品状态" error={errors.status?.message}>
-                <Controller
-                  name="status"
-                  control={control}
-                  render={({ field }) => (
-                    <PortalSelect
-                      value={field.value ?? ""}
-                      onChange={field.onChange}
-                      options={VEHICLE_STATUSES}
-                      hasError={!!errors.status}
-                    />
-                  )}
-                />
               </Field>
             </div>
 
@@ -1080,7 +1064,7 @@ function ColorGroupQuickDialog({
                   }}
                   disabled={busy}
                   className={cn("input-ink w-full", busy && "cursor-not-allowed opacity-60")}
-                  placeholder="休闲车颜色组 / 三开颜色组"
+                  placeholder="主推车型颜色组 / 常用车型颜色组"
                 />
               </Field>
             ) : null}

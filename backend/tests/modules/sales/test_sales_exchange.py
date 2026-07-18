@@ -16,7 +16,6 @@ async def test_sales_exchange_meta_uses_lazy_target_options(client):
         "cost_price": 3800,
         "sale_price": 4599,
         "wholesale_price": 4180,
-        "status": "在售",
         "skus": [{"color": "红色"}],
     }
     replacement_vehicle = await client.post("/api/v1/vehicles", json=await with_color_group(client, payload))
@@ -76,7 +75,6 @@ async def test_confirm_sales_exchange_updates_inventory_and_special_status(clien
         "cost_price": 3900,
         "sale_price": 4699,
         "wholesale_price": 4280,
-        "status": "在售",
         "skus": [{"color": "蓝色"}],
     }
     replacement_vehicle = await client.post("/api/v1/vehicles", json=await with_color_group(client, payload))
@@ -166,7 +164,6 @@ async def test_sales_exchange_rejects_frames_from_other_source_order(client):
         "cost_price": 4000,
         "sale_price": 4799,
         "wholesale_price": 4380,
-        "status": "在售",
         "skus": [{"color": "白色"}],
     }
     replacement_vehicle = await client.post("/api/v1/vehicles", json=await with_color_group(client, payload))
