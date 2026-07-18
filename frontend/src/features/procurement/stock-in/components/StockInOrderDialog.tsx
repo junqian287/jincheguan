@@ -36,12 +36,17 @@ import { useBrands } from "@/features/catalog/inventory/hooks/useVehicles";
 import { buildWarehouseOptions, pickWarehouseName } from "@/features/inventory/warehouses/lib/warehouse-options";
 import { applyCurrentHandlerName } from "@/shared/orders/handlerName";
 import { cn, formatPrice } from "@/shared/lib/utils";
+import {
+  formatProcurementQuantity,
+  getProductVariantLabel,
+} from "@/features/procurement/lib/product-presentation";
 import type {
   StockInMeta,
   StockInOrderDetail,
   StockInOrderItemInput,
   StockInOrderStatus,
   StockInProductOption,
+  StockInProductType,
   StockInVehicleOption,
   StockInVinOcrResult,
 } from "@/features/procurement/stock-in/types/stock-in";
@@ -50,6 +55,7 @@ type DialogMode = "create" | "edit" | "view";
 
 interface DraftRow {
   tempId: string;
+  product_type: StockInProductType | "";
   selected_brand: string;
   vehicle_id: string;
   selected_color: string;
@@ -100,6 +106,7 @@ const DEFAULT_HANDLER = "";
 function makeRow(overrides?: Partial<DraftRow>): DraftRow {
   return {
     tempId: Math.random().toString(36).slice(2, 10),
+    product_type: "",
     selected_brand: "",
     vehicle_id: "",
     selected_color: "",
@@ -144,10 +151,6 @@ function getAllowedFrameNumberLengths(vehicleCategory: string | null | undefined
   if (vehicleCategory === "三轮车") return [17];
   if (vehicleCategory === "两轮车") return [15, 17];
   return null;
-}
-
-function requiresFrameNumberTracking(vehicleCategory: string | null | undefined) {
-  return vehicleCategory === "三轮车" || vehicleCategory === "两轮车";
 }
 
 function formatFrameNumberLengthLabel(lengths: number[] | null) {
@@ -243,6 +246,7 @@ function mapOrderToForm(order: StockInOrderDetail | null, meta: StockInMeta | un
       order.items.length > 0
         ? order.items.map((item) =>
             makeRow({
+              product_type: item.product_type,
               selected_brand: item.brand,
               vehicle_id: item.vehicle_id,
               selected_color: item.sku_color ?? "",
@@ -263,6 +267,7 @@ function getFingerprint(form: FormState) {
     handler_name: form.handler_name.trim(),
     warehouse_name: form.warehouse_name.trim(),
     items: form.items.map((row) => ({
+      product_type: row.product_type,
       selected_brand: row.selected_brand,
       vehicle_id: row.vehicle_id,
       selected_color: row.selected_color,
@@ -418,9 +423,12 @@ export function StockInOrderDialog({
           label: product.model_name,
           brand: product.brand,
           model_name: product.model_name,
+          product_type: product.product_type,
+          requires_frame_tracking: product.requires_frame_tracking,
           vehicle_category: product.vehicle_category,
           vehicle_type: product.vehicle_type,
           battery_spec: product.battery_spec,
+          compatible_model: product.compatible_model,
           default_unit_cost: product.default_unit_cost,
           available: product.available,
           unavailable_reason: product.unavailable_reason,
@@ -437,9 +445,12 @@ export function StockInOrderDialog({
           label: product.model_name,
           brand: product.brand,
           model_name: product.model_name,
+          product_type: product.product_type,
+          requires_frame_tracking: product.requires_frame_tracking,
           vehicle_category: product.vehicle_category,
           vehicle_type: product.vehicle_type,
           battery_spec: product.battery_spec,
+          compatible_model: product.compatible_model,
           default_unit_cost: product.default_unit_cost,
           available: product.available,
           unavailable_reason: product.unavailable_reason,
@@ -516,6 +527,7 @@ export function StockInOrderDialog({
             const quantity = frameNumbers.length > 0 ? frameNumbers.length : manualQuantity;
             return {
               sku_id: row.sku_id || null,
+              product_type: row.product_type || null,
               product_query: product?.model_name ?? vehicle?.model_name ?? null,
               color: row.selected_color || product?.color || null,
               quantity,
@@ -547,7 +559,7 @@ export function StockInOrderDialog({
     value: item.vehicle_id,
     label: `${item.label}${item.available === false ? "（未配置 SKU）" : ""}`,
     disabled: item.available === false,
-    searchText: `${item.brand} ${item.model_name} ${item.vehicle_category} ${item.vehicle_type ?? ""} ${item.battery_spec ?? ""}`,
+    searchText: `${item.product_type} ${item.brand} ${item.model_name} ${item.vehicle_category} ${item.vehicle_type ?? ""} ${item.battery_spec ?? ""} ${item.compatible_model ?? ""}`,
   }));
   const status = order?.status ?? "草稿";
   const dirty = getFingerprint(form) !== initialFingerprint;
@@ -579,10 +591,11 @@ export function StockInOrderDialog({
     const skuOptions = productOptionsByVehicle[vehicleId] ?? [];
     const colorOptions = skuOptions.filter((item) => item.color);
     const noColorSku = skuOptions.find((item) => !item.color);
-    const nextRequiresFrameTracking = requiresFrameNumberTracking(vehicle.vehicle_category);
+    const nextRequiresFrameTracking = vehicle.requires_frame_tracking;
 
     updateRow(tempId, (row) => ({
       ...row,
+      product_type: vehicle.product_type,
       selected_brand: vehicle.brand,
       vehicle_id: vehicleId,
       selected_color: colorOptions.length > 0 ? "" : noColorSku?.color ?? "",
@@ -590,6 +603,20 @@ export function StockInOrderDialog({
       quantity: nextRequiresFrameTracking ? "" : row.quantity,
       unit_cost:
         row.unit_cost || !vehicle.default_unit_cost ? row.unit_cost : vehicle.default_unit_cost,
+    }));
+  }
+
+  function handleSelectProductType(tempId: string, productType: string) {
+    updateRow(tempId, (row) => ({
+      ...row,
+      product_type: productType as StockInProductType,
+      selected_brand: "",
+      vehicle_id: "",
+      selected_color: "",
+      sku_id: "",
+      quantity: "",
+      unit_cost: "",
+      frame_numbers_text: "",
     }));
   }
 
@@ -635,7 +662,7 @@ export function StockInOrderDialog({
   function openFrameEditor(tempId: string) {
     const vehicleId = form.items.find((row) => row.tempId === tempId)?.vehicle_id;
     const vehicle = vehicleId ? vehicleMap[vehicleId] : undefined;
-    if (!requiresFrameNumberTracking(vehicle?.vehicle_category)) return;
+    if (!vehicle?.requires_frame_tracking) return;
     updateRow(tempId, (row) => ({
       ...row,
       frame_numbers_text: formatFrameNumbersForEditor(row.frame_numbers_text),
@@ -747,12 +774,15 @@ export function StockInOrderDialog({
     const items: StockInOrderItemInput[] = cleanedRows.map((row, index) => {
       const vehicle = vehicleMap[row.vehicle_id];
       const skuOptions = productOptionsByVehicle[row.vehicle_id] ?? [];
-      const requiresFrameTracking = requiresFrameNumberTracking(vehicle?.vehicle_category);
+      const requiresFrameTracking = Boolean(vehicle?.requires_frame_tracking);
+      if (!row.product_type) {
+        errors.push(`第 ${index + 1} 行未选择商品类型`);
+      }
       if (!row.vehicle_id) {
         errors.push(`第 ${index + 1} 行未选择商品`);
       }
       if (skuOptions.some((item) => item.color) && !row.sku_id) {
-        errors.push(`第 ${index + 1} 行未选择颜色`);
+        errors.push(`第 ${index + 1} 行未选择规格/款式`);
       }
       if (!row.sku_id) {
         errors.push(`第 ${index + 1} 行商品选择不完整`);
@@ -868,7 +898,7 @@ export function StockInOrderDialog({
     (acc, row) => {
       const vehicle = vehicleMap[row.vehicle_id];
       const quantity = getRowQuantity(row, {
-        requiresFrameTracking: requiresFrameNumberTracking(vehicle?.vehicle_category),
+        requiresFrameTracking: Boolean(vehicle?.requires_frame_tracking),
       });
       const unitCost = parseMoney(row.unit_cost) ?? 0;
       if (row.sku_id && Number.isInteger(quantity) && quantity > 0) {
@@ -886,7 +916,7 @@ export function StockInOrderDialog({
   const frameEditorVehicle = frameEditorRow
     ? vehicleMap[frameEditorRow.vehicle_id] ?? null
     : null;
-  const frameEditorRequiresTracking = requiresFrameNumberTracking(frameEditorVehicle?.vehicle_category);
+  const frameEditorRequiresTracking = Boolean(frameEditorVehicle?.requires_frame_tracking);
   const frameEditorAllowedLengths = getAllowedFrameNumberLengths(frameEditorVehicle?.vehicle_category);
   const frameEditorStats = frameEditorRow
     ? getFrameNumberStats(frameEditorRow.frame_numbers_text, frameEditorAllowedLengths)
@@ -1030,13 +1060,14 @@ export function StockInOrderDialog({
               >
 
                 <div className="min-h-full overflow-x-auto">
-                  <table className="order-line-table w-full min-w-[1080px] table-fixed text-sm">
+                  <table className="order-line-table w-full min-w-[1180px] table-fixed text-sm">
                     <thead>
                       <tr>
-                        <th className="label-caps w-[12%] px-5 py-3 text-left">品牌</th>
-                        <th className="label-caps w-[24%] px-4 py-3 text-left">商品</th>
-                        <th className="label-caps w-[9%] px-4 py-3 text-center">颜色</th>
-                        <th className="label-caps w-[21%] px-4 py-3 text-left">车架号</th>
+                        <th className="label-caps w-[8%] px-4 py-3 text-left">类型</th>
+                        <th className="label-caps w-[11%] px-4 py-3 text-left">品牌</th>
+                        <th className="label-caps w-[21%] px-4 py-3 text-left">商品</th>
+                        <th className="label-caps w-[13%] px-4 py-3 text-center">规格/款式</th>
+                        <th className="label-caps w-[18%] px-4 py-3 text-left">车架号</th>
                         <th className="label-caps w-[8%] px-4 py-3 text-center">数量</th>
                         {canViewCost ? (
                           <>
@@ -1060,7 +1091,8 @@ export function StockInOrderDialog({
                         const rowVehicleCategory = vehicle?.vehicle_category ?? sourceItem?.vehicle_category;
                         const allowedFrameNumberLengths = getAllowedFrameNumberLengths(rowVehicleCategory);
                         const frameNumbers = parseFrameNumbers(row.frame_numbers_text);
-                        const rowRequiresFrameTracking = requiresFrameNumberTracking(rowVehicleCategory);
+                        const rowRequiresFrameTracking =
+                          vehicle?.requires_frame_tracking ?? sourceItem?.requires_frame_tracking ?? false;
                         const quantity = getRowQuantity(row, {
                           fallbackQuantity: sourceItem?.quantity ?? 0,
                           requiresFrameTracking: rowRequiresFrameTracking,
@@ -1080,7 +1112,20 @@ export function StockInOrderDialog({
                               backgroundColor: "var(--color-surface)",
                             }}
                           >
-                            <td className="px-5 py-3 align-middle">
+                            <td className="px-4 py-3 align-middle">
+                              <PortalDropdown
+                                value={row.product_type}
+                                onChange={(value) => handleSelectProductType(row.tempId, value)}
+                                options={(["整车", "电池", "配件"] as StockInProductType[]).map((item) => ({
+                                  value: item,
+                                  label: item,
+                                }))}
+                                placeholder="选择类型"
+                                disabled={readOnly}
+                                className="order-picker-control order-line-control order-line-control-fill rounded-lg"
+                              />
+                            </td>
+                            <td className="px-4 py-3 align-middle">
                               {readOnly ? (
                                 <div className="flex min-h-11 items-center">
                                   <div className="font-medium text-[var(--color-ink)]">{vehicle?.brand ?? sourceItem?.brand ?? "—"}</div>
@@ -1093,6 +1138,7 @@ export function StockInOrderDialog({
                                     options={brandOptions}
                                     placeholder="选择品牌"
                                     className="order-picker-control order-line-control order-line-control-fill rounded-lg"
+                                    disabled={!row.product_type}
                                     picker={{
                                       title: "选择品牌",
                                       searchPlaceholder: "搜索品牌",
@@ -1121,8 +1167,10 @@ export function StockInOrderDialog({
                                     value={row.vehicle_id}
                                     onChange={(value) => handleSelectVehicle(row.tempId, value)}
                                     options={vehicleSelectOptions.filter((item) => {
+                                      const optionVehicle = vehicleMap[item.value];
+                                      if (row.product_type && optionVehicle?.product_type !== row.product_type) return false;
                                       if (!row.selected_brand) return true;
-                                      return vehicleMap[item.value]?.brand === row.selected_brand;
+                                      return optionVehicle?.brand === row.selected_brand;
                                     })}
                                     placeholder="选择入库商品"
                                     className="order-picker-control order-line-control order-line-control-fill rounded-lg"
@@ -1155,13 +1203,13 @@ export function StockInOrderDialog({
                                         },
                                         {
                                           key: "category",
-                                          header: "分类",
-                                          render: (option) => vehicleMap[option.value]?.vehicle_category ?? "—",
+                                          header: "商品类型",
+                                          render: (option) => vehicleMap[option.value]?.product_type ?? "—",
                                         },
                                         {
                                           key: "type",
-                                          header: "细分",
-                                          render: (option) => vehicleMap[option.value]?.vehicle_type ?? "—",
+                                          header: "规格/适配",
+                                          render: (option) => getProductVariantLabel(vehicleMap[option.value] ?? {}),
                                         },
                                       ],
                                     }}
@@ -1172,7 +1220,17 @@ export function StockInOrderDialog({
                             <td className="px-4 py-3 align-middle">
                               {readOnly ? (
                                 <div className="flex min-h-11 items-center justify-center text-sm text-[var(--color-ink)]">
-                                  {sourceItem?.sku_color ?? "—"}
+                                  {getProductVariantLabel({
+                                    product_type: row.product_type || sourceItem?.product_type,
+                                    sku_color: sourceItem?.sku_color,
+                                    color: colorValue,
+                                    battery_spec: vehicle?.battery_spec ?? sourceItem?.battery_spec,
+                                    compatible_model: vehicle?.compatible_model,
+                                  })}
+                                </div>
+                              ) : vehicle && vehicle.product_type !== "整车" ? (
+                                <div className="order-line-control order-line-control-muted px-3 text-[12.5px] text-[var(--color-ink-muted)]">
+                                  {getProductVariantLabel(vehicle)}
                                 </div>
                               ) : (
                                 <div className="flex min-h-11 items-center justify-center">
@@ -1183,10 +1241,10 @@ export function StockInOrderDialog({
                                       options={colorSelectOptions}
                                       placeholder={
                                         productOptionsLoading
-                                          ? "加载颜色中"
+                                          ? "加载款式中"
                                           : colorOptions.length > 0
-                                            ? "选择颜色"
-                                            : "无可选颜色"
+                                            ? "选择规格/款式"
+                                            : "无可选款式"
                                       }
                                       className="order-picker-control order-line-control order-line-control-color"
                                       disabled={!vehicle || productOptionsLoading || colorOptions.length === 0}
@@ -1258,7 +1316,13 @@ export function StockInOrderDialog({
                                         color: "var(--color-ink)",
                                       }}
                                     >
-                                      {quantity > 0 ? `${quantity} 台` : rowRequiresFrameTracking ? "自动" : "—"}
+                                      {quantity > 0
+                                        ? formatProcurementQuantity(quantity, {
+                                            product_type: row.product_type || sourceItem?.product_type,
+                                          })
+                                        : rowRequiresFrameTracking
+                                          ? "自动"
+                                          : "—"}
                                     </div>
                                   ) : (
                                     <input
@@ -1275,7 +1339,7 @@ export function StockInOrderDialog({
                                         inputClassName(readOnly),
                                         "order-quantity-input order-line-control-qty rounded-lg text-center"
                                       )}
-                                      placeholder="台数"
+                                      placeholder="数量"
                                     />
                                   )}
                               </div>
@@ -1339,7 +1403,7 @@ export function StockInOrderDialog({
                           </tr>
                           {!readOnly && row.tempId === form.items[form.items.length - 1]?.tempId ? (
                             <tr>
-                              <td colSpan={canViewCost ? 8 : 6} className="px-4 pb-3 pt-0 text-center">
+                              <td colSpan={canViewCost ? 9 : 7} className="px-4 pb-3 pt-0 text-center">
                                 <button
                                   type="button"
                                   onClick={addRow}

@@ -40,6 +40,24 @@ async def create_battery_product(client: AsyncClient):
     return res.json()
 
 
+async def create_accessory_product(client: AsyncClient):
+    await create_brand(client, "宗申配件")
+    res = await client.post(
+        "/api/v1/vehicles",
+        json={
+            "product_type": "配件",
+            "brand": "宗申配件",
+            "model_name": "先锋前挡风",
+            "compatible_model": "先锋 Pro",
+            "cost_price": 120,
+            "sale_price": 180,
+            "status": "在售",
+        },
+    )
+    assert res.status_code == 201
+    return res.json()
+
+
 async def create_supplier(client: AsyncClient, name: str = "宗申厂家"):
     res = await client.post(
         "/api/v1/counterparties",
@@ -57,7 +75,8 @@ async def create_supplier(client: AsyncClient, name: str = "宗申厂家"):
 @pytest.mark.asyncio
 async def test_purchase_order_meta_uses_lazy_vehicle_and_product_options(client: AsyncClient):
     vehicle = await create_vehicle_with_sku(client)
-    await create_battery_product(client)
+    battery = await create_battery_product(client)
+    accessory = await create_accessory_product(client)
     sku_id = vehicle["skus"][0]["id"]
 
     meta_res = await client.get("/api/v1/purchase-orders/meta")
@@ -69,7 +88,14 @@ async def test_purchase_order_meta_uses_lazy_vehicle_and_product_options(client:
     vehicle_options = vehicle_res.json()
     assert any(item["vehicle_id"] == vehicle["id"] for item in vehicle_options)
     assert all(item["vehicle_category"] is not None for item in vehicle_options)
-    assert not any(item["brand"] == "天能" for item in vehicle_options)
+    battery_option = next(item for item in vehicle_options if item["vehicle_id"] == battery["id"])
+    assert battery_option["product_type"] == "电池"
+    assert battery_option["vehicle_category"] == "电池"
+    assert battery_option["requires_frame_tracking"] is False
+    accessory_option = next(item for item in vehicle_options if item["vehicle_id"] == accessory["id"])
+    assert accessory_option["product_type"] == "配件"
+    assert accessory_option["compatible_model"] == "先锋 Pro"
+    assert accessory_option["requires_frame_tracking"] is False
 
     product_res = await client.get(
         "/api/v1/purchase-orders/product-options",
@@ -84,12 +110,50 @@ async def test_purchase_order_meta_uses_lazy_vehicle_and_product_options(client:
     assert option["label"] == "先锋 Pro · 灰银"
     assert option["brand"] == "宗申"
     assert option["model_name"] == "先锋 Pro"
+    assert option["product_type"] == "整车"
+    assert option["requires_frame_tracking"] is True
     assert option["vehicle_category"] == "三轮车"
     assert option["vehicle_type"] == "全棚"
     assert option["battery_spec"] == "72V32Ah"
     assert option["color"] == "灰银"
     assert option["current_stock"] == 0
     assert float(option["default_unit_cost"]) == 5600
+
+
+@pytest.mark.asyncio
+async def test_confirm_purchase_order_supports_mixed_product_types(client: AsyncClient):
+    vehicle = await create_vehicle_with_sku(client)
+    battery = await create_battery_product(client)
+    accessory = await create_accessory_product(client)
+    await create_supplier(client, name="综合商品供应商")
+
+    res = await client.post(
+        "/api/v1/purchase-orders/confirm",
+        json={
+            "ordered_at": "2026-04-12T09:00:00Z",
+            "supplier_name": "综合商品供应商",
+            "items": [
+                {"sku_id": vehicle["skus"][0]["id"], "quantity": 1, "unit_cost": 5600},
+                {"sku_id": battery["skus"][0]["id"], "quantity": 2, "unit_cost": 800},
+                {"sku_id": accessory["skus"][0]["id"], "quantity": 3, "unit_cost": 120},
+            ],
+        },
+    )
+
+    assert res.status_code == 201
+    body = res.json()
+    assert body["status"] == "已下单"
+    assert body["total_quantity"] == 6
+    assert float(body["total_amount"]) == 7560
+    assert {item["product_type"] for item in body["items"]} == {"整车", "电池", "配件"}
+    assert next(item for item in body["items"] if item["product_type"] == "整车")[
+        "requires_frame_tracking"
+    ] is True
+    assert all(
+        item["requires_frame_tracking"] is False
+        for item in body["items"]
+        if item["product_type"] != "整车"
+    )
 
 
 @pytest.mark.asyncio

@@ -1,4 +1,5 @@
 export type StockInOrderStatus = "草稿" | "待审核" | "已驳回" | "已入库" | "已作废";
+export type StockInProductType = "整车" | "电池" | "配件";
 
 export interface StockInProductOption {
   sku_id: string;
@@ -6,9 +7,12 @@ export interface StockInProductOption {
   label: string;
   brand: string;
   model_name: string;
+  product_type: StockInProductType;
+  requires_frame_tracking: boolean;
   vehicle_category: string;
   vehicle_type: string | null;
   battery_spec: string | null;
+  compatible_model: string | null;
   color: string | null;
   current_stock: number;
   default_unit_cost: string | null;
@@ -21,9 +25,12 @@ export interface StockInVehicleOption {
   label: string;
   brand: string;
   model_name: string;
+  product_type: StockInProductType;
+  requires_frame_tracking: boolean;
   vehicle_category: string;
   vehicle_type: string | null;
   battery_spec: string | null;
+  compatible_model: string | null;
   default_unit_cost: string | null;
   available?: boolean;
   unavailable_reason?: string | null;
@@ -42,6 +49,8 @@ export interface StockInOrderItem {
   sku_id: string;
   vehicle_name: string;
   brand: string;
+  product_type: StockInProductType;
+  requires_frame_tracking: boolean;
   vehicle_category: string;
   vehicle_type: string | null;
   battery_spec: string | null;

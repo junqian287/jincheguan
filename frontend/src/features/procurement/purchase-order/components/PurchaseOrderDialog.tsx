@@ -32,16 +32,19 @@ import {
 import { useBrands } from "@/features/catalog/inventory/hooks/useVehicles";
 import { applyCurrentHandlerName } from "@/shared/orders/handlerName";
 import { cn } from "@/shared/lib/utils";
+import { getProductVariantLabel } from "@/features/procurement/lib/product-presentation";
 import type {
   PurchaseOrderDetail,
   PurchaseOrderItemInput,
   PurchaseOrderMeta,
   PurchaseOrderProductOption,
+  PurchaseOrderProductType,
   PurchaseOrderVehicleOption,
 } from "@/features/procurement/purchase-order/types/purchase-order";
 
 interface DraftRow {
   tempId: string;
+  product_type: PurchaseOrderProductType | "";
   selected_brand: string;
   vehicle_id: string;
   selected_color: string;
@@ -90,6 +93,7 @@ const DEFAULT_HANDLER = "";
 function makeRow(overrides?: Partial<DraftRow>): DraftRow {
   return {
     tempId: Math.random().toString(36).slice(2, 10),
+    product_type: "",
     selected_brand: "",
     vehicle_id: "",
     selected_color: "",
@@ -175,6 +179,7 @@ function mapOrderToForm(order: PurchaseOrderDetail | null, meta: PurchaseOrderMe
       order.items.length > 0
         ? order.items.map((item) =>
             makeRow({
+              product_type: item.product_type,
               selected_brand: item.brand,
               vehicle_id: item.vehicle_id,
               selected_color: item.sku_color ?? "",
@@ -223,7 +228,7 @@ export function PurchaseOrderDialog({
   const canCreateSupplier = hasPermission(user, "counterparties.manage");
   const deferredVehicleQuery = useDeferredValue(vehicleQuery);
   const vehicleSearchTerm = deferredVehicleQuery.trim() || vehiclePickerBrand.trim();
-  const { data: brands = [] } = useBrands("整车");
+  const { data: brands = [] } = useBrands("全部");
 
   useEffect(() => {
     currentHandlerNameRef.current = currentHandlerName;
@@ -296,9 +301,12 @@ export function PurchaseOrderDialog({
           label: product.model_name,
           brand: product.brand,
           model_name: product.model_name,
+          product_type: product.product_type,
+          requires_frame_tracking: product.requires_frame_tracking,
           vehicle_category: product.vehicle_category,
           vehicle_type: product.vehicle_type,
           battery_spec: product.battery_spec,
+          compatible_model: product.compatible_model,
           default_unit_cost: product.default_unit_cost,
         })
       ),
@@ -313,9 +321,12 @@ export function PurchaseOrderDialog({
           label: product.model_name,
           brand: product.brand,
           model_name: product.model_name,
+          product_type: product.product_type,
+          requires_frame_tracking: product.requires_frame_tracking,
           vehicle_category: product.vehicle_category,
           vehicle_type: product.vehicle_type,
           battery_spec: product.battery_spec,
+          compatible_model: product.compatible_model,
           default_unit_cost: product.default_unit_cost,
         })
       ),
@@ -386,6 +397,7 @@ export function PurchaseOrderDialog({
             const vehicle = row.vehicle_id ? vehicleMap[row.vehicle_id] ?? null : null;
             return {
               sku_id: row.sku_id || null,
+              product_type: row.product_type || null,
               product_query: product?.model_name ?? vehicle?.model_name ?? null,
               color: row.selected_color || product?.color || null,
               quantity: parseQuantity(row.quantity),
@@ -419,7 +431,7 @@ export function PurchaseOrderDialog({
       vehicleOptions.map((item) => ({
         value: item.vehicle_id,
         label: item.label,
-        searchText: `${item.brand} ${item.model_name} ${item.vehicle_category} ${item.vehicle_type ?? ""} ${item.battery_spec ?? ""}`,
+        searchText: `${item.product_type} ${item.brand} ${item.model_name} ${item.vehicle_category} ${item.vehicle_type ?? ""} ${item.battery_spec ?? ""} ${item.compatible_model ?? ""}`,
       })),
     [vehicleOptions]
   );
@@ -467,6 +479,7 @@ export function PurchaseOrderDialog({
     const noColorSku = skuOptions.find((item) => !item.color);
     updateRow(tempId, (row) =>
       syncAutoLineTotal(row, {
+        product_type: vehicle.product_type,
         selected_brand: vehicle.brand,
         vehicle_id: vehicleId,
         selected_color: colorOptions.length > 0 ? "" : noColorSku?.color ?? "",
@@ -474,6 +487,19 @@ export function PurchaseOrderDialog({
         unit_cost: row.unit_cost || !vehicle.default_unit_cost ? row.unit_cost : vehicle.default_unit_cost,
       })
     );
+  }
+
+  function handleSelectProductType(tempId: string, productType: string) {
+    updateRow(tempId, (row) => ({
+      ...row,
+      product_type: productType as PurchaseOrderProductType,
+      selected_brand: "",
+      vehicle_id: "",
+      selected_color: "",
+      sku_id: "",
+      unit_cost: "",
+      line_total: "",
+    }));
   }
 
   function handleSelectBrand(tempId: string, brand: string) {
@@ -523,9 +549,10 @@ export function PurchaseOrderDialog({
 
     const items: PurchaseOrderItemInput[] = cleanedRows.map((row, index) => {
       const skuOptions = productOptionsByVehicle[row.vehicle_id] ?? [];
-      if (!row.vehicle_id) errors.push(`第 ${index + 1} 行未选择车型`);
+      if (!row.product_type) errors.push(`第 ${index + 1} 行未选择商品类型`);
+      if (!row.vehicle_id) errors.push(`第 ${index + 1} 行未选择商品`);
       if (skuOptions.some((item) => item.color) && !row.sku_id) {
-        errors.push(`第 ${index + 1} 行未选择颜色`);
+        errors.push(`第 ${index + 1} 行未选择规格/款式`);
       }
       if (!row.sku_id) errors.push(`第 ${index + 1} 行商品选择不完整`);
       const quantity = parseQuantity(row.quantity);
@@ -676,8 +703,9 @@ export function PurchaseOrderDialog({
             <div className="min-h-full overflow-x-auto">
               <table className="order-line-table w-full min-w-[1080px] table-fixed text-sm">
                 <colgroup>
-                  <col className="w-[13%]" />
-                  <col className="w-[25%]" />
+                  <col className="w-[8%]" />
+                  <col className="w-[12%]" />
+                  <col className="w-[22%]" />
                   <col className="w-[10%]" />
                   <col className="w-[9%]" />
                   <col className="w-[10%]" />
@@ -687,9 +715,10 @@ export function PurchaseOrderDialog({
                 </colgroup>
                 <thead>
                   <tr>
+                    <th className="label-caps px-4 py-3 text-left">类型</th>
                     <th className="label-caps px-4 py-3 text-left">品牌</th>
-                    <th className="label-caps px-4 py-3 text-left">车型</th>
-                    <th className="label-caps px-4 py-3 text-left">颜色</th>
+                    <th className="label-caps px-4 py-3 text-left">商品</th>
+                    <th className="label-caps px-4 py-3 text-left">规格/款式</th>
                     <th className="label-caps px-4 py-3 text-center">订购数量</th>
                     <th className="label-caps px-4 py-3 text-center">进价</th>
                     <th className="label-caps px-4 py-3 text-center">金额</th>
@@ -701,16 +730,30 @@ export function PurchaseOrderDialog({
                   {form.items.map((row, index) => {
                     const skuOptions = productOptionsByVehicle[row.vehicle_id] ?? [];
                     const productOptionsLoading = productLoadingByVehicle[row.vehicle_id] ?? false;
+                    const vehicle = vehicleMap[row.vehicle_id];
                     return (
                       <Fragment key={row.tempId}>
                         <tr className="order-line-row" style={{ borderTop: "1px solid var(--color-hairline)" }}>
+                          <td className="px-4 py-3 align-middle">
+                            <PortalDropdown
+                              value={row.product_type}
+                              onChange={(value) => handleSelectProductType(row.tempId, value)}
+                              options={(["整车", "电池", "配件"] as PurchaseOrderProductType[]).map((item) => ({
+                                value: item,
+                                label: item,
+                              }))}
+                              placeholder="选择类型"
+                              disabled={readonly}
+                              className="order-picker-control order-line-control order-line-control-fill rounded-xl"
+                            />
+                          </td>
                           <td className="px-4 py-3 align-middle">
                             <PortalDropdown
                               value={row.selected_brand}
                               onChange={(value) => handleSelectBrand(row.tempId, value)}
                               options={brandOptions}
                               placeholder="选择品牌"
-                              disabled={readonly}
+                              disabled={readonly || !row.product_type}
                               className="order-picker-control order-line-control order-line-control-fill rounded-xl"
                               picker={{
                                 title: "选择品牌",
@@ -732,11 +775,12 @@ export function PurchaseOrderDialog({
                               value={row.vehicle_id}
                               onChange={(value) => handleSelectVehicle(row.tempId, value)}
                               options={vehicleSelectOptions.filter((item) => {
-                                if (!row.selected_brand) return true;
                                 const optionVehicle = vehicleMap[item.value];
+                                if (row.product_type && optionVehicle?.product_type !== row.product_type) return false;
+                                if (!row.selected_brand) return true;
                                 return optionVehicle?.brand === row.selected_brand;
                               })}
-                              placeholder={`选择第 ${index + 1} 个车型`}
+                              placeholder={`选择第 ${index + 1} 个商品`}
                               disabled={readonly || !row.selected_brand || vehicleOptionsQuery.isLoading}
                               className="order-picker-control order-line-control order-line-control-fill rounded-xl"
                               loading={vehicleOptionsQuery.isLoading || vehicleOptionsQuery.isFetching}
@@ -749,13 +793,13 @@ export function PurchaseOrderDialog({
                               }}
                               onSearchChange={setVehicleQuery}
                               picker={{
-                                title: "选择车型",
-                                searchPlaceholder: "搜索车型、品牌或分类",
-                                loadingText: "车型加载中...",
+                                title: "选择商品",
+                                searchPlaceholder: "搜索商品、品牌、类型或规格",
+                                loadingText: "商品加载中...",
                                 columns: [
                                   {
                                     key: "model",
-                                    header: "车型名称",
+                                    header: "商品名称",
                                     render: (option) => (
                                       <span className="font-medium text-[var(--color-ink)]">{option.label}</span>
                                     ),
@@ -767,41 +811,47 @@ export function PurchaseOrderDialog({
                                   },
                                   {
                                     key: "category",
-                                    header: "车辆大类",
-                                    render: (option) => vehicleMap[option.value]?.vehicle_category ?? "—",
+                                    header: "商品类型",
+                                    render: (option) => vehicleMap[option.value]?.product_type ?? "—",
                                   },
                                   {
                                     key: "type",
-                                    header: "车型分类",
-                                    render: (option) => vehicleMap[option.value]?.vehicle_type ?? "—",
+                                    header: "规格/适配",
+                                    render: (option) => getProductVariantLabel(vehicleMap[option.value] ?? {}),
                                   },
                                 ],
                               }}
                             />
                           </td>
                           <td className="px-4 py-3 align-middle">
-                            <PortalDropdown
-                              value={row.selected_color}
-                              onChange={(value) => handleSelectColor(row.tempId, value)}
-                              options={skuOptions.map((item) => ({
-                                value: item.color ?? "",
-                                label: item.color ?? "标准款",
-                              }))}
-                                  placeholder={
-                                    !row.vehicle_id
-                                  ? "先选择车型"
-                                  : productOptionsLoading
-                                    ? "加载颜色中"
-                                    : "选择颜色"
-                              }
-                              disabled={
-                                readonly ||
-                                !row.vehicle_id ||
-                                productOptionsLoading ||
-                                skuOptions.length === 0
-                              }
-                              className="order-picker-control order-line-control order-line-control-color"
-                            />
+                            {vehicle && vehicle.product_type !== "整车" ? (
+                              <div className="order-line-control order-line-control-muted px-3 text-[13px] text-[var(--color-ink-muted)]">
+                                {getProductVariantLabel(vehicle)}
+                              </div>
+                            ) : (
+                              <PortalDropdown
+                                value={row.selected_color}
+                                onChange={(value) => handleSelectColor(row.tempId, value)}
+                                options={skuOptions.map((item) => ({
+                                  value: item.color ?? "",
+                                  label: item.color ?? "标准款",
+                                }))}
+                                placeholder={
+                                  !row.vehicle_id
+                                    ? "先选择商品"
+                                    : productOptionsLoading
+                                      ? "加载款式中"
+                                      : "选择规格/款式"
+                                }
+                                disabled={
+                                  readonly ||
+                                  !row.vehicle_id ||
+                                  productOptionsLoading ||
+                                  skuOptions.length === 0
+                                }
+                                className="order-picker-control order-line-control order-line-control-color"
+                              />
+                            )}
                           </td>
                           <td className="px-4 py-3 align-middle">
                             <input
@@ -816,7 +866,7 @@ export function PurchaseOrderDialog({
                             }
                             disabled={readonly}
                             className={cn(inputClassName, "order-quantity-input order-line-control-qty text-center")}
-                            placeholder="台数"
+                            placeholder="数量"
                           />
                           </td>
                           <td className="px-4 py-3 align-middle">
@@ -874,7 +924,7 @@ export function PurchaseOrderDialog({
                         </tr>
                         {!readonly && row.tempId === form.items[form.items.length - 1]?.tempId ? (
                           <tr>
-                            <td colSpan={8} className="px-4 pb-3 pt-0 text-center">
+                            <td colSpan={9} className="px-4 pb-3 pt-0 text-center">
                               <button
                                 type="button"
                                 onClick={addRow}

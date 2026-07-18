@@ -1,4 +1,5 @@
 export type PurchaseOrderStatus = "草稿" | "已下单" | "已入库" | "已作废";
+export type PurchaseOrderProductType = "整车" | "电池" | "配件";
 
 export interface PurchaseOrderProductOption {
   sku_id: string;
@@ -6,9 +7,12 @@ export interface PurchaseOrderProductOption {
   label: string;
   brand: string;
   model_name: string;
+  product_type: PurchaseOrderProductType;
+  requires_frame_tracking: boolean;
   vehicle_category: string;
   vehicle_type: string | null;
   battery_spec: string | null;
+  compatible_model: string | null;
   color: string | null;
   current_stock: number;
   default_unit_cost: string | null;
@@ -19,9 +23,12 @@ export interface PurchaseOrderVehicleOption {
   label: string;
   brand: string;
   model_name: string;
+  product_type: PurchaseOrderProductType;
+  requires_frame_tracking: boolean;
   vehicle_category: string;
   vehicle_type: string | null;
   battery_spec: string | null;
+  compatible_model: string | null;
   default_unit_cost: string | null;
 }
 
@@ -39,6 +46,8 @@ export interface PurchaseOrderItem {
   sku_id: string;
   vehicle_name: string;
   brand: string;
+  product_type: PurchaseOrderProductType;
+  requires_frame_tracking: boolean;
   vehicle_category: string;
   vehicle_type: string | null;
   battery_spec: string | null;

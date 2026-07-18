@@ -7,6 +7,7 @@ import type { SalesExchangeOrderDetail } from "@/features/sales/sales-exchange/t
 import type { SalesReturnOrderDetail } from "@/features/sales/sales-return/types/sales-return";
 import type { StockInOrderDetail } from "@/features/procurement/stock-in/types/stock-in";
 import type { StockOutOrderDetail } from "@/features/sales/stock-out/types/stock-out";
+import { getProductVariantLabel } from "@/features/procurement/lib/product-presentation";
 import { downloadCsvFile } from "@/shared/lib/csv";
 import { formatPrice } from "@/shared/lib/utils";
 
@@ -133,10 +134,11 @@ export function exportPurchaseOrderDetailCsv(order: PurchaseOrderDetail) {
     ["总金额", order.total_amount],
     ["备注", order.remark ?? ""],
     [],
-    ["车型", "颜色", "数量", "单价", "小计", "备注"],
+    ["商品类型", "商品", "规格/款式", "数量", "单价", "小计", "备注"],
     ...order.items.map((item) => [
+      item.product_type,
       item.vehicle_name,
-      item.sku_color ?? "",
+      getProductVariantLabel(item),
       item.quantity,
       item.unit_cost,
       item.line_total,
@@ -161,17 +163,18 @@ export function printPurchaseOrder(order: PurchaseOrderDetail) {
       { label: "总金额", value: `¥${formatPrice(order.total_amount)}` },
       { label: "已入库时间", value: formatDateTime(order.inbound_at) },
     ],
-    columns: ["车型", "颜色", "数量", "单价", "小计", "备注"],
+    columns: ["商品类型", "商品", "规格/款式", "数量", "单价", "小计", "备注"],
     rows: order.items.map((item) => [
+      item.product_type,
       item.vehicle_name,
-      item.sku_color ?? "—",
+      getProductVariantLabel(item),
       String(item.quantity),
       `¥${formatPrice(item.unit_cost)}`,
       `¥${formatPrice(item.line_total)}`,
       item.remark ?? "",
     ]),
     notes: order.remark ? [`备注：${order.remark}`] : [],
-    numericColumns: [2, 3, 4],
+    numericColumns: [3, 4, 5],
   });
 }
 
@@ -188,13 +191,16 @@ export function exportStockInOrderDetailCsv(order: StockInOrderDetail) {
     ["总数量", order.total_quantity],
     ...(showAmount ? ([["总金额", order.total_amount]] as Array<Array<string | number | null>>) : []),
     [],
-    showAmount ? ["车型", "颜色", "数量", "单价", "小计", "车架号"] : ["车型", "颜色", "数量", "车架号"],
+    showAmount
+      ? ["商品类型", "商品", "规格/款式", "数量", "单价", "小计", "追踪信息"]
+      : ["商品类型", "商品", "规格/款式", "数量", "追踪信息"],
     ...order.items.map((item) => [
+      item.product_type,
       item.vehicle_name,
-      item.sku_color ?? "",
+      getProductVariantLabel(item),
       item.quantity,
       ...(showAmount ? [item.unit_cost, item.line_total] : []),
-      item.frame_numbers.join("、"),
+      item.requires_frame_tracking ? item.frame_numbers.join("、") : "按数量管理",
     ]),
   ]);
 }
@@ -216,16 +222,19 @@ export function printStockInOrder(order: StockInOrderDetail) {
       { label: "总数量", value: String(order.total_quantity) },
       ...(showAmount ? [{ label: "总金额", value: `¥${formatPrice(order.total_amount)}` }] : []),
     ],
-    columns: showAmount ? ["车型", "颜色", "数量", "单价", "小计", "车架号"] : ["车型", "颜色", "数量", "车架号"],
+    columns: showAmount
+      ? ["商品类型", "商品", "规格/款式", "数量", "单价", "小计", "追踪信息"]
+      : ["商品类型", "商品", "规格/款式", "数量", "追踪信息"],
     rows: order.items.map((item) => [
+      item.product_type,
       item.vehicle_name,
-      item.sku_color ?? "—",
+      getProductVariantLabel(item),
       String(item.quantity),
       ...(showAmount ? [`¥${formatPrice(item.unit_cost)}`, `¥${formatPrice(item.line_total)}`] : []),
-      item.frame_numbers.join("、") || "—",
+      item.requires_frame_tracking ? item.frame_numbers.join("、") || "—" : "按数量管理",
     ]),
     notes: [],
-    numericColumns: showAmount ? [2, 3, 4] : [2],
+    numericColumns: showAmount ? [3, 4, 5] : [3],
   });
 }
 

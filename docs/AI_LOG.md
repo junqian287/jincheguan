@@ -928,3 +928,11 @@
 - 关键文件：`backend/tests/modules/admin/test_platform.py`、`.gitignore`。
 - 验证：后端全量测试 316 passed；前端 145 tests、管理端 6 tests，两个前端的 lint 与 TypeScript 检查、Android Capacitor doctor 均通过。
 - 遗留：Android debug APK 仍受本机缺少 Android SDK 限制。
+
+## 2026-07-18 15:34 +08:00
+
+- 范围：采购下单与采购入库支持整车、电池、配件。
+- 做了什么：采购下单商品接口放开电池和配件，采购/入库契约补充商品类型和车架号追踪语义；桌面单据行增加商品类型，规格、车架号和数量按商品类型展示；打印导出改为通用商品字段。整车继续按车架号管理，电池和配件按数量入库及作废。
+- 关键文件：`backend/app/modules/procurement/`、`backend/tests/modules/procurement/test_purchase_order.py`、`backend/tests/modules/procurement/test_stock_in.py`、`frontend/src/features/procurement/`、`frontend/src/features/documents/lib/document-output.ts`。
+- 验证：`cd backend && .venv/bin/python -m pytest tests/modules/procurement -q` 为 53 passed；`cd frontend && npm run test` 为 149 passed；前端 TypeScript、lint 和 production build 均通过。
+- 遗留：本轮不实现采购单到入库单的部分入库关联，也不改变采购下单生成应付的现有财务规则；手机拍照入库继续只处理整车。

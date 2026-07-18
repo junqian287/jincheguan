@@ -6,6 +6,7 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 StockInOrderStatus = Literal["草稿", "待审核", "已驳回", "已入库", "已作废"]
+ProductType = Literal["整车", "电池", "配件"]
 
 
 class StockInProductOption(BaseModel):
@@ -14,9 +15,12 @@ class StockInProductOption(BaseModel):
     label: str
     brand: str
     model_name: str
+    product_type: ProductType
+    requires_frame_tracking: bool
     vehicle_category: str
     vehicle_type: str | None = None
     battery_spec: str | None = None
+    compatible_model: str | None = None
     color: str | None = None
     current_stock: int
     default_unit_cost: Decimal | None = None
@@ -29,9 +33,12 @@ class StockInVehicleOption(BaseModel):
     label: str
     brand: str
     model_name: str
+    product_type: ProductType
+    requires_frame_tracking: bool
     vehicle_category: str
     vehicle_type: str | None = None
     battery_spec: str | None = None
+    compatible_model: str | None = None
     default_unit_cost: Decimal | None = None
     available: bool = True
     unavailable_reason: str | None = None
@@ -60,6 +67,8 @@ class StockInOrderItemOut(BaseModel):
     sku_id: uuid.UUID
     vehicle_name: str
     brand: str
+    product_type: ProductType
+    requires_frame_tracking: bool
     vehicle_category: str
     vehicle_type: str | None = None
     battery_spec: str | None = None
