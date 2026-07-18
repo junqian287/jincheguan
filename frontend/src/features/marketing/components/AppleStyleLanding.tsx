@@ -74,9 +74,9 @@ function HeroNav() {
       )}
     >
       <nav className="mx-auto flex h-[72px] max-w-[1920px] items-center justify-between px-5 sm:px-8 lg:px-[60px]">
-        <Link href="/" className="flex min-w-0 items-center" aria-label="回到金车管首页">
+        <Link href="/" className="flex min-w-0 items-center" aria-label="回到云车管首页">
           <ProductLogo alt="" priority className="h-8 w-auto" />
-          <span className="sr-only">金车管</span>
+          <span className="sr-only">云车管</span>
         </Link>
 
         <div className="hidden items-center gap-1 md:flex">
@@ -355,7 +355,7 @@ const features: Array<{
       { text: "查库存、查客户、开单都能直接唤起业务流程", implemented: true },
       { text: "知识库和运行回放沉淀门店经验", implemented: true },
     ],
-    previewLabel: "金车管 AI 助手",
+    previewLabel: "云车管 AI 助手",
     demoVideo: "/marketing/feature-demos/assistant.mp4",
   },
   {
@@ -395,7 +395,7 @@ function MacWindow({ children, title = "门店工作台" }: { children: React.Re
           <span className="h-3 w-3 rounded-full bg-[#28c840] ring-1 ring-black/5" />
         </div>
         <div className="mx-auto flex h-6 w-48 items-center justify-center rounded-md bg-neutral-100/80 text-[11px] text-neutral-400">
-          金车管 — {title}
+          云车管 — {title}
         </div>
       </div>
       <div className="relative overflow-hidden bg-neutral-50/50">{children}</div>
@@ -640,10 +640,10 @@ function MegaFooter() {
               <div className="flex h-6 w-6 items-center justify-center rounded-md bg-slate-900">
                 <span className="text-[10px] font-bold text-white">CB</span>
               </div>
-              <span className="text-[13px] font-medium text-slate-500">金车管</span>
+              <span className="text-[13px] font-medium text-slate-500">云车管</span>
             </div>
             <p className="text-[12px] text-slate-400">
-              © {new Date().getFullYear()} 金车管。电动车门店经营系统。
+              © {new Date().getFullYear()} 云车管。电动车门店经营系统。
             </p>
           </div>
         </div>

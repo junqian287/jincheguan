@@ -187,8 +187,8 @@ export function AssistantFloatingEntry({ panel }: { panel: ReactNode }) {
       ) : null}
       <button
         type="button"
-        aria-label="金车管 AI 助手"
-        title="金车管 AI 助手"
+        aria-label="云车管 AI 助手"
+        title="云车管 AI 助手"
         onPointerDown={handlePointerDown}
         onPointerMove={handlePointerMove}
         onPointerUp={handlePointerUp}

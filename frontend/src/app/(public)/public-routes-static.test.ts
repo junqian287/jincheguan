@@ -59,7 +59,7 @@ test("marketing consult controls route to pricing page", () => {
 test("pricing page shows pending price and WeChat QR code", () => {
   const source = readFileSync(join(publicAppDir, "pricing", "page.tsx"), "utf8");
 
-  assert.equal(source.includes("金车管开通价格"), true);
+  assert.equal(source.includes("云车管开通价格"), true);
   assert.equal(source.includes("开通费用和账号配置，微信确认。"), true);
   assert.equal(source.includes("待定"), true);
   assert.equal(source.includes("¥1999"), false);

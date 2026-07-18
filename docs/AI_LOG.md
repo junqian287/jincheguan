@@ -929,6 +929,14 @@
 - 验证：后端全量测试 316 passed；前端 145 tests、管理端 6 tests，两个前端的 lint 与 TypeScript 检查、Android Capacitor doctor 均通过。
 - 遗留：Android debug APK 仍受本机缺少 Android SDK 限制。
 
+## 2026-07-18 14:43 +08:00
+
+- 范围：产品品牌由“金车管”更新为“云车管”。
+- 做了什么：重绘云朵与 Y 形业务流转路径组成的深炭黑/橙色矢量 Logo，生成主站、平台后台、PWA、favicon、Android 各密度图标和横竖屏启动图；同步更新前后端应用名、页面文案、元数据、移动壳名称和当前文档。为保持已安装 App 升级兼容及用户本地状态，保留 `com.jincheguan.mobile`、`jincheguan.*` 存储键和部署标识。
+- 关键文件：`frontend/public/brand/yuncheguan-logo*.{svg,png}`、`frontend/src/shared/ui/ProductLogo.tsx`、`admin-frontend/src/shared/ui/ProductLogo.tsx`、`frontend/src/app/`、`mobile-shell/android/app/src/main/res/`、`frontend/scripts/generate-brand-assets.mjs`。
+- 验证：主前端 lint、145 tests、production build 通过；平台后台 lint、6 tests、production build 通过；后端配置测试 24 passed；Android XML 与 Capacitor 配置校验通过；Playwright 实页检查首页和登录页均显示“云车管”且 Logo 比例正常。Android debug APK 构建仍因本机未配置 Android SDK 路径而无法执行。
+- 遗留：`docs/superpowers/` 和旧 `docs/AI_LOG.md` 条目中的“金车管”为历史记录，未回写；旧的 `jincheguan-logo*` 静态文件保留但已无运行时代码引用。
+
 ## 2026-07-18 15:34 +08:00
 
 - 范围：采购下单与采购入库支持整车、电池、配件。
@@ -936,3 +944,19 @@
 - 关键文件：`backend/app/modules/procurement/`、`backend/tests/modules/procurement/test_purchase_order.py`、`backend/tests/modules/procurement/test_stock_in.py`、`frontend/src/features/procurement/`、`frontend/src/features/documents/lib/document-output.ts`。
 - 验证：`cd backend && .venv/bin/python -m pytest tests/modules/procurement -q` 为 53 passed；`cd frontend && npm run test` 为 149 passed；前端 TypeScript、lint 和 production build 均通过。
 - 遗留：本轮不实现采购单到入库单的部分入库关联，也不改变采购下单生成应付的现有财务规则；手机拍照入库继续只处理整车。
+
+## 2026-07-18 16:02 +08:00
+
+- 范围：采购等单据的单列搜索选择器紧凑化。
+- 做了什么：参考销售出库客户输入框的就地选择方式，共享 `PortalDropdown` 对单列数据改用贴近字段的紧凑搜索弹层；品牌、供应商、仓库、收款账户等不再打开大面积表格弹窗，多列商品选择仍保留管理表格弹窗。弹层支持视口边缘避让、上下自动换向、滚动重定位、搜索、选中、外部点击和 Esc 关闭。
+- 关键文件：`frontend/src/shared/ui/PortalDropdown.tsx`、`frontend/src/shared/ui/orderWorkbenchVisual.test.ts`、`docs/DESIGN.md`。
+- 验证：前端 TypeScript、全量 lint 和 `npm run test`（149 passed）通过；Playwright 实页预览确认两项品牌数据以约 288px 宽的锚点列表展示，搜索过滤、选择回填和自动收起正常。
+- 遗留：无。
+
+## 2026-07-18 16:08 +08:00
+
+- 范围：公司超管采购入库免自审。
+- 做了什么：桌面端和手机端识别公司超级管理员的入库确认权限，新建或已有草稿直接调用确认入库接口并写入库存；普通录入账号继续提交待审核，待审核单审核流保持不变；同步修正操作文案和产品规则。
+- 关键文件：`frontend/src/features/procurement/stock-in/`、`frontend/src/features/mobile/stock-in/pages/MobileStockInPage.tsx`、`docs/PRODUCT_RULES.md`。
+- 验证：`cd frontend && npm run test` 为 154 passed，`npx tsc --noEmit` 和 `npm run lint` 通过；`cd backend && .venv/bin/python -m pytest tests/modules/procurement/test_stock_in.py -q` 为 17 passed；相关 `git diff --check` 通过。
+- 遗留：无。

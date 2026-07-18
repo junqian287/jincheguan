@@ -83,7 +83,10 @@ test("mobile stock-in UI stays aligned with implemented upload and submit flow",
   assert.match(source, /submitCurrentVehicle/);
   assert.match(source, /createStockInDraft/);
   assert.match(source, /submitStockInOrder/);
-  assert.doesNotMatch(source, /confirmNewStockInOrder/);
+  assert.match(source, /confirmNewStockInOrder/);
+  assert.match(source, /canCompanyAdminConfirmStockInDirectly/);
+  assert.match(source, /canConfirmDirectly/);
+  assert.match(source, /已确认入库/);
   assert.match(source, /确认录入本车/);
   assert.match(source, /最近录入/);
   const cameraIndex = source.indexOf('aria-label="拍照识别整车信息"');

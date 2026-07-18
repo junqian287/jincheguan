@@ -31,7 +31,7 @@ export function MobileAppShell({ children }: { children: React.ReactNode }) {
       <header className="sticky top-0 z-30 border-b border-[#e5e7eb] bg-white/95 px-4 pb-3 pt-[calc(env(safe-area-inset-top)+12px)] backdrop-blur">
         <div className="mx-auto flex max-w-[720px] items-center justify-between gap-3">
           <div className="min-w-0">
-            <div className="text-[12px] text-[#64748b]">金车管移动客户端</div>
+            <div className="text-[12px] text-[#64748b]">云车管移动客户端</div>
             <div className="truncate text-[17px] font-semibold">{user?.company_name || "门店经营"}</div>
           </div>
           <div className="flex items-center gap-2">

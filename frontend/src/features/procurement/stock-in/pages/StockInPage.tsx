@@ -9,17 +9,22 @@ import {
   type StockInOrderDetail,
   useCreateStockInDraft,
   useApproveStockInOrder,
+  useConfirmExistingStockInOrder,
+  useConfirmNewStockInOrder,
   useStockInOrder,
   useStockInMeta,
   useRejectStockInOrder,
   useSubmitStockInOrder,
   useUpdateStockInDraft,
 } from "@/features/procurement/stock-in";
+import { useAuth } from "@/shared/auth";
+import { canCompanyAdminConfirmStockInDirectly } from "@/features/procurement/stock-in/lib/permissions";
 import { OrderFormPage } from "@/shared/orders";
 
 type FormState = { mode: "create" | "edit"; orderId: string | null };
 
 export default function StockInPage() {
+  const { user } = useAuth();
   const router = useRouter();
   const searchParams = useSearchParams();
   const orderIdFromUrl = searchParams.get("order_id");
@@ -34,7 +39,10 @@ export default function StockInPage() {
   const updateDraftMutation = useUpdateStockInDraft();
   const submitMutation = useSubmitStockInOrder();
   const approveMutation = useApproveStockInOrder();
+  const confirmNewMutation = useConfirmNewStockInOrder();
+  const confirmExistingMutation = useConfirmExistingStockInOrder();
   const rejectMutation = useRejectStockInOrder();
+  const canConfirmDirectly = canCompanyAdminConfirmStockInDirectly(user);
 
   const dialogMeta = useMemo(
     (): StockInMeta => ({
@@ -51,6 +59,8 @@ export default function StockInPage() {
     updateDraftMutation.isPending ||
     submitMutation.isPending ||
     approveMutation.isPending ||
+    confirmNewMutation.isPending ||
+    confirmExistingMutation.isPending ||
     rejectMutation.isPending;
 
   useEffect(() => {
@@ -96,8 +106,21 @@ export default function StockInPage() {
         resetForm();
         return detail;
       }
+      if (canConfirmDirectly && dialogSeed?.status === "草稿") {
+        const detail = await confirmExistingMutation.mutateAsync({
+          id: formState.orderId,
+          payload,
+        });
+        resetForm();
+        return detail;
+      }
       await updateDraftMutation.mutateAsync({ id: formState.orderId, payload });
       const detail = await submitMutation.mutateAsync(formState.orderId);
+      resetForm();
+      return detail;
+    }
+    if (canConfirmDirectly) {
+      const detail = await confirmNewMutation.mutateAsync(payload);
       resetForm();
       return detail;
     }

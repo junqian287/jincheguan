@@ -4,8 +4,8 @@ import { AuthGate, AuthProvider, LOGIN_PATH } from "@/shared/auth";
 import { getServerSessionUser } from "@/shared/auth/server";
 
 export const metadata: Metadata = {
-  title: "金车管移动端",
-  description: "金车管手机端入库录入",
+  title: "云车管移动端",
+  description: "云车管手机端入库录入",
 };
 
 export const dynamic = "force-dynamic";

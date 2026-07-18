@@ -71,7 +71,7 @@ test("app shell help button opens WeChat support dropdown", () => {
   assert.match(source, /aria-label="帮助与微信支持"/);
   assert.match(source, /aria-haspopup="dialog"/);
   assert.match(source, /src="\/contact\/wechat-friend-qr\.png"/);
-  assert.match(source, /alt="金车管微信支持二维码"/);
+  assert.match(source, /alt="云车管微信支持二维码"/);
   assert.match(source, /sizes="180px"\n\s+priority/);
   assert.equal(source.includes("扫码添加微信"), false);
   assert.equal(source.includes("开通、账套和使用问题都可以直接联系。"), false);

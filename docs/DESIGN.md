@@ -1,4 +1,4 @@
-# 金车管 ERP 设计系统
+# 云车管 ERP 设计系统
 
 > 面向开发者、设计者和 AI agent 的可执行 UI 规范。路径、CSS token、类名保持英文，解释全部使用中文。
 
@@ -133,7 +133,7 @@
 - 下拉面板渲染到 `document.body`，用 trigger 的 `getBoundingClientRect()` 和 `position: fixed` 定位。
 - 展开后监听 `scroll` / `resize` 重新计算位置，避免被父容器裁切或错位。
 - 不要在业务页面重复手写下拉定位逻辑；先复用 `frontend/src/shared/ui/PortalDropdown.tsx`。
-- 搜索型 Picker 弹窗采用管理表格选择器风格：小圆角、细边框、浅灰表头、紧凑行高、轻遮罩，不使用 `card-editorial`、玻璃拟态或大阴影。
+- 搜索型 Picker 按信息复杂度选择形态：品牌、仓库、账户等单列数据使用贴近字段的紧凑搜索弹层；商品等多列数据使用管理表格弹窗。两者都保持小圆角、细边框、紧凑行高，不使用 `card-editorial`、玻璃拟态或大阴影。
 
 ### 表格
 
