@@ -11,7 +11,7 @@ from app.shared.security.security import create_access_token, get_password_hash
 from app.main import app
 from app.modules.identity.domain.user import User
 from app.modules.inventory.domain.warehouse import WarehouseStockBalance
-from app.modules.procurement.domain.stock_in import StockInOrder
+from app.modules.procurement.domain.stock_in import StockInOrder, VehicleUnit
 from tests.helpers import create_brand, with_color_group
 
 TEST_DB_URL = "sqlite+aiosqlite:///:memory:"
@@ -183,11 +183,16 @@ async def test_stock_in_vehicle_options_include_battery_and_accessory_products(c
 
     battery_option = next(item for item in options if item["vehicle_id"] == battery["id"])
     assert battery_option["label"] == "48V32Ah"
+    assert battery_option["product_type"] == "电池"
     assert battery_option["vehicle_category"] == "电池"
+    assert battery_option["requires_frame_tracking"] is False
 
     accessory_option = next(item for item in options if item["vehicle_id"] == accessory["id"])
     assert accessory_option["label"] == "前挡风"
+    assert accessory_option["product_type"] == "配件"
     assert accessory_option["vehicle_category"] == "配件"
+    assert accessory_option["compatible_model"] == "福悦1"
+    assert accessory_option["requires_frame_tracking"] is False
 
 
 @pytest.mark.asyncio
@@ -215,6 +220,8 @@ async def test_confirm_stock_in_battery_without_frame_numbers_updates_stock(clie
     body = create_res.json()
     assert body["status"] == "已入库"
     assert body["total_quantity"] == 5
+    assert body["items"][0]["product_type"] == "电池"
+    assert body["items"][0]["requires_frame_tracking"] is False
     assert body["items"][0]["vehicle_category"] == "电池"
     assert body["items"][0]["frame_numbers"] == []
 
@@ -230,6 +237,49 @@ async def test_confirm_stock_in_battery_without_frame_numbers_updates_stock(clie
     ).scalar_one()
     assert balance.warehouse_name == "主仓库"
     assert balance.quantity == 5
+
+
+@pytest.mark.asyncio
+async def test_confirm_and_void_accessory_stock_in_uses_quantity_without_vehicle_units(
+    client: AsyncClient, db_session: AsyncSession
+):
+    accessory = await create_accessory_product(client)
+    sku_id = accessory["skus"][0]["id"]
+
+    create_res = await client.post(
+        "/api/v1/stock-in-orders/confirm",
+        json={
+            "inbound_at": "2026-04-02T10:00:00Z",
+            "supplier_name": "配件供应商",
+            "items": [
+                {
+                    "sku_id": sku_id,
+                    "quantity": 7,
+                    "unit_cost": 85,
+                    "frame_numbers": [],
+                }
+            ],
+        },
+    )
+    assert create_res.status_code == 201
+    body = create_res.json()
+    assert body["items"][0]["product_type"] == "配件"
+    assert body["items"][0]["requires_frame_tracking"] is False
+
+    units = (
+        await db_session.execute(
+            select(VehicleUnit).where(VehicleUnit.sku_id == uuid.UUID(sku_id))
+        )
+    ).scalars().all()
+    assert units == []
+
+    void_res = await client.post(f"/api/v1/stock-in-orders/{body['id']}/void")
+    assert void_res.status_code == 200
+    assert void_res.json()["status"] == "已作废"
+
+    vehicles_res = await client.get("/api/v1/vehicles", params={"product_type": "配件"})
+    target = next(item for item in vehicles_res.json()["items"] if item["id"] == accessory["id"])
+    assert target["skus"][0]["stock"] == 0
 
 
 @pytest.mark.asyncio

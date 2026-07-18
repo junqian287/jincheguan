@@ -35,6 +35,16 @@ from app.modules.audit.application.audit_log_service import log_audit_event
 from app.modules.partners.application.query_helpers import list_counterparty_names_by_roles
 from app.shared.idempotency.service import execute_idempotent_request
 
+FRAME_TRACKED_CATEGORIES = {"两轮车", "三轮车"}
+
+
+def _inventory_category(vehicle: Vehicle) -> str:
+    return vehicle.vehicle_category or vehicle.product_type
+
+
+def _requires_frame_tracking(vehicle: Vehicle) -> bool:
+    return vehicle.vehicle_category in FRAME_TRACKED_CATEGORIES
+
 
 class PurchaseOrderService:
     def __init__(self, db: AsyncSession, current_user: User) -> None:
@@ -354,7 +364,6 @@ class PurchaseOrderService:
             select(Vehicle)
             .where(
                 Vehicle.owner_user_id == self.owner_user_id,
-                Vehicle.product_type == "整车",
             )
             .order_by(Vehicle.brand, Vehicle.model_name)
             .limit(limit)
@@ -365,6 +374,8 @@ class PurchaseOrderService:
                 or_(
                     Vehicle.brand.ilike(like),
                     Vehicle.model_name.ilike(like),
+                    Vehicle.product_type.ilike(like),
+                    Vehicle.compatible_model.ilike(like),
                     Vehicle.vehicle_category.ilike(like),
                     Vehicle.vehicle_type.ilike(like),
                     Vehicle.battery_spec.ilike(like),
@@ -494,7 +505,7 @@ class PurchaseOrderService:
                 "vehicle_id": vehicle.id,
                 "vehicle_name": vehicle.model_name,
                 "brand": vehicle.brand,
-                "vehicle_category": vehicle.vehicle_category,
+                "vehicle_category": _inventory_category(vehicle),
                 "vehicle_type": vehicle.vehicle_type,
                 "battery_spec": vehicle.battery_spec,
                 "sku_color": sku.color,
@@ -521,7 +532,7 @@ class PurchaseOrderService:
         )
         vehicle = result.scalar_one_or_none()
         if vehicle is None:
-            raise NotFoundError("车型")
+            raise NotFoundError("商品")
         return vehicle
 
     async def _get_order_or_404(
@@ -570,9 +581,12 @@ class PurchaseOrderService:
             label=vehicle.model_name,
             brand=vehicle.brand,
             model_name=vehicle.model_name,
-            vehicle_category=vehicle.vehicle_category,
+            product_type=vehicle.product_type,
+            requires_frame_tracking=_requires_frame_tracking(vehicle),
+            vehicle_category=_inventory_category(vehicle),
             vehicle_type=vehicle.vehicle_type,
             battery_spec=vehicle.battery_spec,
+            compatible_model=vehicle.compatible_model,
             default_unit_cost=vehicle.cost_price,
         )
 
@@ -587,9 +601,12 @@ class PurchaseOrderService:
             label=label,
             brand=vehicle.brand,
             model_name=vehicle.model_name,
-            vehicle_category=vehicle.vehicle_category,
+            product_type=vehicle.product_type,
+            requires_frame_tracking=_requires_frame_tracking(vehicle),
+            vehicle_category=_inventory_category(vehicle),
             vehicle_type=vehicle.vehicle_type,
             battery_spec=vehicle.battery_spec,
+            compatible_model=vehicle.compatible_model,
             color=sku.color,
             current_stock=sku.stock,
             default_unit_cost=vehicle.cost_price,

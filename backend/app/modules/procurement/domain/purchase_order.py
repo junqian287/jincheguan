@@ -93,3 +93,11 @@ class PurchaseOrderItem(Base):
     )
 
     order: Mapped["PurchaseOrder"] = relationship("PurchaseOrder", back_populates="items")
+
+    @property
+    def product_type(self) -> str:
+        return "整车" if self.vehicle_category in {"两轮车", "三轮车"} else self.vehicle_category
+
+    @property
+    def requires_frame_tracking(self) -> bool:
+        return self.vehicle_category in {"两轮车", "三轮车"}
