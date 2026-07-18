@@ -199,7 +199,7 @@ function ProductLogoLink() {
       aria-label="返回应用"
       className="inline-flex w-fit items-center rounded-md transition-opacity hover:opacity-80"
     >
-      <ProductLogo alt="金车管" priority className="h-8 w-auto" />
+      <ProductLogo alt="云车管" priority className="h-8 w-auto" />
     </Link>
   );
 }

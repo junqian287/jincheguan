@@ -87,7 +87,7 @@ class Settings(BaseSettings):
     PII_FERNET_KEYS: str = ""
 
     # 应用
-    PROJECT_NAME: str = "金车管"
+    PROJECT_NAME: str = "云车管"
     API_V1_PREFIX: str = "/api/v1"
     BUSINESS_TIMEZONE: str = "Asia/Shanghai"
     CORS_ORIGINS: list[str] = [

@@ -28,7 +28,13 @@ test("order workbench inputs use B2 flat ERP controls", () => {
   assert.doesNotMatch(pickerBlock, /linear-gradient/);
 });
 
-test("search picker uses management-table styling instead of editorial modal styling", () => {
+test("single-column pickers use a compact anchored list while multi-column pickers keep the management table", () => {
+  assert.match(portalDropdown, /const compactPicker = picker\.columns\.length === 1/);
+  assert.match(portalDropdown, /data-picker-presentation="compact"/);
+  assert.match(portalDropdown, /Math\.max\(rect\.width, 288\)/);
+  assert.match(portalDropdown, /role="listbox"/);
+  assert.match(portalDropdown, /<CompactPickerEmptyState/);
+
   assert.match(
     portalDropdown,
     /className="fixed inset-0 z-\[110\] flex items-center justify-center bg-black\/20 px-4 py-8"/

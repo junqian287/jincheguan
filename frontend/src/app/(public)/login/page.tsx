@@ -162,9 +162,9 @@ function LoginPageContent() {
               href="/"
               className="inline-flex items-center gap-2.5 transition-opacity hover:opacity-60"
             >
-              <ProductLogo mark alt="金车管" priority className="h-7 w-7 shrink-0 rounded-lg" />
+              <ProductLogo mark alt="云车管" priority className="h-7 w-7 shrink-0 rounded-lg" />
               <span className="text-[13px] font-semibold tracking-tight text-[#111111]">
-                金车管
+                云车管
               </span>
             </Link>
           </div>
@@ -298,7 +298,7 @@ function LoginPageContent() {
                 <Loader2 className="h-5 w-5 animate-spin" />
               ) : (
                 <>
-                  <span className="relative z-10">进入金车管</span>
+                  <span className="relative z-10">进入云车管</span>
                   <ArrowRight className="relative z-10 h-5 w-5 transition-transform duration-300 group-hover:translate-x-1" />
                 </>
               )}
@@ -322,7 +322,7 @@ function LoginPageContent() {
                   找回密码
                 </h2>
                 <p className="mt-2 text-[13px] leading-6 text-neutral-500">
-                  为了保护门店数据，金车管不支持仅凭账号在登录页直接改密码。
+                  为了保护门店数据，云车管不支持仅凭账号在登录页直接改密码。
                 </p>
               </div>
               <button

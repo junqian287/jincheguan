@@ -1,10 +1,10 @@
 # AI 助手 LangGraph 编排
 
-本文记录金车管 AI 助手当前的编排层架构。真实业务规则仍以代码、schema、service 和测试为准；本文只说明 AI 请求如何被编排。
+本文记录云车管 AI 助手当前的编排层架构。真实业务规则仍以代码、schema、service 和测试为准；本文只说明 AI 请求如何被编排。
 
 ## 定位
 
-金车管 AI 助手是系统的自然语言入口。用户通过 `/api/v1/assistant/messages` 表达意图，助手负责理解、追问、确认、调用工具和反馈。
+云车管 AI 助手是系统的自然语言入口。用户通过 `/api/v1/assistant/messages` 表达意图，助手负责理解、追问、确认、调用工具和反馈。
 
 LangGraph 只负责编排层，不直接写业务数据库。所有真实业务动作必须继续经过 `AssistantToolGateway.execute()`，由已有权限、确认、幂等、审计和业务 service 处理。
 

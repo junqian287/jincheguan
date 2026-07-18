@@ -26,9 +26,9 @@ const instrumentSerif = Instrument_Serif({
 });
 
 export const metadata: Metadata = {
-  title: "金车管平台后台",
-  description: "金车管平台管理员后台",
-  applicationName: "金车管平台后台",
+  title: "云车管平台后台",
+  description: "云车管平台管理员后台",
+  applicationName: "云车管平台后台",
 };
 
 export const viewport: Viewport = {

@@ -1,4 +1,4 @@
-# 金车管移动客户端壳
+# 云车管移动客户端壳
 
 这个目录只承载 Android App 壳。业务页面仍在 `frontend` 中开发，App 壳加载 `/mobile-app`。
 

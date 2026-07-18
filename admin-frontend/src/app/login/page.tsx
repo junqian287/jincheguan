@@ -47,10 +47,10 @@ function LoginPageContent() {
       <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_25%_15%,rgba(42,157,143,0.08),transparent_32%),radial-gradient(circle_at_78%_82%,rgba(28,32,38,0.05),transparent_36%)]" />
       <section className="card-editorial relative z-10 w-full max-w-[440px] overflow-hidden p-8 shadow-[0_24px_80px_rgb(15_23_42_/_0.10)]">
         <div className="mb-8 flex items-center gap-3">
-          <ProductLogo mark alt="金车管" priority className="h-9 w-9 rounded-lg" />
+          <ProductLogo mark alt="云车管" priority className="h-9 w-9 rounded-lg" />
           <div>
             <h1 className="text-[20px] font-semibold tracking-tight text-[var(--color-ink)]">
-              金车管平台后台
+              云车管平台后台
             </h1>
             <p className="mt-1 text-[12px] text-[var(--color-ink-muted)]">
               仅限平台管理员登录

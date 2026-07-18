@@ -38,7 +38,7 @@ type BreadcrumbItem = {
 
 const ROUTE_BREADCRUMBS: Array<{ path: string; items: BreadcrumbItem[] }> = [
   { path: "/dashboard", items: [{ label: "经营总览" }] },
-  { path: "/assistant", items: [{ label: "金车管 AI 助手" }] },
+  { path: "/assistant", items: [{ label: "云车管 AI 助手" }] },
   { path: "/inventory/vehicles", items: [{ label: "商品" }, { label: "车型" }] },
   { path: "/inventory/accessories", items: [{ label: "商品" }, { label: "配件" }] },
   { path: "/inventory/batteries", items: [{ label: "商品" }, { label: "电瓶" }] },
@@ -417,11 +417,11 @@ function TopBar({
           <>
             <Link
               href="/dashboard"
-              aria-label="金车管首页"
+              aria-label="云车管首页"
               className="group flex min-w-0 items-center rounded-md px-1 py-1 transition-colors duration-[var(--duration-fast)] hover:bg-[var(--color-surface-muted)]"
             >
               <ProductLogo alt="" priority className="h-8 w-auto" />
-              <span className="sr-only">金车管</span>
+              <span className="sr-only">云车管</span>
             </Link>
             <button
               type="button"
@@ -571,7 +571,7 @@ function TopBar({
                 <div className="mt-3 rounded-md border border-[var(--color-hairline)] bg-white p-2">
                   <Image
                     src="/contact/wechat-friend-qr.png"
-                    alt="金车管微信支持二维码"
+                    alt="云车管微信支持二维码"
                     width={180}
                     height={180}
                     sizes="180px"

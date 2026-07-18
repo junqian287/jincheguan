@@ -1,6 +1,6 @@
 "use client";
 
-import { useDeferredValue, useEffect, useMemo, useState, type ReactNode } from "react";
+import { useDeferredValue, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import * as Select from "@radix-ui/react-select";
 import { Check, ChevronDown, Loader2, Plus, Search, X } from "lucide-react";
@@ -184,7 +184,16 @@ function PickerDropdown({
   }) {
   const [open, setOpen] = useState(false);
   const [searchInput, setSearchInput] = useState("");
+  const [popoverFrame, setPopoverFrame] = useState<{
+    left: number;
+    width: number;
+    maxHeight: number;
+    top?: number;
+    bottom?: number;
+  } | null>(null);
+  const triggerRef = useRef<HTMLButtonElement | null>(null);
   const deferredSearchInput = useDeferredValue(searchInput);
+  const compactPicker = picker.columns.length === 1;
 
   const currentValue = typeof value === "string" ? value : "";
 
@@ -211,6 +220,62 @@ function PickerDropdown({
     }
   }, [onSearchChange, open]);
 
+  useEffect(() => {
+    if (!open || !compactPicker) {
+      setPopoverFrame(null);
+      return;
+    }
+
+    function updatePopoverFrame() {
+      const rect = triggerRef.current?.getBoundingClientRect();
+      if (!rect) return;
+
+      const viewportPadding = 16;
+      const gap = 4;
+      const viewportWidth = window.innerWidth;
+      const viewportHeight = window.innerHeight;
+      const width = Math.min(Math.max(rect.width, 288), viewportWidth - viewportPadding * 2);
+      const left = Math.min(
+        Math.max(viewportPadding, rect.left),
+        Math.max(viewportPadding, viewportWidth - viewportPadding - width)
+      );
+      const spaceBelow = viewportHeight - rect.bottom - gap - viewportPadding;
+      const spaceAbove = rect.top - gap - viewportPadding;
+      const placeBelow = spaceBelow >= 220 || spaceBelow >= spaceAbove;
+      const availableHeight = placeBelow ? spaceBelow : spaceAbove;
+
+      setPopoverFrame({
+        left,
+        width,
+        maxHeight: Math.max(120, Math.min(360, availableHeight)),
+        ...(placeBelow
+          ? { top: rect.bottom + gap }
+          : { bottom: viewportHeight - rect.top + gap }),
+      });
+    }
+
+    updatePopoverFrame();
+    window.addEventListener("resize", updatePopoverFrame);
+    window.addEventListener("scroll", updatePopoverFrame, true);
+    return () => {
+      window.removeEventListener("resize", updatePopoverFrame);
+      window.removeEventListener("scroll", updatePopoverFrame, true);
+    };
+  }, [compactPicker, open]);
+
+  useEffect(() => {
+    if (!open) return;
+
+    function handleEscape(event: KeyboardEvent) {
+      if (event.key !== "Escape") return;
+      setOpen(false);
+      onOpenChange?.(false);
+    }
+
+    document.addEventListener("keydown", handleEscape);
+    return () => document.removeEventListener("keydown", handleEscape);
+  }, [onOpenChange, open]);
+
   function handleOpen(nextOpen: boolean) {
     setOpen(nextOpen);
     onOpenChange?.(nextOpen);
@@ -225,9 +290,12 @@ function PickerDropdown({
   return (
     <>
       <button
+        ref={triggerRef}
         type="button"
         disabled={disabled}
         onClick={() => handleOpen(true)}
+        aria-expanded={open}
+        aria-haspopup="dialog"
         className={cn(
           "portal-dropdown-trigger portal-picker-trigger input-ink flex w-full items-center justify-between text-left",
           hasError && "input-ink-error",
@@ -253,6 +321,119 @@ function PickerDropdown({
 
       {open
         ? createPortal(
+          compactPicker ? (
+            <>
+              <div className="fixed inset-0 z-[109]" onClick={() => handleOpen(false)} />
+              {popoverFrame ? (
+                <div
+                  role="dialog"
+                  aria-label={picker.title}
+                  data-picker-presentation="compact"
+                  className="fixed z-[110] flex flex-col overflow-hidden border border-[var(--color-hairline)] bg-[var(--color-surface)]"
+                  style={{
+                    left: popoverFrame.left,
+                    width: popoverFrame.width,
+                    maxHeight: popoverFrame.maxHeight,
+                    top: popoverFrame.top,
+                    bottom: popoverFrame.bottom,
+                    borderRadius: "var(--radius)",
+                    boxShadow: "var(--shadow-sm)",
+                  }}
+                >
+                  {picker.description ? (
+                    <p
+                      className="px-3 pt-3 text-[12px]"
+                      style={{ color: "var(--color-ink-muted)" }}
+                    >
+                      {picker.description}
+                    </p>
+                  ) : null}
+                  <div
+                    className="p-2"
+                    style={{ borderBottom: "1px solid var(--color-hairline)" }}
+                  >
+                    <label className="relative block">
+                      <Search
+                        size={14}
+                        className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2"
+                        style={{ color: "var(--color-ink-faint)" }}
+                      />
+                      <input
+                        autoFocus
+                        value={searchInput}
+                        onChange={(event) => {
+                          const nextValue = event.target.value;
+                          setSearchInput(nextValue);
+                          onSearchChange?.(nextValue);
+                        }}
+                        placeholder={picker.searchPlaceholder ?? `搜索${picker.title}`}
+                        className="input-ink h-8 w-full pr-9"
+                      />
+                    </label>
+                  </div>
+
+                  <div role="listbox" className="min-h-0 flex-1 overflow-auto py-1">
+                    {loading && options.length === 0 ? (
+                      <CompactPickerEmptyState
+                        icon={<Loader2 size={15} className="animate-spin" />}
+                        text={picker.loadingText ?? "数据加载中..."}
+                      />
+                    ) : filteredOptions.length > 0 ? (
+                      filteredOptions.map((option) => {
+                        const selected = option.value === value;
+                        return (
+                          <button
+                            key={option.value}
+                            type="button"
+                            role="option"
+                            aria-selected={selected}
+                            disabled={option.disabled}
+                            onClick={() => handleSelectOption(option)}
+                            className={cn(
+                              "flex w-full items-center justify-between gap-3 px-3 py-2 text-left text-[13px] transition-colors",
+                              "hover:bg-[var(--color-surface-muted)] focus-visible:bg-[var(--color-surface-muted)] focus-visible:outline-none",
+                              selected && "bg-[var(--color-accent-wash)]",
+                              option.disabled && "cursor-not-allowed opacity-40"
+                            )}
+                            style={{ color: "var(--color-ink)" }}
+                          >
+                            <span className="min-w-0 flex-1 truncate">
+                              {picker.columns[0]?.render(option) ?? option.label}
+                            </span>
+                            {selected ? (
+                              <Check
+                                size={14}
+                                className="shrink-0"
+                                style={{ color: "var(--color-accent)" }}
+                              />
+                            ) : null}
+                          </button>
+                        );
+                      })
+                    ) : (
+                      <CompactPickerEmptyState text={picker.emptyText ?? "没有匹配项"} />
+                    )}
+                  </div>
+
+                  {picker.action ? (
+                    <div className="p-2" style={{ borderTop: "1px solid var(--color-hairline)" }}>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          handleOpen(false);
+                          picker.action?.onClick({ searchInput: searchInput.trim() });
+                        }}
+                        className="btn-ghost flex w-full justify-start"
+                      >
+                        <Plus size={14} />
+                        {picker.action.label}
+                      </button>
+                    </div>
+                  ) : null}
+                </div>
+              ) : null}
+            </>
+          ) : (
           <div className="fixed inset-0 z-[110] flex items-center justify-center bg-black/20 px-4 py-8">
             <div
               className="absolute inset-0"
@@ -422,11 +603,30 @@ function PickerDropdown({
                 )}
               </div>
             </div>
-          </div>,
+          </div>
+          ),
           document.body
         )
         : null}
     </>
+  );
+}
+
+function CompactPickerEmptyState({
+  text,
+  icon,
+}: {
+  text: string;
+  icon?: ReactNode;
+}) {
+  return (
+    <div
+      className="flex min-h-20 items-center justify-center gap-2 px-3 py-5 text-[12.5px]"
+      style={{ color: "var(--color-ink-faint)" }}
+    >
+      {icon}
+      <span>{text}</span>
+    </div>
   );
 }
 

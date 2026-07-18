@@ -28,6 +28,7 @@ import {
   STOCK_IN_PRODUCT_OPTIONS_KEY,
   useStockInVehicleOptions,
 } from "@/features/procurement/stock-in/hooks/useStockInOrders";
+import { canCompanyAdminConfirmStockInDirectly } from "@/features/procurement/stock-in/lib/permissions";
 import {
   buildVehicleOptionsFromProducts,
   mergeVehicleOptions,
@@ -311,6 +312,7 @@ export function StockInOrderDialog({
   const currentHandlerName = user?.real_name?.trim() || meta?.handlers[0] || DEFAULT_HANDLER;
   const canViewCost = hasPermission(user, "cost.view");
   const canApproveStockIn = hasPermission(user, "purchase.approve") || hasPermission(user, "purchase.manage");
+  const canConfirmDirectly = canCompanyAdminConfirmStockInDirectly(user);
   const readOnly = mode === "view";
   const isPageMode = presentation === "page";
   const handleReset = onReset ?? onClose;
@@ -931,7 +933,12 @@ export function StockInOrderDialog({
           ? "编辑入库单"
           : "入库单详情";
   const resetLabel = readOnly ? "关闭" : isPageMode ? (mode === "edit" ? "放弃填写" : "清空") : "取消";
-  const confirmLabel = canApproveStockIn && canViewCost && order?.status === "待审核" ? "确认入库" : "提交审核";
+  const confirmLabel =
+    canApproveStockIn && canViewCost && order?.status === "待审核"
+      ? "确认入库"
+      : canConfirmDirectly && (mode === "create" || order?.status === "草稿")
+        ? "确认入库"
+        : "提交审核";
   const rejectionReason = order?.status === "已驳回" ? order.reject_reason?.trim() ?? "" : "";
 
   return (

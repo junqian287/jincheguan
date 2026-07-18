@@ -13,8 +13,8 @@ import { LOGIN_PATH } from "@/shared/auth";
 import { ProductLogo } from "@/shared/ui/ProductLogo";
 
 export const metadata: Metadata = {
-  title: "价格开通 - 金车管",
-  description: "金车管门店版开通价格与微信咨询入口。",
+  title: "价格开通 - 云车管",
+  description: "云车管门店版开通价格与微信咨询入口。",
 };
 
 const openingSteps = [
@@ -32,7 +32,7 @@ export default function PricingPage() {
           className="inline-flex items-center gap-3 rounded-full text-[14px] font-medium text-neutral-600 transition-colors hover:text-[#111111]"
         >
           <ProductLogo alt="" priority className="h-8 w-auto" />
-          <span className="sr-only">回到金车管首页</span>
+          <span className="sr-only">回到云车管首页</span>
         </Link>
 
         <div className="flex items-center gap-2">
@@ -55,7 +55,7 @@ export default function PricingPage() {
       <section className="mx-auto grid min-h-[calc(100vh-80px)] max-w-6xl items-center gap-8 px-5 pb-14 pt-6 sm:px-8 lg:grid-cols-[minmax(0,0.95fr)_minmax(300px,390px)] lg:px-10 lg:pb-16">
         <div className="max-w-3xl">
           <h1 className="text-[42px] font-black leading-[0.95] tracking-tight text-[#111111] sm:text-[58px] lg:text-[68px]">
-            金车管开通价格
+            云车管开通价格
           </h1>
           <p className="mt-6 max-w-2xl text-[16px] leading-8 text-neutral-500 sm:text-[17px]">
             开通费用和账号配置，微信确认。

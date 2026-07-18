@@ -43,7 +43,7 @@ export interface SignInPageProps {
 
 export function SignInPage({
   title = "欢迎回来",
-  description = "输入账号信息，继续进入金车管门店经营系统。",
+  description = "输入账号信息，继续进入云车管门店经营系统。",
   onSignIn,
   onResetPassword,
   onCreateAccount,
@@ -95,7 +95,7 @@ export function SignInPage({
         {/* top — brand lockup */}
         <div className="relative z-10 flex items-center px-12 pt-24">
           <div className="inline-flex h-11 items-center rounded-md bg-white px-3 shadow-[inset_0_0_0_1px_rgb(255_255_255_/_0.36),0_10px_28px_rgb(0_0_0_/_0.18)]">
-            <ProductLogo alt="金车管" priority className="h-8 w-auto" />
+            <ProductLogo alt="云车管" priority className="h-8 w-auto" />
           </div>
         </div>
 
@@ -118,7 +118,7 @@ export function SignInPage({
           <div className="space-y-3">
             <div className="h-px w-12 bg-[var(--color-rail-ink-subtle)]/40" />
             <div className="font-mono text-[11px] leading-tight tracking-wide text-[var(--color-rail-ink-subtle)]">
-              © {new Date().getFullYear()} 金车管。
+              © {new Date().getFullYear()} 云车管。
             </div>
           </div>
         </div>
@@ -129,7 +129,7 @@ export function SignInPage({
         {/* top bar (mobile brand + desktop locale/help) */}
         <div className="flex items-center justify-between px-6 pt-20 md:px-10 lg:px-14 lg:pt-10">
           <div className="flex items-center gap-2.5 lg:hidden">
-            <ProductLogo alt="金车管" priority className="h-8 w-auto" />
+            <ProductLogo alt="云车管" priority className="h-8 w-auto" />
           </div>
         </div>
 

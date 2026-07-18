@@ -2,9 +2,9 @@ import type { MetadataRoute } from "next";
 
 export default function manifest(): MetadataRoute.Manifest {
   return {
-    name: "金车管移动端",
-    short_name: "金车管",
-    description: "金车管手机端入库录入",
+    name: "云车管移动端",
+    short_name: "云车管",
+    description: "云车管手机端入库录入",
     start_url: "/mobile",
     scope: "/",
     display: "standalone",

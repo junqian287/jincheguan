@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "description": "金车管 AI 助手主 Agent 自然语言意图评测样本。默认测试校验样本契约；设置 RUN_ASSISTANT_LIVE_EVAL=1 后可调用真实模型做回归。",
+  "description": "云车管 AI 助手主 Agent 自然语言意图评测样本。默认测试校验样本契约；设置 RUN_ASSISTANT_LIVE_EVAL=1 后可调用真实模型做回归。",
   "cases": [
     {
       "id": "inventory.loose_vehicle_lookup_missing_identifier",

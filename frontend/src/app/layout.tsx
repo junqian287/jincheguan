@@ -25,13 +25,13 @@ const instrumentSerif = Instrument_Serif({
 });
 
 export const metadata: Metadata = {
-  title: "金车管",
-  description: "金车管电动车门店经营系统",
-  applicationName: "金车管",
+  title: "云车管",
+  description: "云车管电动车门店经营系统",
+  applicationName: "云车管",
   manifest: "/manifest.webmanifest",
   appleWebApp: {
     capable: true,
-    title: "金车管",
+    title: "云车管",
     statusBarStyle: "default",
   },
   formatDetection: {

@@ -618,7 +618,7 @@ async function main() {
     await waitForPageReady(page);
     await page.fill("#signin-account", account.username);
     await page.fill("#signin-password", account.password);
-    await page.getByRole("button", { name: /^(进入金车管|登录)$/ }).click();
+    await page.getByRole("button", { name: /^(进入云车管|登录)$/ }).click();
     await page.waitForURL((url) => !url.pathname.startsWith("/login"), { timeout: 10000 });
     await waitForPageReady(page);
 

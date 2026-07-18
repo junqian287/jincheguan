@@ -6,7 +6,7 @@ const allowCleartext = serverUrl.startsWith("http://");
 
 const config: CapacitorConfig = {
   appId: "com.jincheguan.mobile",
-  appName: "金车管",
+  appName: "云车管",
   webDir: "www",
   server: {
     url: `${serverUrl.replace(/\/$/, "")}/mobile-app`,
@@ -21,7 +21,7 @@ const config: CapacitorConfig = {
   plugins: {
     SplashScreen: {
       launchAutoHide: true,
-      backgroundColor: "#111827",
+      backgroundColor: "#F7F4EE",
       androidSplashResourceName: "splash",
       showSpinner: false,
     },

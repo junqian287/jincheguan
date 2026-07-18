@@ -15,6 +15,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import {
+  confirmNewStockInOrder,
   createStockInDraft,
   fetchStockInMeta,
   fetchStockInProductOptions,
@@ -30,6 +31,7 @@ import {
   STOCK_IN_PRODUCT_OPTIONS_KEY,
   STOCK_IN_VEHICLE_OPTIONS_KEY,
 } from "@/features/procurement/stock-in/hooks/useStockInOrders";
+import { canCompanyAdminConfirmStockInDirectly } from "@/features/procurement/stock-in/lib/permissions";
 import type {
   MobileLabelProductMatch,
   MobileLabelRecognizeResult,
@@ -359,6 +361,7 @@ export function MobileStockInPage() {
   );
 
   const canManagePurchases = hasPermission(user, "purchase.manage");
+  const canConfirmDirectly = canCompanyAdminConfirmStockInDirectly(user);
   const {
     data: meta,
     isLoading: metaLoading,
@@ -697,8 +700,14 @@ export function MobileStockInPage() {
         return;
       }
 
-      const draft = await createStockInDraft(buildSingleVehiclePayload(product, normalized));
-      const detail = await submitStockInOrder(draft.id);
+      const payload = buildSingleVehiclePayload(product, normalized);
+      let detail;
+      if (canConfirmDirectly) {
+        detail = await confirmNewStockInOrder(payload);
+      } else {
+        const draft = await createStockInDraft(payload);
+        detail = await submitStockInOrder(draft.id);
+      }
       setLastRecordedVehicle({
         orderNo: detail.order_no,
         vehicleLabel: buildVehicleLabel(product),
@@ -706,7 +715,11 @@ export function MobileStockInPage() {
         frameNumber: normalized,
       });
       setManualFrameNumber("");
-      toast.success(`已提交审核：${detail.order_no}`);
+      toast.success(
+        canConfirmDirectly
+          ? `已确认入库：${detail.order_no}`
+          : `已提交审核：${detail.order_no}`
+      );
     } finally {
       setSubmittingMode(null);
     }

@@ -1,4 +1,4 @@
-# 金车管阿里云 ECS 部署
+# 云车管阿里云 ECS 部署
 
 这套部署用于阿里云 ECS + RDS Supabase/PostgreSQL + OSS。它不会启动本地 PostgreSQL 或 MinIO：
 

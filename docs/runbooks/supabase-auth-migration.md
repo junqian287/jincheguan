@@ -1,14 +1,14 @@
 # Supabase Auth 迁移运行手册
 
-本文描述金车管从本地密码登录切到阿里云 RDS Supabase Auth 的最小安全步骤。业务身份、租户、角色、权限仍以 `users` 表和 FastAPI 业务服务为准。
+本文描述云车管从本地密码登录切到阿里云 RDS Supabase Auth 的最小安全步骤。业务身份、租户、角色、权限仍以 `users` 表和 FastAPI 业务服务为准。
 
 ## 目标架构
 
-- 前端只调用金车管 FastAPI 的 `/api/v1/auth/*`。
+- 前端只调用云车管 FastAPI 的 `/api/v1/auth/*`。
 - FastAPI 通过 Supabase Auth REST API 完成登录、刷新会话、创建员工和重置密码。
 - Supabase Auth 只保存认证身份、密码和会话。
 - `users.auth_user_id` 关联 Supabase Auth 用户 ID。
-- `users.tenant_id`、`role`、`permission_codes`、公司/员工关系和业务权限继续由金车管维护。
+- `users.tenant_id`、`role`、`permission_codes`、公司/员工关系和业务权限继续由云车管维护。
 - 库存、销售、采购、财务等业务接口继续只走 FastAPI，不切到 Supabase Data API。
 
 ## 生产环境变量
