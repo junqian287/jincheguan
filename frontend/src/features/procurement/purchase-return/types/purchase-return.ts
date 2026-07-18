@@ -25,6 +25,27 @@ export interface PurchaseReturnVehicleOption {
   default_unit_cost: string | null;
 }
 
+export interface PurchaseReturnSourceStockInOrder {
+  id: string;
+  order_no: string;
+  inbound_at: string;
+  supplier_name: string | null;
+  warehouse_name: string;
+  total_quantity: number;
+  total_amount: string | null;
+}
+
+export interface PurchaseReturnSourceItem extends PurchaseReturnProductOption {
+  source_quantity: number;
+  available_quantity: number;
+  unit_cost: string | null;
+  available_frame_numbers: string[];
+}
+
+export interface PurchaseReturnSourceDetail extends PurchaseReturnSourceStockInOrder {
+  items: PurchaseReturnSourceItem[];
+}
+
 export interface PurchaseReturnOrderItemInput {
   sku_id: string;
   quantity: number;
@@ -58,6 +79,8 @@ export interface PurchaseReturnOrderSummary {
   status: PurchaseReturnOrderStatus;
   return_at: string;
   supplier_name: string | null;
+  source_stock_in_order_id: string | null;
+  source_stock_in_order_no: string | null;
   handler_name: string | null;
   warehouse_name: string;
   remark: string | null;

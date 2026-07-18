@@ -609,6 +609,15 @@ def require_permissions(*permissions: PermissionCode):
     return dependency
 
 
+def require_any_permission(*permissions: PermissionCode):
+    async def dependency(current_user: CurrentUserDep) -> User:
+        if not any(has_permission(current_user.permissions, permission) for permission in permissions):
+            raise ForbiddenError()
+        return current_user
+
+    return dependency
+
+
 ManageUsersDep = Annotated[User, Depends(require_permission("users.manage"))]
 ManageWarehousesDep = Annotated[User, Depends(require_permission("warehouses.manage"))]
 ManageBusinessSettingsDep = Annotated[User, Depends(require_permission("business_settings.manage"))]
@@ -616,9 +625,22 @@ ViewAuditLogsDep = Annotated[User, Depends(require_permission("audit.view"))]
 ManageInventoryDep = Annotated[User, Depends(require_permission("inventory.manage"))]
 ManageCounterpartiesDep = Annotated[User, Depends(require_permission("counterparties.manage"))]
 ManagePurchasesDep = Annotated[User, Depends(require_permission("purchase.manage"))]
+AccessStockInDep = Annotated[
+    User,
+    Depends(require_any_permission("purchase.manage", "purchase.submit", "purchase.approve")),
+]
+SubmitStockInDep = Annotated[
+    User,
+    Depends(require_any_permission("purchase.manage", "purchase.submit")),
+]
+ApproveStockInDep = Annotated[
+    User,
+    Depends(require_any_permission("purchase.manage", "purchase.approve")),
+]
 ManageSalesDep = Annotated[User, Depends(require_permission("sales.manage"))]
 ManageInspectionDep = Annotated[User, Depends(require_permission("inspection.manage"))]
 ManageFinanceDep = Annotated[User, Depends(require_permission("finance.manage"))]
+ViewProfitDep = Annotated[User, Depends(require_permission("profit.view"))]
 ManageAccountsDep = Annotated[User, Depends(require_permission("accounts.manage"))]
 ManageSalesAndCounterpartiesDep = Annotated[
     User,

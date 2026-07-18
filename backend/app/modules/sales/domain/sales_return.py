@@ -19,6 +19,10 @@ class SalesReturnOrder(Base):
             "business_type IN ('零售', '批发')",
             name="ck_sales_return_orders_business_type",
         ),
+        CheckConstraint(
+            "source_order_type IN ('stock_out', 'sales_exchange')",
+            name="ck_sales_return_orders_source_order_type",
+        ),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
@@ -45,6 +49,11 @@ class SalesReturnOrder(Base):
         index=True,
     )
     source_stock_out_order_no: Mapped[str | None] = mapped_column(String(30), nullable=True, index=True)
+    source_order_type: Mapped[str] = mapped_column(
+        String(30), nullable=False, default="stock_out", server_default="stock_out", index=True
+    )
+    source_order_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True, index=True)
+    source_order_no: Mapped[str | None] = mapped_column(String(30), nullable=True, index=True)
     customer_name: Mapped[str | None] = mapped_column(String(100), nullable=True, index=True)
     handler_name: Mapped[str | None] = mapped_column(String(50), nullable=True)
     warehouse_name: Mapped[str] = mapped_column(

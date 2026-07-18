@@ -51,15 +51,6 @@ export default function SystemUsersPage({
 
   const users = useMemo(() => usersData?.items ?? [], [usersData]);
   const assistantContextUser = dialog.open ? dialog.user : null;
-  const stats = useMemo(
-    () => ({
-      total: users.length,
-      active: users.filter((item) => item.status === "启用").length,
-      admin: users.filter((item) => item.role === "超级管理员").length,
-    }),
-    [users]
-  );
-
   useEffect(() => {
     if (!assistantContextUser) return undefined;
 
@@ -160,40 +151,14 @@ export default function SystemUsersPage({
     );
   }
 
+  const contentClassName = embedded
+    ? "flex-1 overflow-auto px-6 py-5 sm:px-10 sm:py-6 lg:px-14"
+    : "flex-1 overflow-auto px-6 py-5 sm:px-10 sm:py-6 lg:px-14";
+
   return (
     <div className="flex h-full flex-col" style={{ backgroundColor: "var(--color-canvas)" }}>
-      {/* Editorial header */}
-      <header
-        className={
-          embedded
-            ? "flex flex-col gap-4 px-6 pb-6 pt-8 sm:flex-row sm:items-end sm:justify-between sm:px-10 lg:px-14"
-            : "flex flex-col gap-4 px-6 pt-8 pb-6 sm:flex-row sm:items-end sm:justify-between sm:px-10 lg:px-14"
-        }
-        style={{ borderBottom: "1px solid var(--color-hairline)" }}
-      >
-        <div>
-          <h1 className={embedded ? "text-[28px] font-medium tracking-tight" : "text-4xl tracking-tight"}>
-            公司账号
-          </h1>
-        </div>
-        <button
-          onClick={() => setDialog({ open: true, mode: "create", user: null })}
-          className="btn-ink"
-        >
-          <Plus size={14} />
-          新建员工
-        </button>
-      </header>
-
-      <div className="flex-1 overflow-auto px-6 py-8 sm:px-10 lg:px-14">
+      <div className={contentClassName}>
         <div className="space-y-6">
-          {/* Stat strip */}
-          <section className="grid gap-3 sm:grid-cols-3">
-            <StatCard icon={Shield} label="员工总数" value={String(stats.total)} tone="ink" />
-            <StatCard icon={KeyRound} label="启用账号" value={String(stats.active)} tone="success" />
-            <StatCard icon={Shield} label="管理员账号" value={String(stats.admin)} tone="accent" />
-          </section>
-
           {/* Company identity strip */}
           <section
             className="card-flat px-6 py-5"
@@ -262,6 +227,13 @@ export default function SystemUsersPage({
                 <button onClick={() => setSearch(searchInput.trim())} className="btn-ink">
                   <Search size={13} />
                   搜索
+                </button>
+                <button
+                  onClick={() => setDialog({ open: true, mode: "create", user: null })}
+                  className="btn-ink"
+                >
+                  <Plus size={14} />
+                  新建员工
                 </button>
               </div>
             </div>
@@ -462,7 +434,7 @@ function UserFormPage({
             {mode === "reset" ? <KeyRound size={18} /> : <Shield size={18} />}
           </div>
           <div>
-            <h1 className="text-[28px] font-medium tracking-tight">{title}</h1>
+            <h1 className="text-[20px] font-medium tracking-tight">{title}</h1>
             <p className="mt-1.5 text-[12px]" style={{ color: "var(--color-ink-muted)" }}>
               员工登录账号，不影响资金账户。
             </p>
@@ -701,44 +673,5 @@ function TD({
     >
       {children}
     </td>
-  );
-}
-
-function StatCard({
-  icon: Icon,
-  label,
-  value,
-  tone = "ink",
-}: {
-  icon: typeof Shield;
-  label: string;
-  value: string;
-  tone?: "ink" | "success" | "accent" | "warning";
-}) {
-  const style: Record<string, { bg: string; fg: string }> = {
-    ink: { bg: "var(--color-ink)", fg: "hsl(0 0% 100%)" },
-    success: { bg: "var(--color-success-wash)", fg: "var(--color-success)" },
-    accent: { bg: "var(--color-accent-wash)", fg: "var(--color-accent-pressed)" },
-    warning: { bg: "var(--color-warning-wash)", fg: "var(--color-warning)" },
-  };
-  const s = style[tone];
-  return (
-    <div className="card-flat p-5">
-      <div className="flex items-center justify-between">
-        <span className="label-caps">{label}</span>
-        <span
-          className="flex h-5 w-5 items-center justify-center rounded-sm"
-          style={{ backgroundColor: s.bg, color: s.fg }}
-        >
-          <Icon size={12} />
-        </span>
-      </div>
-      <div
-        className="mt-3 font-display text-[28px] tracking-tight tabular-nums"
-        style={{ color: "var(--color-ink)" }}
-      >
-        {value}
-      </div>
-    </div>
   );
 }

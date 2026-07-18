@@ -95,20 +95,7 @@ export function ColorGroupsPage() {
 
   return (
     <div className="flex h-full flex-col" style={{ backgroundColor: "var(--color-canvas)" }}>
-      <header
-        className="flex flex-col gap-4 px-6 pt-8 pb-6 sm:flex-row sm:items-end sm:justify-between sm:px-10 lg:px-14"
-        style={{ borderBottom: "1px solid var(--color-hairline)" }}
-      >
-        <div>
-          <h1 className="text-4xl tracking-tight">颜色管理</h1>
-        </div>
-        <button onClick={() => setDialog({ open: true, group: null })} className="btn-ink">
-          <Plus size={14} />
-          新建颜色组
-        </button>
-      </header>
-
-      <div className="flex-1 overflow-auto px-6 py-8 sm:px-10 lg:px-14">
+      <div className="flex-1 overflow-auto px-6 py-5 sm:px-10 sm:py-6 lg:px-14">
         <div className="space-y-6">
           <section className="card-flat p-5">
             <div className="flex flex-col gap-3 sm:flex-row sm:items-end">
@@ -131,6 +118,10 @@ export function ColorGroupsPage() {
               </div>
               <button onClick={() => setSearch(searchInput.trim())} className="btn-ink">
                 查询
+              </button>
+              <button onClick={() => setDialog({ open: true, group: null })} className="btn-ink">
+                <Plus size={14} />
+                新建颜色组
               </button>
             </div>
           </section>

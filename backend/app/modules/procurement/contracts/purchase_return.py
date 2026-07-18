@@ -33,6 +33,29 @@ class PurchaseReturnVehicleOption(BaseModel):
     default_unit_cost: Decimal | None = None
 
 
+class PurchaseReturnSourceStockInOrderOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    order_no: str
+    inbound_at: datetime
+    supplier_name: str | None = None
+    warehouse_name: str
+    total_quantity: int
+    total_amount: Decimal | None = None
+
+
+class PurchaseReturnSourceItemOut(PurchaseReturnProductOption):
+    source_quantity: int
+    available_quantity: int
+    unit_cost: Decimal | None = None
+    available_frame_numbers: list[str] = Field(default_factory=list)
+
+
+class PurchaseReturnSourceDetailOut(PurchaseReturnSourceStockInOrderOut):
+    items: list[PurchaseReturnSourceItemOut]
+
+
 class PurchaseReturnOrderItemInput(BaseModel):
     sku_id: uuid.UUID
     quantity: int = Field(..., gt=0)
@@ -44,6 +67,8 @@ class PurchaseReturnOrderItemInput(BaseModel):
 class PurchaseReturnOrderUpsert(BaseModel):
     return_at: datetime | None = None
     supplier_name: str | None = Field(None, max_length=100)
+    source_stock_in_order_id: uuid.UUID | None = None
+    source_stock_in_order_no: str | None = Field(None, max_length=30)
     handler_name: str | None = Field(None, max_length=50)
     warehouse_name: str | None = Field(None, max_length=50)
     remark: str | None = Field(None, max_length=500)
@@ -79,6 +104,8 @@ class PurchaseReturnOrderSummaryOut(BaseModel):
     status: PurchaseReturnOrderStatus
     return_at: datetime
     supplier_name: str | None = None
+    source_stock_in_order_id: uuid.UUID | None = None
+    source_stock_in_order_no: str | None = None
     handler_name: str | None = None
     warehouse_name: str
     remark: str | None = None

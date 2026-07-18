@@ -8,15 +8,15 @@ from app.shared.security.permissions import PermissionCode
 
 UserRole = Literal["超级管理员", "店长", "销售", "财务", "仓管"]
 UserStatus = Literal["启用", "停用"]
-CompanyAccessStatus = Literal["试用", "正式", "停用"]
+CompanyAccessStatus = Literal["正式", "停用"]
 
 
 class CompanyAccessSummary(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     status: CompanyAccessStatus
-    trial_started_at: datetime | None = None
-    trial_ends_at: datetime | None = None
+    service_started_at: datetime | None = None
+    service_expires_at: datetime | None = None
     activated_at: datetime | None = None
     suspended_at: datetime | None = None
     note: str | None = None
@@ -40,8 +40,6 @@ class UserOut(BaseModel):
     company_access: CompanyAccessSummary | None = None
     avatar_url: str | None = None
     last_login_at: datetime | None = None
-    trial_started_at: datetime | None = None
-    trial_ends_at: datetime | None = None
     created_at: datetime
     updated_at: datetime
 

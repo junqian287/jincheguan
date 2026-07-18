@@ -25,6 +25,29 @@ class PurchaseExchangeVehicleOption(BaseModel):
     model_name: str
 
 
+class PurchaseExchangeSourceStockInOrderOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    order_no: str
+    inbound_at: datetime
+    supplier_name: str | None = None
+    warehouse_name: str
+    total_quantity: int
+    total_amount: Decimal | None = None
+
+
+class PurchaseExchangeSourceItemOut(PurchaseExchangeProductOption):
+    source_quantity: int
+    available_quantity: int
+    unit_cost: Decimal | None = None
+    available_frame_numbers: list[str] = Field(default_factory=list)
+
+
+class PurchaseExchangeSourceDetailOut(PurchaseExchangeSourceStockInOrderOut):
+    items: list[PurchaseExchangeSourceItemOut]
+
+
 class PurchaseExchangeOrderItemInput(BaseModel):
     from_sku_id: uuid.UUID
     to_sku_id: uuid.UUID
@@ -38,6 +61,8 @@ class PurchaseExchangeOrderItemInput(BaseModel):
 class PurchaseExchangeOrderUpsert(BaseModel):
     exchange_at: datetime | None = None
     supplier_name: str | None = Field(None, max_length=100)
+    source_stock_in_order_id: uuid.UUID | None = None
+    source_stock_in_order_no: str | None = Field(None, max_length=30)
     handler_name: str | None = Field(None, max_length=50)
     warehouse_name: str | None = Field(None, max_length=50)
     remark: str | None = Field(None, max_length=500)
@@ -73,6 +98,8 @@ class PurchaseExchangeOrderSummaryOut(BaseModel):
     status: PurchaseExchangeOrderStatus
     exchange_at: datetime
     supplier_name: str | None = None
+    source_stock_in_order_id: uuid.UUID | None = None
+    source_stock_in_order_no: str | None = None
     handler_name: str | None = None
     warehouse_name: str
     remark: str | None = None

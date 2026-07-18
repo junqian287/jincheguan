@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { ArrowLeft, ChevronLeft, ChevronRight, FileSearch, Loader2, Search } from "lucide-react";
 import { hasPermission, type AuditLog, useAuditLogs } from "@/features/admin";
 import { useAuth } from "@/shared/auth";
@@ -104,15 +104,6 @@ export default function AuditLogsPage({
   const rows = data?.items;
   const total = data?.total ?? 0;
   const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
-  const stats = useMemo(
-    () => ({
-      total,
-      actors: new Set((rows ?? []).map((item) => item.actor_user_id)).size,
-      latestAt: rows?.[0]?.created_at ?? null,
-    }),
-    [rows, total]
-  );
-
   useEffect(() => {
     if (!canView) return;
     return setAssistantPageContextOverride({
@@ -176,41 +167,16 @@ export default function AuditLogsPage({
 
   return (
     <div className="flex h-full flex-col" style={{ backgroundColor: "var(--color-canvas)" }}>
-        {/* Editorial header */}
-        <header
-          className={
-            embedded
-              ? "flex flex-col gap-4 px-6 pb-6 pt-8 sm:flex-row sm:items-end sm:justify-between sm:px-10 lg:px-14"
-              : "flex flex-col gap-4 px-6 pt-8 pb-6 sm:flex-row sm:items-end sm:justify-between sm:px-10 lg:px-14"
-          }
-          style={{ borderBottom: "1px solid var(--color-hairline)" }}
-        >
-          <div>
-            <h1 className={embedded ? "text-[28px] font-medium tracking-tight" : "text-4xl tracking-tight"}>
-              操作审计
-            </h1>
-          </div>
-          {!embedded ? (
-            <Link href="/settings" className="btn-outline">
-              <ArrowLeft size={13} />
-              返回设置
-            </Link>
-          ) : null}
-        </header>
-
-        <div className="flex-1 overflow-auto px-6 py-8 sm:px-10 lg:px-14">
+        <div className="flex-1 overflow-auto px-6 py-5 sm:px-10 sm:py-6 lg:px-14">
           <div className="space-y-6">
-            {/* Stat strip */}
-            <section className="grid gap-3 sm:grid-cols-3">
-              <StatCard label="日志总数" value={String(stats.total)} />
-              <StatCard label="当前页操作人" value={String(stats.actors)} />
-              <StatCard
-                label="最新操作"
-                value={stats.latestAt ? formatDateTime(stats.latestAt) : "—"}
-                mono
-              />
-            </section>
-
+            {!embedded ? (
+              <div className="flex justify-end">
+                <Link href="/settings" className="btn-outline">
+                  <ArrowLeft size={13} />
+                  返回设置
+                </Link>
+              </div>
+            ) : null}
             {/* Filter bar */}
             <section className="card-flat p-5">
               <div className="grid gap-3 xl:grid-cols-[180px_200px_minmax(0,1fr)_160px_160px_auto]">
@@ -468,32 +434,6 @@ function TD({
   );
 }
 
-function StatCard({
-  label,
-  value,
-  mono = false,
-}: {
-  label: string;
-  value: string;
-  mono?: boolean;
-}) {
-  return (
-    <div className="card-flat p-5">
-      <span className="label-caps">{label}</span>
-      <div
-        className={`mt-3 font-display tracking-tight tabular-nums ${mono ? "font-mono" : ""}`}
-        style={{
-          color: "var(--color-ink)",
-          fontSize: mono ? "18px" : "28px",
-          lineHeight: 1.1,
-        }}
-      >
-        {value}
-      </div>
-    </div>
-  );
-}
-
 function AuditLogDetailPage({ log, onBack }: { log: AuditLog; onBack: () => void }) {
   return (
     <div className="flex h-full flex-col bg-[var(--color-canvas)] animate-fade-in">
@@ -507,7 +447,7 @@ function AuditLogDetailPage({ log, onBack }: { log: AuditLog; onBack: () => void
             <FileSearch size={18} />
           </div>
           <div>
-            <h1 className="text-[28px] font-medium tracking-tight">{log.summary || "无摘要"}</h1>
+            <h1 className="text-[20px] font-medium tracking-tight">{log.summary || "无摘要"}</h1>
             <p className="mt-1.5 font-mono text-[11px] text-[var(--color-ink-muted)]">
               ID {log.id}
             </p>

@@ -66,7 +66,7 @@ curl -f https://app.example.com/health
 
 - `ALIYUN_ECS_PORT`：SSH 端口，默认 `22`。
 - `ALIYUN_DEPLOY_PATH`：服务器部署目录，默认 `/opt/jincheguan`。
-- `ALIYUN_PUBLIC_BASE_URL`：生产公网健康检查地址。生产应使用 HTTPS 域名，例如 `https://app.example.com`。
+- `ALIYUN_PUBLIC_BASE_URL`：生产公网健康检查地址。生产应使用不带 `www` 的 canonical HTTPS 域名，例如 `https://app.example.com`；`www.<domain>` 会在 Nginx 层 301 到该域名。
 - `ALIYUN_CERTBOT_EMAIL`：可选。配置后 Let’s Encrypt 证书注册使用该邮箱；不配置时 Actions 会用无邮箱模式申请证书。
 
 本机已登录 `gh` 时，可以用下面的命令写入 Secrets：

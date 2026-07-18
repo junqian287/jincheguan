@@ -298,14 +298,23 @@ async def test_profit_permission_and_owner_scope(client: AsyncClient, db_session
         outbound_at="2026-05-07T10:00:00Z",
     )
 
-    finance_user_id = uuid.uuid4()
+    profit_user_id = uuid.uuid4()
+    finance_only_user_id = uuid.uuid4()
     sales_user_id = uuid.uuid4()
     db_session.add_all(
         [
             User(
-                id=finance_user_id,
-                username=f"finance-{finance_user_id.hex[:8]}",
-                real_name="财务",
+                id=profit_user_id,
+                username=f"profit-{profit_user_id.hex[:8]}",
+                real_name="利润",
+                role="财务",
+                permission_codes=["profit.view"],
+                status="启用",
+            ),
+            User(
+                id=finance_only_user_id,
+                username=f"finance-{finance_only_user_id.hex[:8]}",
+                real_name="只管收支",
                 role="财务",
                 permission_codes=["finance.manage"],
                 status="启用",
@@ -318,17 +327,22 @@ async def test_profit_permission_and_owner_scope(client: AsyncClient, db_session
                 permission_codes=["sales.manage"],
                 status="启用",
             ),
-            CompanyAccess(owner_user_id=finance_user_id, status="正式"),
+            CompanyAccess(owner_user_id=profit_user_id, status="正式"),
+            CompanyAccess(owner_user_id=finance_only_user_id, status="正式"),
             CompanyAccess(owner_user_id=sales_user_id, status="正式"),
         ]
     )
     await db_session.commit()
 
     original_auth = client.headers.get("Authorization")
-    client.headers["Authorization"] = f"Bearer {create_access_token(str(finance_user_id))}"
+    client.headers["Authorization"] = f"Bearer {create_access_token(str(profit_user_id))}"
     scoped_res = await client.get("/api/v1/profit/lines", params={"search": frame})
     assert scoped_res.status_code == 200, scoped_res.text
     assert scoped_res.json()["total"] == 0
+
+    client.headers["Authorization"] = f"Bearer {create_access_token(str(finance_only_user_id))}"
+    finance_only_res = await client.get("/api/v1/profit/summary", params={"search": frame})
+    assert finance_only_res.status_code == 403
 
     client.headers["Authorization"] = f"Bearer {create_access_token(str(sales_user_id))}"
     forbidden_res = await client.get("/api/v1/profit/summary", params={"search": frame})

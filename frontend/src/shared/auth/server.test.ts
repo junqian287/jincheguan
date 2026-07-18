@@ -20,8 +20,6 @@ const testUser = {
   company_access: null,
   avatar_url: null,
   last_login_at: null,
-  trial_started_at: null,
-  trial_ends_at: null,
   created_at: "2026-06-11T00:00:00Z",
   updated_at: "2026-06-11T00:00:00Z",
 } satisfies User;

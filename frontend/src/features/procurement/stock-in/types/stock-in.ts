@@ -1,4 +1,4 @@
-export type StockInOrderStatus = "草稿" | "已入库" | "已作废";
+export type StockInOrderStatus = "草稿" | "待审核" | "已驳回" | "已入库" | "已作废";
 
 export interface StockInProductOption {
   sku_id: string;
@@ -47,8 +47,8 @@ export interface StockInOrderItem {
   battery_spec: string | null;
   sku_color: string | null;
   quantity: number;
-  unit_cost: string;
-  line_total: string;
+  unit_cost: string | null;
+  line_total: string | null;
   frame_numbers: string[];
   sort_order: number;
   created_at: string;
@@ -64,9 +64,13 @@ export interface StockInOrderSummary {
   warehouse_name: string;
   total_vehicle_types: number;
   total_quantity: number;
-  total_amount: string;
+  total_amount: string | null;
   confirmed_at: string | null;
   voided_at: string | null;
+  submitted_at: string | null;
+  reviewed_at: string | null;
+  reviewer_name: string | null;
+  reject_reason: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -91,7 +95,8 @@ export interface StockInStats {
   today_confirmed_count: number;
   month_confirmed_quantity: number;
   draft_count: number;
-  month_confirmed_amount: string;
+  pending_approval_count: number;
+  month_confirmed_amount: string | null;
 }
 
 export interface StockInVinOcrResult {

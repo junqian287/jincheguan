@@ -4,7 +4,6 @@ import {
   buildAssistantPageContext,
   inferResourceId,
   inferResourceType,
-  isLikelyKnowledgeIdentifier,
   isLikelyResourceIdentifier,
   mergeAssistantPageContext,
   getAssistantPageContextOverride,
@@ -21,7 +20,6 @@ test("inferResourceType maps business pages to executable assistant resource typ
   assert.equal(inferResourceType("/platform/companies"), "platform_company");
   assert.equal(inferResourceType("/audit-logs"), "audit_log");
   assert.equal(inferResourceType("/platform/audit"), "audit_log");
-  assert.equal(inferResourceType("/assistant/knowledge"), "knowledge_article");
   assert.equal(inferResourceType("/settings/profile"), "profile");
   assert.equal(inferResourceType("/profile"), "profile");
   assert.equal(inferResourceType("/dashboard"), "dashboard");
@@ -122,16 +120,6 @@ test("buildAssistantPageContext extracts audit log ids from filters", () => {
   assert.equal(context.resource_id, "550e8400-e29b-41d4-a716-446655440008");
 });
 
-test("buildAssistantPageContext extracts knowledge article keys from filters", () => {
-  const params = new URLSearchParams();
-  params.set("knowledge_key", "交车SOP");
-
-  const context = buildAssistantPageContext("/assistant/knowledge", params);
-
-  assert.equal(context.resource_type, "knowledge_article");
-  assert.equal(context.resource_id, "交车SOP");
-});
-
 test("buildAssistantPageContext extracts financial record ids from filters", () => {
   const params = new URLSearchParams();
   params.set("record_id", "550e8400-e29b-41d4-a716-446655440001");
@@ -199,6 +187,4 @@ test("inferResourceId accepts business numbers and frame-like ids but rejects ro
   assert.equal(inferResourceId("/inspection", {}), null);
   assert.equal(isLikelyResourceIdentifier("counterparties"), false);
   assert.equal(isLikelyResourceIdentifier("AIADMINUSER"), false);
-  assert.equal(isLikelyKnowledgeIdentifier("交车SOP"), true);
-  assert.equal(isLikelyKnowledgeIdentifier("交车 SOP"), false);
 });

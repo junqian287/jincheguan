@@ -13,6 +13,11 @@ export const STOCK_STATUSES: StockStatus[] = ["全部", "库存正常", "低库�
 
 export const LOW_STOCK_THRESHOLD = 10;
 
+export function getProductTypeLabel(productType: string | null | undefined): string {
+  if (!productType) return "";
+  return productType === "整车" ? "车型" : productType;
+}
+
 export interface VehicleSKU {
   id: string;
   vehicle_id: string;
@@ -103,12 +108,36 @@ export interface VehicleUnitRecord {
   frame_number: string;
   sku_id: string;
   sku_color: string | null;
-  order_id: string;
+  order_id: string | null;
   order_no: string;
+  source_order_type: string;
+  source_order_id: string | null;
+  source_order_no: string | null;
   inbound_at: string;
   supplier_name: string | null;
   handler_name: string | null;
   warehouse_name: string | null;
+  status: string;
+  outbound_order_id: string | null;
+  outbound_order_no: string | null;
+  outbound_type: string | null;
+  customer_name: string | null;
+  outbound_at: string | null;
+}
+
+export interface VehicleUnitLookup extends VehicleUnitRecord {
+  vehicle_id: string;
+  vehicle_name: string;
+  brand: string;
+  product_type: ProductType;
+  vehicle_category: VehicleCategory | null;
+  vehicle_type: VehicleType | null;
+  battery_spec: string | null;
+  needs_plate: boolean;
+  needs_inspection: boolean;
+  inspection_status: string;
+  plate_status: string;
+  plate_number: string | null;
 }
 
 export interface VehicleUnits {

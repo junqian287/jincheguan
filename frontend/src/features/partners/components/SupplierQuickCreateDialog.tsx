@@ -4,6 +4,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import { Loader2, X } from "lucide-react";
 import { useCreateCounterparty } from "@/features/partners/hooks/useCounterparties";
 import type {
+  Counterparty,
   CounterpartyPayload,
   CounterpartyRole,
   CounterpartySubjectType,
@@ -13,7 +14,7 @@ interface SupplierQuickCreateDialogProps {
   open: boolean;
   initialName?: string;
   onClose: () => void;
-  onCreated: (supplierName: string) => void;
+  onCreated: (supplierName: string, counterparty?: Counterparty) => void;
 }
 
 interface CounterpartyQuickCreateDialogProps {
@@ -21,7 +22,7 @@ interface CounterpartyQuickCreateDialogProps {
   role: CounterpartyRole;
   initialName?: string;
   onClose: () => void;
-  onCreated: (counterpartyName: string) => void;
+  onCreated: (counterpartyName: string, counterparty?: Counterparty) => void;
 }
 
 interface CounterpartyQuickCreateConfig {
@@ -68,10 +69,10 @@ const QUICK_CREATE_CONFIG: Record<CounterpartyRole, CounterpartyQuickCreateConfi
     eyebrow: "客户",
     title: "新增客户",
     closeLabel: "关闭新增客户",
-    nameLabel: "客户姓名",
-    namePlaceholder: "请输入客户姓名",
+    nameLabel: "姓名",
+    namePlaceholder: "请输入姓名",
     subjectType: "个人",
-    nameRequiredMessage: "请填写客户姓名",
+    nameRequiredMessage: "请填写姓名",
     errorMessage: "客户创建失败",
     remarkPlaceholder: "客户偏好 / 结算备注",
   },
@@ -121,6 +122,7 @@ export function CounterpartyQuickCreateDialog({
   const [form, setForm] = useState<CounterpartyQuickCreateForm>(EMPTY_FORM);
   const [formError, setFormError] = useState<string | null>(null);
   const createMutation = useCreateCounterparty();
+  const showContactName = role !== "客户";
 
   useEffect(() => {
     if (!open) return;
@@ -148,7 +150,7 @@ export function CounterpartyQuickCreateDialog({
       subject_type: config.subjectType,
       name,
       roles: [role],
-      contact_name: form.contact_name.trim() || undefined,
+      contact_name: showContactName ? form.contact_name.trim() || undefined : undefined,
       phone: form.phone.trim() || undefined,
       address: form.address.trim() || undefined,
       remark: form.remark.trim() || undefined,
@@ -158,7 +160,7 @@ export function CounterpartyQuickCreateDialog({
     setFormError(null);
     try {
       const supplier = await createMutation.mutateAsync(payload);
-      onCreated(supplier.name);
+      onCreated(supplier.name, supplier);
       onClose();
     } catch (error) {
       setFormError(error instanceof Error ? error.message : config.errorMessage);
@@ -207,13 +209,15 @@ export function CounterpartyQuickCreateDialog({
                   autoFocus
                 />
               </QuickCreateField>
-              <QuickCreateField label="联系人">
-                <input
-                  value={form.contact_name}
-                  onChange={(event) => updateForm("contact_name", event.target.value)}
-                  className="input-ink"
-                />
-              </QuickCreateField>
+              {showContactName ? (
+                <QuickCreateField label="联系人">
+                  <input
+                    value={form.contact_name}
+                    onChange={(event) => updateForm("contact_name", event.target.value)}
+                    className="input-ink"
+                  />
+                </QuickCreateField>
+              ) : null}
               <QuickCreateField label="电话">
                 <input
                   value={form.phone}

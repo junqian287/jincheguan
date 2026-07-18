@@ -7,11 +7,12 @@ import {
   type DialogPayload,
   type StockInMeta,
   type StockInOrderDetail,
-  useConfirmExistingStockInOrder,
-  useConfirmNewStockInOrder,
   useCreateStockInDraft,
+  useApproveStockInOrder,
   useStockInOrder,
   useStockInMeta,
+  useRejectStockInOrder,
+  useSubmitStockInOrder,
   useUpdateStockInDraft,
 } from "@/features/procurement/stock-in";
 import { OrderFormPage } from "@/shared/orders";
@@ -31,8 +32,9 @@ export default function StockInPage() {
   const { data: loadedOrder, isFetching: loadingLinkedOrder } = useStockInOrder(orderIdFromUrl);
   const createDraftMutation = useCreateStockInDraft();
   const updateDraftMutation = useUpdateStockInDraft();
-  const confirmNewMutation = useConfirmNewStockInOrder();
-  const confirmExistingMutation = useConfirmExistingStockInOrder();
+  const submitMutation = useSubmitStockInOrder();
+  const approveMutation = useApproveStockInOrder();
+  const rejectMutation = useRejectStockInOrder();
 
   const dialogMeta = useMemo(
     (): StockInMeta => ({
@@ -47,8 +49,9 @@ export default function StockInPage() {
     loadingLinkedOrder ||
     createDraftMutation.isPending ||
     updateDraftMutation.isPending ||
-    confirmNewMutation.isPending ||
-    confirmExistingMutation.isPending;
+    submitMutation.isPending ||
+    approveMutation.isPending ||
+    rejectMutation.isPending;
 
   useEffect(() => {
     if (!orderIdFromUrl) {
@@ -88,11 +91,18 @@ export default function StockInPage() {
 
   async function handleConfirm(payload: DialogPayload) {
     if (formState.mode === "edit" && formState.orderId) {
-      const detail = await confirmExistingMutation.mutateAsync({ id: formState.orderId, payload });
+      if (dialogSeed?.status === "待审核") {
+        const detail = await approveMutation.mutateAsync({ id: formState.orderId, payload });
+        resetForm();
+        return detail;
+      }
+      await updateDraftMutation.mutateAsync({ id: formState.orderId, payload });
+      const detail = await submitMutation.mutateAsync(formState.orderId);
       resetForm();
       return detail;
     }
-    const detail = await confirmNewMutation.mutateAsync(payload);
+    const draft = await createDraftMutation.mutateAsync(payload);
+    const detail = await submitMutation.mutateAsync(draft.id);
     resetForm();
     return detail;
   }
@@ -111,6 +121,12 @@ export default function StockInPage() {
         onClose={resetForm}
         onSaveDraft={handleSaveDraft}
         onConfirm={handleConfirm}
+        onReject={async (reason) => {
+          if (!formState.orderId) throw new Error("缺少入库单");
+          const detail = await rejectMutation.mutateAsync({ id: formState.orderId, reason });
+          resetForm();
+          return detail;
+        }}
       />
     </OrderFormPage>
   );

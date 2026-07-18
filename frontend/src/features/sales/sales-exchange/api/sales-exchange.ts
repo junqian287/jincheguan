@@ -123,3 +123,8 @@ export async function confirmExistingSalesExchangeOrder(id: string, payload: Sal
 export async function deleteSalesExchangeDraft(id: string): Promise<void> {
   await apiClient.delete(`${BASE}/${id}`);
 }
+
+export async function voidSalesExchangeOrder(id: string): Promise<SalesExchangeOrderDetail> {
+  const res = await apiClient.post<SalesExchangeOrderDetail>(`${BASE}/${id}/void`);
+  return res.data;
+}

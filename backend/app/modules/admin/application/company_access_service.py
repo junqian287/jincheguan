@@ -10,7 +10,6 @@ from app.modules.admin.domain.company_access import CompanyAccess
 from app.modules.identity.domain.user import User
 
 ACTIVE_ACCESS_STATUS = "正式"
-TRIAL_ACCESS_STATUS = "试用"
 SUSPENDED_ACCESS_STATUS = "停用"
 
 
@@ -26,15 +25,12 @@ async def ensure_company_access(db: AsyncSession, *, owner_user_id: uuid.UUID) -
     if access is not None:
         return access
 
-    owner = await db.get(User, owner_user_id)
     now = datetime.now(timezone.utc)
-    status = TRIAL_ACCESS_STATUS if owner and owner.trial_ends_at else ACTIVE_ACCESS_STATUS
     access = CompanyAccess(
         owner_user_id=owner_user_id,
-        status=status,
-        trial_started_at=owner.trial_started_at if owner else None,
-        trial_ends_at=owner.trial_ends_at if owner else None,
-        activated_at=None if status == TRIAL_ACCESS_STATUS else now,
+        status=ACTIVE_ACCESS_STATUS,
+        service_started_at=now,
+        activated_at=now,
     )
     db.add(access)
     await db.flush()
@@ -46,20 +42,18 @@ def is_company_access_allowed(access: CompanyAccess, *, now: datetime | None = N
     if access.status == SUSPENDED_ACCESS_STATUS:
         return False
     if access.status == ACTIVE_ACCESS_STATUS:
-        return True
-    if access.status == TRIAL_ACCESS_STATUS:
-        if access.trial_ends_at is None:
+        if access.service_expires_at is None:
             return True
         current = _ensure_aware(now or datetime.now(timezone.utc))
-        return _ensure_aware(access.trial_ends_at) > current
+        return _ensure_aware(access.service_expires_at) > current
     return False
 
 
 def company_access_denial_reason(access: CompanyAccess) -> str:
     if access.status == SUSPENDED_ACCESS_STATUS:
         return "公司账号已停用，请联系平台开通"
-    if access.status == TRIAL_ACCESS_STATUS:
-        return "免费试用已结束，请联系平台开通正式套餐"
+    if access.status == ACTIVE_ACCESS_STATUS and access.service_expires_at is not None:
+        return "服务已到期，请联系平台续费"
     return "公司账号暂未开通，请联系平台处理"
 
 

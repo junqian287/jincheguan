@@ -5,10 +5,11 @@ import { fetchDashboardOverview } from "@/features/reporting/api/dashboard";
 
 export const DASHBOARD_OVERVIEW_KEY = "dashboardOverview";
 
-export function useDashboardOverview() {
+export function useDashboardOverview(enabled = true) {
   return useQuery({
     queryKey: [DASHBOARD_OVERVIEW_KEY],
     queryFn: fetchDashboardOverview,
+    enabled,
     staleTime: 15_000,
   });
 }

@@ -43,6 +43,7 @@ from app.modules.inventory.application.warehouse_service import (
     list_enabled_warehouse_names,
     resolve_warehouse_name,
 )
+from app.shared.security.permissions import has_permission
 
 FRAME_TRACKED_CATEGORIES = {"两轮车", "三轮车"}
 
@@ -60,6 +61,10 @@ class StockInService:
         self.db = db
         self.current_user = current_user
         self.owner_user_id = current_user.scope_owner_user_id
+
+    @property
+    def _can_view_cost(self) -> bool:
+        return has_permission(self.current_user.permissions, "cost.view")
 
     async def list_orders(
         self,
@@ -135,8 +140,8 @@ class StockInService:
     ) -> StockInOrderDetailOut:
         order = await self._get_order_or_404(order_id, for_update=True)
         before = self._serialize_order(order).model_dump(mode="json")
-        if order.status != "草稿":
-            raise BadRequestError("只有草稿单可以编辑")
+        if order.status not in {"草稿", "已驳回"}:
+            raise BadRequestError("只有草稿或已驳回入库单可以编辑")
         await self._apply_upsert(order, data, require_complete=False)
         await self.db.flush()
         out = self._serialize_order(await self._get_order_or_404(order.id))
@@ -157,12 +162,122 @@ class StockInService:
         )
         return out
 
+    async def submit_for_approval(self, order_id: uuid.UUID) -> StockInOrderDetailOut:
+        order = await self._get_order_or_404(order_id, for_update=True)
+        before = self._serialize_order(order).model_dump(mode="json")
+        if order.status not in {"草稿", "已驳回"}:
+            raise BadRequestError("只有草稿或已驳回入库单可以提交审核")
+        self._ensure_submittable(order)
+        await self._validate_order_frame_numbers(order)
+        now = datetime.now(timezone.utc)
+        order.status = "待审核"
+        order.submitted_at = now
+        order.reviewed_at = None
+        order.reviewer_name = None
+        order.reject_reason = None
+        await self.db.flush()
+        out = self._serialize_order(await self._get_order_or_404(order.id))
+        await log_audit_event(
+            self.db,
+            current_user=self.current_user,
+            action="submit_approval",
+            resource_type="stock_in_order",
+            resource_id=order.id,
+            resource_no=order.order_no,
+            resource_name=order.supplier_name,
+            summary=f"提交入库单审核 {order.order_no}",
+            detail={"before": before, "after": out.model_dump(mode="json")},
+        )
+        return out
+
+    async def approve_pending(
+        self,
+        order_id: uuid.UUID,
+        data: StockInOrderUpsert,
+        *,
+        idempotency_key: str | None = None,
+    ) -> StockInOrderDetailOut:
+        if not self._can_view_cost:
+            raise BadRequestError("审核入库前必须拥有成本查看权限")
+
+        async def action() -> StockInOrderDetailOut:
+            order = await self._get_order_or_404(order_id, for_update=True)
+            before = self._serialize_order(order).model_dump(mode="json")
+            if order.status != "待审核":
+                raise BadRequestError("只有待审核入库单可以审核")
+            await self._apply_upsert(
+                order,
+                data,
+                require_complete=True,
+                require_unit_cost=True,
+                preserve_handler=True,
+            )
+            await self._confirm_order(order)
+            order.reviewed_at = datetime.now(timezone.utc)
+            order.reviewer_name = self.current_user.real_name.strip()
+            order.reject_reason = None
+            await self.db.flush()
+            out = self._serialize_order(await self._get_order_or_404(order.id))
+            await log_audit_event(
+                self.db,
+                current_user=self.current_user,
+                action="approve",
+                resource_type="stock_in_order",
+                resource_id=order.id,
+                resource_no=order.order_no,
+                resource_name=order.supplier_name,
+                summary=f"审核确认入库单 {order.order_no}",
+                detail={
+                    "changes": data.model_dump(mode="json"),
+                    "before": before,
+                    "after": out.model_dump(mode="json"),
+                },
+            )
+            return out
+
+        return await execute_idempotent_request(
+            self.db,
+            owner_user_id=self.owner_user_id,
+            operation=f"stock-in:approve:{order_id}",
+            idempotency_key=idempotency_key,
+            request_payload=data,
+            execute=action,
+            load_existing=self.get_order,
+        )
+
+    async def reject_pending(self, order_id: uuid.UUID, reason: str) -> StockInOrderDetailOut:
+        order = await self._get_order_or_404(order_id, for_update=True)
+        before = self._serialize_order(order).model_dump(mode="json")
+        if order.status != "待审核":
+            raise BadRequestError("只有待审核入库单可以驳回")
+        order.status = "已驳回"
+        order.reviewed_at = datetime.now(timezone.utc)
+        order.reviewer_name = self.current_user.real_name.strip()
+        order.reject_reason = reason.strip()
+        await self.db.flush()
+        out = self._serialize_order(await self._get_order_or_404(order.id))
+        await log_audit_event(
+            self.db,
+            current_user=self.current_user,
+            action="reject",
+            resource_type="stock_in_order",
+            resource_id=order.id,
+            resource_no=order.order_no,
+            resource_name=order.supplier_name,
+            summary=f"驳回入库单 {order.order_no}",
+            detail={"reason": reason, "before": before, "after": out.model_dump(mode="json")},
+        )
+        return out
+
     async def confirm_new(
         self,
         data: StockInOrderUpsert,
         *,
         idempotency_key: str | None = None,
     ) -> StockInOrderDetailOut:
+        if not self._can_view_cost:
+            raise BadRequestError("确认入库前必须拥有成本查看权限")
+
         async def action() -> StockInOrderDetailOut:
             order = StockInOrder(order_no=await self._generate_order_no(), owner_user_id=self.owner_user_id)
             self.db.add(order)
@@ -201,6 +316,9 @@ class StockInService:
         *,
         idempotency_key: str | None = None,
     ) -> StockInOrderDetailOut:
+        if not self._can_view_cost:
+            raise BadRequestError("确认入库前必须拥有成本查看权限")
+
         async def action() -> StockInOrderDetailOut:
             order = await self._get_order_or_404(order_id, for_update=True)
             before = self._serialize_order(order).model_dump(mode="json")
@@ -242,8 +360,8 @@ class StockInService:
 
     async def delete_draft(self, order_id: uuid.UUID) -> None:
         order = await self._get_order_or_404(order_id, for_update=True)
-        if order.status != "草稿":
-            raise BadRequestError("只有草稿单可以删除")
+        if order.status not in {"草稿", "已驳回"}:
+            raise BadRequestError("只有草稿或已驳回入库单可以删除")
         snapshot = self._serialize_order(order).model_dump(mode="json")
         await log_audit_event(
             self.db,
@@ -349,6 +467,7 @@ class StockInService:
         result = await self.db.execute(
             select(
                 func.coalesce(func.sum(case((StockInOrder.status == "草稿", 1), else_=0)), 0),
+                func.coalesce(func.sum(case((StockInOrder.status == "待审核", 1), else_=0)), 0),
                 func.coalesce(
                     func.sum(
                         case(
@@ -399,13 +518,22 @@ class StockInService:
                 ),
             ).where(StockInOrder.owner_user_id == self.owner_user_id)
         )
-        draft_count, today_confirmed_count, month_confirmed_quantity, month_confirmed_amount = result.one()
+        (
+            draft_count,
+            pending_approval_count,
+            today_confirmed_count,
+            month_confirmed_quantity,
+            month_confirmed_amount,
+        ) = result.one()
 
         return StockInStatsOut(
             today_confirmed_count=int(today_confirmed_count or 0),
             month_confirmed_quantity=int(month_confirmed_quantity or 0),
             draft_count=int(draft_count or 0),
-            month_confirmed_amount=Decimal(str(month_confirmed_amount or 0)),
+            pending_approval_count=int(pending_approval_count or 0),
+            month_confirmed_amount=(
+                Decimal(str(month_confirmed_amount or 0)) if self._can_view_cost else None
+            ),
         )
 
     async def get_meta(self) -> StockInMetaOut:
@@ -458,26 +586,44 @@ class StockInService:
             )
 
         result = await self.db.execute(stmt)
-        return [self._build_vehicle_option(vehicle) for vehicle in result.scalars().all()]
+        return [
+            self._build_vehicle_option(vehicle, include_cost=self._can_view_cost)
+            for vehicle in result.scalars().all()
+        ]
 
     async def list_product_options(self, vehicle_id: uuid.UUID) -> list[StockInProductOption]:
         vehicle = await self._get_vehicle_or_404(vehicle_id)
-        return [self._build_product_option(vehicle, sku) for sku in vehicle.skus]
+        return [
+            self._build_product_option(vehicle, sku, include_cost=self._can_view_cost)
+            for sku in vehicle.skus
+        ]
 
     async def _apply_upsert(
-        self, order: StockInOrder, data: StockInOrderUpsert, require_complete: bool
+        self,
+        order: StockInOrder,
+        data: StockInOrderUpsert,
+        require_complete: bool,
+        *,
+        require_unit_cost: bool = False,
+        preserve_handler: bool = False,
     ) -> None:
         inbound_at = data.inbound_at or order.inbound_at or datetime.now(timezone.utc)
         order.inbound_at = self._as_utc(inbound_at)
         order.supplier_name = self._normalize_optional_text(data.supplier_name)
-        order.handler_name = self.current_user.real_name.strip()
+        if not preserve_handler or not order.handler_name:
+            order.handler_name = self.current_user.real_name.strip()
         order.warehouse_name = await resolve_warehouse_name(
             self.db,
             owner_user_id=self.owner_user_id,
             requested_name=data.warehouse_name,
             existing_name=order.warehouse_name,
         )
-        await self._replace_items(order, data.items, require_complete=require_complete)
+        await self._replace_items(
+            order,
+            data.items,
+            require_complete=require_complete,
+            require_unit_cost=require_unit_cost,
+        )
         self._refresh_order_totals(order)
         if require_complete:
             self._ensure_confirmable(order)
@@ -487,6 +633,8 @@ class StockInService:
         order: StockInOrder,
         items: list[StockInOrderItemInput],
         require_complete: bool,
+        *,
+        require_unit_cost: bool = False,
     ) -> None:
         if order.id is not None:
             await self.db.execute(
@@ -509,8 +657,12 @@ class StockInService:
                 raise BadRequestError("存在无效的 SKU，无法保存入库单")
 
             unit_cost = item.unit_cost
-            if unit_cost is None:
+            if require_unit_cost and unit_cost is None:
+                raise BadRequestError("审核入库前必须填写进价")
+            if unit_cost is None and require_complete:
                 unit_cost = product["default_unit_cost"]
+            if unit_cost is None:
+                unit_cost = 0
             unit_cost = Decimal(str(unit_cost or 0))
             line_total = unit_cost * item.quantity
             frame_numbers = self._normalize_frame_numbers(item.frame_numbers)
@@ -581,6 +733,14 @@ class StockInService:
             raise BadRequestError("确认入库前必须填写经办人")
         if not order.items:
             raise BadRequestError("确认入库前至少需要一条明细")
+
+    def _ensure_submittable(self, order: StockInOrder) -> None:
+        if not order.supplier_name:
+            raise BadRequestError("提交审核前必须填写供应商")
+        if not order.handler_name:
+            raise BadRequestError("提交审核前必须填写经办人")
+        if not order.items:
+            raise BadRequestError("提交审核前至少需要一条明细")
 
     async def _confirm_order(self, order: StockInOrder) -> None:
         self._ensure_confirmable(order)
@@ -722,7 +882,7 @@ class StockInService:
         )
 
     @staticmethod
-    def _build_vehicle_option(vehicle: Vehicle) -> StockInVehicleOption:
+    def _build_vehicle_option(vehicle: Vehicle, *, include_cost: bool = True) -> StockInVehicleOption:
         inventory_category = _inventory_category(vehicle)
         return StockInVehicleOption(
             vehicle_id=vehicle.id,
@@ -732,13 +892,15 @@ class StockInService:
             vehicle_category=inventory_category,
             vehicle_type=vehicle.vehicle_type,
             battery_spec=vehicle.battery_spec,
-            default_unit_cost=vehicle.cost_price,
+            default_unit_cost=vehicle.cost_price if include_cost else None,
             available=len(vehicle.skus) > 0,
             unavailable_reason=None if vehicle.skus else "该车型未配置 SKU",
         )
 
     @staticmethod
-    def _build_product_option(vehicle: Vehicle, sku: VehicleSKU) -> StockInProductOption:
+    def _build_product_option(
+        vehicle: Vehicle, sku: VehicleSKU, *, include_cost: bool = True
+    ) -> StockInProductOption:
         inventory_category = _inventory_category(vehicle)
         label = vehicle.model_name
         if sku.color:
@@ -754,7 +916,7 @@ class StockInService:
             battery_spec=vehicle.battery_spec,
             color=sku.color,
             current_stock=sku.stock,
-            default_unit_cost=vehicle.cost_price,
+            default_unit_cost=vehicle.cost_price if include_cost else None,
         )
 
     @staticmethod
@@ -765,10 +927,19 @@ class StockInService:
         return stripped or None
 
     def _serialize_order_summary(self, order: StockInOrder) -> StockInOrderSummaryOut:
-        return StockInOrderSummaryOut.model_validate(order)
+        out = StockInOrderSummaryOut.model_validate(order)
+        if not self._can_view_cost:
+            out.total_amount = None
+        return out
 
     def _serialize_order(self, order: StockInOrder) -> StockInOrderDetailOut:
-        return StockInOrderDetailOut.model_validate(order)
+        out = StockInOrderDetailOut.model_validate(order)
+        if not self._can_view_cost:
+            out.total_amount = None
+            for item in out.items:
+                item.unit_cost = None
+                item.line_total = None
+        return out
 
     @staticmethod
     def _normalize_frame_numbers(values: list[str] | None) -> list[str]:
@@ -827,6 +998,30 @@ class StockInService:
         rows = list(result.scalars().all())
         for row in rows:
             raise BadRequestError(f"车架号已存在：{row.frame_number}")
+
+        pending_stmt = (
+            select(StockInOrderItem, StockInOrder)
+            .join(StockInOrder, StockInOrder.id == StockInOrderItem.order_id)
+            .where(
+                StockInOrder.owner_user_id == self.owner_user_id,
+                StockInOrder.status == "待审核",
+            )
+        )
+        if exclude_order_id is not None:
+            pending_stmt = pending_stmt.where(StockInOrder.id != exclude_order_id)
+
+        pending_result = await self.db.execute(pending_stmt)
+        for item, order in pending_result.all():
+            duplicate = next(
+                (
+                    frame_number
+                    for frame_number in (item.frame_numbers or [])
+                    if frame_number in frame_numbers
+                ),
+                None,
+            )
+            if duplicate:
+                raise BadRequestError(f"车架号已存在于待审核入库单 {order.order_no}：{duplicate}")
 
     async def _validate_order_frame_numbers(
         self,

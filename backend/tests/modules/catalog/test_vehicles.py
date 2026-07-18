@@ -1,6 +1,7 @@
 import pytest
 import pytest_asyncio
 import uuid
+from datetime import datetime, timezone
 from httpx import AsyncClient, ASGITransport
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
@@ -9,6 +10,7 @@ from app.shared.security.security import create_access_token, get_password_hash
 from app.main import app
 from app.modules.identity.domain.user import User
 from app.modules.catalog.contracts.vehicle import VEHICLE_TYPE_OPTIONS
+from app.modules.procurement.domain.stock_in import VehicleUnit
 from tests.helpers import create_brand, with_color_group
 
 TEST_DB_URL = "sqlite+aiosqlite:///:memory:"
@@ -222,6 +224,83 @@ async def test_list_products_can_include_all_product_types(client: AsyncClient):
     assert res.status_code == 200
     product_types = {item["product_type"] for item in res.json()["items"]}
     assert {"整车", "电池", "配件"} <= product_types
+
+
+@pytest.mark.asyncio
+async def test_lookup_vehicle_unit_by_frame_number(
+    client: AsyncClient,
+    db_session: AsyncSession,
+):
+    frame_number = "JCGMOBILE000001"
+    create_res = await client.post(
+        "/api/v1/vehicles",
+        json=await with_color_group(
+            client,
+            {
+                "brand": "移动端查询品牌",
+                "model_name": "移动端车架查询车型",
+                "vehicle_category": "三轮车",
+                "vehicle_type": "三开",
+                "battery_spec": "60V20Ah",
+                "status": "在售",
+                "skus": [{"color": "测试蓝"}],
+            },
+        ),
+    )
+    assert create_res.status_code == 201
+    vehicle = create_res.json()
+    sku = vehicle["skus"][0]
+    inbound_at = datetime.now(timezone.utc)
+    db_session.add(
+        VehicleUnit(
+            frame_number=frame_number,
+            vehicle_id=uuid.UUID(vehicle["id"]),
+            sku_id=uuid.UUID(sku["id"]),
+            order_id=None,
+            order_no="SI-MOBILE-001",
+            source_order_type="stock_in",
+            vehicle_name=vehicle["model_name"],
+            sku_color=sku["color"],
+            supplier_name="移动端供应商",
+            handler_name="手机仓管",
+            warehouse_name="主仓库",
+            inbound_at=inbound_at,
+            status="in_stock",
+            needs_plate=True,
+            needs_inspection=True,
+            inspection_status="pending",
+            plate_status="pending",
+        )
+    )
+    await db_session.flush()
+
+    lookup_res = await client.get(
+        "/api/v1/vehicles/units/by-frame",
+        params={"frame_number": frame_number.lower()},
+    )
+
+    assert lookup_res.status_code == 200
+    body = lookup_res.json()
+    assert body["frame_number"] == frame_number
+    assert body["vehicle_id"] == vehicle["id"]
+    assert body["vehicle_name"] == vehicle["model_name"]
+    assert body["brand"] == "移动端查询品牌"
+    assert body["sku_color"] == "测试蓝"
+    assert body["warehouse_name"] == "主仓库"
+    assert body["status"] == "in_stock"
+    assert body["needs_plate"] is True
+    assert body["inspection_status"] == "pending"
+
+
+@pytest.mark.asyncio
+async def test_lookup_vehicle_unit_by_frame_number_returns_404(client: AsyncClient):
+    lookup_res = await client.get(
+        "/api/v1/vehicles/units/by-frame",
+        params={"frame_number": "JCGMOBILE4040001"},
+    )
+
+    assert lookup_res.status_code == 404
+    assert lookup_res.json()["detail"] == "车辆台账不存在"
 
 
 @pytest.mark.asyncio

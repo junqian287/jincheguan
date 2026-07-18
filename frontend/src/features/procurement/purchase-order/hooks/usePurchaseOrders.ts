@@ -30,25 +30,28 @@ export const PURCHASE_ORDER_DETAIL_KEY = "purchaseOrderDetail";
 export const PURCHASE_ORDER_VEHICLE_OPTIONS_KEY = "purchaseOrderVehicleOptions";
 export const PURCHASE_ORDER_PRODUCT_OPTIONS_KEY = "purchaseOrderProductOptions";
 
-export function usePurchaseOrders(filters: Partial<PurchaseOrderFilters>) {
+export function usePurchaseOrders(filters: Partial<PurchaseOrderFilters>, enabled = true) {
   return useQuery({
     queryKey: [PURCHASE_ORDERS_KEY, filters],
     queryFn: () => fetchPurchaseOrders(filters),
+    enabled,
   });
 }
 
-export function usePurchaseOrderStats() {
+export function usePurchaseOrderStats(enabled = true) {
   return useQuery({
     queryKey: [PURCHASE_ORDER_STATS_KEY],
     queryFn: fetchPurchaseOrderStats,
+    enabled,
     staleTime: 15_000,
   });
 }
 
-export function usePurchaseOrderMeta() {
+export function usePurchaseOrderMeta(enabled = true) {
   return useQuery({
     queryKey: [PURCHASE_ORDER_META_KEY],
     queryFn: fetchPurchaseOrderMeta,
+    enabled,
     staleTime: 30_000,
   });
 }
@@ -62,11 +65,11 @@ export function usePurchaseOrderVehicleOptions(search: string, enabled = true) {
   });
 }
 
-export function usePurchaseOrder(id: string | null) {
+export function usePurchaseOrder(id: string | null, enabled = true) {
   return useQuery({
     queryKey: [PURCHASE_ORDER_DETAIL_KEY, id],
     queryFn: () => getPurchaseOrder(id as string),
-    enabled: Boolean(id),
+    enabled: enabled && Boolean(id),
   });
 }
 

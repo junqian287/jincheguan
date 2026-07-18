@@ -1,4 +1,5 @@
 export type SalesReturnOrderStatus = "草稿" | "已退货" | "已作废";
+export type SalesReturnSourceOrderType = "stock_out" | "sales_exchange";
 
 export interface SalesReturnProductOption {
   sku_id: string;
@@ -67,6 +68,9 @@ export interface SalesReturnOrderSummary {
   status: SalesReturnOrderStatus;
   business_type: "零售" | "批发";
   return_at: string;
+  source_order_type: SalesReturnSourceOrderType;
+  source_order_id: string | null;
+  source_order_no: string | null;
   source_stock_out_order_id: string | null;
   source_stock_out_order_no: string | null;
   customer_name: string | null;

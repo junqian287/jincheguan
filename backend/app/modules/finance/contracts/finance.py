@@ -9,6 +9,7 @@ from app.modules.partners.contracts.counterparty import CounterpartyRole
 
 FinancialEntryType = Literal["收入", "支出"]
 FinancialRecordStatus = Literal["已结清", "未结清"]
+FinancialReversalStatus = Literal["正常", "已冲销", "冲销记录"]
 RelatedOrderType = Literal[
     "无",
     "入库单",
@@ -97,6 +98,10 @@ class FinancialRecordOut(BaseModel):
     related_order_type: RelatedOrderType
     related_order_id: uuid.UUID | None = None
     related_order_no: str | None = None
+    reversal_status: FinancialReversalStatus = "正常"
+    reversal_of_record_id: uuid.UUID | None = None
+    reversed_by_record_id: uuid.UUID | None = None
+    reversed_at: datetime | None = None
     unsettled_amount: Decimal = Decimal("0")
     remark: str | None = None
     attachments: list[FinancialAttachment] = Field(default_factory=list)
@@ -140,6 +145,10 @@ class FinancialStatementItem(BaseModel):
     payment_method: str | None = None
     related_order_type: RelatedOrderType
     related_order_no: str | None = None
+    reversal_status: FinancialReversalStatus = "正常"
+    reversal_of_record_id: uuid.UUID | None = None
+    reversed_by_record_id: uuid.UUID | None = None
+    reversed_at: datetime | None = None
     remark: str | None = None
     attachment_count: int = 0
 

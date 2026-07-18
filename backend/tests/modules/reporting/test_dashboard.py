@@ -104,6 +104,56 @@ async def confirm_stock_in(
     return res.json()
 
 
+async def create_account(client: AsyncClient, name: str = "看板销售收款账户"):
+    res = await client.post(
+        "/api/v1/accounts",
+        json={
+            "name": name,
+            "account_type": "银行卡",
+            "initial_balance": 0,
+            "status": "启用",
+        },
+    )
+    assert res.status_code == 201
+    return res.json()
+
+
+def self_plate_inputs(frame_numbers: list[str]) -> list[dict[str, str]]:
+    return [{"plate_handling_type": "self"} for _ in frame_numbers]
+
+
+async def confirm_stock_out(
+    client: AsyncClient,
+    *,
+    occurred_at: str,
+    account_id: str,
+    sku_id: str,
+    frame_numbers: list[str],
+    unit_price: int,
+):
+    res = await client.post(
+        "/api/v1/stock-out-orders/confirm",
+        json={
+            "outbound_type": "零售",
+            "outbound_at": occurred_at,
+            "customer_name": "看板销售客户",
+            "account_id": account_id,
+            "handler_name": "陈学文",
+            "items": [
+                {
+                    "sku_id": sku_id,
+                    "quantity": len(frame_numbers),
+                    "unit_price": unit_price,
+                    "frame_numbers": frame_numbers,
+                    "vehicle_unit_inputs": self_plate_inputs(frame_numbers),
+                }
+            ],
+        },
+    )
+    assert res.status_code == 201
+    return res.json()
+
+
 @pytest.mark.asyncio
 async def test_dashboard_todo_items_do_not_use_per_type_count_rows(
     client: AsyncClient,
@@ -178,6 +228,49 @@ async def test_dashboard_recent_documents_uses_single_union_query(
 
 
 @pytest.mark.asyncio
+async def test_dashboard_includes_pending_stock_in_approval_todo(client: AsyncClient):
+    happened_at = iso_z(datetime.now(timezone.utc) - timedelta(minutes=10))
+    await create_counterparty(client, name="待审核供应商", roles=["供应商"])
+    vehicle = await create_vehicle(
+        client,
+        brand="台铃",
+        model_name="待审核看板款",
+        cost_price=2600,
+        sale_price=3600,
+        stock_warning=2,
+    )
+
+    draft_res = await client.post(
+        "/api/v1/stock-in-orders",
+        json={
+            "inbound_at": happened_at,
+            "supplier_name": "待审核供应商",
+            "warehouse_name": "主仓库",
+            "items": [
+                {
+                    "sku_id": vehicle["skus"][0]["id"],
+                    "quantity": 1,
+                    "frame_numbers": ["L6DTODO0000000000"],
+                }
+            ],
+        },
+    )
+    assert draft_res.status_code == 201
+    submit_res = await client.post(f"/api/v1/stock-in-orders/{draft_res.json()['id']}/submit")
+    assert submit_res.status_code == 200
+
+    overview_res = await client.get("/api/v1/dashboard")
+    assert overview_res.status_code == 200
+    body = overview_res.json()
+    todo_counts = {item["key"]: item["count"] for item in body["todo_items"]}
+    todo_labels = {item["key"]: item["label"] for item in body["todo_items"]}
+
+    assert todo_counts["stock_in_pending_approval"] == 1
+    assert todo_labels["stock_in_pending_approval"] == "待审核入库单"
+    assert body["kpis"]["pending_documents"] >= 1
+
+
+@pytest.mark.asyncio
 async def test_dashboard_requires_finance_permission(client: AsyncClient):
     sales_headers = await create_staff_headers(
         client,
@@ -202,11 +295,12 @@ async def test_dashboard_requires_finance_permission(client: AsyncClient):
 
 @pytest.mark.asyncio
 async def test_dashboard_overview_returns_real_metrics(client: AsyncClient):
-    now = datetime.now(timezone.utc)
+    now = datetime.now(timezone.utc).replace(hour=12, minute=0, second=0, microsecond=0)
     happened_at = iso_z(now - timedelta(hours=2))
 
     await create_counterparty(client, name="看板供应商", roles=["供应商"])
     await create_counterparty(client, name="看板客户", roles=["客户"])
+    account = await create_account(client)
 
     low_stock_vehicle = await create_vehicle(
         client,
@@ -232,9 +326,13 @@ async def test_dashboard_overview_returns_real_metrics(client: AsyncClient):
         occurred_at=happened_at,
         supplier_name="看板供应商",
         sku_id=low_stock_vehicle["skus"][0]["id"],
-        quantity=2,
+        quantity=3,
         unit_cost=3000,
-        frame_numbers=["L6K00000000000001", "L6K00000000000002"],
+        frame_numbers=[
+            "L6K00000000000001",
+            "L6K00000000000002",
+            "L6K00000000000003",
+        ],
     )
     await confirm_stock_in(
         client,
@@ -287,6 +385,25 @@ async def test_dashboard_overview_returns_real_metrics(client: AsyncClient):
     )
     assert stock_out_draft_res.status_code == 201
     assert stock_out_draft_res.json()["status"] == "草稿"
+    stock_out_res = await confirm_stock_out(
+        client,
+        occurred_at=happened_at,
+        account_id=account["id"],
+        sku_id=low_stock_vehicle["skus"][0]["id"],
+        frame_numbers=["L6K00000000000002"],
+        unit_price=4200,
+    )
+    assert stock_out_res["status"] == "已出库"
+    yesterday_at = now - timedelta(days=1)
+    yesterday_stock_out_res = await confirm_stock_out(
+        client,
+        occurred_at=iso_z(yesterday_at),
+        account_id=account["id"],
+        sku_id=low_stock_vehicle["skus"][0]["id"],
+        frame_numbers=["L6K00000000000003"],
+        unit_price=2100,
+    )
+    assert yesterday_stock_out_res["status"] == "已出库"
 
     finance_res = await client.post(
         "/api/v1/financial-records",
@@ -308,8 +425,8 @@ async def test_dashboard_overview_returns_real_metrics(client: AsyncClient):
     assert overview_res.status_code == 200
     body = overview_res.json()
 
-    assert body["kpis"]["total_stock"] == 7
-    assert float(body["kpis"]["inventory_value"]) == 31000
+    assert body["kpis"]["total_stock"] == 6
+    assert float(body["kpis"]["inventory_value"]) == 28000
     assert body["kpis"]["pending_documents"] == 2
     assert float(body["kpis"]["unsettled_amount"]) == 1200
     assert body["kpis"]["unsettled_record_count"] == 1
@@ -323,11 +440,32 @@ async def test_dashboard_overview_returns_real_metrics(client: AsyncClient):
 
     assert any(item["vehicle_name"] == "低库存测试款" for item in body["risk_items"])
     low_stock_item = next(item for item in body["risk_items"] if item["vehicle_name"] == "低库存测试款")
-    assert low_stock_item["current_stock"] == 2
-    assert low_stock_item["status_label"] == "仅剩 2 台"
+    assert low_stock_item["current_stock"] == 1
+    assert low_stock_item["status_label"] == "仅剩 1 台"
 
     assert len(body["monthly_trend"]) == 6
     assert len(body["weekly_trend"]) == 7
+    assert float(body["hero"]["today_sales_amount"]) == 4200
+    assert float(body["hero"]["yesterday_sales_amount"]) == 2100
+    assert body["hero"]["today_sales_change_rate"] == 100
+    assert float(body["hero"]["today_income"]) == 4200
+    assert float(body["hero"]["today_expense"]) == 1200
+    assert float(body["hero"]["today_net"]) == 3000
+    assert float(body["hero"]["yesterday_net"]) == 2100
+    expected_month_income = 4200 + (2100 if yesterday_at.month == now.month else 0)
+    assert float(body["hero"]["month_income"]) == expected_month_income
     assert float(body["hero"]["month_expense"]) == 1200
-    assert float(body["hero"]["month_net"]) == -1200
+    assert float(body["hero"]["month_net"]) == expected_month_income - 1200
+    assert len(body["sales_monthly_trend"]) == 12
+    assert body["sales_monthly_trend"][0]["label"] == "1月"
+    assert body["sales_monthly_trend"][-1]["label"] == "12月"
+    current_month = f"{now.month}月"
+    month_sales = next(item for item in body["sales_monthly_trend"] if item["label"] == current_month)
+    expected_current_month_sold = 1 + (1 if yesterday_at.month == now.month else 0)
+    assert month_sales["sold_quantity"] == expected_current_month_sold
+    assert len(body["sales_weekly_trend"]) == 7
+    assert "第" in body["sales_week_period_label"]
+    assert body["sales_week_period_label"].endswith("周")
+    today_sales = next(item for item in body["sales_weekly_trend"] if item["period_start"] <= happened_at <= item["period_end"])
+    assert today_sales["sold_quantity"] == 1
     assert any(item["document_type"] == "经营收支" for item in body["recent_documents"])

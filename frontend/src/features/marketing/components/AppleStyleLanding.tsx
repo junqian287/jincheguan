@@ -6,10 +6,8 @@ import { useState } from "react";
 import {
   ArrowUpRight,
   BarChart3,
-  ChevronDown,
   Layers,
   Menu,
-  QrCode,
   Route,
   ShieldCheck,
   Sparkles,
@@ -22,13 +20,16 @@ import { cn } from "@/shared/lib/utils";
 import { ProductLogo } from "@/shared/ui/ProductLogo";
 
 const EASE_PREMIUM = "cubic-bezier(0.16, 1, 0.3, 1)";
+const PRICING_PATH = "/pricing";
 
 /* ========================================================================
    NAVIGATION
    ======================================================================== */
 const marketingNavLinks = [
-  { label: "核心模块", href: "#features" },
-  { label: "使用场景", href: "#pain-points" },
+  { label: "产品功能", href: "#features" },
+  { label: "解决方案", href: "#pain-points" },
+  { label: "价格开通", href: PRICING_PATH },
+  { label: "帮助中心", href: "#help-center" },
 ] as const;
 
 function MarketingNavLink({
@@ -54,81 +55,6 @@ function MarketingNavLink({
     <Link href={href} onClick={onClick} className={className}>
       {label}
     </Link>
-  );
-}
-
-function WechatConsultDropdown({
-  buttonLabel,
-  buttonClassName,
-  panelClassName,
-}: {
-  buttonLabel: string;
-  buttonClassName: string;
-  panelClassName: string;
-}) {
-  const [consultOpen, setConsultOpen] = useState(false);
-  const [qrMissing, setQrMissing] = useState(false);
-
-  return (
-    <div className="relative w-full md:w-auto">
-      <button
-        type="button"
-        aria-controls="wechat-consult-panel"
-        aria-expanded={consultOpen}
-        onClick={() => setConsultOpen((open) => !open)}
-        className={buttonClassName}
-      >
-        <span>{buttonLabel}</span>
-        <ChevronDown
-          size={14}
-          strokeWidth={2}
-          className={cn(
-            "transition-transform duration-200",
-            consultOpen ? "rotate-180" : "rotate-0"
-          )}
-          aria-hidden
-        />
-      </button>
-
-      {consultOpen ? (
-        <div
-          id="wechat-consult-panel"
-          className={cn(
-            "z-[70] overflow-hidden rounded-2xl border border-black/10 bg-white p-4 text-left shadow-[0_24px_80px_rgba(0,0,0,0.16)]",
-            panelClassName
-          )}
-        >
-          <div className="mb-3 flex items-center gap-2">
-            <span className="flex h-8 w-8 items-center justify-center rounded-full bg-[#111111] text-white">
-              <QrCode size={15} strokeWidth={2} />
-            </span>
-            <div>
-              <p className="text-[13px] font-semibold text-[#111111]">微信添加好友</p>
-              <p className="text-[11px] text-neutral-500">扫码联系开通账号</p>
-            </div>
-          </div>
-
-          <div className="flex aspect-square w-full items-center justify-center rounded-xl border border-neutral-100 bg-neutral-50">
-            {qrMissing ? (
-              <div className="flex flex-col items-center gap-2 px-4 text-center text-neutral-500">
-                <QrCode size={34} strokeWidth={1.5} />
-                <span className="text-[12px] leading-5">微信二维码待配置</span>
-              </div>
-            ) : (
-              <Image
-                src="/contact/wechat-friend-qr.png"
-                alt="微信好友二维码"
-                width={184}
-                height={184}
-                className="h-full w-full rounded-xl object-cover"
-                onError={() => setQrMissing(true)}
-                unoptimized
-              />
-            )}
-          </div>
-        </div>
-      ) : null}
-    </div>
   );
 }
 
@@ -159,17 +85,18 @@ function HeroNav() {
               key={item.label}
               href={item.href}
               label={item.label}
-              className="rounded-full px-4 py-2 text-[15px] font-medium text-[#181E25] transition-colors duration-300 hover:bg-[#F7F8FA]"
+              className="rounded-full px-3 py-2 text-[14px] font-medium text-[#181E25] transition-colors duration-300 hover:bg-[#F7F8FA] lg:px-4 lg:text-[15px]"
             />
           ))}
         </div>
 
         <div className="hidden items-center gap-3 md:flex">
-          <WechatConsultDropdown
-            buttonLabel="开通咨询"
-            buttonClassName="inline-flex items-center gap-1.5 rounded-full px-4 py-2 text-[14px] font-medium text-neutral-600 transition-colors duration-300 hover:bg-[#F7F8FA] hover:text-[#111111]"
-            panelClassName="absolute right-0 top-[calc(100%+12px)] w-[232px]"
-          />
+          <Link
+            href={PRICING_PATH}
+            className="inline-flex items-center gap-1.5 rounded-full px-4 py-2 text-[14px] font-medium text-neutral-600 transition-colors duration-300 hover:bg-[#F7F8FA] hover:text-[#111111]"
+          >
+            开通咨询
+          </Link>
           <Link
             href={LOGIN_PATH}
             className="inline-flex h-11 items-center justify-center rounded-full bg-[#F3F3F3] px-7 text-[15px] font-medium text-[#181E25] transition-colors duration-300 hover:bg-[#EDEDED]"
@@ -200,7 +127,7 @@ function HeroNav() {
       <div
         className={cn(
           "overflow-hidden bg-white/95 transition-[max-height,opacity] duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] md:hidden",
-          mobileMenuOpen ? "max-h-80 opacity-100" : "max-h-0 opacity-0"
+          mobileMenuOpen ? "max-h-[calc(100vh-72px)] opacity-100" : "max-h-0 opacity-0"
         )}
       >
         <div className="space-y-1 px-5 py-4">
@@ -213,11 +140,13 @@ function HeroNav() {
               className="block rounded-xl px-4 py-3 text-[15px] font-medium text-[#181E25] transition-colors duration-200 hover:bg-[#F7F8FA]"
             />
           ))}
-          <WechatConsultDropdown
-            buttonLabel="微信联系开通"
-            buttonClassName="mt-2 inline-flex h-11 w-full items-center justify-center gap-1.5 rounded-full bg-[#111111] px-5 text-[14px] font-medium text-white"
-            panelClassName="mt-3 w-full"
-          />
+          <Link
+            href={PRICING_PATH}
+            onClick={() => setMobileMenuOpen(false)}
+            className="mt-2 inline-flex h-11 w-full items-center justify-center rounded-full bg-[#111111] px-5 text-[14px] font-medium text-white"
+          >
+            开始
+          </Link>
         </div>
       </div>
     </header>
@@ -282,13 +211,16 @@ function HeroSection() {
             <span className="font-semibold opacity-[0.42]" style={{ fontSize: '0.9em' }}>理应如此简单。</span>
           </h1>
 
-          <span
+          <Link
+            href={PRICING_PATH}
             className="group mt-14 inline-flex items-center gap-2.5 rounded-full bg-[#111111] px-8 py-3.5 text-[14px] font-medium text-white transition-all duration-500 hover:-translate-y-0.5"
             style={{ transitionTimingFunction: EASE_PREMIUM }}
           >
-            <span>微信联系开通</span>
-            <span className="transition-transform duration-300 group-hover:translate-x-0.5">→</span>
-          </span>
+            <span>开始</span>
+            <span className="transition-transform duration-300 group-hover:translate-x-0.5" aria-hidden>
+              →
+            </span>
+          </Link>
         </div>
       </div>
 
@@ -324,7 +256,7 @@ const painPoints = [
   { text: "每天盘点到半夜", bg: "bg-red-50", textColor: "text-red-700", border: "border-red-100" },
   { text: "手工记账总出错", bg: "bg-amber-50", textColor: "text-amber-700", border: "border-amber-100" },
   { text: "库存和账对不上", bg: "bg-orange-50", textColor: "text-orange-700", border: "border-orange-100" },
-  { text: "车型SKU一团乱", bg: "bg-blue-50", textColor: "text-blue-700", border: "border-blue-100" },
+  { text: "车型一团乱", bg: "bg-blue-50", textColor: "text-blue-700", border: "border-blue-100" },
   { text: "老客户悄悄流失", bg: "bg-purple-50", textColor: "text-purple-700", border: "border-purple-100" },
   { text: "报表总滞后", bg: "bg-rose-50", textColor: "text-rose-700", border: "border-rose-100" },
   { text: "多仓库存看不清", bg: "bg-indigo-50", textColor: "text-indigo-700", border: "border-indigo-100" },
@@ -600,7 +532,7 @@ function FeatureShowcase() {
    ======================================================================== */
 function CTASection() {
   return (
-    <section className="relative px-6 sm:px-10">
+    <section id="opening" className="relative px-6 sm:px-10" style={{ scrollMarginTop: "96px" }}>
       <div className="relative mx-auto max-w-6xl">
         {/* Massive floating card */}
         <div className="relative mb-24 overflow-hidden rounded-[2.5rem] border border-white/80 bg-white/90 p-12 shadow-[0_30px_100px_-15px_rgba(0,0,0,0.12)] backdrop-blur-3xl sm:rounded-[3rem] sm:p-16 md:p-24">
@@ -624,19 +556,20 @@ function CTASection() {
 
             <div className="mt-8 flex flex-col items-center justify-center gap-4 sm:flex-row">
               {/* Primary — solid dark */}
-              <span
+              <Link
+                href={PRICING_PATH}
                 className="group inline-flex h-12 items-center gap-3 rounded-full bg-slate-900 pl-7 pr-1.5 text-[14px] font-medium text-white shadow-lg shadow-slate-900/20 transition-all duration-500 hover:-translate-y-1 hover:bg-slate-800"
                 style={{ transitionTimingFunction: EASE_PREMIUM }}
               >
-                <span>微信联系开通</span>
-                <span className="flex h-9 w-9 items-center justify-center rounded-full bg-white text-slate-900 transition-transform duration-500">
+                <span>开始</span>
+                <span className="flex h-9 w-9 items-center justify-center rounded-full bg-white text-slate-900 transition-transform duration-500" aria-hidden>
                   <ArrowUpRight
                     size={16}
                     className="transition-transform duration-300 group-hover:scale-110"
                     strokeWidth={2.5}
                   />
                 </span>
-              </span>
+              </Link>
 
               {/* Secondary — white outline */}
               <Link
@@ -678,7 +611,7 @@ function MegaFooter() {
   ];
 
   return (
-    <footer className="border-t border-slate-200 px-6 pb-20 pt-16 sm:px-10 lg:px-16">
+    <footer id="help-center" className="border-t border-slate-200 px-6 pb-20 pt-16 sm:px-10 lg:px-16" style={{ scrollMarginTop: "96px" }}>
       <div className="mx-auto max-w-[1440px]">
         {/* 4-column grid */}
         <div className="grid grid-cols-2 gap-10 md:grid-cols-4">

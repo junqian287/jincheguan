@@ -32,6 +32,13 @@ class PurchaseExchangeOrder(Base):
         DateTime(timezone=True), nullable=False, server_default=func.now(), index=True
     )
     supplier_name: Mapped[str | None] = mapped_column(String(100), nullable=True, index=True)
+    source_stock_in_order_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("stock_in_orders.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
+    source_stock_in_order_no: Mapped[str | None] = mapped_column(String(30), nullable=True, index=True)
     handler_name: Mapped[str | None] = mapped_column(String(50), nullable=True)
     warehouse_name: Mapped[str] = mapped_column(
         String(50), nullable=False, default="主仓库", server_default="主仓库"

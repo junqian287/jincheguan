@@ -626,8 +626,7 @@
 
   /* ---------- Order operation workbench ---------- */
   .order-workspace {
-    background:
-      linear-gradient(180deg, hsl(30 24% 99%) 0%, var(--color-canvas) 42%, hsl(30 16% 98%) 100%);
+    background: var(--color-canvas);
   }
 
   .order-dialog-shell[data-presentation="page"] {
@@ -639,9 +638,7 @@
   .order-dialog-header {
     min-height: 76px;
     border-bottom: 1px solid var(--color-hairline);
-    background:
-      linear-gradient(180deg, rgb(255 255 255 / 0.98) 0%, rgb(255 255 255 / 0.9) 100%);
-    backdrop-filter: blur(16px);
+    background: var(--color-surface);
   }
 
   .order-dialog-header h3 {
@@ -655,13 +652,10 @@
   .order-info-section {
     position: relative;
     overflow: hidden;
-    border-radius: var(--radius-xl);
+    border-radius: var(--radius);
     border: 1px solid var(--color-hairline-strong);
-    background:
-      linear-gradient(135deg, rgb(255 255 255 / 0.96) 0%, var(--color-surface-muted) 100%);
-    box-shadow:
-      inset 0 1px 0 rgb(255 255 255 / 0.96),
-      0 12px 28px -24px rgb(15 23 42 / 0.28);
+    background: var(--color-surface);
+    box-shadow: none;
   }
 
   .order-info-section::before {
@@ -681,23 +675,14 @@
   }
 
   .order-section {
-    border-radius: var(--radius-xl);
+    border-radius: var(--radius);
     border: 1px solid var(--color-hairline);
     background-color: var(--color-surface);
-    box-shadow:
-      inset 0 1px 0 rgb(255 255 255 / 0.9),
-      0 18px 42px -34px rgb(15 23 42 / 0.36);
+    box-shadow: none;
   }
 
   .order-info-section + .order-section {
     margin-top: 16px;
-  }
-
-  .order-section-header {
-    min-height: 52px;
-    border-bottom: 1px solid var(--color-hairline);
-    background:
-      linear-gradient(180deg, hsl(0 0% 100%) 0%, var(--color-surface-muted) 100%);
   }
 
   .order-section-body table thead {
@@ -712,21 +697,16 @@
 
   .order-dialog-footer {
     border-top: 1px solid var(--color-hairline);
-    background:
-      linear-gradient(180deg, rgb(255 255 255 / 0.92) 0%, var(--color-surface-muted) 100%);
-    box-shadow: 0 -10px 24px rgb(15 23 42 / 0.05);
-    backdrop-filter: blur(14px);
+    background: var(--color-surface);
+    box-shadow: none;
   }
 
   .order-dialog-summary {
-    border-radius: var(--radius-lg);
+    border-radius: var(--radius);
     border: 1px solid var(--color-hairline);
-    background:
-      linear-gradient(180deg, hsl(0 0% 100%) 0%, var(--color-focus-surface) 100%);
+    background: var(--color-surface);
     color: var(--color-ink-muted);
-    box-shadow:
-      inset 0 1px 0 rgb(255 255 255 / 0.96),
-      0 1px 2px rgb(15 23 42 / 0.04);
+    box-shadow: none;
   }
 
   /* ---------- Page-mode overrides: 操作页贴边长方形布局 ----------
@@ -757,14 +737,20 @@
   .order-dialog-shell[data-presentation="page"] .order-info-section {
     border-radius: 0;
     border: 0;
+    border-top: 0;
     border-bottom: 1px solid var(--color-hairline);
     background: var(--color-surface);
     box-shadow: none;
-    padding: 1rem var(--order-page-pad-x);
+    padding: 0.75rem var(--order-page-pad-x);
   }
 
   .order-dialog-shell[data-presentation="page"] .order-info-section::before {
     display: none;
+  }
+
+  .order-dialog-shell[data-presentation="page"] .order-form-field .label-caps {
+    font-size: 10.5px;
+    line-height: 1.2;
   }
 
   .order-dialog-shell[data-presentation="page"] .order-section {
@@ -778,13 +764,6 @@
 
   .order-dialog-shell[data-presentation="page"] .order-info-section + .order-section {
     margin-top: 0;
-  }
-
-  .order-dialog-shell[data-presentation="page"] .order-section-header {
-    border-bottom: 1px solid var(--color-hairline);
-    background: var(--color-surface);
-    padding-left: var(--order-page-pad-x);
-    padding-right: var(--order-page-pad-x);
   }
 
   .order-dialog-shell[data-presentation="page"] .order-section-body {
@@ -811,22 +790,17 @@
   }
 
   .order-dialog-shell .input-ink {
-    background:
-      linear-gradient(180deg, hsl(0 0% 100%) 0%, var(--color-focus-surface) 100%);
-    box-shadow:
-      inset 0 1px 0 rgb(255 255 255 / 0.92),
-      0 1px 2px rgb(15 23 42 / 0.035);
+    background: var(--color-surface);
+    border-radius: var(--radius);
+    box-shadow: none;
     transition:
-      border-color var(--duration-fast) var(--ease-premium),
-      background-color var(--duration-fast) var(--ease-premium),
-      box-shadow var(--duration-fast) var(--ease-premium);
+      border-color var(--duration-fast) var(--ease-standard),
+      background-color var(--duration-fast) var(--ease-standard);
   }
 
   .order-dialog-shell .input-ink:hover {
     background: var(--color-surface);
-    box-shadow:
-      inset 0 1px 0 rgb(255 255 255 / 0.96),
-      0 2px 6px rgb(15 23 42 / 0.045);
+    box-shadow: none;
   }
 
   .order-dialog-shell .input-ink:focus,
@@ -835,7 +809,7 @@
   .order-dialog-shell .input-ink[aria-expanded="true"] {
     border-color: var(--color-focus-line) !important;
     background: var(--color-focus-surface);
-    box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.96) !important;
+    box-shadow: none !important;
   }
 
   .order-dialog-shell .input-ink:disabled,
@@ -848,11 +822,8 @@
   }
 
   .order-dialog-shell .order-line-control-box {
-    background:
-      linear-gradient(180deg, hsl(0 0% 100%) 0%, var(--color-focus-surface) 100%);
-    box-shadow:
-      inset 0 1px 0 rgb(255 255 255 / 0.9),
-      0 1px 2px rgb(15 23 42 / 0.035);
+    background: var(--color-surface);
+    box-shadow: none;
   }
 
   .order-dialog-shell .portal-picker-trigger {
@@ -865,13 +836,15 @@
   }
 
   .order-line-table thead,
-  .order-line-table thead tr,
-  .order-line-table thead th {
+  .order-line-table thead tr {
     background: var(--color-surface-muted);
   }
 
   .order-line-table thead th {
-    height: 42px;
+    background: var(--color-surface-muted);
+    height: 40px;
+    padding-top: 0 !important;
+    padding-bottom: 0 !important;
     white-space: nowrap;
   }
 
@@ -914,8 +887,9 @@
 
   .order-picker-control {
     border-color: var(--color-hairline-strong);
-    background:
-      linear-gradient(180deg, hsl(0 0% 100%) 0%, hsl(30 18% 98%) 100%);
+    border-radius: var(--radius) !important;
+    background: var(--color-surface);
+    box-shadow: none;
   }
 
   .order-quantity-input,
@@ -926,23 +900,20 @@
   }
 
   .order-quantity-input {
-    background:
-      linear-gradient(180deg, hsl(0 0% 100%) 0%, hsl(220 12% 98%) 100%);
+    background: var(--color-surface);
     font-weight: 600;
   }
 
   .order-money-input {
     border-color: var(--color-hairline-strong);
-    background:
-      linear-gradient(180deg, hsl(0 0% 100%) 0%, hsl(220 12% 98%) 100%);
+    background: var(--color-surface);
     color: var(--color-ink);
     font-weight: 600;
   }
 
   .order-summary-input {
     border-color: hsl(14 50% 82%);
-    background:
-      linear-gradient(180deg, hsl(0 0% 100%) 0%, var(--color-accent-wash) 100%);
+    background: var(--color-accent-wash);
     color: var(--color-ink);
     font-weight: 600;
   }
@@ -997,30 +968,25 @@
 
   .order-line-card {
     overflow: hidden;
-    border-radius: var(--radius-xl) !important;
+    border-radius: var(--radius) !important;
     border: 1px solid var(--color-hairline-strong) !important;
     background: var(--color-surface) !important;
-    box-shadow:
-      inset 0 1px 0 rgb(255 255 255 / 0.9),
-      0 12px 28px -28px rgb(15 23 42 / 0.35);
+    box-shadow: none;
   }
 
   .order-line-card-header {
-    background:
-      linear-gradient(180deg, hsl(0 0% 100%) 0%, var(--color-surface-muted) 100%) !important;
+    background: var(--color-surface-muted) !important;
   }
 
   .order-line-card-band {
-    background:
-      linear-gradient(180deg, var(--color-surface-muted) 0%, hsl(30 18% 98%) 100%) !important;
+    background: var(--color-surface-muted) !important;
   }
 
   .order-card-metric {
-    border-radius: var(--radius-md);
+    border-radius: var(--radius);
     border: 1px solid var(--color-hairline);
-    background:
-      linear-gradient(180deg, hsl(0 0% 100%) 0%, var(--color-focus-surface) 100%);
-    box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.92);
+    background: var(--color-surface);
+    box-shadow: none;
   }
 
   .order-frame-choice {

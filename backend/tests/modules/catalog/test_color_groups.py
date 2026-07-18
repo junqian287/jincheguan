@@ -372,8 +372,8 @@ async def test_color_groups_are_isolated_by_company_scope(client: AsyncClient):
             "company_name": "颜色组隔离公司",
             "real_name": "颜色组测试管理员",
             "password": "Color-group-2026",
-            "access_status": "试用",
-            "trial_days": 7,
+            "access_status": "正式",
+            "service_days": 365,
         },
     )
     assert create_company_res.status_code == 201

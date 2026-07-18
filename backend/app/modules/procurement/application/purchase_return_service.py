@@ -10,9 +10,11 @@ from sqlalchemy.orm.attributes import set_committed_value
 
 from app.shared.web.exceptions import BadRequestError, NotFoundError
 from app.modules.procurement.domain.purchase_return import PurchaseReturnOrder, PurchaseReturnOrderItem
+from app.modules.procurement.domain.stock_in import StockInOrder, StockInOrderItem, VehicleUnit
 from app.modules.identity.domain.user import User
 from app.modules.catalog.domain.vehicle import Vehicle, VehicleSKU
 from app.modules.finance.domain.finance import FinancialRecord
+from app.modules.finance.application.finance_service import FinanceService
 from app.modules.partners.domain.counterparty import Counterparty
 from app.modules.procurement.contracts.purchase_return import (
     PurchaseReturnMetaOut,
@@ -22,6 +24,9 @@ from app.modules.procurement.contracts.purchase_return import (
     PurchaseReturnOrderSummaryOut,
     PurchaseReturnOrderUpsert,
     PurchaseReturnProductOption,
+    PurchaseReturnSourceDetailOut,
+    PurchaseReturnSourceItemOut,
+    PurchaseReturnSourceStockInOrderOut,
     PurchaseReturnStatsOut,
     PurchaseReturnVehicleOption,
 )
@@ -254,6 +259,82 @@ class PurchaseReturnService:
         await self.db.delete(order)
         await self.db.flush()
 
+    async def void_confirmed(self, order_id: uuid.UUID) -> PurchaseReturnOrderDetailOut:
+        order = await self._get_order_or_404(order_id, for_update=True)
+        before = PurchaseReturnOrderDetailOut.model_validate(order).model_dump(mode="json")
+        if order.status != "已退货":
+            raise BadRequestError("只有已确认采购退货单可以作废")
+
+        sku_map = await lock_owned_skus(
+            self.db,
+            owner_user_id=self.owner_user_id,
+            sku_ids=[item.sku_id for item in order.items],
+        )
+        frame_numbers = [frame_number for item in order.items for frame_number in item.frame_numbers]
+        returned_units_by_frame = await lock_vehicle_units_by_frame_numbers(
+            self.db,
+            frame_numbers,
+            owner_user_id=self.owner_user_id,
+            status="voided",
+        )
+
+        for item in order.items:
+            sku = sku_map.get(item.sku_id)
+            if sku is None:
+                raise BadRequestError("存在已失效的 SKU，无法作废采购退货单")
+            missing_frame = next(
+                (
+                    frame_number
+                    for frame_number in item.frame_numbers
+                    if frame_number not in returned_units_by_frame
+                    or returned_units_by_frame[frame_number].sku_id != item.sku_id
+                    or returned_units_by_frame[frame_number].source_order_id != order.source_stock_in_order_id
+                ),
+                None,
+            )
+            if missing_frame:
+                raise BadRequestError(f"退货车架号已有后续流转，不能作废：{missing_frame}")
+
+        for item in order.items:
+            sku = sku_map[item.sku_id]
+            units = [returned_units_by_frame[frame_number] for frame_number in item.frame_numbers]
+            sku.stock += item.quantity
+            await adjust_warehouse_stock(
+                self.db,
+                owner_user_id=self.owner_user_id,
+                sku_id=item.sku_id,
+                warehouse_name=order.warehouse_name,
+                quantity_delta=item.quantity,
+                product_label=f"{item.vehicle_name}{f' · {item.sku_color}' if item.sku_color else ''}",
+            )
+            for unit in units:
+                unit.status = "in_stock"
+                unit.voided_at = None
+
+        order.status = "已作废"
+        order.voided_at = datetime.now(timezone.utc)
+        await FinanceService(self.db, self.current_user).reverse_source_records(
+            related_order_type="采购退货",
+            related_order_id=order.id,
+            occurred_at=order.return_at,
+            handler_name=order.handler_name,
+            reason=f"采购退货单 {order.order_no} 作废",
+        )
+        await self.db.flush()
+        out = PurchaseReturnOrderDetailOut.model_validate(await self._get_order_or_404(order.id))
+        await log_audit_event(
+            self.db,
+            current_user=self.current_user,
+            action="void",
+            resource_type="purchase_return_order",
+            resource_id=order.id,
+            resource_no=order.order_no,
+            resource_name=order.supplier_name,
+            summary=f"作废采购退货单 {order.order_no}",
+            detail={"before": before, "after": out.model_dump(mode="json")},
+        )
+        return out
+
     async def get_stats(self) -> PurchaseReturnStatsOut:
         today_start, tomorrow_start = utc_day_bounds()
         month_start, next_month_start = utc_month_bounds()
@@ -373,10 +454,89 @@ class PurchaseReturnService:
         vehicle = await self._get_vehicle_or_404(vehicle_id)
         return [self._build_product_option(vehicle, sku) for sku in vehicle.skus]
 
+    async def list_source_stock_in_orders(
+        self,
+        *,
+        supplier_name: str | None = None,
+        search: str | None = None,
+        limit: int = 200,
+    ) -> list[PurchaseReturnSourceStockInOrderOut]:
+        stmt = (
+            select(StockInOrder)
+            .where(
+                StockInOrder.owner_user_id == self.owner_user_id,
+                StockInOrder.status == "已入库",
+            )
+            .order_by(StockInOrder.inbound_at.desc(), StockInOrder.created_at.desc())
+            .limit(limit)
+        )
+        if supplier_name and supplier_name != "全部":
+            stmt = stmt.where(StockInOrder.supplier_name == supplier_name)
+        if search:
+            like = f"%{search.strip()}%"
+            stmt = stmt.where(
+                or_(
+                    StockInOrder.order_no.ilike(like),
+                    StockInOrder.supplier_name.ilike(like),
+                    StockInOrder.warehouse_name.ilike(like),
+                )
+            )
+        result = await self.db.execute(stmt)
+        return [
+            PurchaseReturnSourceStockInOrderOut.model_validate(row)
+            for row in result.scalars().all()
+        ]
+
+    async def get_source_stock_in_detail(self, source_order_id: uuid.UUID) -> PurchaseReturnSourceDetailOut:
+        source_order = await self._get_source_stock_in_order(source_order_id)
+        quantity_available_by_sku = await self._calculate_source_quantity_available(
+            source_order.id,
+            source_order.items,
+        )
+        units_by_sku = await self._load_source_available_units_by_sku(source_order.id)
+        current_skus = await self._load_current_skus([item.sku_id for item in source_order.items])
+        items_by_sku: dict[uuid.UUID, PurchaseReturnSourceItemOut] = {}
+        source_quantity_by_sku: dict[uuid.UUID, int] = {}
+        first_item_by_sku: dict[uuid.UUID, StockInOrderItem] = {}
+        for item in source_order.items:
+            source_quantity_by_sku[item.sku_id] = source_quantity_by_sku.get(item.sku_id, 0) + item.quantity
+            first_item_by_sku.setdefault(item.sku_id, item)
+        for sku_id, source_item in first_item_by_sku.items():
+            available_frame_numbers = [
+                unit.frame_number
+                for unit in units_by_sku.get(sku_id, [])
+                if unit.warehouse_name == source_order.warehouse_name
+            ]
+            requires_frame_tracking = self._requires_frame_tracking(source_item.vehicle_category)
+            available_quantity = (
+                len(available_frame_numbers)
+                if requires_frame_tracking
+                else quantity_available_by_sku.get(sku_id, 0)
+            )
+            items_by_sku[sku_id] = self._build_source_item(
+                source_item,
+                current_stock=current_skus.get(sku_id).stock if sku_id in current_skus else 0,
+                source_quantity=source_quantity_by_sku[sku_id],
+                available_quantity=available_quantity,
+                available_frame_numbers=available_frame_numbers if requires_frame_tracking else [],
+            )
+        return PurchaseReturnSourceDetailOut(
+            id=source_order.id,
+            order_no=source_order.order_no,
+            inbound_at=source_order.inbound_at,
+            supplier_name=source_order.supplier_name,
+            warehouse_name=source_order.warehouse_name,
+            total_quantity=source_order.total_quantity,
+            total_amount=source_order.total_amount,
+            items=[item for item in items_by_sku.values() if item.available_quantity > 0],
+        )
+
     async def _apply_upsert(self, order: PurchaseReturnOrder, data: PurchaseReturnOrderUpsert) -> None:
         return_at = data.return_at or order.return_at or datetime.now(timezone.utc)
         order.return_at = self._as_utc(return_at)
         order.supplier_name = self._normalize_optional_text(data.supplier_name)
+        order.source_stock_in_order_id = data.source_stock_in_order_id
+        order.source_stock_in_order_no = self._normalize_optional_text(data.source_stock_in_order_no)
         order.handler_name = self.current_user.real_name.strip()
         order.warehouse_name = await resolve_warehouse_name(
             self.db,
@@ -385,6 +545,10 @@ class PurchaseReturnService:
             existing_name=order.warehouse_name,
         )
         order.remark = self._normalize_optional_text(data.remark)
+        if order.source_stock_in_order_id is not None:
+            source_order = await self._get_source_stock_in_order(order.source_stock_in_order_id)
+            order.source_stock_in_order_no = source_order.order_no
+            order.supplier_name = source_order.supplier_name or order.supplier_name
         await self._replace_items(order, data.items)
         self._refresh_order_totals(order)
 
@@ -437,6 +601,8 @@ class PurchaseReturnService:
         order.total_amount = sum((Decimal(str(item.line_total)) for item in order.items), start=Decimal("0"))
 
     def _ensure_confirmable(self, order: PurchaseReturnOrder) -> None:
+        if not order.source_stock_in_order_id:
+            raise BadRequestError("确认退货前必须选择来源入库单")
         if not order.supplier_name:
             raise BadRequestError("确认退货前必须填写供应商")
         if not order.handler_name:
@@ -458,6 +624,7 @@ class PurchaseReturnService:
             owner_user_id=self.owner_user_id,
             status="in_stock",
         )
+        quantity_available_by_sku = await self._load_source_quantity_available(order)
 
         for item in order.items:
             sku = sku_map.get(item.sku_id)
@@ -467,9 +634,18 @@ class PurchaseReturnService:
                 raise BadRequestError(
                     f"{item.vehicle_name}{f' · {item.sku_color}' if item.sku_color else ''} 当前库存不足"
                 )
-            if len(item.frame_numbers) != item.quantity:
+            requires_frame_tracking = self._requires_frame_tracking(item.vehicle_category)
+            if requires_frame_tracking and len(item.frame_numbers) != item.quantity:
                 raise BadRequestError(
                     f"{item.vehicle_name}{f' · {item.sku_color}' if item.sku_color else ''} 选择的车架号数量必须与退货数量一致"
+                )
+            if not requires_frame_tracking and item.frame_numbers:
+                raise BadRequestError(
+                    f"{item.vehicle_name}{f' · {item.sku_color}' if item.sku_color else ''} 无需录入车架号"
+                )
+            if not requires_frame_tracking and item.quantity > quantity_available_by_sku.get(item.sku_id, 0):
+                raise BadRequestError(
+                    f"{item.vehicle_name}{f' · {item.sku_color}' if item.sku_color else ''} 超过来源入库单可退数量"
                 )
             missing_frame = next(
                 (
@@ -478,6 +654,7 @@ class PurchaseReturnService:
                     if frame_number not in available_units_by_frame
                     or available_units_by_frame[frame_number].sku_id != item.sku_id
                     or available_units_by_frame[frame_number].warehouse_name != order.warehouse_name
+                    or available_units_by_frame[frame_number].source_order_id != order.source_stock_in_order_id
                 ),
                 None,
             )
@@ -506,6 +683,78 @@ class PurchaseReturnService:
         order.confirmed_at = datetime.now(timezone.utc)
         order.voided_at = None
         await self._create_refund_receivable_record(order)
+
+    async def _load_source_quantity_available(self, order: PurchaseReturnOrder) -> dict[uuid.UUID, int]:
+        if order.source_stock_in_order_id is None:
+            return {}
+        source_order = await self._get_source_stock_in_order(order.source_stock_in_order_id)
+        return await self._calculate_source_quantity_available(
+            source_order.id,
+            source_order.items,
+            exclude_order_id=order.id,
+        )
+
+    async def _calculate_source_quantity_available(
+        self,
+        source_order_id: uuid.UUID,
+        source_items: list[StockInOrderItem],
+        *,
+        exclude_order_id: uuid.UUID | None = None,
+    ) -> dict[uuid.UUID, int]:
+        source_quantity_by_sku: dict[uuid.UUID, int] = {}
+        for item in source_items:
+            source_quantity_by_sku[item.sku_id] = source_quantity_by_sku.get(item.sku_id, 0) + item.quantity
+        if not source_quantity_by_sku:
+            return {}
+        stmt = (
+            select(PurchaseReturnOrderItem.sku_id, func.coalesce(func.sum(PurchaseReturnOrderItem.quantity), 0))
+            .join(PurchaseReturnOrder, PurchaseReturnOrder.id == PurchaseReturnOrderItem.order_id)
+            .where(
+                PurchaseReturnOrder.owner_user_id == self.owner_user_id,
+                PurchaseReturnOrder.source_stock_in_order_id == source_order_id,
+                PurchaseReturnOrder.status == "已退货",
+                PurchaseReturnOrderItem.sku_id.in_(list(source_quantity_by_sku)),
+            )
+            .group_by(PurchaseReturnOrderItem.sku_id)
+        )
+        if exclude_order_id is not None:
+            stmt = stmt.where(PurchaseReturnOrder.id != exclude_order_id)
+        result = await self.db.execute(stmt)
+        used_by_sku = {sku_id: int(quantity or 0) for sku_id, quantity in result.all()}
+        return {
+            sku_id: max(quantity - used_by_sku.get(sku_id, 0), 0)
+            for sku_id, quantity in source_quantity_by_sku.items()
+        }
+
+    async def _load_source_available_units_by_sku(self, source_order_id: uuid.UUID) -> dict[uuid.UUID, list[VehicleUnit]]:
+        result = await self.db.execute(
+            select(VehicleUnit)
+            .join(Vehicle, Vehicle.id == VehicleUnit.vehicle_id)
+            .where(
+                Vehicle.owner_user_id == self.owner_user_id,
+                VehicleUnit.source_order_id == source_order_id,
+                VehicleUnit.status == "in_stock",
+            )
+            .order_by(VehicleUnit.inbound_at.asc(), VehicleUnit.frame_number.asc())
+        )
+        grouped: dict[uuid.UUID, list[VehicleUnit]] = {}
+        for unit in result.scalars().all():
+            grouped.setdefault(unit.sku_id, []).append(unit)
+        return grouped
+
+    async def _get_source_stock_in_order(self, order_id: uuid.UUID) -> StockInOrder:
+        result = await self.db.execute(
+            select(StockInOrder)
+            .options(selectinload(StockInOrder.items))
+            .where(
+                StockInOrder.id == order_id,
+                StockInOrder.owner_user_id == self.owner_user_id,
+            )
+        )
+        order = result.scalar_one_or_none()
+        if order is None or order.status != "已入库":
+            raise BadRequestError("来源入库单不存在或未确认")
+        return order
 
     async def _create_refund_receivable_record(self, order: PurchaseReturnOrder) -> None:
         reference_amount = Decimal(str(order.total_amount or 0))
@@ -554,7 +803,7 @@ class PurchaseReturnService:
                 "vehicle_id": vehicle.id,
                 "vehicle_name": vehicle.model_name,
                 "brand": vehicle.brand,
-                "vehicle_category": vehicle.vehicle_category,
+                "vehicle_category": vehicle.vehicle_category or vehicle.product_type,
                 "vehicle_type": vehicle.vehicle_type,
                 "battery_spec": vehicle.battery_spec,
                 "sku_color": sku.color,
@@ -573,8 +822,6 @@ class PurchaseReturnService:
         return {row.id: row for row in rows}
 
     async def _load_available_units(self, sku_ids: list[uuid.UUID]):
-        from app.modules.procurement.domain.stock_in import VehicleUnit
-
         result = await self.db.execute(
             select(VehicleUnit)
             .join(Vehicle, Vehicle.id == VehicleUnit.vehicle_id)
@@ -591,8 +838,6 @@ class PurchaseReturnService:
         return grouped
 
     async def _load_units_by_frame_numbers(self, frame_numbers: list[str]):
-        from app.modules.procurement.domain.stock_in import VehicleUnit
-
         if not frame_numbers:
             return {}
 
@@ -676,6 +921,10 @@ class PurchaseReturnService:
         return normalized
 
     @staticmethod
+    def _requires_frame_tracking(vehicle_category: str | None) -> bool:
+        return vehicle_category in {"两轮车", "三轮车"}
+
+    @staticmethod
     def _build_vehicle_option(vehicle: Vehicle) -> PurchaseReturnVehicleOption:
         return PurchaseReturnVehicleOption(
             vehicle_id=vehicle.id,
@@ -705,6 +954,36 @@ class PurchaseReturnService:
             color=sku.color,
             current_stock=sku.stock,
             default_unit_cost=vehicle.cost_price,
+        )
+
+    @staticmethod
+    def _build_source_item(
+        item: StockInOrderItem,
+        *,
+        current_stock: int,
+        source_quantity: int,
+        available_quantity: int,
+        available_frame_numbers: list[str],
+    ) -> PurchaseReturnSourceItemOut:
+        label = item.vehicle_name
+        if item.sku_color:
+            label = f"{label} · {item.sku_color}"
+        return PurchaseReturnSourceItemOut(
+            sku_id=item.sku_id,
+            vehicle_id=item.vehicle_id,
+            label=label,
+            brand=item.brand,
+            model_name=item.vehicle_name,
+            vehicle_category=item.vehicle_category,
+            vehicle_type=item.vehicle_type,
+            battery_spec=item.battery_spec,
+            color=item.sku_color,
+            current_stock=current_stock,
+            default_unit_cost=item.unit_cost,
+            source_quantity=source_quantity,
+            available_quantity=available_quantity,
+            unit_cost=item.unit_cost,
+            available_frame_numbers=available_frame_numbers,
         )
 
     @staticmethod

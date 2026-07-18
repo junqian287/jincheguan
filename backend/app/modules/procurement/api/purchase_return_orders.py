@@ -14,6 +14,8 @@ from app.modules.procurement.contracts.purchase_return import (
     PurchaseReturnOrderListResponse,
     PurchaseReturnOrderUpsert,
     PurchaseReturnProductOption,
+    PurchaseReturnSourceDetailOut,
+    PurchaseReturnSourceStockInOrderOut,
     PurchaseReturnStatsOut,
     PurchaseReturnVehicleOption,
 )
@@ -80,6 +82,28 @@ async def list_purchase_return_product_options(
     return await service.list_product_options(vehicle_id)
 
 
+@router.get("/source-stock-in-orders", response_model=list[PurchaseReturnSourceStockInOrderOut])
+async def list_purchase_return_source_stock_in_orders(
+    service: ServiceDep,
+    supplier_name: str | None = Query(None),
+    search: str | None = Query(None),
+    limit: int = Query(200, ge=1, le=500),
+) -> list[PurchaseReturnSourceStockInOrderOut]:
+    return await service.list_source_stock_in_orders(
+        supplier_name=supplier_name,
+        search=search,
+        limit=limit,
+    )
+
+
+@router.get("/source-stock-in-orders/{source_order_id}", response_model=PurchaseReturnSourceDetailOut)
+async def get_purchase_return_source_stock_in_detail(
+    source_order_id: uuid.UUID,
+    service: ServiceDep,
+) -> PurchaseReturnSourceDetailOut:
+    return await service.get_source_stock_in_detail(source_order_id)
+
+
 @router.post("", response_model=PurchaseReturnOrderDetailOut, status_code=201)
 async def create_purchase_return_draft(
     data: PurchaseReturnOrderUpsert, service: ServiceDep
@@ -118,6 +142,14 @@ async def confirm_existing_purchase_return_order(
     data: PurchaseReturnOrderUpsert | None = Body(default=None),
 ) -> PurchaseReturnOrderDetailOut:
     return await service.confirm_existing(order_id, data, idempotency_key=idempotency_key)
+
+
+@router.post("/{order_id}/void", response_model=PurchaseReturnOrderDetailOut)
+async def void_purchase_return_order(
+    order_id: uuid.UUID,
+    service: ServiceDep,
+) -> PurchaseReturnOrderDetailOut:
+    return await service.void_confirmed(order_id)
 
 
 @router.delete("/{order_id}", status_code=204)

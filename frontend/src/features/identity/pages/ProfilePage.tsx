@@ -62,31 +62,9 @@ export default function ProfilePage() {
 
   return (
     <div className="flex h-full flex-col" style={{ backgroundColor: "var(--color-canvas)" }}>
-      {/* Editorial header ---------------------------------------------- */}
-      <header
-        className="relative px-6 pt-10 pb-8 sm:px-10 lg:px-14"
-        style={{ borderBottom: "1px solid var(--color-hairline)" }}
-      >
-        <div className="mx-auto flex max-w-5xl items-end justify-between gap-6">
-          <div>
-            <h1 className="text-4xl sm:text-5xl tracking-tight" style={{ color: "var(--color-ink)" }}>
-              个人资料
-            </h1>
-          </div>
-          <button
-            type="button"
-            onClick={() => void logout()}
-            className="btn-outline whitespace-nowrap"
-          >
-            <LogOut size={14} />
-            退出登录
-          </button>
-        </div>
-      </header>
-
       {/* Identity strip ------------------------------------------------- */}
       <section
-        className="px-6 py-6 sm:px-10 lg:px-14"
+        className="px-6 py-5 sm:px-10 lg:px-14"
         style={{ borderBottom: "1px solid var(--color-hairline)", backgroundColor: "var(--color-surface-muted)" }}
       >
         <div className="mx-auto flex max-w-5xl flex-wrap items-center gap-5">
@@ -125,16 +103,19 @@ export default function ProfilePage() {
               ) : null}
             </p>
           </div>
-          <div className="ml-auto hidden items-center gap-2 text-[11px] md:flex" style={{ color: "var(--color-ink-subtle)" }}>
-            <span className="kbd">⌘</span>
-            <span className="kbd">K</span>
-            <span>搜索命令</span>
-          </div>
+          <button
+            type="button"
+            onClick={() => void logout()}
+            className="btn-outline ml-auto whitespace-nowrap"
+          >
+            <LogOut size={14} />
+            退出登录
+          </button>
         </div>
       </section>
 
       {/* Body ----------------------------------------------------------- */}
-      <div className="flex-1 overflow-auto px-6 py-10 sm:px-10 lg:px-14">
+      <div className="flex-1 overflow-auto px-6 py-6 sm:px-10 lg:px-14">
         <div className="mx-auto grid max-w-5xl gap-8 xl:grid-cols-[minmax(0,2fr)_minmax(0,1.15fr)]">
           {/* Basic info ---------------------------------------------- */}
           <Panel

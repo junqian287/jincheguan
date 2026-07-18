@@ -24,6 +24,7 @@ from app.modules.reporting.contracts.dashboard import (
     DashboardOverviewOut,
     DashboardRecentDocumentOut,
     DashboardRiskItemOut,
+    DashboardSalesTrendPointOut,
     DashboardTodoItemOut,
     DashboardTrendPointOut,
 )
@@ -53,12 +54,22 @@ class DashboardService:
     async def get_overview(self) -> DashboardOverviewOut:
         monthly_trend = await self._build_monthly_trend()
         weekly_trend = await self._build_weekly_trend()
+        sales_monthly_trend = await self._build_sales_monthly_trend()
+        sales_weekly_trend, sales_week_period_label = await self._build_sales_weekly_trend()
         current_month_start, _ = utc_month_bounds()
-        current_day_end = utc_day_bounds()[1]
+        current_day_start, current_day_end = utc_day_bounds()
+        previous_day_start = current_day_start - timedelta(days=1)
 
         month_income = monthly_trend[-1].income if monthly_trend else ZERO_DECIMAL
         month_expense = monthly_trend[-1].expense if monthly_trend else ZERO_DECIMAL
         month_net = monthly_trend[-1].net if monthly_trend else ZERO_DECIMAL
+        today_sales_amount = await self._get_sales_amount(current_day_start, current_day_end)
+        yesterday_sales_amount = await self._get_sales_amount(previous_day_start, current_day_start)
+        today_sales_change_rate = self._calc_change_rate(yesterday_sales_amount, today_sales_amount)
+        today_income = weekly_trend[-1].income if weekly_trend else ZERO_DECIMAL
+        today_expense = weekly_trend[-1].expense if weekly_trend else ZERO_DECIMAL
+        today_net = weekly_trend[-1].net if weekly_trend else ZERO_DECIMAL
+        yesterday_net = weekly_trend[-2].net if len(weekly_trend) > 1 else ZERO_DECIMAL
         previous_month_net = monthly_trend[-2].net if len(monthly_trend) > 1 else ZERO_DECIMAL
         net_change_amount = month_net - previous_month_net
         net_change_rate = self._calc_change_rate(previous_month_net, month_net)
@@ -74,6 +85,13 @@ class DashboardService:
         hero = DashboardHeroOut(
             current_period_start=current_month_start,
             current_period_end=current_day_end - timedelta(microseconds=1),
+            today_sales_amount=today_sales_amount,
+            yesterday_sales_amount=yesterday_sales_amount,
+            today_sales_change_rate=today_sales_change_rate,
+            today_income=today_income,
+            today_expense=today_expense,
+            today_net=today_net,
+            yesterday_net=yesterday_net,
             month_income=month_income,
             month_expense=month_expense,
             month_net=month_net,
@@ -102,6 +120,9 @@ class DashboardService:
             recent_documents=recent_documents,
             monthly_trend=monthly_trend,
             weekly_trend=weekly_trend,
+            sales_monthly_trend=sales_monthly_trend,
+            sales_weekly_trend=sales_weekly_trend,
+            sales_week_period_label=sales_week_period_label,
         )
 
     async def _get_stock_snapshot(self) -> dict[str, int | Decimal]:
@@ -184,6 +205,14 @@ class DashboardService:
                 StockInOrder.status == "草稿",
                 "/purchase-documents?kind=stock_in&status=草稿",
                 "blue",
+            ),
+            (
+                "stock_in_pending_approval",
+                "待审核入库单",
+                StockInOrder,
+                StockInOrder.status == "待审核",
+                "/purchase-documents?kind=stock_in&status=待审核",
+                "amber",
             ),
             (
                 "sales_stock_out_draft",
@@ -686,6 +715,89 @@ class DashboardService:
             for label, period_start, period_end in day_ranges
         ]
 
+    async def _build_sales_monthly_trend(self) -> list[DashboardSalesTrendPointOut]:
+        month_ranges = self._current_year_month_ranges()
+        start_at = month_ranges[0][1]
+        end_at = month_ranges[-1][2]
+        sales_rows = await self._fetch_sales_rows(start_at, end_at)
+
+        totals = {(period_start.year, period_start.month): 0 for _, period_start, _ in month_ranges}
+        for outbound_at, quantity, _amount in sales_rows:
+            key = (outbound_at.year, outbound_at.month)
+            if key in totals:
+                totals[key] += quantity
+
+        return [
+            DashboardSalesTrendPointOut(
+                label=label,
+                period_start=period_start,
+                period_end=period_end - timedelta(microseconds=1),
+                sold_quantity=totals[(period_start.year, period_start.month)],
+            )
+            for label, period_start, period_end in month_ranges
+        ]
+
+    async def _build_sales_weekly_trend(self) -> tuple[list[DashboardSalesTrendPointOut], str]:
+        day_ranges = self._current_week_day_ranges()
+        start_at = day_ranges[0][1]
+        end_at = day_ranges[-1][2]
+        sales_rows = await self._fetch_sales_rows(start_at, end_at)
+
+        totals = {period_start.date(): 0 for _, period_start, _ in day_ranges}
+        for outbound_at, quantity, _amount in sales_rows:
+            key = outbound_at.date()
+            if key in totals:
+                totals[key] += quantity
+
+        today_start, _ = utc_day_bounds()
+        week = today_start.isocalendar()
+        period_label = f"{week.year} 年第 {week.week} 周"
+        return (
+            [
+                DashboardSalesTrendPointOut(
+                    label=label,
+                    period_start=period_start,
+                    period_end=period_end - timedelta(microseconds=1),
+                    sold_quantity=totals[period_start.date()],
+                )
+                for label, period_start, period_end in day_ranges
+            ],
+            period_label,
+        )
+
+    async def _get_sales_amount(self, start_at: datetime, end_at: datetime) -> Decimal:
+        result = await self.db.execute(
+            select(func.coalesce(func.sum(StockOutOrder.total_amount), 0)).where(
+                StockOutOrder.owner_user_id == self.owner_user_id,
+                StockOutOrder.status == "已出库",
+                StockOutOrder.outbound_at >= start_at,
+                StockOutOrder.outbound_at < end_at,
+            )
+        )
+        return self._to_decimal(result.scalar_one())
+
+    async def _fetch_sales_rows(
+        self, start_at: datetime, end_at: datetime
+    ) -> list[tuple[datetime, int, Decimal]]:
+        result = await self.db.execute(
+            select(
+                StockOutOrder.outbound_at,
+                StockOutOrder.total_quantity,
+                StockOutOrder.total_amount,
+            )
+            .where(
+                StockOutOrder.owner_user_id == self.owner_user_id,
+                StockOutOrder.status == "已出库",
+                StockOutOrder.outbound_at >= start_at,
+                StockOutOrder.outbound_at < end_at,
+            )
+            .order_by(StockOutOrder.outbound_at.asc())
+        )
+        return [
+            (self._as_utc(outbound_at), int(total_quantity or 0), self._to_decimal(total_amount))
+            for outbound_at, total_quantity, total_amount in result.all()
+        ]
+
     async def _fetch_finance_rows(
         self, start_at: datetime, end_at: datetime
     ) -> list[tuple[datetime, str, Decimal]]:
@@ -733,6 +845,30 @@ class DashboardService:
             period_end = period_start + timedelta(days=1)
             items.append((period_start.strftime("%m/%d"), period_start, period_end))
         items[-1] = (items[-1][0], items[-1][1], tomorrow_start)
+        return items
+
+    def _current_year_month_ranges(self) -> list[tuple[str, datetime, datetime]]:
+        today_start, _ = utc_day_bounds()
+        year = today_start.year
+        items: list[tuple[str, datetime, datetime]] = []
+        for month in range(1, 13):
+            period_start = datetime(year, month, 1, tzinfo=timezone.utc)
+            period_end = (
+                datetime(year + 1, 1, 1, tzinfo=timezone.utc)
+                if month == 12
+                else datetime(year, month + 1, 1, tzinfo=timezone.utc)
+            )
+            items.append((f"{month}月", period_start, period_end))
+        return items
+
+    def _current_week_day_ranges(self) -> list[tuple[str, datetime, datetime]]:
+        today_start, _ = utc_day_bounds()
+        week_start = today_start - timedelta(days=today_start.weekday())
+        labels = ["周一", "周二", "周三", "周四", "周五", "周六", "周日"]
+        items: list[tuple[str, datetime, datetime]] = []
+        for offset, label in enumerate(labels):
+            period_start = week_start + timedelta(days=offset)
+            items.append((label, period_start, period_start + timedelta(days=1)))
         return items
 
     @staticmethod

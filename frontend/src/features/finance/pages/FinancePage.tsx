@@ -11,9 +11,6 @@ import {
   Printer,
   Search,
   Trash2,
-  TrendingDown,
-  TrendingUp,
-  Wallet,
   X,
 } from "lucide-react";
 import {
@@ -39,7 +36,6 @@ import {
   useFinancialRecords,
   useFinancialStatement,
   usePayFinancialRecord,
-  useFinancialStats,
   useUpdateFinancialRecord,
 } from "@/features/finance";
 import { setAssistantPageContextOverride } from "@/features/assistant/lib/pageContext";
@@ -376,7 +372,6 @@ export default function FinancePage() {
     relatedOrderNo: null,
   });
 
-  const { data: stats } = useFinancialStats();
   const { data: meta } = useFinancialMeta();
   const { data: listData, isLoading } = useFinancialRecords({
     ...filters,
@@ -478,49 +473,8 @@ export default function FinancePage() {
 
   return (
     <div className="flex h-full flex-col" style={{ backgroundColor: "var(--color-canvas)" }}>
-      {/* Editorial header */}
-      <header
-        className="flex flex-col gap-4 px-6 pt-8 pb-6 sm:flex-row sm:items-end sm:justify-between sm:px-10 lg:px-14"
-        style={{ borderBottom: "1px solid var(--color-hairline)" }}
-      >
-        <div>
-          <h1 className="text-4xl tracking-tight">收支账本</h1>
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <button
-            onClick={() => setAgingDialogOpen(true)}
-            className="btn-outline"
-          >
-            <Clock3 size={13} />
-            应收应付账龄
-          </button>
-          <button
-            onClick={() => setStatementDialogOpen(true)}
-            className="btn-outline"
-          >
-            <FileDown size={13} />
-            对账结算单
-          </button>
-          <button
-            onClick={() => setDialog({ open: true, record: null })}
-            className="btn-ink"
-          >
-            <Plus size={14} />
-            新增收支
-          </button>
-        </div>
-      </header>
-
-      <div className="flex-1 overflow-auto px-6 py-8 sm:px-10 lg:px-14">
+      <div className="flex-1 overflow-auto px-6 py-5 sm:px-10 sm:py-6 lg:px-14">
         <div className="space-y-6">
-          {/* Stat strip */}
-          <section className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-            <StatCard icon={TrendingUp} label="本月收入" value={formatPrice(Number(stats?.month_income ?? 0))} tone="success" />
-            <StatCard icon={TrendingDown} label="本月支出" value={formatPrice(Number(stats?.month_expense ?? 0))} tone="danger" />
-            <StatCard icon={Wallet} label="本月净额" value={formatPrice(Number(stats?.month_net ?? 0))} tone="ink" />
-            <StatCard icon={Clock3} label="未结清金额" value={formatPrice(Number(stats?.unsettled_amount ?? 0))} tone="warning" />
-          </section>
-
           {/* Filter bar */}
           <section className="card-flat p-5">
             <div className="flex flex-wrap items-end gap-3">
@@ -604,6 +558,27 @@ export default function FinancePage() {
                   <Search size={13} />
                   搜索
                 </button>
+                <button
+                  onClick={() => setAgingDialogOpen(true)}
+                  className="btn-outline"
+                >
+                  <Clock3 size={13} />
+                  应收应付账龄
+                </button>
+                <button
+                  onClick={() => setStatementDialogOpen(true)}
+                  className="btn-outline"
+                >
+                  <FileDown size={13} />
+                  对账结算单
+                </button>
+                <button
+                  onClick={() => setDialog({ open: true, record: null })}
+                  className="btn-ink"
+                >
+                  <Plus size={14} />
+                  新增收支
+                </button>
               </div>
             </div>
           </section>
@@ -684,14 +659,21 @@ export default function FinancePage() {
                           </span>
                         </TD>
                         <TD>
-                          <span
-                            className={
-                              row.status === "已结清" ? "pill pill-success" : "pill pill-warning"
-                            }
-                          >
-                            <span className="dot" />
-                            {row.status}
-                          </span>
+                          <div className="flex flex-wrap gap-1.5">
+                            <span
+                              className={
+                                row.status === "已结清" ? "pill pill-success" : "pill pill-warning"
+                              }
+                            >
+                              <span className="dot" />
+                              {row.status}
+                            </span>
+                            {row.reversal_status !== "正常" ? (
+                              <span className={row.reversal_status === "已冲销" ? "pill pill-danger" : "pill pill-accent"}>
+                                {row.reversal_status}
+                              </span>
+                            ) : null}
+                          </div>
                         </TD>
                         <TD>
                           <RelatedOrderLink
@@ -1602,6 +1584,7 @@ function RelatedOrderInlineMetric({
 }
 
 function formatMoneyValue(value: string | number | null | undefined) {
+  if (value == null) return "—";
   const amount = Number(value ?? 0);
   return formatPrice(Number.isFinite(amount) ? amount : 0);
 }
@@ -1761,23 +1744,6 @@ function AgingDialog({
                     打印
                   </button>
                 </div>
-              </div>
-
-              <div className="mt-5 grid gap-3 md:grid-cols-2 xl:grid-cols-4">
-                <StatCard label="未结清总额" value={formatPrice(Number(aging.summary.total_amount))} icon={Wallet} tone="warning" />
-                <StatCard label="往来单位数" value={`${aging.summary.total_counterparties}`} icon={Search} tone="ink" />
-                <StatCard label="未结清单据" value={`${aging.summary.total_records}`} icon={FileDown} tone="ink" />
-                <StatCard label="最长账龄" value={`${aging.summary.max_aging_days} 天`} icon={Clock3} tone="danger" />
-              </div>
-
-              <div className="mt-3 grid gap-3 md:grid-cols-4">
-                {aging.buckets.map((bucket) => (
-                  <MiniMetric
-                    key={bucket.key}
-                    label={bucket.label}
-                    value={formatPrice(Number(bucket.total_amount))}
-                  />
-                ))}
               </div>
 
               <div className="mt-5 card-flat overflow-hidden">
@@ -2014,20 +1980,6 @@ function StatementDialog({
                 </div>
               </div>
 
-              <div className="mt-5 grid gap-3 md:grid-cols-2 xl:grid-cols-4">
-                <StatCard label="期初未结清" value={formatPrice(Number(statement.summary.opening_balance))} icon={Wallet} tone="ink" />
-                <StatCard label="本期收入" value={formatPrice(Number(statement.summary.period_income))} icon={TrendingUp} tone="success" />
-                <StatCard label="本期支出" value={formatPrice(Number(statement.summary.period_expense))} icon={TrendingDown} tone="danger" />
-                <StatCard label="期末未结清" value={formatPrice(Number(statement.summary.closing_balance))} icon={Clock3} tone="warning" />
-              </div>
-
-              <div className="mt-3 grid gap-3 md:grid-cols-4">
-                <MiniMetric label="本期净额" value={statement.summary.period_net} />
-                <MiniMetric label="未结清收入" value={statement.summary.unsettled_income} />
-                <MiniMetric label="未结清支出" value={statement.summary.unsettled_expense} />
-                <MiniMetric label="期间单据数" value={`${statement.summary.record_count} 条`} />
-              </div>
-
               <div className="mt-5 card-flat overflow-hidden">
                 <div className="overflow-x-auto">
                   <table className="w-full min-w-[1100px] text-[13px]">
@@ -2119,20 +2071,6 @@ function StatementDialog({
   );
 }
 
-function MiniMetric({ label, value }: { label: string; value: string }) {
-  return (
-    <div className="card-flat px-4 py-3">
-      <div className="label-caps">{label}</div>
-      <div
-        className="mt-2 font-display text-[18px] tracking-tight tabular-nums"
-        style={{ color: "var(--color-ink)" }}
-      >
-        {value}
-      </div>
-    </div>
-  );
-}
-
 function Field({ label, children }: { label: string; children: ReactNode }) {
   return (
     <label className="flex flex-col gap-1.5">
@@ -2193,44 +2131,5 @@ function TD({
     >
       {children}
     </td>
-  );
-}
-
-function StatCard({
-  icon: Icon,
-  label,
-  value,
-  tone = "ink",
-}: {
-  icon: typeof TrendingUp;
-  label: string;
-  value: string;
-  tone?: "ink" | "success" | "danger" | "warning";
-}) {
-  const style: Record<string, { bg: string; fg: string }> = {
-    ink: { bg: "var(--color-ink)", fg: "hsl(0 0% 100%)" },
-    success: { bg: "var(--color-success-wash)", fg: "var(--color-success)" },
-    danger: { bg: "var(--color-danger-wash)", fg: "var(--color-danger)" },
-    warning: { bg: "var(--color-warning-wash)", fg: "var(--color-warning)" },
-  };
-  const s = style[tone];
-  return (
-    <div className="card-flat p-5">
-      <div className="flex items-center justify-between">
-        <span className="label-caps">{label}</span>
-        <span
-          className="flex h-5 w-5 items-center justify-center rounded-sm"
-          style={{ backgroundColor: s.bg, color: s.fg }}
-        >
-          <Icon size={12} />
-        </span>
-      </div>
-      <div
-        className="mt-3 font-display text-[28px] tracking-tight tabular-nums"
-        style={{ color: "var(--color-ink)" }}
-      >
-        {value}
-      </div>
-    </div>
   );
 }

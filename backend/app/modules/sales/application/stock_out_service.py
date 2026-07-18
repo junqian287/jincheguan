@@ -141,6 +141,7 @@ class StockOutService:
     async def get_order(self, order_id: uuid.UUID) -> StockOutOrderDetailOut:
         order = await self._get_order_or_404(order_id)
         await self._attach_special_status([order])
+        await self._attach_frame_after_sales_status(order)
         await self._attach_received_amounts([order])
         return self._serialize_order(order)
 
@@ -1354,6 +1355,117 @@ class StockOutService:
                 setattr(order, "special_status", "已退货" if source_frames and returned_frames >= source_frames else "部分退货")
             else:
                 setattr(order, "special_status", "已换货" if source_frames and exchanged_frames >= source_frames else "部分换货")
+
+    async def _attach_frame_after_sales_status(self, order: StockOutOrder) -> None:
+        source_frames = {
+            frame_number
+            for item in order.items
+            for frame_number in (item.frame_numbers or [])
+        }
+        if not source_frames:
+            for item in order.items:
+                setattr(item, "frame_after_sales", [])
+            return
+
+        frame_status: dict[str, dict[str, object]] = {
+            frame_number: {
+                "frame_number": frame_number,
+                "status": "可退",
+                "sales_return_order_id": None,
+                "sales_return_order_no": None,
+                "sales_exchange_order_id": None,
+                "sales_exchange_order_no": None,
+                "replacement_frame_number": None,
+            }
+            for frame_number in source_frames
+        }
+
+        exchange_result = await self.db.execute(
+            select(SalesExchangeOrder)
+            .options(selectinload(SalesExchangeOrder.items))
+            .where(
+                SalesExchangeOrder.owner_user_id == self.owner_user_id,
+                SalesExchangeOrder.status == "已完成",
+                SalesExchangeOrder.source_stock_out_order_id == order.id,
+            )
+        )
+        exchange_orders = list(exchange_result.scalars().all())
+        exchange_ids = [exchange_order.id for exchange_order in exchange_orders]
+        replacement_to_original: dict[tuple[uuid.UUID, str], str] = {}
+
+        for exchange_order in exchange_orders:
+            for item in exchange_order.items:
+                replacement_frames = item.to_frame_numbers or []
+                for index, frame_number in enumerate(item.frame_numbers or []):
+                    if frame_number not in frame_status:
+                        continue
+                    replacement_frame = replacement_frames[index] if index < len(replacement_frames) else None
+                    frame_status[frame_number].update(
+                        {
+                            "status": "已换",
+                            "sales_exchange_order_id": exchange_order.id,
+                            "sales_exchange_order_no": exchange_order.order_no,
+                            "replacement_frame_number": replacement_frame,
+                        }
+                    )
+                    if replacement_frame:
+                        replacement_to_original[(exchange_order.id, replacement_frame)] = frame_number
+
+        return_conditions = [SalesReturnOrder.source_stock_out_order_id == order.id]
+        if exchange_ids:
+            return_conditions.append(
+                and_(
+                    SalesReturnOrder.source_order_type == "sales_exchange",
+                    SalesReturnOrder.source_order_id.in_(exchange_ids),
+                )
+            )
+        return_result = await self.db.execute(
+            select(SalesReturnOrder)
+            .options(selectinload(SalesReturnOrder.items))
+            .where(
+                SalesReturnOrder.owner_user_id == self.owner_user_id,
+                SalesReturnOrder.status == "已退货",
+                or_(*return_conditions),
+            )
+        )
+        for return_order in return_result.scalars().all():
+            if return_order.source_order_type == "sales_exchange" and return_order.source_order_id is not None:
+                for item in return_order.items:
+                    for replacement_frame in item.frame_numbers or []:
+                        original_frame = replacement_to_original.get((return_order.source_order_id, replacement_frame))
+                        if original_frame not in frame_status:
+                            continue
+                        frame_status[original_frame].update(
+                            {
+                                "status": "换后已退",
+                                "sales_return_order_id": return_order.id,
+                                "sales_return_order_no": return_order.order_no,
+                            }
+                        )
+                continue
+
+            for item in return_order.items:
+                for frame_number in item.frame_numbers or []:
+                    if frame_number not in frame_status:
+                        continue
+                    frame_status[frame_number].update(
+                        {
+                            "status": "已退",
+                            "sales_return_order_id": return_order.id,
+                            "sales_return_order_no": return_order.order_no,
+                        }
+                    )
+
+        for item in order.items:
+            setattr(
+                item,
+                "frame_after_sales",
+                [
+                    frame_status[frame_number]
+                    for frame_number in (item.frame_numbers or [])
+                    if frame_number in frame_status
+                ],
+            )
 
     async def _attach_received_amounts(self, orders: list[StockOutOrder]) -> None:
         if not orders:

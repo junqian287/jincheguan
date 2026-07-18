@@ -12,7 +12,7 @@ import { AccessoryVehiclePickerDialog } from "@/features/catalog/inventory/compo
 import { cn } from "@/shared/lib/utils";
 import { PortalDropdown } from "@/shared/ui";
 import { vehicleFormSchema, type VehicleFormValues } from "@/features/catalog/inventory/schemas/vehicle";
-import { PRODUCT_TYPES, VEHICLE_TYPES, VEHICLE_STATUSES } from "@/features/catalog/inventory/types/vehicle";
+import { PRODUCT_TYPES, VEHICLE_TYPES, VEHICLE_STATUSES, getProductTypeLabel } from "@/features/catalog/inventory/types/vehicle";
 import type { ProductType, Vehicle, VehicleType } from "@/features/catalog/inventory/types/vehicle";
 import { fetchVehicles } from "@/features/catalog/inventory/api/vehicles";
 import type { ColorGroup } from "@/features/catalog/color-groups/types/color-group";
@@ -542,7 +542,7 @@ export function VehicleDrawer({
             <div className="grid grid-cols-2 gap-4">
               <Field label="商品类型" error={errors.product_type?.message}>
                 {lockProductType ? (
-                  <StaticValue value={defaultProductType} />
+                  <StaticValue value={getProductTypeLabel(defaultProductType)} />
                 ) : (
                   <Controller
                     name="product_type"
@@ -568,6 +568,7 @@ export function VehicleDrawer({
                           }
                         }}
                         options={PRODUCT_TYPES}
+                        getOptionLabel={getProductTypeLabel}
                         hasError={!!errors.product_type}
                       />
                     )}
@@ -1373,6 +1374,7 @@ interface PortalSelectProps {
   options: string[];
   placeholder?: string;
   hasError?: boolean;
+  getOptionLabel?: (v: string) => string;
 }
 
 function PortalSelect({
@@ -1381,6 +1383,7 @@ function PortalSelect({
   options,
   placeholder = "请选择",
   hasError = false,
+  getOptionLabel = (v) => v,
 }: PortalSelectProps) {
   const [open, setOpen] = useState(false);
   const triggerRef = useRef<HTMLButtonElement>(null);
@@ -1428,7 +1431,7 @@ function PortalSelect({
     };
   }, [open]);
 
-  const label = value || placeholder;
+  const label = value ? getOptionLabel(value) : placeholder;
 
   return (
     <>
@@ -1483,7 +1486,7 @@ function PortalSelect({
                   if (!isActive) e.currentTarget.style.backgroundColor = "transparent";
                 }}
               >
-                {opt}
+                {getOptionLabel(opt)}
                 {isActive && <Check size={12} className="flex-shrink-0 ml-1" style={{ color: "var(--color-ink)" }} />}
               </button>
             );

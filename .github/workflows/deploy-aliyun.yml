@@ -256,7 +256,7 @@ jobs:
               sudo apt-get install -y certbot
             fi
 
-            certbot_args="--webroot -w /var/www/html -d ${public_host} --non-interactive --agree-tos --keep-until-expiring"
+            certbot_args="--webroot -w /var/www/html -d ${public_host} -d www.${public_host} --non-interactive --agree-tos --keep-until-expiring"
             if [ -n "${ALIYUN_CERTBOT_EMAIL:-}" ]; then
               certbot_args="${certbot_args} --email ${ALIYUN_CERTBOT_EMAIL}"
             else

@@ -133,12 +133,14 @@ async def test_mobile_label_recognition_matches_existing_sku(client, db_session,
 
 
 @pytest.mark.asyncio
-async def test_mobile_label_recognition_does_not_match_when_brand_conflicts(
+async def test_mobile_label_recognition_ignores_provider_brand_for_matching(
     client,
     db_session,
     monkeypatch,
 ):
-    _add_vehicle_with_sku(db_session, brand="金彭", model_name="同名车", color="红色")
+    vehicle_id, sku_id = _add_vehicle_with_sku(
+        db_session, brand="金彭", model_name="同名车", color="红色"
+    )
     await _configure_model_key(db_session)
     await db_session.commit()
 
@@ -171,9 +173,65 @@ async def test_mobile_label_recognition_does_not_match_when_brand_conflicts(
 
     assert res.status_code == 200
     body = res.json()
-    assert body["status"] == "needs_create"
-    assert body["matched_product"] is None
-    assert "未匹配到现有车型或颜色" in body["warnings"]
+    assert body["status"] == "matched"
+    assert body["fields"]["brand"] is None
+    assert body["matched_product"]["vehicle_id"] == str(vehicle_id)
+    assert body["matched_product"]["sku_id"] == str(sku_id)
+    assert body["matched_product"]["brand"] == "金彭"
+
+
+@pytest.mark.asyncio
+async def test_mobile_label_recognition_repairs_model_name_split_into_brand(
+    client,
+    db_session,
+    monkeypatch,
+):
+    model_name = "豆奇2MAXBW4086-IBK尊享版-TS"
+    vehicle_id, sku_id = _add_vehicle_with_sku(
+        db_session,
+        brand="金彭",
+        model_name=model_name,
+        color="薰衣草紫/芳草白",
+    )
+    await _configure_model_key(db_session)
+    await db_session.commit()
+
+    monkeypatch.setattr(
+        mobile_label_model_client.MobileLabelModelClient,
+        "recognize",
+        _fake_recognize(
+            {
+                "raw_text": "LBUCWDTB9T1016682\n豆奇2MAXBW4086-IBK尊享版-TS\n颜色 薰衣草紫/芳草白",
+                "fields": {
+                    "brand": "豆奇2",
+                    "model_name": "MAXBW4086-IBK尊享版-TS",
+                    "color": "薰衣草紫/芳草白",
+                    "frame_number": "LBUCWDTB9T1016682",
+                },
+                "confidence": {
+                    "brand": 0.7,
+                    "model_name": 0.92,
+                    "color": 0.94,
+                    "frame_number": 0.98,
+                },
+            }
+        ),
+    )
+
+    res = await client.post(
+        "/api/v1/stock-in-orders/mobile-label/recognize",
+        files={"file": ("label.jpg", b"label-image", "image/jpeg")},
+    )
+
+    assert res.status_code == 200
+    body = res.json()
+    assert body["status"] == "matched"
+    assert body["fields"]["brand"] is None
+    assert body["fields"]["model_name"] == model_name
+    assert body["fields"]["color"] == "薰衣草紫/芳草白"
+    assert body["fields"]["frame_number"] == "LBUCWDTB9T1016682"
+    assert body["matched_product"]["vehicle_id"] == str(vehicle_id)
+    assert body["matched_product"]["sku_id"] == str(sku_id)
 
 
 @pytest.mark.asyncio

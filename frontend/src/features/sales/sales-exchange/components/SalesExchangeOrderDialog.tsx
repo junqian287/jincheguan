@@ -2,7 +2,7 @@
 
 import { useQueries, useQuery } from "@tanstack/react-query";
 import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
-import { AlertCircle, FileDown, Loader2, Plus, Printer, Save } from "lucide-react";
+import { AlertCircle, ArchiveX, FileDown, Loader2, Plus, Printer, Save } from "lucide-react";
 import { useAuth } from "@/shared/auth";
 import { hasPermission } from "@/shared/auth/permissions";
 import {
@@ -102,6 +102,7 @@ interface SalesExchangeOrderDialogProps {
   onClose: () => void;
   onSaveDraft: (payload: SalesExchangeDialogPayload) => Promise<void>;
   onConfirm: (payload: SalesExchangeDialogPayload) => Promise<void>;
+  onVoid?: () => Promise<void>;
   onPrint?: () => void;
   onExport?: () => void;
 }
@@ -202,6 +203,7 @@ export function SalesExchangeOrderDialog({
   onClose,
   onSaveDraft,
   onConfirm,
+  onVoid,
   onPrint,
   onExport,
 }: SalesExchangeOrderDialogProps) {
@@ -704,11 +706,38 @@ export function SalesExchangeOrderDialog({
   async function handleConfirm() {
     try {
       setValidationError(null);
-      await onConfirm(buildPayload());
+      const payload = buildPayload();
+      const outFrames = payload.items.flatMap((item) => item.frame_numbers ?? []);
+      const inFrames = payload.items.flatMap((item) => item.to_frame_numbers ?? []);
+      const ok = window.confirm(
+        [
+          `确认${moduleLabel}换货？`,
+          `来源出库单：${payload.source_stock_out_order_no || payload.source_stock_out_order_id}`,
+          `库存影响：原车退回 ${summary.quantity} 台，换入车出库 ${summary.quantity} 台，仓库 ${form.warehouse_name}`,
+          `财务影响：补退差额 ¥${formatPrice(summary.amount)}`,
+          `原车车架号：${outFrames.join("、")}`,
+          `换入车架号：${inFrames.join("、")}`,
+        ].join("\n")
+      );
+      if (!ok) return;
+      await onConfirm(payload);
       if (!isPageMode) onClose();
     } catch (error) {
       setValidationError(error instanceof Error ? error.message : "确认换货失败");
     }
+  }
+
+  async function handleVoid() {
+    if (!order || !onVoid) return;
+    const ok = window.confirm(
+      [
+        `确认作废${moduleLabel}换货单 ${order.order_no}？`,
+        "系统会反向恢复原车/换入车库存、单车状态，并冲销关联财务记录。",
+        "如果换入车已经发生后续流转，后端会拒绝作废。",
+      ].join("\n")
+    );
+    if (!ok) return;
+    await onVoid();
   }
 
   const summary = form.items.reduce(
@@ -749,6 +778,12 @@ export function SalesExchangeOrderDialog({
                   <Printer size={14} />
                   打印 / PDF
                 </button>
+                {order.status === "已完成" && onVoid ? (
+                  <button onClick={() => void handleVoid()} className="btn-outline" style={{ color: "var(--color-danger)" }}>
+                    <ArchiveX size={14} />
+                    作废
+                  </button>
+                ) : null}
               </>
             ) : null
           }

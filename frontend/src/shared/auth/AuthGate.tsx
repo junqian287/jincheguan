@@ -11,7 +11,8 @@ export function AuthGate({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     if (!isLoading && !isAuthenticated) {
-      router.replace(LOGIN_PATH);
+      const nextPath = `${window.location.pathname}${window.location.search}`;
+      router.replace(`${LOGIN_PATH}?next=${encodeURIComponent(nextPath)}`);
     }
   }, [isAuthenticated, isLoading, router]);
 

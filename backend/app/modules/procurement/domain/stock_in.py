@@ -12,7 +12,7 @@ class StockInOrder(Base):
     __tablename__ = "stock_in_orders"
     __table_args__ = (
         CheckConstraint(
-            "status IN ('草稿', '已入库', '已作废')",
+            "status IN ('草稿', '待审核', '已驳回', '已入库', '已作废')",
             name="ck_stock_in_orders_status",
         ),
     )
@@ -51,6 +51,10 @@ class StockInOrder(Base):
 
     confirmed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     voided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    submitted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    reviewer_name: Mapped[str | None] = mapped_column(String(50), nullable=True)
+    reject_reason: Mapped[str | None] = mapped_column(String(200), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
     )

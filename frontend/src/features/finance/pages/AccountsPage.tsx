@@ -2,14 +2,10 @@
 
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import {
-  ArrowDownLeft,
-  ArrowUpRight,
-  Landmark,
   Loader2,
   Pencil,
   Plus,
   Search,
-  Wallet,
   X,
 } from "lucide-react";
 import {
@@ -19,7 +15,6 @@ import {
   type AccountTransactionEntryType,
   type AccountType,
   useAccounts,
-  useAccountStats,
   useAccountTransactions,
   useAdjustAccount,
   useCreateAccount,
@@ -52,7 +47,6 @@ export default function AccountsPage() {
   );
 
   const { data: accountData, isLoading: accountsLoading } = useAccounts(walletSearch);
-  const { data: accountStats } = useAccountStats();
   const { data: transactionData, isLoading: transactionsLoading } = useAccountTransactions(selectedAccountId);
   const createAccountMutation = useCreateAccount();
   const updateAccountMutation = useUpdateAccount();
@@ -119,53 +113,8 @@ export default function AccountsPage() {
 
   return (
     <div className="flex h-full flex-col" style={{ backgroundColor: "var(--color-canvas)" }}>
-      {/* Editorial header */}
-      <header
-        className="flex flex-col gap-4 px-6 pt-8 pb-6 sm:flex-row sm:items-end sm:justify-between sm:px-10 lg:px-14"
-        style={{ borderBottom: "1px solid var(--color-hairline)" }}
-      >
-        <div>
-          <h1 className="text-4xl tracking-tight">账户钱包</h1>
-        </div>
-        <button
-          onClick={() => setWalletDialog({ open: true, account: null })}
-          className="btn-ink whitespace-nowrap"
-        >
-          <Plus size={14} />
-          新建账户
-        </button>
-      </header>
-
-      <div className="flex-1 overflow-auto px-6 py-8 sm:px-10 lg:px-14">
+      <div className="flex-1 overflow-auto px-6 py-5 sm:px-10 sm:py-6 lg:px-14">
         <div className="space-y-6">
-          {/* Stat strip */}
-          <section className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-            <StatCard
-              icon={<Wallet size={12} />}
-              label="账户总余额"
-              value={formatPrice(Number(accountStats?.total_balance ?? 0))}
-              tone="ink"
-            />
-            <StatCard
-              icon={<Landmark size={12} />}
-              label="启用账户"
-              value={String(accountStats?.enabled_accounts ?? 0)}
-              tone="muted"
-            />
-            <StatCard
-              icon={<ArrowDownLeft size={12} />}
-              label="本月流入"
-              value={formatPrice(Number(accountStats?.month_income ?? 0))}
-              tone="success"
-            />
-            <StatCard
-              icon={<ArrowUpRight size={12} />}
-              label="本月流出"
-              value={formatPrice(Number(accountStats?.month_expense ?? 0))}
-              tone="danger"
-            />
-          </section>
-
           {/* Search bar */}
           <section className="card-flat p-5">
             <div className="flex flex-wrap items-end gap-3">
@@ -192,6 +141,13 @@ export default function AccountsPage() {
               >
                 <Search size={13} />
                 搜索
+              </button>
+              <button
+                onClick={() => setWalletDialog({ open: true, account: null })}
+                className="btn-ink self-end whitespace-nowrap"
+              >
+                <Plus size={14} />
+                新建账户
               </button>
             </div>
           </section>
@@ -498,46 +454,6 @@ export default function AccountsPage() {
 }
 
 /* --- Subcomponents --- */
-
-function StatCard({
-  icon,
-  label,
-  value,
-  tone,
-}: {
-  icon: ReactNode;
-  label: string;
-  value: string;
-  tone: "ink" | "muted" | "success" | "danger";
-}) {
-  const iconStyle: Record<string, { bg: string; fg: string }> = {
-    ink: { bg: "var(--color-ink)", fg: "hsl(0 0% 100%)" },
-    muted: { bg: "var(--color-surface-muted)", fg: "var(--color-ink-muted)" },
-    success: { bg: "var(--color-success-wash)", fg: "var(--color-success)" },
-    danger: { bg: "var(--color-danger-wash)", fg: "var(--color-danger)" },
-  };
-  const style = iconStyle[tone];
-
-  return (
-    <div className="card-flat p-5">
-      <div className="flex items-center justify-between">
-        <span className="label-caps">{label}</span>
-        <span
-          className="flex h-5 w-5 items-center justify-center rounded-sm"
-          style={{ backgroundColor: style.bg, color: style.fg }}
-        >
-          {icon}
-        </span>
-      </div>
-      <div
-        className="mt-3 font-display text-[28px] tracking-tight tabular-nums"
-        style={{ color: "var(--color-ink)" }}
-      >
-        {value}
-      </div>
-    </div>
-  );
-}
 
 function TH({
   children,

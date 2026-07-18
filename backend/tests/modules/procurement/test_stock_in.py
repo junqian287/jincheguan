@@ -1,6 +1,7 @@
 import pytest
 import pytest_asyncio
 import uuid
+from decimal import Decimal
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
@@ -10,6 +11,7 @@ from app.shared.security.security import create_access_token, get_password_hash
 from app.main import app
 from app.modules.identity.domain.user import User
 from app.modules.inventory.domain.warehouse import WarehouseStockBalance
+from app.modules.procurement.domain.stock_in import StockInOrder
 from tests.helpers import create_brand, with_color_group
 
 TEST_DB_URL = "sqlite+aiosqlite:///:memory:"
@@ -122,6 +124,27 @@ async def create_account(client: AsyncClient, name: str = "入库测试收款账
     )
     assert res.status_code == 201
     return res.json()
+
+
+async def create_staff_headers(
+    db_session: AsyncSession,
+    *,
+    username: str,
+    real_name: str,
+    permissions: list[str],
+) -> dict[str, str]:
+    user = User(
+        username=username,
+        password_hash=get_password_hash("Staff-secure-2024"),
+        real_name=real_name,
+        role="仓管",
+        tenant_id=uuid.UUID("4d7db27f-1fcb-4a7e-99a8-6a67e3e4c100"),
+        permission_codes=permissions,
+        status="启用",
+    )
+    db_session.add(user)
+    await db_session.commit()
+    return {"Authorization": f"Bearer {create_access_token(str(user.id))}"}
 
 
 @pytest.mark.asyncio
@@ -415,6 +438,365 @@ async def test_draft_does_not_change_stock_until_confirmed(client: AsyncClient):
     vehicles_res = await client.get("/api/v1/vehicles")
     target_vehicle = next(item for item in vehicles_res.json()["items"] if item["id"] == vehicle["id"])
     assert target_vehicle["skus"][0]["stock"] == 4
+
+
+@pytest.mark.asyncio
+async def test_clerk_submits_stock_in_for_approval_without_cost_visibility(
+    client: AsyncClient,
+    db_session: AsyncSession,
+):
+    vehicle = await create_vehicle_with_sku(client, model_name="待审福悦")
+    sku_id = vehicle["skus"][0]["id"]
+    clerk_headers = await create_staff_headers(
+        db_session,
+        username="stock_in_submit_clerk",
+        real_name="入库店员",
+        permissions=["purchase.submit", "inventory.manage"],
+    )
+
+    option_res = await client.get(
+        "/api/v1/stock-in-orders/product-options",
+        params={"vehicle_id": vehicle["id"]},
+        headers=clerk_headers,
+    )
+    assert option_res.status_code == 200
+    assert option_res.json()[0]["default_unit_cost"] is None
+
+    draft_res = await client.post(
+        "/api/v1/stock-in-orders",
+        headers=clerk_headers,
+        json={
+            "inbound_at": "2026-04-02T09:00:00Z",
+            "supplier_name": "待审供应商",
+            "warehouse_name": "主仓库",
+            "items": [
+                {
+                    "sku_id": sku_id,
+                    "quantity": 1,
+                    "frame_numbers": ["L6JPENDING0000001"],
+                }
+            ],
+        },
+    )
+    assert draft_res.status_code == 201
+    assert draft_res.json()["items"][0]["unit_cost"] is None
+    assert draft_res.json()["total_amount"] is None
+
+    submit_res = await client.post(
+        f"/api/v1/stock-in-orders/{draft_res.json()['id']}/submit",
+        headers=clerk_headers,
+    )
+    assert submit_res.status_code == 200
+    body = submit_res.json()
+    assert body["status"] == "待审核"
+    assert body["items"][0]["unit_cost"] is None
+    assert body["total_amount"] is None
+
+    vehicles_res = await client.get("/api/v1/vehicles")
+    target_vehicle = next(item for item in vehicles_res.json()["items"] if item["id"] == vehicle["id"])
+    assert target_vehicle["skus"][0]["stock"] == 0
+
+    stored = await db_session.get(StockInOrder, uuid.UUID(body["id"]))
+    assert stored is not None
+    assert stored.handler_name == "入库店员"
+    assert stored.submitted_at is not None
+
+
+@pytest.mark.asyncio
+async def test_manager_approves_pending_stock_in_with_cost_and_creates_inventory(
+    client: AsyncClient,
+    db_session: AsyncSession,
+):
+    vehicle = await create_vehicle_with_sku(client, model_name="审核福悦")
+    sku_id = vehicle["skus"][0]["id"]
+    clerk_headers = await create_staff_headers(
+        db_session,
+        username="approve_flow_clerk",
+        real_name="提交店员",
+        permissions=["purchase.submit", "inventory.manage"],
+    )
+    manager_headers = await create_staff_headers(
+        db_session,
+        username="approve_flow_manager",
+        real_name="审核老板",
+        permissions=["purchase.approve", "cost.view", "inventory.manage"],
+    )
+
+    draft_res = await client.post(
+        "/api/v1/stock-in-orders",
+        headers=clerk_headers,
+        json={
+            "inbound_at": "2026-04-02T09:00:00Z",
+            "supplier_name": "审核供应商",
+            "warehouse_name": "主仓库",
+            "items": [
+                {
+                    "sku_id": sku_id,
+                    "quantity": 1,
+                    "frame_numbers": ["L6JAPPROVE0000001"],
+                }
+            ],
+        },
+    )
+    assert draft_res.status_code == 201
+    submit_res = await client.post(
+        f"/api/v1/stock-in-orders/{draft_res.json()['id']}/submit",
+        headers=clerk_headers,
+    )
+    assert submit_res.status_code == 200
+
+    clerk_confirm_res = await client.post(
+        f"/api/v1/stock-in-orders/{draft_res.json()['id']}/confirm",
+        headers=clerk_headers,
+    )
+    assert clerk_confirm_res.status_code == 403
+
+    approve_without_cost_res = await client.post(
+        f"/api/v1/stock-in-orders/{draft_res.json()['id']}/approve",
+        headers=manager_headers,
+        json={
+            "inbound_at": "2026-04-02T09:00:00Z",
+            "supplier_name": "审核供应商",
+            "warehouse_name": "主仓库",
+            "items": [
+                {
+                    "sku_id": sku_id,
+                    "quantity": 1,
+                    "frame_numbers": ["L6JAPPROVE0000001"],
+                }
+            ],
+        },
+    )
+    assert approve_without_cost_res.status_code == 400
+    assert "进价" in approve_without_cost_res.json()["detail"]
+
+    approve_res = await client.post(
+        f"/api/v1/stock-in-orders/{draft_res.json()['id']}/approve",
+        headers=manager_headers,
+        json={
+            "inbound_at": "2026-04-02T09:00:00Z",
+            "supplier_name": "审核供应商",
+            "warehouse_name": "主仓库",
+            "items": [
+                {
+                    "sku_id": sku_id,
+                    "quantity": 1,
+                    "unit_cost": 2999,
+                    "frame_numbers": ["L6JAPPROVE0000001"],
+                }
+            ],
+        },
+    )
+    assert approve_res.status_code == 200
+    body = approve_res.json()
+    assert body["status"] == "已入库"
+    assert Decimal(body["items"][0]["unit_cost"]) == Decimal("2999")
+    assert body["reviewer_name"] == "审核老板"
+    assert body["reviewed_at"] is not None
+
+    vehicles_res = await client.get("/api/v1/vehicles")
+    target_vehicle = next(item for item in vehicles_res.json()["items"] if item["id"] == vehicle["id"])
+    assert target_vehicle["skus"][0]["stock"] == 1
+
+
+@pytest.mark.asyncio
+async def test_manager_rejects_and_clerk_resubmits_stock_in(
+    client: AsyncClient,
+    db_session: AsyncSession,
+):
+    vehicle = await create_vehicle_with_sku(client, model_name="驳回福悦")
+    sku_id = vehicle["skus"][0]["id"]
+    clerk_headers = await create_staff_headers(
+        db_session,
+        username="reject_flow_clerk",
+        real_name="重提店员",
+        permissions=["purchase.submit", "inventory.manage"],
+    )
+    manager_headers = await create_staff_headers(
+        db_session,
+        username="reject_flow_manager",
+        real_name="驳回老板",
+        permissions=["purchase.approve", "cost.view", "inventory.manage"],
+    )
+
+    draft_res = await client.post(
+        "/api/v1/stock-in-orders",
+        headers=clerk_headers,
+        json={
+            "inbound_at": "2026-04-02T09:00:00Z",
+            "supplier_name": "驳回供应商",
+            "warehouse_name": "主仓库",
+            "items": [
+                {
+                    "sku_id": sku_id,
+                    "quantity": 1,
+                    "frame_numbers": ["L6JREJECT00000001"],
+                }
+            ],
+        },
+    )
+    assert draft_res.status_code == 201
+    submit_res = await client.post(
+        f"/api/v1/stock-in-orders/{draft_res.json()['id']}/submit",
+        headers=clerk_headers,
+    )
+    assert submit_res.status_code == 200
+
+    reject_res = await client.post(
+        f"/api/v1/stock-in-orders/{draft_res.json()['id']}/reject",
+        headers=manager_headers,
+        json={"reason": "车架号照片不清楚"},
+    )
+    assert reject_res.status_code == 200
+    assert reject_res.json()["status"] == "已驳回"
+    assert reject_res.json()["reject_reason"] == "车架号照片不清楚"
+
+    update_res = await client.put(
+        f"/api/v1/stock-in-orders/{draft_res.json()['id']}",
+        headers=clerk_headers,
+        json={
+            "inbound_at": "2026-04-02T09:00:00Z",
+            "supplier_name": "驳回供应商",
+            "warehouse_name": "主仓库",
+            "items": [
+                {
+                    "sku_id": sku_id,
+                    "quantity": 1,
+                    "frame_numbers": ["L6JREJECT00000002"],
+                }
+            ],
+        },
+    )
+    assert update_res.status_code == 200
+
+    resubmit_res = await client.post(
+        f"/api/v1/stock-in-orders/{draft_res.json()['id']}/submit",
+        headers=clerk_headers,
+    )
+    assert resubmit_res.status_code == 200
+    assert resubmit_res.json()["status"] == "待审核"
+    assert resubmit_res.json()["reject_reason"] is None
+
+
+@pytest.mark.asyncio
+async def test_clerk_purchase_documents_only_show_redacted_stock_in_orders(
+    client: AsyncClient,
+    db_session: AsyncSession,
+):
+    vehicle = await create_vehicle_with_sku(client, model_name="店员单据福悦")
+    sku_id = vehicle["skus"][0]["id"]
+    clerk_headers = await create_staff_headers(
+        db_session,
+        username="documents_clerk",
+        real_name="单据店员",
+        permissions=["purchase.submit", "inventory.manage"],
+    )
+
+    draft_res = await client.post(
+        "/api/v1/stock-in-orders",
+        headers=clerk_headers,
+        json={
+            "inbound_at": "2026-04-02T09:00:00Z",
+            "supplier_name": "单据供应商",
+            "warehouse_name": "主仓库",
+            "items": [
+                {
+                    "sku_id": sku_id,
+                    "quantity": 1,
+                    "frame_numbers": ["L6JDOCS0000000001"],
+                }
+            ],
+        },
+    )
+    assert draft_res.status_code == 201
+    submit_res = await client.post(
+        f"/api/v1/stock-in-orders/{draft_res.json()['id']}/submit",
+        headers=clerk_headers,
+    )
+    assert submit_res.status_code == 200
+
+    docs_res = await client.get(
+        "/api/v1/purchase-documents",
+        params={"kind": "stock_in", "status": "待审核"},
+        headers=clerk_headers,
+    )
+    assert docs_res.status_code == 200
+    body = docs_res.json()
+    assert body["total"] == 1
+    assert body["items"][0]["document_kind"] == "stock_in"
+    assert body["items"][0]["amount"] is None
+
+    purchase_docs_res = await client.get(
+        "/api/v1/purchase-documents",
+        params={"kind": "purchase_order"},
+        headers=clerk_headers,
+    )
+    assert purchase_docs_res.status_code == 200
+    assert purchase_docs_res.json()["total"] == 0
+
+
+@pytest.mark.asyncio
+async def test_pending_stock_in_rejects_reused_frame_numbers(
+    client: AsyncClient,
+    db_session: AsyncSession,
+):
+    vehicle = await create_vehicle_with_sku(client, model_name="待审重复福悦")
+    sku_id = vehicle["skus"][0]["id"]
+    frame_number = "L6JPENDINGDUP0001"
+    first_clerk_headers = await create_staff_headers(
+        db_session,
+        username="pending_duplicate_first_clerk",
+        real_name="第一店员",
+        permissions=["purchase.submit", "inventory.manage"],
+    )
+    second_clerk_headers = await create_staff_headers(
+        db_session,
+        username="pending_duplicate_second_clerk",
+        real_name="第二店员",
+        permissions=["purchase.submit", "inventory.manage"],
+    )
+
+    first_draft_res = await client.post(
+        "/api/v1/stock-in-orders",
+        headers=first_clerk_headers,
+        json={
+            "inbound_at": "2026-04-02T09:00:00Z",
+            "supplier_name": "待审重复供应商A",
+            "warehouse_name": "主仓库",
+            "items": [
+                {
+                    "sku_id": sku_id,
+                    "quantity": 1,
+                    "frame_numbers": [frame_number],
+                }
+            ],
+        },
+    )
+    assert first_draft_res.status_code == 201
+    first_submit_res = await client.post(
+        f"/api/v1/stock-in-orders/{first_draft_res.json()['id']}/submit",
+        headers=first_clerk_headers,
+    )
+    assert first_submit_res.status_code == 200
+
+    second_draft_res = await client.post(
+        "/api/v1/stock-in-orders",
+        headers=second_clerk_headers,
+        json={
+            "inbound_at": "2026-04-03T09:00:00Z",
+            "supplier_name": "待审重复供应商B",
+            "warehouse_name": "主仓库",
+            "items": [
+                {
+                    "sku_id": sku_id,
+                    "quantity": 1,
+                    "frame_numbers": [frame_number],
+                }
+            ],
+        },
+    )
+    assert second_draft_res.status_code == 400
+    assert "车架号已存在" in second_draft_res.json()["detail"]
 
 
 @pytest.mark.asyncio

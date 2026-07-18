@@ -123,10 +123,10 @@ export function PortalDropdown({
           sideOffset={4}
           className="z-[9999] overflow-hidden py-1"
           style={{
-            borderRadius: "var(--radius-md)",
+            borderRadius: "var(--radius)",
             border: "1px solid var(--color-hairline)",
             backgroundColor: "var(--color-surface)",
-            boxShadow: "var(--shadow-lg)",
+            boxShadow: "var(--shadow-sm)",
           }}
         >
           <Select.Viewport className="min-w-[var(--radix-select-trigger-width)]">
@@ -253,23 +253,28 @@ function PickerDropdown({
 
       {open
         ? createPortal(
-          <div className="fixed inset-0 z-[110] flex items-center justify-center px-4 py-8">
+          <div className="fixed inset-0 z-[110] flex items-center justify-center bg-black/20 px-4 py-8">
             <div
-              className="absolute inset-0 backdrop-blur-sm"
-              style={{ backgroundColor: "rgba(12, 13, 16, 0.55)" }}
+              className="absolute inset-0"
               onClick={() => handleOpen(false)}
             />
 
             <div
-              className="card-editorial relative flex max-h-[80vh] w-full max-w-5xl flex-col overflow-hidden animate-fade-in-up"
-              style={{ borderRadius: "var(--radius-2xl)" }}
+              className="relative flex max-h-[80vh] w-full max-w-5xl flex-col overflow-hidden border border-[var(--color-hairline)] bg-[var(--color-surface)]"
+              style={{
+                borderRadius: "var(--radius)",
+                boxShadow: "var(--shadow-sm)",
+              }}
             >
               <div
                 className="flex items-start justify-between gap-4 px-6 py-5"
-                style={{ borderBottom: "1px solid var(--color-hairline)" }}
+                style={{
+                  borderBottom: "1px solid var(--color-hairline)",
+                  backgroundColor: "var(--color-surface-muted)",
+                }}
               >
                 <div>
-                  <h3 className="font-display text-[18px] tracking-tight" style={{ color: "var(--color-ink)" }}>
+                  <h3 className="text-[15px] font-semibold" style={{ color: "var(--color-ink)" }}>
                     {picker.title}
                   </h3>
                   {picker.description ? (
@@ -291,7 +296,10 @@ function PickerDropdown({
 
               <div
                 className="px-6 py-4"
-                style={{ borderBottom: "1px solid var(--color-hairline)" }}
+                style={{
+                  borderBottom: "1px solid var(--color-hairline)",
+                  backgroundColor: "var(--color-surface)",
+                }}
               >
                 <div className="flex items-center gap-3">
                   <label className="relative block flex-1">
@@ -337,7 +345,7 @@ function PickerDropdown({
                   <div
                     className="overflow-hidden"
                     style={{
-                      borderRadius: "var(--radius-lg)",
+                      borderRadius: "var(--radius)",
                       border: "1px solid var(--color-hairline)",
                       backgroundColor: "var(--color-surface)",
                     }}
@@ -345,7 +353,7 @@ function PickerDropdown({
                     <div className="overflow-auto">
                       <table className="min-w-[720px] w-full border-collapse">
                         <thead
-                          className="sticky top-0 z-10 backdrop-blur"
+                          className="sticky top-0 z-10"
                           style={{ backgroundColor: "var(--color-surface-muted)" }}
                         >
                           <tr style={{ borderBottom: "1px solid var(--color-hairline)" }}>

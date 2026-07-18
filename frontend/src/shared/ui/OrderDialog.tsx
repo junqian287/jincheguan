@@ -155,6 +155,7 @@ export function OrderDialogInfoSection({ children, className }: OrderDialogInfoS
 }
 
 type OrderDialogSectionProps = {
+  /** Kept for existing order call sites; detail section headings are intentionally hidden. */
   title: ReactNode;
   subtitle?: ReactNode;
   action?: ReactNode;
@@ -164,7 +165,6 @@ type OrderDialogSectionProps = {
 };
 
 export function OrderDialogSection({
-  title,
   subtitle,
   action,
   children,
@@ -173,28 +173,18 @@ export function OrderDialogSection({
 }: OrderDialogSectionProps) {
   return (
     <section className={cn("order-section flex min-h-[520px] flex-col overflow-hidden", className)}>
-      <div
-        className="order-section-header flex items-center justify-between gap-4 px-5 py-3"
-      >
-        <div className="flex min-w-0 items-center gap-3">
-          <div className="flex shrink-0 items-center gap-2">
-            <div
-              className="h-4 w-0.5"
-              style={{ borderRadius: "var(--radius-full)", backgroundColor: "var(--color-ink)" }}
-            />
-            <p className="label-caps">{title}</p>
-          </div>
+      {subtitle || action ? (
+        <div className="order-section-meta flex items-center justify-between gap-3 px-4 py-2">
           {subtitle ? (
-            <p
-              className="truncate text-[11.5px]"
-              style={{ color: "var(--color-ink-muted)" }}
-            >
+            <p className="min-w-0 truncate text-[11.5px]" style={{ color: "var(--color-ink-muted)" }}>
               {subtitle}
             </p>
-          ) : null}
+          ) : (
+            <span aria-hidden="true" />
+          )}
+          {action ? <div className="shrink-0">{action}</div> : null}
         </div>
-        {action}
-      </div>
+      ) : null}
       <div className={cn("order-section-body flex-1 overflow-auto", bodyClassName)}>{children}</div>
     </section>
   );

@@ -6,6 +6,7 @@ import type {
   VehicleSkuStocktakePayload,
   VehicleUnitTransferPayload,
   StockStats,
+  VehicleUnitLookup,
   VehicleUnits,
 } from "@/features/catalog/inventory/types/vehicle";
 import type { VehicleFormValues } from "@/features/catalog/inventory/schemas/vehicle";
@@ -154,6 +155,15 @@ export async function fetchStockStats(): Promise<StockStats> {
 
 export async function fetchVehicleUnits(vehicleId: string): Promise<VehicleUnits> {
   const res = await apiClient.get<VehicleUnits>(`${BASE}/${vehicleId}/units`);
+  return res.data;
+}
+
+export async function fetchVehicleUnitByFrameNumber(
+  frameNumber: string
+): Promise<VehicleUnitLookup> {
+  const res = await apiClient.get<VehicleUnitLookup>(`${BASE}/units/by-frame`, {
+    params: { frame_number: frameNumber.trim().toUpperCase() },
+  });
   return res.data;
 }
 

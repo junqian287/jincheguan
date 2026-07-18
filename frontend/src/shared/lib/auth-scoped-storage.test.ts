@@ -30,6 +30,8 @@ test("clearAuthScopedBrowserState removes only Jincheguan auth scoped state", ()
   const removed: string[] = [];
   const keys = [
     "jincheguan.pageState.v1.company-a:user-a.finance.search",
+    "jincheguan.pageTabs.v1.company-a:user-a.openTabs",
+    "jincheguan.stockOut.plateHandling.v1.company-a:user-a.enabled",
     "jincheguan.assistant.conversationId.company-a:user-a",
     "jincheguan.assistant.float.position",
     "other.product.key",
@@ -53,7 +55,9 @@ test("clearAuthScopedBrowserState removes only Jincheguan auth scoped state", ()
     [
       "jincheguan.assistant.conversationId.company-a:user-a",
       "jincheguan.assistant.float.position",
+      "jincheguan.pageTabs.v1.company-a:user-a.openTabs",
       "jincheguan.pageState.v1.company-a:user-a.finance.search",
+      "jincheguan.stockOut.plateHandling.v1.company-a:user-a.enabled",
     ].sort()
   );
   assert.equal(

@@ -12,7 +12,7 @@ class CompanyAccess(Base):
     __tablename__ = "company_access"
     __table_args__ = (
         CheckConstraint(
-            "status IN ('试用', '正式', '停用')",
+            "status IN ('正式', '停用')",
             name="ck_company_access_status",
         ),
     )
@@ -23,10 +23,12 @@ class CompanyAccess(Base):
         primary_key=True,
     )
     status: Mapped[str] = mapped_column(
-        String(20), nullable=False, default="试用", server_default="试用", index=True
+        String(20), nullable=False, default="正式", server_default="正式", index=True
     )
     trial_started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     trial_ends_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    service_started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    service_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     activated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     suspended_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     note: Mapped[str | None] = mapped_column(String(500), nullable=True)

@@ -10,10 +10,11 @@ from sqlalchemy.orm.attributes import set_committed_value
 
 from app.shared.web.exceptions import BadRequestError, NotFoundError
 from app.modules.procurement.domain.purchase_exchange import PurchaseExchangeOrder, PurchaseExchangeOrderItem
-from app.modules.procurement.domain.stock_in import VehicleUnit
+from app.modules.procurement.domain.stock_in import StockInOrder, StockInOrderItem, VehicleUnit
 from app.modules.identity.domain.user import User
 from app.modules.catalog.domain.vehicle import Vehicle, VehicleSKU
 from app.modules.finance.domain.finance import FinancialRecord
+from app.modules.finance.application.finance_service import FinanceService
 from app.modules.partners.domain.counterparty import Counterparty
 from app.modules.procurement.contracts.purchase_exchange import (
     PurchaseExchangeMetaOut,
@@ -23,6 +24,9 @@ from app.modules.procurement.contracts.purchase_exchange import (
     PurchaseExchangeOrderSummaryOut,
     PurchaseExchangeOrderUpsert,
     PurchaseExchangeProductOption,
+    PurchaseExchangeSourceDetailOut,
+    PurchaseExchangeSourceItemOut,
+    PurchaseExchangeSourceStockInOrderOut,
     PurchaseExchangeStatsOut,
     PurchaseExchangeVehicleOption,
 )
@@ -253,6 +257,115 @@ class PurchaseExchangeService:
         await self.db.delete(order)
         await self.db.flush()
 
+    async def void_confirmed(self, order_id: uuid.UUID) -> PurchaseExchangeOrderDetailOut:
+        order = await self._get_order_or_404(order_id, for_update=True)
+        before = PurchaseExchangeOrderDetailOut.model_validate(order).model_dump(mode="json")
+        if order.status != "已完成":
+            raise BadRequestError("只有已确认采购换货单可以作废")
+
+        sku_map = await lock_owned_skus(
+            self.db,
+            owner_user_id=self.owner_user_id,
+            sku_ids=[sku_id for item in order.items for sku_id in (item.from_sku_id, item.to_sku_id)],
+        )
+        from_frames = [frame for item in order.items for frame in item.frame_numbers]
+        to_frames = [frame for item in order.items for frame in item.to_frame_numbers]
+        source_units_by_frame = await lock_vehicle_units_by_frame_numbers(
+            self.db,
+            from_frames,
+            owner_user_id=self.owner_user_id,
+            status="voided",
+        )
+        target_units_by_frame = await lock_vehicle_units_by_frame_numbers(
+            self.db,
+            to_frames,
+            owner_user_id=self.owner_user_id,
+            status="in_stock",
+        )
+
+        for item in order.items:
+            if item.from_sku_id not in sku_map or item.to_sku_id not in sku_map:
+                raise BadRequestError("存在已失效的 SKU，无法作废采购换货单")
+            source_missing = next(
+                (
+                    frame
+                    for frame in item.frame_numbers
+                    if frame not in source_units_by_frame
+                    or source_units_by_frame[frame].sku_id != item.from_sku_id
+                    or source_units_by_frame[frame].source_order_id != order.source_stock_in_order_id
+                ),
+                None,
+            )
+            if source_missing:
+                raise BadRequestError(f"换出车架号已有后续流转，不能作废：{source_missing}")
+            target_missing = next(
+                (
+                    frame
+                    for frame in item.to_frame_numbers
+                    if frame not in target_units_by_frame
+                    or target_units_by_frame[frame].sku_id != item.to_sku_id
+                    or target_units_by_frame[frame].source_order_id != order.id
+                ),
+                None,
+            )
+            if target_missing:
+                raise BadRequestError(f"换入车架号已有后续流转，不能作废：{target_missing}")
+
+        for item in order.items:
+            from_sku = sku_map[item.from_sku_id]
+            to_sku = sku_map[item.to_sku_id]
+            from_sku.stock += item.quantity
+            await adjust_warehouse_stock(
+                self.db,
+                owner_user_id=self.owner_user_id,
+                sku_id=item.from_sku_id,
+                warehouse_name=order.warehouse_name,
+                quantity_delta=item.quantity,
+                product_label=f"{item.from_vehicle_name}{f' · {item.from_sku_color}' if item.from_sku_color else ''}",
+            )
+            to_sku.stock -= item.quantity
+            await adjust_warehouse_stock(
+                self.db,
+                owner_user_id=self.owner_user_id,
+                sku_id=item.to_sku_id,
+                warehouse_name=order.warehouse_name,
+                quantity_delta=-item.quantity,
+                product_label=f"{item.to_vehicle_name}{f' · {item.to_sku_color}' if item.to_sku_color else ''}",
+            )
+            now = datetime.now(timezone.utc)
+            for frame in item.frame_numbers:
+                unit = source_units_by_frame[frame]
+                unit.status = "in_stock"
+                unit.voided_at = None
+            for frame in item.to_frame_numbers:
+                unit = target_units_by_frame[frame]
+                unit.status = "voided"
+                unit.voided_at = now
+
+        order.status = "已作废"
+        order.voided_at = datetime.now(timezone.utc)
+        await FinanceService(self.db, self.current_user).reverse_source_records(
+            related_order_type="采购换货",
+            related_order_id=order.id,
+            occurred_at=order.exchange_at,
+            handler_name=order.handler_name,
+            reason=f"采购换货单 {order.order_no} 作废",
+        )
+        await self.db.flush()
+        out = await self.get_order(order.id)
+        await log_audit_event(
+            self.db,
+            current_user=self.current_user,
+            action="void",
+            resource_type="purchase_exchange_order",
+            resource_id=order.id,
+            resource_no=order.order_no,
+            resource_name=order.supplier_name,
+            summary=f"作废采购换货单 {order.order_no}",
+            detail={"before": before, "after": out.model_dump(mode="json")},
+        )
+        return out
+
     async def get_stats(self) -> PurchaseExchangeStatsOut:
         today_start, tomorrow_start = utc_day_bounds()
         month_start, next_month_start = utc_month_bounds()
@@ -367,10 +480,83 @@ class PurchaseExchangeService:
         vehicle = await self._get_vehicle_or_404(vehicle_id)
         return [self._build_product_option(vehicle, sku) for sku in vehicle.skus]
 
+    async def list_source_stock_in_orders(
+        self,
+        *,
+        supplier_name: str | None = None,
+        search: str | None = None,
+        limit: int = 200,
+    ) -> list[PurchaseExchangeSourceStockInOrderOut]:
+        stmt = (
+            select(StockInOrder)
+            .where(
+                StockInOrder.owner_user_id == self.owner_user_id,
+                StockInOrder.status == "已入库",
+            )
+            .order_by(StockInOrder.inbound_at.desc(), StockInOrder.created_at.desc())
+            .limit(limit)
+        )
+        if supplier_name and supplier_name != "全部":
+            stmt = stmt.where(StockInOrder.supplier_name == supplier_name)
+        if search:
+            like = f"%{search.strip()}%"
+            stmt = stmt.where(
+                or_(
+                    StockInOrder.order_no.ilike(like),
+                    StockInOrder.supplier_name.ilike(like),
+                    StockInOrder.warehouse_name.ilike(like),
+                )
+            )
+        result = await self.db.execute(stmt)
+        return [
+            PurchaseExchangeSourceStockInOrderOut.model_validate(row)
+            for row in result.scalars().all()
+        ]
+
+    async def get_source_stock_in_detail(self, source_order_id: uuid.UUID) -> PurchaseExchangeSourceDetailOut:
+        source_order = await self._get_source_stock_in_order(source_order_id)
+        units_by_sku = await self._load_source_available_units_by_sku(source_order.id)
+        current_skus = await self._load_current_skus([item.sku_id for item in source_order.items])
+        source_quantity_by_sku: dict[uuid.UUID, int] = {}
+        first_item_by_sku: dict[uuid.UUID, StockInOrderItem] = {}
+        for item in source_order.items:
+            source_quantity_by_sku[item.sku_id] = source_quantity_by_sku.get(item.sku_id, 0) + item.quantity
+            first_item_by_sku.setdefault(item.sku_id, item)
+        items: list[PurchaseExchangeSourceItemOut] = []
+        for sku_id, source_item in first_item_by_sku.items():
+            available_frame_numbers = [
+                unit.frame_number
+                for unit in units_by_sku.get(sku_id, [])
+                if unit.warehouse_name == source_order.warehouse_name
+            ]
+            if not self._requires_frame_tracking(source_item.vehicle_category):
+                continue
+            items.append(
+                self._build_source_item(
+                    source_item,
+                    current_stock=current_skus.get(sku_id).stock if sku_id in current_skus else 0,
+                    source_quantity=source_quantity_by_sku[sku_id],
+                    available_quantity=len(available_frame_numbers),
+                    available_frame_numbers=available_frame_numbers,
+                )
+            )
+        return PurchaseExchangeSourceDetailOut(
+            id=source_order.id,
+            order_no=source_order.order_no,
+            inbound_at=source_order.inbound_at,
+            supplier_name=source_order.supplier_name,
+            warehouse_name=source_order.warehouse_name,
+            total_quantity=source_order.total_quantity,
+            total_amount=source_order.total_amount,
+            items=[item for item in items if item.available_quantity > 0],
+        )
+
     async def _apply_upsert(self, order: PurchaseExchangeOrder, data: PurchaseExchangeOrderUpsert) -> None:
         exchange_at = data.exchange_at or order.exchange_at or datetime.now(timezone.utc)
         order.exchange_at = self._as_utc(exchange_at)
         order.supplier_name = self._normalize_optional_text(data.supplier_name)
+        order.source_stock_in_order_id = data.source_stock_in_order_id
+        order.source_stock_in_order_no = self._normalize_optional_text(data.source_stock_in_order_no)
         order.handler_name = self.current_user.real_name.strip()
         order.warehouse_name = await resolve_warehouse_name(
             self.db,
@@ -379,6 +565,10 @@ class PurchaseExchangeService:
             existing_name=order.warehouse_name,
         )
         order.remark = self._normalize_optional_text(data.remark)
+        if order.source_stock_in_order_id is not None:
+            source_order = await self._get_source_stock_in_order(order.source_stock_in_order_id)
+            order.source_stock_in_order_no = source_order.order_no
+            order.supplier_name = source_order.supplier_name or order.supplier_name
         await self._replace_items(order, data.items)
         self._refresh_order_totals(order)
 
@@ -431,6 +621,8 @@ class PurchaseExchangeService:
         )
 
     def _ensure_confirmable(self, order: PurchaseExchangeOrder) -> None:
+        if not order.source_stock_in_order_id:
+            raise BadRequestError("确认换货前必须选择来源入库单")
         if not order.supplier_name:
             raise BadRequestError("确认换货前必须填写供应商")
         if not order.handler_name:
@@ -488,6 +680,7 @@ class PurchaseExchangeService:
                     if frame_number not in source_units_by_frame
                     or source_units_by_frame[frame_number].sku_id != item.from_sku_id
                     or source_units_by_frame[frame_number].warehouse_name != order.warehouse_name
+                    or source_units_by_frame[frame_number].source_order_id != order.source_stock_in_order_id
                 ),
                 None,
             )
@@ -589,6 +782,36 @@ class PurchaseExchangeService:
         counterparty = result.scalar_one_or_none()
         return counterparty.id if counterparty is not None else None
 
+    async def _get_source_stock_in_order(self, order_id: uuid.UUID) -> StockInOrder:
+        result = await self.db.execute(
+            select(StockInOrder)
+            .options(selectinload(StockInOrder.items))
+            .where(
+                StockInOrder.id == order_id,
+                StockInOrder.owner_user_id == self.owner_user_id,
+            )
+        )
+        order = result.scalar_one_or_none()
+        if order is None or order.status != "已入库":
+            raise BadRequestError("来源入库单不存在或未确认")
+        return order
+
+    async def _load_source_available_units_by_sku(self, source_order_id: uuid.UUID) -> dict[uuid.UUID, list[VehicleUnit]]:
+        result = await self.db.execute(
+            select(VehicleUnit)
+            .join(Vehicle, Vehicle.id == VehicleUnit.vehicle_id)
+            .where(
+                Vehicle.owner_user_id == self.owner_user_id,
+                VehicleUnit.source_order_id == source_order_id,
+                VehicleUnit.status == "in_stock",
+            )
+            .order_by(VehicleUnit.inbound_at.asc(), VehicleUnit.frame_number.asc())
+        )
+        grouped: dict[uuid.UUID, list[VehicleUnit]] = {}
+        for unit in result.scalars().all():
+            grouped.setdefault(unit.sku_id, []).append(unit)
+        return grouped
+
     async def _load_product_map(self, sku_ids: list[uuid.UUID]) -> dict[uuid.UUID, dict]:
         result = await self.db.execute(
             select(VehicleSKU, Vehicle)
@@ -603,6 +826,19 @@ class PurchaseExchangeService:
             }
             for sku, vehicle in result.all()
         }
+
+    async def _load_current_skus(self, sku_ids: list[uuid.UUID]) -> dict[uuid.UUID, VehicleSKU]:
+        result = await self.db.execute(
+            select(VehicleSKU)
+            .join(Vehicle, Vehicle.id == VehicleSKU.vehicle_id)
+            .where(VehicleSKU.id.in_(sku_ids), Vehicle.owner_user_id == self.owner_user_id)
+        )
+        rows = list(result.scalars().all())
+        return {row.id: row for row in rows}
+
+    @staticmethod
+    def _requires_frame_tracking(vehicle_category: str | None) -> bool:
+        return vehicle_category in {"两轮车", "三轮车"}
 
     async def _get_vehicle_or_404(self, vehicle_id: uuid.UUID) -> Vehicle:
         result = await self.db.execute(
@@ -700,6 +936,29 @@ class PurchaseExchangeService:
             model_name=vehicle.model_name,
             color=sku.color,
             current_stock=sku.stock,
+        )
+
+    @staticmethod
+    def _build_source_item(
+        item: StockInOrderItem,
+        *,
+        current_stock: int,
+        source_quantity: int,
+        available_quantity: int,
+        available_frame_numbers: list[str],
+    ) -> PurchaseExchangeSourceItemOut:
+        return PurchaseExchangeSourceItemOut(
+            sku_id=item.sku_id,
+            vehicle_id=item.vehicle_id,
+            label=f"{item.vehicle_name}{f' · {item.sku_color}' if item.sku_color else ''}",
+            brand=item.brand,
+            model_name=item.vehicle_name,
+            color=item.sku_color,
+            current_stock=current_stock,
+            source_quantity=source_quantity,
+            available_quantity=available_quantity,
+            unit_cost=item.unit_cost,
+            available_frame_numbers=available_frame_numbers,
         )
 
     @staticmethod

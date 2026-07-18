@@ -1,0 +1,27 @@
+{
+  "name": "jincheguan-mobile-shell",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "cap": "cap",
+    "sync": "cap sync android",
+    "open:android": "cap open android",
+    "doctor": "cap doctor",
+    "build:android:debug": "cd android && ./gradlew assembleDebug",
+    "clean:android": "cd android && ./gradlew clean"
+  },
+  "dependencies": {
+    "@capacitor/android": "^7.0.0",
+    "@capacitor/app": "^7.0.0",
+    "@capacitor/camera": "^7.0.0",
+    "@capacitor/core": "^7.0.0",
+    "@capacitor/network": "^7.0.0",
+    "@capacitor/preferences": "^7.0.0",
+    "@capacitor/splash-screen": "^7.0.0"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "^7.0.0",
+    "typescript": "^5.7.3"
+  }
+}

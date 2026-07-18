@@ -37,15 +37,15 @@ export interface PlatformCompanyCreatePayload {
   password: string;
   real_name: string;
   access_status: CompanyAccessStatus;
-  trial_days?: number;
-  trial_ends_at?: string;
+  service_days?: number;
+  service_expires_at?: string;
   note?: string;
 }
 
 export interface PlatformCompanyUpdatePayload {
   company_name?: string;
   access_status?: CompanyAccessStatus;
-  trial_ends_at?: string;
+  service_expires_at?: string;
   note?: string;
 }
 

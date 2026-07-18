@@ -3,15 +3,12 @@
 import Link from "next/link";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import {
-  ArrowDown,
-  ArrowUp,
   FileSearch,
-  GripVertical,
   LayoutGrid,
-  Loader2,
   Settings,
   Shield,
   SlidersHorizontal,
+  Tags,
   UserRound,
   Warehouse,
   type LucideIcon,
@@ -21,15 +18,14 @@ import BusinessSettingsPage from "@/features/admin/pages/BusinessSettingsPage";
 import SystemUsersPage from "@/features/admin/pages/SystemUsersPage";
 import {
   hasPermission,
-  type NavigationItem,
-  useNavigationItems,
-  useUpdateNavigationItems,
 } from "@/features/admin";
 import { WarehouseManagementPage } from "@/features/inventory/warehouses";
 import { UserInfoSettingsPage } from "@/features/identity/pages";
 import { useAuth } from "@/shared/auth";
 import { cn } from "@/shared/lib/utils";
 import { ProductLogo } from "@/shared/ui/ProductLogo";
+import { useStockOutPlateHandlingPreference } from "@/features/sales/stock-out/lib/plateHandlingPreference";
+import type { User } from "@/shared/auth/types/user";
 
 type SettingsSectionKey =
   | "profile"
@@ -53,8 +49,6 @@ export default function SettingsPage({
   initialSection?: SettingsSectionKey;
 } = {}) {
   const { user } = useAuth();
-  const { data: navigationItems = [] } = useNavigationItems();
-  const updateNavigationMutation = useUpdateNavigationItems();
   const [activeKey, setActiveKey] = useState<SettingsSectionKey>(initialSection);
 
   const canManageBusinessSettings = hasPermission(user, "business_settings.manage");
@@ -74,18 +68,12 @@ export default function SettingsPage({
       {
         key: "general",
         title: "常规",
-        description: "导航顺序和当前账号可见入口。",
+        description: "当前账号可见入口。",
         icon: Settings,
         content: (
           <GeneralSettingsPane
+            user={user}
             userRole={user?.role ?? "未登录"}
-            navigationItems={navigationItems}
-            isSaving={updateNavigationMutation.isPending}
-            onSave={(items) =>
-              updateNavigationMutation.mutate(
-                items.map((item, index) => ({ key: item.key, sort_order: index }))
-              )
-            }
           />
         ),
       },
@@ -132,9 +120,7 @@ export default function SettingsPage({
     canManageUsers,
     canManageWarehouses,
     canViewAuditLogs,
-    navigationItems,
-    updateNavigationMutation,
-    user?.role,
+    user,
   ]);
 
   useEffect(() => {
@@ -251,135 +237,62 @@ function SettingsNavButton({
 }
 
 function GeneralSettingsPane({
+  user,
   userRole,
-  navigationItems,
-  isSaving,
-  onSave,
 }: {
+  user: User | null;
   userRole: string;
-  navigationItems: NavigationItem[];
-  isSaving: boolean;
-  onSave: (items: NavigationItem[]) => void;
 }) {
-  const [draftItems, setDraftItems] = useState(navigationItems);
-
-  useEffect(() => {
-    setDraftItems(navigationItems);
-  }, [navigationItems]);
-
-  function moveItem(index: number, direction: -1 | 1) {
-    const nextIndex = index + direction;
-    if (nextIndex < 0 || nextIndex >= draftItems.length) return;
-    const next = [...draftItems];
-    [next[index], next[nextIndex]] = [next[nextIndex], next[index]];
-    setDraftItems(next.map((item, sort_order) => ({ ...item, sort_order })));
-  }
+  const [plateHandlingEnabled, setPlateHandlingEnabled] = useStockOutPlateHandlingPreference(user);
 
   return (
     <div className="flex h-full flex-col bg-[var(--color-canvas)]">
-      <header className="border-b border-[var(--color-hairline)] px-6 pb-6 pt-8 sm:px-10 lg:px-14">
-        <h2 className="text-[28px] font-medium tracking-tight text-[var(--color-ink)]">常规</h2>
-        <p className="mt-2 max-w-2xl text-[13px] leading-6 text-[var(--color-ink-muted)]">
-          当前角色 <span className="pill mx-1">{userRole}</span>
-          决定设置分类和主导航入口的可见范围。
-        </p>
-      </header>
-
-      <div className="flex-1 overflow-auto px-6 py-8 sm:px-10 lg:px-14">
+      <div className="flex-1 overflow-auto px-6 py-5 sm:px-10 sm:py-6 lg:px-14">
         <section className="max-w-5xl">
-          <div className="card-flat p-6">
+          <p className="mb-5 text-[13px] leading-6 text-[var(--color-ink-muted)]">
+            当前角色 <span className="pill mx-1">{userRole}</span>
+            决定设置分类和主导航入口的可见范围。
+          </p>
+          <div className="mb-5 card-flat p-6">
             <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
-              <div>
-                <div className="flex items-center gap-2">
-                  <span className="flex h-8 w-8 items-center justify-center rounded-md bg-[var(--color-ink)] text-white">
-                    <LayoutGrid size={15} />
-                  </span>
-                  <div>
-                    <h3 className="text-[17px] font-medium tracking-tight">导航栏顺序</h3>
-                    <p className="mt-1 text-[12px] text-[var(--color-ink-muted)]">
-                      左侧主导航模块显示顺序。
-                    </p>
-                  </div>
+              <div className="flex items-start gap-3">
+                <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-[var(--color-ink)] text-white">
+                  <Tags size={15} />
+                </span>
+                <div>
+                  <h3 className="text-[17px] font-medium tracking-tight">销售出库上牌方式</h3>
+                  <p className="mt-1 max-w-2xl text-[13px] leading-6 text-[var(--color-ink-muted)]">
+                    显示代办 / 自办选择。关闭后，销售出库明细不再显示上牌方式按钮，也不会要求录入上牌方式。
+                  </p>
                 </div>
               </div>
-              <button
-                type="button"
-                onClick={() => onSave(draftItems.map((item, index) => ({ ...item, sort_order: index })))}
-                disabled={isSaving || draftItems.length === 0}
-                className="btn-ink disabled:opacity-60"
-              >
-                {isSaving ? <Loader2 size={14} className="animate-spin" /> : null}
-                保存顺序
-              </button>
+              <label className="inline-flex shrink-0 items-center gap-2 text-[13px] text-[var(--color-ink)]">
+                <input
+                  type="checkbox"
+                  checked={plateHandlingEnabled}
+                  onChange={(event) => setPlateHandlingEnabled(event.target.checked)}
+                  className="h-4 w-4 accent-[var(--color-ink)]"
+                />
+                <span>{plateHandlingEnabled ? "已开启" : "已关闭"}</span>
+              </label>
             </div>
+          </div>
 
-            <div className="mt-6 grid gap-3 lg:grid-cols-2">
-              {draftItems.length > 0 ? (
-                draftItems.map((item, index) => (
-                  <div
-                    key={item.key}
-                    className="flex items-center gap-3 rounded-md border border-[var(--color-hairline)] bg-[var(--color-surface-muted)] px-4 py-3"
-                  >
-                    <GripVertical size={14} className="shrink-0 text-[var(--color-ink-faint)]" />
-                    <div className="min-w-0 flex-1">
-                      <div className="truncate text-[13px] font-medium text-[var(--color-ink)]">
-                        {item.label}
-                      </div>
-                      <div className="mt-1 font-mono text-[11px] tabular-nums text-[var(--color-ink-faint)]">
-                        当前第 {String(index + 1).padStart(2, "0")} 位
-                      </div>
-                    </div>
-                    <div className="flex items-center gap-2">
-                      <OrderMoveButton
-                        label="上移"
-                        disabled={isSaving || index === 0}
-                        onClick={() => moveItem(index, -1)}
-                      >
-                        <ArrowUp size={13} />
-                      </OrderMoveButton>
-                      <OrderMoveButton
-                        label="下移"
-                        disabled={isSaving || index === draftItems.length - 1}
-                        onClick={() => moveItem(index, 1)}
-                      >
-                        <ArrowDown size={13} />
-                      </OrderMoveButton>
-                    </div>
-                  </div>
-                ))
-              ) : (
-                <div className="rounded-md bg-[var(--color-surface-muted)] px-4 py-12 text-center text-[12px] text-[var(--color-ink-faint)] lg:col-span-2">
-                  正在加载导航项
-                </div>
-              )}
+          <div className="card-flat p-6">
+            <div className="flex items-start gap-3">
+              <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-[var(--color-ink)] text-white">
+                <LayoutGrid size={15} />
+              </span>
+              <div>
+                <h3 className="text-[17px] font-medium tracking-tight">主导航入口</h3>
+                <p className="mt-1 max-w-2xl text-[13px] leading-6 text-[var(--color-ink-muted)]">
+                  左侧主导航按系统固定顺序展示；当前账号能看到哪些入口，由岗位权限决定。
+                </p>
+              </div>
             </div>
           </div>
         </section>
       </div>
     </div>
-  );
-}
-
-function OrderMoveButton({
-  label,
-  disabled,
-  onClick,
-  children,
-}: {
-  label: string;
-  disabled: boolean;
-  onClick: () => void;
-  children: ReactNode;
-}) {
-  return (
-    <button
-      type="button"
-      aria-label={label}
-      onClick={onClick}
-      disabled={disabled}
-      className="flex h-8 w-8 items-center justify-center rounded-md border border-[var(--color-hairline)] bg-[var(--color-surface)] text-[var(--color-ink)] transition-colors hover:bg-[var(--color-surface-muted)] disabled:cursor-not-allowed disabled:opacity-40"
-    >
-      {children}
-    </button>
   );
 }

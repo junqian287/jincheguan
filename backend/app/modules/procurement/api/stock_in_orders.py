@@ -14,6 +14,7 @@ from app.modules.procurement.contracts.stock_in import (
     StockInOrderListResponse,
     StockInProductOption,
     StockInOrderUpsert,
+    StockInRejectIn,
     StockInStatsOut,
     StockInVehicleOption,
 )
@@ -23,7 +24,11 @@ from app.modules.procurement.contracts.mobile_label_recognition import (
     MobileLabelRecognizeResult,
 )
 from app.modules.procurement.contracts.vin_ocr import StockInVinOcrResult
-from app.modules.identity.application.auth_service import ManagePurchasesDep
+from app.modules.identity.application.auth_service import (
+    AccessStockInDep,
+    ApproveStockInDep,
+    SubmitStockInDep,
+)
 from app.modules.procurement.application.mobile_label_recognition_service import (
     MobileLabelRecognitionService,
     parse_current_batch_frame_numbers,
@@ -39,21 +44,31 @@ router = APIRouter(prefix="/stock-in-orders", tags=["stock-in-orders"])
 DbDep = Annotated[AsyncSession, Depends(get_db)]
 
 
-def get_service(db: DbDep, current_user: ManagePurchasesDep) -> StockInService:
+def get_service(db: DbDep, current_user: AccessStockInDep) -> StockInService:
     return StockInService(db, current_user)
 
 
-def get_vin_ocr_service(db: DbDep, current_user: ManagePurchasesDep) -> StockInVinOcrService:
+def get_submit_service(db: DbDep, current_user: SubmitStockInDep) -> StockInService:
+    return StockInService(db, current_user)
+
+
+def get_approve_service(db: DbDep, current_user: ApproveStockInDep) -> StockInService:
+    return StockInService(db, current_user)
+
+
+def get_vin_ocr_service(db: DbDep, current_user: SubmitStockInDep) -> StockInVinOcrService:
     return StockInVinOcrService(db, current_user)
 
 
 def get_mobile_label_recognition_service(
-    db: DbDep, current_user: ManagePurchasesDep
+    db: DbDep, current_user: SubmitStockInDep
 ) -> MobileLabelRecognitionService:
     return MobileLabelRecognitionService(db, current_user)
 
 
 ServiceDep = Annotated[StockInService, Depends(get_service)]
+SubmitServiceDep = Annotated[StockInService, Depends(get_submit_service)]
+ApproveServiceDep = Annotated[StockInService, Depends(get_approve_service)]
 VinOcrServiceDep = Annotated[StockInVinOcrService, Depends(get_vin_ocr_service)]
 MobileLabelRecognitionServiceDep = Annotated[
     MobileLabelRecognitionService,
@@ -154,7 +169,7 @@ async def create_mobile_stock_in_label_product(
 
 @router.post("", response_model=StockInOrderDetailOut, status_code=201)
 async def create_stock_in_draft(
-    data: StockInOrderUpsert, service: ServiceDep
+    data: StockInOrderUpsert, service: SubmitServiceDep
 ) -> StockInOrderDetailOut:
     return await service.create_draft(data)
 
@@ -162,7 +177,7 @@ async def create_stock_in_draft(
 @router.post("/confirm", response_model=StockInOrderDetailOut, status_code=201)
 async def confirm_new_stock_in_order(
     data: StockInOrderUpsert,
-    service: ServiceDep,
+    service: ApproveServiceDep,
     idempotency_key: IdempotencyKeyDep = None,
 ) -> StockInOrderDetailOut:
     return await service.confirm_new(data, idempotency_key=idempotency_key)
@@ -177,15 +192,39 @@ async def get_stock_in_order(
 
 @router.put("/{order_id}", response_model=StockInOrderDetailOut)
 async def update_stock_in_draft(
-    order_id: uuid.UUID, data: StockInOrderUpsert, service: ServiceDep
+    order_id: uuid.UUID, data: StockInOrderUpsert, service: SubmitServiceDep
 ) -> StockInOrderDetailOut:
     return await service.update_draft(order_id, data)
+
+
+@router.post("/{order_id}/submit", response_model=StockInOrderDetailOut)
+async def submit_stock_in_for_approval(
+    order_id: uuid.UUID, service: SubmitServiceDep
+) -> StockInOrderDetailOut:
+    return await service.submit_for_approval(order_id)
+
+
+@router.post("/{order_id}/approve", response_model=StockInOrderDetailOut)
+async def approve_stock_in_order(
+    order_id: uuid.UUID,
+    data: StockInOrderUpsert,
+    service: ApproveServiceDep,
+    idempotency_key: IdempotencyKeyDep = None,
+) -> StockInOrderDetailOut:
+    return await service.approve_pending(order_id, data, idempotency_key=idempotency_key)
+
+
+@router.post("/{order_id}/reject", response_model=StockInOrderDetailOut)
+async def reject_stock_in_order(
+    order_id: uuid.UUID, data: StockInRejectIn, service: ApproveServiceDep
+) -> StockInOrderDetailOut:
+    return await service.reject_pending(order_id, data.reason)
 
 
 @router.post("/{order_id}/confirm", response_model=StockInOrderDetailOut)
 async def confirm_existing_stock_in_order(
     order_id: uuid.UUID,
-    service: ServiceDep,
+    service: ApproveServiceDep,
     idempotency_key: IdempotencyKeyDep = None,
     data: StockInOrderUpsert | None = Body(default=None),
 ) -> StockInOrderDetailOut:
@@ -193,10 +232,10 @@ async def confirm_existing_stock_in_order(
 
 
 @router.post("/{order_id}/void", response_model=StockInOrderDetailOut)
-async def void_stock_in_order(order_id: uuid.UUID, service: ServiceDep) -> StockInOrderDetailOut:
+async def void_stock_in_order(order_id: uuid.UUID, service: ApproveServiceDep) -> StockInOrderDetailOut:
     return await service.void_confirmed(order_id)
 
 
 @router.delete("/{order_id}", status_code=204)
-async def delete_stock_in_draft(order_id: uuid.UUID, service: ServiceDep) -> None:
+async def delete_stock_in_draft(order_id: uuid.UUID, service: SubmitServiceDep) -> None:
     await service.delete_draft(order_id)

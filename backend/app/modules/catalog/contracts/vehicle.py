@@ -151,6 +151,21 @@ class VehicleUnitRecordOut(BaseModel):
     outbound_at: datetime | None = None
 
 
+class VehicleUnitLookupOut(VehicleUnitRecordOut):
+    vehicle_id: uuid.UUID
+    vehicle_name: str
+    brand: str
+    product_type: ProductType
+    vehicle_category: VehicleCategory | None = None
+    vehicle_type: VehicleType | None = None
+    battery_spec: str | None = None
+    needs_plate: bool = False
+    needs_inspection: bool = False
+    inspection_status: str = "na"
+    plate_status: str = "na"
+    plate_number: str | None = None
+
+
 class VehicleUnitsOut(BaseModel):
     vehicle_id: uuid.UUID
     vehicle_name: str

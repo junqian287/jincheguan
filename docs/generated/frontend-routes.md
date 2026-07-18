@@ -7,7 +7,6 @@
 | / | 页面 | frontend/src/app/(public)/page.tsx |
 | /accounts | 页面 | frontend/src/app/(app)/accounts/page.tsx |
 | /assistant | 页面 | frontend/src/app/(app)/assistant/page.tsx |
-| /assistant/knowledge | 页面 | frontend/src/app/(app)/assistant/knowledge/page.tsx |
 | /assistant/runs | 页面 | frontend/src/app/(app)/assistant/runs/page.tsx |
 | /audit-logs | 页面 | frontend/src/app/(app)/audit-logs/page.tsx |
 | /counterparties | 页面 | frontend/src/app/(app)/counterparties/page.tsx |
@@ -24,12 +23,14 @@
 | /platform/audit | 页面 | frontend/src/app/(app)/platform/audit/page.tsx |
 | /platform/companies | 页面 | frontend/src/app/(app)/platform/companies/page.tsx |
 | /platform/settings | 页面 | frontend/src/app/(app)/platform/settings/page.tsx |
+| /pricing | 页面 | frontend/src/app/(public)/pricing/page.tsx |
 | /profile | 页面 | frontend/src/app/(app)/profile/page.tsx |
 | /profit | 页面 | frontend/src/app/(app)/profit/page.tsx |
 | /purchase-documents | 页面 | frontend/src/app/(app)/purchase-documents/page.tsx |
 | /purchase-exchange | 页面 | frontend/src/app/(app)/purchase-exchange/page.tsx |
 | /purchase-order | 页面 | frontend/src/app/(app)/purchase-order/page.tsx |
 | /purchase-return | 页面 | frontend/src/app/(app)/purchase-return/page.tsx |
+| /reference/brands | 页面 | frontend/src/app/(app)/reference/brands/page.tsx |
 | /reference/color-groups | 页面 | frontend/src/app/(app)/reference/color-groups/page.tsx |
 | /sales-documents | 页面 | frontend/src/app/(app)/sales-documents/page.tsx |
 | /sales-exchange | 页面 | frontend/src/app/(app)/sales-exchange/page.tsx |

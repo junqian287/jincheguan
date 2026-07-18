@@ -180,6 +180,28 @@ export async function confirmExistingStockInOrder(
   return res.data;
 }
 
+export async function submitStockInOrder(id: string): Promise<StockInOrderDetail> {
+  const res = await apiClient.post<StockInOrderDetail>(`${BASE}/${id}/submit`);
+  return res.data;
+}
+
+export async function approveStockInOrder(
+  id: string,
+  payload: StockInUpsertPayload
+): Promise<StockInOrderDetail> {
+  const res = await apiClient.post<StockInOrderDetail>(
+    `${BASE}/${id}/approve`,
+    payload,
+    withIdempotency("stock-in-approve")
+  );
+  return res.data;
+}
+
+export async function rejectStockInOrder(id: string, reason: string): Promise<StockInOrderDetail> {
+  const res = await apiClient.post<StockInOrderDetail>(`${BASE}/${id}/reject`, { reason });
+  return res.data;
+}
+
 export async function deleteStockInDraft(id: string): Promise<void> {
   await apiClient.delete(`${BASE}/${id}`);
 }

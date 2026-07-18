@@ -23,6 +23,7 @@ frontend/.next/
 out/
 frontend/out/
 coverage/
+*.tsbuildinfo
 
 # Logs
 *.log
@@ -36,6 +37,7 @@ backups/
 
 # Local agent / tooling state
 .omc/
+.codex/
+.playwright-cli/
 .codex-*.log
 .codex-*.pid
-

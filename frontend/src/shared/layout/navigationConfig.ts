@@ -26,7 +26,7 @@ import {
 
 export const NAV_ITEM_MAP = {
   dashboard: { href: "/dashboard", label: "经营总览", icon: LayoutDashboard },
-  inventory: { href: "/inventory", label: "商品信息", icon: Package },
+  inventory: { href: "/inventory", label: "商品", icon: Package },
   counterparties: { href: "/counterparties", label: "往来对象", icon: Users },
   inspection: { href: "/inspection", label: "验车", icon: ClipboardCheck },
   stock: { href: "/stock", label: "库存", icon: Warehouse },
@@ -65,10 +65,10 @@ export const WHOLESALE_GROUP = {
 
 export const INVENTORY_GROUP = {
   key: "inventory",
-  label: "商品信息",
+  label: "商品",
   icon: Package,
   children: [
-    { href: "/inventory/vehicles", label: "整车", icon: Package },
+    { href: "/inventory/vehicles", label: "车型", icon: Package },
     { href: "/inventory/accessories", label: "配件", icon: Wrench },
     { href: "/inventory/batteries", label: "电瓶", icon: Battery },
   ],

@@ -11,6 +11,13 @@ DashboardTone = Literal["slate", "blue", "amber", "red", "green"]
 class DashboardHeroOut(BaseModel):
     current_period_start: datetime
     current_period_end: datetime
+    today_sales_amount: Decimal
+    yesterday_sales_amount: Decimal
+    today_sales_change_rate: float | None = None
+    today_income: Decimal
+    today_expense: Decimal
+    today_net: Decimal
+    yesterday_net: Decimal
     month_income: Decimal
     month_expense: Decimal
     month_net: Decimal
@@ -70,6 +77,13 @@ class DashboardTrendPointOut(BaseModel):
     net: Decimal
 
 
+class DashboardSalesTrendPointOut(BaseModel):
+    label: str
+    period_start: datetime
+    period_end: datetime
+    sold_quantity: int
+
+
 class DashboardOverviewOut(BaseModel):
     generated_at: datetime
     hero: DashboardHeroOut
@@ -79,3 +93,6 @@ class DashboardOverviewOut(BaseModel):
     recent_documents: list[DashboardRecentDocumentOut]
     monthly_trend: list[DashboardTrendPointOut]
     weekly_trend: list[DashboardTrendPointOut]
+    sales_monthly_trend: list[DashboardSalesTrendPointOut]
+    sales_weekly_trend: list[DashboardSalesTrendPointOut]
+    sales_week_period_label: str

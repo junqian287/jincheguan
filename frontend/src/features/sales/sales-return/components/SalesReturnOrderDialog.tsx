@@ -2,7 +2,7 @@
 
 import { useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { AlertCircle, FileDown, Loader2, Plus, Printer, Save } from "lucide-react";
+import { AlertCircle, ArchiveX, FileDown, Loader2, Plus, Printer, Save } from "lucide-react";
 import { useAuth } from "@/shared/auth";
 import { hasPermission } from "@/shared/auth/permissions";
 import {
@@ -25,6 +25,10 @@ import {
   matchesCounterpartyForBusiness,
   type SalesBusinessType,
 } from "@/features/sales/lib/business";
+import {
+  fetchSalesExchangeOrders,
+  getSalesExchangeOrder,
+} from "@/features/sales/sales-exchange/api/sales-exchange";
 import { useSalesReturnReturnableOrders } from "@/features/sales/sales-return/hooks/useSalesReturnOrders";
 import { buildWarehouseOptions, pickWarehouseName } from "@/features/inventory/warehouses/lib/warehouse-options";
 import { applyCurrentHandlerName } from "@/shared/orders/handlerName";
@@ -34,7 +38,9 @@ import type {
   SalesReturnOrderDetail,
   SalesReturnOrderItemInput,
   SalesReturnSourceOrderOption,
+  SalesReturnSourceOrderType,
 } from "@/features/sales/sales-return/types/sales-return";
+import type { SalesExchangeOrderDetail } from "@/features/sales/sales-exchange/types/sales-exchange";
 import type { CounterpartyRole } from "@/features/partners/types/counterparty";
 
 interface DraftRow {
@@ -60,6 +66,9 @@ interface FormState {
 export interface SalesReturnDialogPayload {
   business_type?: SalesBusinessType;
   return_at?: string;
+  source_order_type?: SalesReturnSourceOrderType;
+  source_order_id?: string;
+  source_order_no?: string;
   source_stock_out_order_id?: string;
   source_stock_out_order_no?: string;
   customer_name?: string;
@@ -84,6 +93,7 @@ interface SalesReturnOrderDialogProps {
   onClose: () => void;
   onSaveDraft: (payload: SalesReturnDialogPayload) => Promise<void>;
   onConfirm: (payload: SalesReturnDialogPayload) => Promise<void>;
+  onVoid?: () => Promise<void>;
   onPrint?: () => void;
   onExport?: () => void;
 }
@@ -176,6 +186,7 @@ export function SalesReturnOrderDialog({
   onClose,
   onSaveDraft,
   onConfirm,
+  onVoid,
   onPrint,
   onExport,
 }: SalesReturnOrderDialogProps) {
@@ -196,6 +207,8 @@ export function SalesReturnOrderDialog({
   const [quickCounterpartyOpen, setQuickCounterpartyOpen] = useState(false);
   const [quickCounterpartyInitialName, setQuickCounterpartyInitialName] = useState("");
   const [selectedStockOutOrderId, setSelectedStockOutOrderId] = useState<string | null>(null);
+  const [selectedSourceType, setSelectedSourceType] = useState<SalesReturnSourceOrderType>("stock_out");
+  const [selectedSalesExchangeOrderId, setSelectedSalesExchangeOrderId] = useState<string | null>(null);
   const customerBoxRef = useRef<HTMLDivElement>(null);
   const deferredCustomerQuery = useDeferredValue(customerQuery);
 
@@ -217,7 +230,9 @@ export function SalesReturnOrderDialog({
     setCustomerDropdownOpen(false);
     setQuickCounterpartyOpen(false);
     setQuickCounterpartyInitialName("");
-    setSelectedStockOutOrderId(order?.source_stock_out_order_id ?? null);
+    setSelectedSourceType(order?.source_order_type ?? "stock_out");
+    setSelectedStockOutOrderId(order?.source_order_type === "sales_exchange" ? null : order?.source_stock_out_order_id ?? null);
+    setSelectedSalesExchangeOrderId(order?.source_order_type === "sales_exchange" ? order.source_order_id : null);
   }, [open, order, meta, readonly]);
 
   useEffect(() => {
@@ -236,13 +251,35 @@ export function SalesReturnOrderDialog({
   }, [open, readonly]);
 
   const returnableOrdersQuery = useSalesReturnReturnableOrders(
-    !readonly && form.customer_name.trim() ? form.customer_name.trim() : undefined,
+    !readonly && selectedSourceType === "stock_out" && form.customer_name.trim()
+      ? form.customer_name.trim()
+      : undefined,
     businessType
   );
   const customerOrdersQuery = {
     isLoading: returnableOrdersQuery.isLoading,
     data: returnableOrdersQuery.data ?? [],
   };
+  const salesExchangeOrdersQuery = useQuery({
+    queryKey: ["salesReturnSourceSalesExchangeOrders", businessType, form.customer_name.trim()],
+    enabled: open && !readonly && selectedSourceType === "sales_exchange" && Boolean(form.customer_name.trim()),
+    queryFn: () =>
+      fetchSalesExchangeOrders(
+        {
+          status: "已完成",
+          customer_name: form.customer_name.trim(),
+          limit: 200,
+        },
+        businessType
+      ),
+    staleTime: 10_000,
+  });
+  const selectedSalesExchangeDetailQuery = useQuery({
+    queryKey: ["salesReturnSelectedSalesExchange", selectedSalesExchangeOrderId],
+    enabled: open && !readonly && selectedSourceType === "sales_exchange" && Boolean(selectedSalesExchangeOrderId),
+    queryFn: () => getSalesExchangeOrder(selectedSalesExchangeOrderId as string),
+    staleTime: 10_000,
+  });
   const customerSearchQuery = useQuery({
     queryKey: ["salesReturnCounterpartySearch", businessType, deferredCustomerQuery],
     enabled: open && !readonly && customerDropdownOpen && Boolean(deferredCustomerQuery.trim()),
@@ -264,6 +301,10 @@ export function SalesReturnOrderDialog({
   const customerOrders = useMemo(
     () => customerOrdersQuery.data ?? [],
     [customerOrdersQuery.data]
+  );
+  const salesExchangeOrders = useMemo(
+    () => salesExchangeOrdersQuery.data?.items ?? [],
+    [salesExchangeOrdersQuery.data?.items]
   );
 
   const selectedCustomerOrder = useMemo(
@@ -289,26 +330,54 @@ export function SalesReturnOrderDialog({
     return nextRows.length > 0 ? nextRows : [makeRow()];
   }
 
+  function buildRowsFromSalesExchange(orderDetail: SalesExchangeOrderDetail) {
+    const nextRows = orderDetail.items
+      .map((item) => {
+        if (item.to_frame_numbers.length === 0) return null;
+        return makeRow({
+          from_label: item.to_sku_color ? `${item.to_vehicle_name} · ${item.to_sku_color}` : item.to_vehicle_name,
+          vehicle_id: item.to_vehicle_id,
+          selected_color: item.to_sku_color ?? "",
+          sku_id: item.to_sku_id,
+          available_frame_numbers: item.to_frame_numbers,
+          selected_frame_numbers: item.to_frame_numbers,
+          unit_price: item.difference_amount,
+        });
+      })
+      .filter((row): row is DraftRow => Boolean(row));
+    return nextRows.length > 0 ? nextRows : [makeRow()];
+  }
+
   useEffect(() => {
-    if (readonly || !selectedCustomerOrder) return;
+    if (readonly || selectedSourceType !== "stock_out" || !selectedCustomerOrder) return;
     setForm((prev) => ({
       ...prev,
       items: buildRowsFromSourceOrder(selectedCustomerOrder),
     }));
     setValidationError(null);
-  }, [readonly, selectedCustomerOrder]);
+  }, [readonly, selectedCustomerOrder, selectedSourceType]);
 
   useEffect(() => {
-    if (readonly || !selectedStockOutOrderId) return;
+    if (readonly || selectedSourceType !== "sales_exchange" || !selectedSalesExchangeDetailQuery.data) return;
+    setForm((prev) => ({
+      ...prev,
+      items: buildRowsFromSalesExchange(selectedSalesExchangeDetailQuery.data),
+    }));
+    setValidationError(null);
+  }, [readonly, selectedSalesExchangeDetailQuery.data, selectedSourceType]);
+
+  useEffect(() => {
+    if (readonly || selectedSourceType !== "stock_out" || !selectedStockOutOrderId) return;
     if (customerOrders.some((item) => item.id === selectedStockOutOrderId)) return;
     setSelectedStockOutOrderId(null);
     setForm((prev) => ({ ...prev, items: [makeRow()] }));
-  }, [customerOrders, readonly, selectedStockOutOrderId]);
+  }, [customerOrders, readonly, selectedSourceType, selectedStockOutOrderId]);
 
   useEffect(() => {
     if (!open) return undefined;
 
     const sourceOrder = customerOrders.find((item) => item.id === selectedStockOutOrderId) ?? null;
+    const sourceExchange = salesExchangeOrders.find((item) => item.id === selectedSalesExchangeOrderId) ?? null;
     return setAssistantPageContextOverride({
       resource_type: order?.id ? "sales_return_order" : "sales_return_form",
       resource_id: order?.id ?? null,
@@ -320,6 +389,15 @@ export function SalesReturnOrderDialog({
         warehouse_name: form.warehouse_name.trim() || null,
         handler_name: form.handler_name.trim() || null,
         remark: form.remark.trim() || null,
+        source_order_type: selectedSourceType,
+        source_order_id:
+          selectedSourceType === "sales_exchange"
+            ? selectedSalesExchangeOrderId ?? order?.source_order_id ?? null
+            : selectedStockOutOrderId ?? order?.source_order_id ?? order?.source_stock_out_order_id ?? null,
+        source_order_no:
+          selectedSourceType === "sales_exchange"
+            ? sourceExchange?.order_no ?? order?.source_order_no ?? null
+            : sourceOrder?.order_no ?? order?.source_order_no ?? order?.source_stock_out_order_no ?? null,
         source_stock_out_order_id: selectedStockOutOrderId ?? order?.source_stock_out_order_id ?? null,
         source_stock_out_order_no: sourceOrder?.order_no ?? order?.source_stock_out_order_no ?? null,
         sales_return_form_items: form.items
@@ -346,6 +424,11 @@ export function SalesReturnOrderDialog({
     order?.order_no,
     order?.source_stock_out_order_id,
     order?.source_stock_out_order_no,
+    order?.source_order_id,
+    order?.source_order_no,
+    salesExchangeOrders,
+    selectedSalesExchangeOrderId,
+    selectedSourceType,
     selectedStockOutOrderId,
   ]);
 
@@ -370,6 +453,22 @@ export function SalesReturnOrderDialog({
 
   function handleSelectStockOutOrder(orderSummary: SalesReturnSourceOrderOption) {
     setSelectedStockOutOrderId(orderSummary.id);
+    setSelectedSalesExchangeOrderId(null);
+    setValidationError(null);
+  }
+
+  function handleSelectSalesExchangeOrder(orderId: string) {
+    setSelectedSalesExchangeOrderId(orderId);
+    setSelectedStockOutOrderId(null);
+    setValidationError(null);
+  }
+
+  function handleSourceTypeChange(value: string) {
+    const nextType: SalesReturnSourceOrderType = value === "sales_exchange" ? "sales_exchange" : "stock_out";
+    setSelectedSourceType(nextType);
+    setSelectedStockOutOrderId(null);
+    setSelectedSalesExchangeOrderId(null);
+    setForm((prev) => ({ ...prev, items: [makeRow()] }));
     setValidationError(null);
   }
 
@@ -394,6 +493,7 @@ export function SalesReturnOrderDialog({
   function handleCounterpartyCreated(counterpartyName: string) {
     setCustomerQuery(counterpartyName);
     setSelectedStockOutOrderId(null);
+    setSelectedSalesExchangeOrderId(null);
     setForm((prev) => ({
       ...prev,
       customer_name: counterpartyName,
@@ -407,7 +507,11 @@ export function SalesReturnOrderDialog({
     const cleanedRows = form.items.filter(rowHasContent);
     if (!form.return_date) errors.push("请选择退货日期");
     if (!form.customer_name.trim()) errors.push(`请填写${customerLabel}`);
-    if (!readonly && !order && !selectedStockOutOrderId) errors.push("请先选择销售出库单");
+    const selectedSourceOrderId =
+      selectedSourceType === "sales_exchange" ? selectedSalesExchangeOrderId : selectedStockOutOrderId;
+    if (!readonly && !order && !selectedSourceOrderId) {
+      errors.push(selectedSourceType === "sales_exchange" ? "请先选择销售换货单" : "请先选择销售出库单");
+    }
     if (!form.handler_name.trim()) errors.push("请填写经办人");
     if (cleanedRows.length === 0) errors.push("请至少添加一条商品明细");
 
@@ -430,15 +534,28 @@ export function SalesReturnOrderDialog({
     });
 
     if (errors.length > 0) throw new Error(errors[0]);
+    const sourceOrder =
+      selectedSourceType === "sales_exchange"
+        ? salesExchangeOrders.find((item) => item.id === selectedSalesExchangeOrderId)
+        : customerOrders.find((item) => item.id === selectedStockOutOrderId);
 
     return {
       business_type: businessType,
       return_at: toReturnIso(form.return_date),
-      source_stock_out_order_id: selectedStockOutOrderId ?? order?.source_stock_out_order_id ?? undefined,
+      source_order_type: selectedSourceType,
+      source_order_id:
+        selectedSourceType === "sales_exchange"
+          ? selectedSalesExchangeOrderId ?? order?.source_order_id ?? undefined
+          : selectedStockOutOrderId ?? order?.source_order_id ?? order?.source_stock_out_order_id ?? undefined,
+      source_order_no: sourceOrder?.order_no ?? order?.source_order_no ?? order?.source_stock_out_order_no ?? undefined,
+      source_stock_out_order_id:
+        selectedSourceType === "stock_out"
+          ? selectedStockOutOrderId ?? order?.source_stock_out_order_id ?? undefined
+          : undefined,
       source_stock_out_order_no:
-        customerOrders.find((item) => item.id === selectedStockOutOrderId)?.order_no ??
-        order?.source_stock_out_order_no ??
-        undefined,
+        selectedSourceType === "stock_out"
+          ? sourceOrder?.order_no ?? order?.source_stock_out_order_no ?? undefined
+          : undefined,
       customer_name: form.customer_name.trim() || undefined,
       handler_name: form.handler_name.trim() || undefined,
       warehouse_name: form.warehouse_name.trim() || undefined,
@@ -460,11 +577,36 @@ export function SalesReturnOrderDialog({
   async function handleConfirm() {
     try {
       setValidationError(null);
-      await onConfirm(buildPayload());
+      const payload = buildPayload();
+      const frameNumbers = payload.items.flatMap((item) => item.frame_numbers ?? []);
+      const ok = window.confirm(
+        [
+          `确认${moduleLabel}退货？`,
+          `来源单：${payload.source_order_no || payload.source_order_id}`,
+          `库存影响：退回 ${summary.quantity} 台到 ${form.warehouse_name}`,
+          `财务影响：生成应退 ¥${formatPrice(summary.amount)}`,
+          `车架号：${frameNumbers.join("、")}`,
+        ].join("\n")
+      );
+      if (!ok) return;
+      await onConfirm(payload);
       if (!isPageMode) onClose();
     } catch (error) {
       setValidationError(error instanceof Error ? error.message : "确认退货失败");
     }
+  }
+
+  async function handleVoid() {
+    if (!order || !onVoid) return;
+    const ok = window.confirm(
+      [
+        `确认作废${moduleLabel}退货单 ${order.order_no}？`,
+        "系统会反向恢复库存、单车状态，并冲销关联财务记录。",
+        "如果车架号已经发生后续流转，后端会拒绝作废。",
+      ].join("\n")
+    );
+    if (!ok) return;
+    await onVoid();
   }
 
   const summary = form.items.reduce(
@@ -507,6 +649,12 @@ export function SalesReturnOrderDialog({
                   <Printer size={14} />
                   打印 / PDF
                 </button>
+                {order.status === "已退货" && onVoid ? (
+                  <button onClick={() => void handleVoid()} className="btn-outline" style={{ color: "var(--color-danger)" }}>
+                    <ArchiveX size={14} />
+                    作废
+                  </button>
+                ) : null}
               </>
             ) : null
           }
@@ -514,7 +662,7 @@ export function SalesReturnOrderDialog({
 
         <OrderDialogBody>
             <OrderDialogInfoSection>
-              <div className="grid grid-cols-1 gap-2 md:grid-cols-[140px_150px_240px_180px_220px] md:items-end">
+              <div className="grid grid-cols-1 gap-2 md:grid-cols-[140px_150px_150px_240px_180px_220px] md:items-end">
                 <OrderDialogField label="业务类型">
                   <PortalDropdown
                     value={businessType}
@@ -527,6 +675,18 @@ export function SalesReturnOrderDialog({
                 <OrderDialogField label="退货日期">
                   <input type="date" value={form.return_date} onChange={(e) => updateForm("return_date", e.target.value)} className={compactInputClassName()} disabled={readonly} />
                 </OrderDialogField>
+                <OrderDialogField label="来源类型">
+                  <PortalDropdown
+                    value={selectedSourceType}
+                    onChange={handleSourceTypeChange}
+                    options={[
+                      { value: "stock_out", label: "原出库单" },
+                      { value: "sales_exchange", label: "销售换货单" },
+                    ]}
+                    className={compactInputClassName()}
+                    disabled={readonly}
+                  />
+                </OrderDialogField>
                 <OrderDialogField label={customerLabel}>
                   <div ref={customerBoxRef} className="relative">
                     <input
@@ -536,6 +696,7 @@ export function SalesReturnOrderDialog({
                         setCustomerQuery(nextCustomer);
                         setCustomerDropdownOpen(true);
                         setSelectedStockOutOrderId(null);
+                        setSelectedSalesExchangeOrderId(null);
                         setForm((prev) => ({
                           ...prev,
                           customer_name: nextCustomer === prev.customer_name ? prev.customer_name : "",
@@ -571,6 +732,7 @@ export function SalesReturnOrderDialog({
                                 setCustomerQuery(option.label);
                                 setCustomerDropdownOpen(false);
                                 setSelectedStockOutOrderId(null);
+                                setSelectedSalesExchangeOrderId(null);
                                 setForm((prev) => ({
                                   ...prev,
                                   customer_name: option.value,
@@ -639,25 +801,68 @@ export function SalesReturnOrderDialog({
                   backgroundColor: "var(--color-surface)",
                 }}
               >
-                <div
-                  className="px-5 py-3"
-                  style={{ borderBottom: "1px solid var(--color-hairline)" }}
-                >
-                  <p className="label-caps">可退货出库单</p>
+                <div className="px-5 py-3" style={{ borderBottom: "1px solid var(--color-hairline)" }}>
+                  <p className="label-caps">
+                    {selectedSourceType === "sales_exchange" ? "可退货销售换货单" : "可退货出库单"}
+                  </p>
                 </div>
                 <div className="max-h-56 overflow-auto">
-                  {customerOrdersQuery.isLoading ? (
-                    <div
-                      className="flex items-center justify-center py-10"
-                      style={{ color: "var(--color-ink-faint)" }}
-                    >
+                  {selectedSourceType === "sales_exchange" ? (
+                    salesExchangeOrdersQuery.isLoading ? (
+                      <div className="flex items-center justify-center py-10" style={{ color: "var(--color-ink-faint)" }}>
+                        <Loader2 size={16} className="animate-spin" />
+                      </div>
+                    ) : salesExchangeOrders.length === 0 ? (
+                      <div className="px-5 py-10 text-center text-[12.5px]" style={{ color: "var(--color-ink-faint)" }}>
+                        该{customerLabel}暂无可退货的销售换货单
+                      </div>
+                    ) : (
+                      <table className="order-line-table w-full min-w-[760px] text-[13px]">
+                        <thead>
+                          <tr>
+                            <th className="px-5 py-3 text-left label-caps">换货单号</th>
+                            <th className="px-4 py-3 text-left label-caps">换货时间</th>
+                            <th className="px-4 py-3 text-center label-caps">总数量</th>
+                            <th className="px-4 py-3 text-right label-caps">补退差额</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {salesExchangeOrders.map((exchangeOrder) => {
+                            const isSelected = selectedSalesExchangeOrderId === exchangeOrder.id;
+                            return (
+                              <tr
+                                key={exchangeOrder.id}
+                                onClick={() => handleSelectSalesExchangeOrder(exchangeOrder.id)}
+                                className="order-line-row cursor-pointer transition-colors"
+                                style={{
+                                  borderTop: "1px solid var(--color-hairline)",
+                                  backgroundColor: isSelected ? "var(--color-accent-wash)" : "transparent",
+                                }}
+                              >
+                                <td className="px-5 py-3 font-mono tabular-nums" style={{ color: "var(--color-ink)" }}>
+                                  {exchangeOrder.order_no}
+                                </td>
+                                <td className="px-4 py-3" style={{ color: "var(--color-ink-muted)" }}>
+                                  {new Date(exchangeOrder.exchange_at).toLocaleString("zh-CN")}
+                                </td>
+                                <td className="px-4 py-3 text-center font-mono tabular-nums" style={{ color: "var(--color-ink)" }}>
+                                  {exchangeOrder.total_quantity}
+                                </td>
+                                <td className="px-4 py-3 text-right font-mono tabular-nums" style={{ color: "var(--color-ink)" }}>
+                                  ¥{formatPrice(exchangeOrder.total_difference_amount)}
+                                </td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
+                    )
+                  ) : customerOrdersQuery.isLoading ? (
+                    <div className="flex items-center justify-center py-10" style={{ color: "var(--color-ink-faint)" }}>
                       <Loader2 size={16} className="animate-spin" />
                     </div>
                   ) : customerOrders.length === 0 ? (
-                    <div
-                      className="px-5 py-10 text-center text-[12.5px]"
-                      style={{ color: "var(--color-ink-faint)" }}
-                    >
+                    <div className="px-5 py-10 text-center text-[12.5px]" style={{ color: "var(--color-ink-faint)" }}>
                       该{customerLabel}暂无可退货的出库单
                     </div>
                   ) : (
@@ -682,16 +887,6 @@ export function SalesReturnOrderDialog({
                                 borderTop: "1px solid var(--color-hairline)",
                                 backgroundColor: isSelected ? "var(--color-accent-wash)" : "transparent",
                               }}
-                              onMouseEnter={(e) => {
-                                if (!isSelected) {
-                                  e.currentTarget.style.backgroundColor = "var(--color-surface-muted)";
-                                }
-                              }}
-                              onMouseLeave={(e) => {
-                                if (!isSelected) {
-                                  e.currentTarget.style.backgroundColor = "transparent";
-                                }
-                              }}
                             >
                               <td className="px-5 py-3 font-mono tabular-nums" style={{ color: "var(--color-ink)" }}>
                                 {stockOutOrder.order_no}
@@ -699,16 +894,10 @@ export function SalesReturnOrderDialog({
                               <td className="px-4 py-3" style={{ color: "var(--color-ink-muted)" }}>
                                 {new Date(stockOutOrder.outbound_at).toLocaleString("zh-CN")}
                               </td>
-                              <td
-                                className="px-4 py-3 text-center font-mono tabular-nums"
-                                style={{ color: "var(--color-ink)" }}
-                              >
+                              <td className="px-4 py-3 text-center font-mono tabular-nums" style={{ color: "var(--color-ink)" }}>
                                 {stockOutOrder.total_quantity}
                               </td>
-                              <td
-                                className="px-4 py-3 text-right font-mono tabular-nums"
-                                style={{ color: "var(--color-ink)" }}
-                              >
+                              <td className="px-4 py-3 text-right font-mono tabular-nums" style={{ color: "var(--color-ink)" }}>
                                 ¥{formatPrice(stockOutOrder.total_amount)}
                               </td>
                             </tr>

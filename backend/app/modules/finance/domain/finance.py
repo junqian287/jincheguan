@@ -17,6 +17,10 @@ class FinancialRecord(Base):
             "related_order_type IN ('无', '入库单', '出库单', '采购下单', '采购退货', '采购换货', '销售退货', '销售换货')",
             name="ck_financial_records_related_order_type",
         ),
+        CheckConstraint(
+            "reversal_status IN ('正常', '已冲销', '冲销记录')",
+            name="ck_financial_records_reversal_status",
+        ),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
@@ -54,6 +58,22 @@ class FinancialRecord(Base):
     )
     related_order_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True, index=True)
     related_order_no: Mapped[str | None] = mapped_column(String(30), nullable=True, index=True)
+    reversal_status: Mapped[str] = mapped_column(
+        String(20), nullable=False, default="正常", server_default="正常", index=True
+    )
+    reversal_of_record_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("financial_records.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
+    reversed_by_record_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("financial_records.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
+    reversed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
     remark: Mapped[str | None] = mapped_column(String(500), nullable=True)
     attachments: Mapped[list[dict[str, str | int | None]]] = mapped_column(

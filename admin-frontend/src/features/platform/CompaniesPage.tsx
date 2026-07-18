@@ -34,7 +34,7 @@ import type {
 } from "@/features/platform/types";
 import type { CompanyAccessStatus } from "@/shared/auth/types/user";
 
-const ACCESS_STATUSES: CompanyAccessStatus[] = ["试用", "正式", "停用"];
+const ACCESS_STATUSES: CompanyAccessStatus[] = ["正式", "停用"];
 const DEFAULT_PASSWORD = "Owner-pass-2026";
 const ASSISTANT_PROVIDER_OPTIONS: Array<{
   value: AssistantProvider;
@@ -98,8 +98,8 @@ interface CompanyFormState {
   phone: string;
   password: string;
   accessStatus: CompanyAccessStatus;
-  trialDays: string;
-  trialEndsAt: string;
+  serviceDays: string;
+  serviceExpiresAt: string;
   note: string;
 }
 
@@ -124,7 +124,7 @@ function fromDateTimeLocal(value: string) {
 function getAccessTone(status: CompanyAccessStatus) {
   if (status === "正式") return "pill pill-success";
   if (status === "停用") return "pill pill-danger";
-  return "pill pill-warning";
+  return "pill";
 }
 
 function getAssistantProviderDefaults(provider: AssistantProvider) {
@@ -164,7 +164,6 @@ export function CompaniesPage() {
   const stats = useMemo(
     () => ({
       total: companies.length,
-      trial: companies.filter((item) => item.access.status === "试用").length,
       active: companies.filter((item) => item.access.status === "正式").length,
       suspended: companies.filter((item) => item.access.status === "停用").length,
       keyed: companies.filter((item) => item.assistant_key.configured).length,
@@ -181,9 +180,9 @@ export function CompaniesPage() {
         password: form.password,
         real_name: form.realName,
         access_status: form.accessStatus,
-        trial_days: form.accessStatus === "试用" ? Number(form.trialDays || 7) : undefined,
-        trial_ends_at:
-          form.accessStatus === "试用" ? fromDateTimeLocal(form.trialEndsAt) : undefined,
+        service_days: form.accessStatus === "正式" ? Number(form.serviceDays || 365) : undefined,
+        service_expires_at:
+          form.accessStatus === "正式" ? fromDateTimeLocal(form.serviceExpiresAt) : undefined,
         note: form.note || undefined,
       });
     } else if (dialog.company) {
@@ -193,8 +192,8 @@ export function CompaniesPage() {
           payload: {
             company_name: form.companyName,
             access_status: form.accessStatus,
-            trial_ends_at:
-              form.accessStatus === "试用" ? fromDateTimeLocal(form.trialEndsAt) : undefined,
+            service_expires_at:
+              form.accessStatus === "正式" ? fromDateTimeLocal(form.serviceExpiresAt) : undefined,
             note: form.note || undefined,
           },
         });
@@ -279,9 +278,8 @@ export function CompaniesPage() {
 
       <div className="flex-1 overflow-auto px-6 py-8 sm:px-10 lg:px-14">
         <div className="space-y-6">
-          <section className="grid gap-3 sm:grid-cols-5">
+          <section className="grid gap-3 sm:grid-cols-4">
             <StatCard label="客户公司" value={stats.total} />
-            <StatCard label="试用中" value={stats.trial} />
             <StatCard label="正式开通" value={stats.active} />
             <StatCard label="已停用" value={stats.suspended} />
             <StatCard label="已配 Key" value={stats.keyed} />
@@ -333,7 +331,7 @@ export function CompaniesPage() {
                     <TH>登录账号</TH>
                     <TH>访问状态</TH>
                     <TH>Agent Key</TH>
-                    <TH>试用截止</TH>
+                    <TH>服务到期</TH>
                     <TH>最后登录</TH>
                     <TH align="right">操作</TH>
                   </tr>
@@ -382,7 +380,7 @@ export function CompaniesPage() {
                           </span>
                         </TD>
                         <TD muted mono>
-                          {formatDateTime(company.access.trial_ends_at)}
+                          {formatDateTime(company.access.service_expires_at)}
                         </TD>
                         <TD muted mono>
                           {formatDateTime(company.last_login_at)}
@@ -483,9 +481,11 @@ function CompanyFormDialog({
   const [phone, setPhone] = useState(company?.phone ?? "");
   const [password, setPassword] = useState(DEFAULT_PASSWORD);
   const [showPassword, setShowPassword] = useState(false);
-  const [accessStatus, setAccessStatus] = useState<CompanyAccessStatus>(company?.access.status ?? "试用");
-  const [trialDays, setTrialDays] = useState("7");
-  const [trialEndsAt, setTrialEndsAt] = useState(toDateTimeLocal(company?.access.trial_ends_at ?? null));
+  const [accessStatus, setAccessStatus] = useState<CompanyAccessStatus>(company?.access.status ?? "正式");
+  const [serviceDays, setServiceDays] = useState("365");
+  const [serviceExpiresAt, setServiceExpiresAt] = useState(
+    toDateTimeLocal(company?.access.service_expires_at ?? null)
+  );
   const [note, setNote] = useState(company?.access.note ?? "");
   const isResetMode = mode === "reset";
   const isCreateMode = mode === "create";
@@ -498,9 +498,9 @@ function CompanyFormDialog({
     setPhone(company?.phone ?? "");
     setPassword(DEFAULT_PASSWORD);
     setShowPassword(false);
-    setAccessStatus(company?.access.status ?? "试用");
-    setTrialDays("7");
-    setTrialEndsAt(toDateTimeLocal(company?.access.trial_ends_at ?? null));
+    setAccessStatus(company?.access.status ?? "正式");
+    setServiceDays("365");
+    setServiceExpiresAt(toDateTimeLocal(company?.access.service_expires_at ?? null));
     setNote(company?.access.note ?? "");
   }, [company, mode]);
 
@@ -543,8 +543,8 @@ function CompanyFormDialog({
       phone: normalizedPhone,
       password: normalizedPassword,
       accessStatus,
-      trialDays: trialDays.trim(),
-      trialEndsAt,
+      serviceDays: serviceDays.trim(),
+      serviceExpiresAt,
       note: normalizedNote,
     });
   }
@@ -559,7 +559,7 @@ function CompanyFormDialog({
     },
     edit: {
       title: "管理客户公司",
-      description: "维护客户公司的开通状态、试用截止和备注。",
+      description: "维护客户公司的开通状态、服务到期和备注。",
     },
     reset: {
       title: "重置管理员密码",
@@ -661,28 +661,28 @@ function CompanyFormDialog({
                   className="w-full"
                 />
               </Field>
-              {isCreateMode && accessStatus === "试用" ? (
-                <Field label="试用天数">
+              {isCreateMode && accessStatus === "正式" ? (
+                <Field label="服务天数">
                   <input
-                    value={trialDays}
-                    onChange={(event) => setTrialDays(event.target.value)}
+                    value={serviceDays}
+                    onChange={(event) => setServiceDays(event.target.value)}
                     type="number"
                     min={1}
-                    max={365}
+                    max={3650}
                     className="input-ink w-full font-mono"
                   />
                 </Field>
               ) : null}
-              {accessStatus === "试用" ? (
-                <Field label="试用截止">
+              {accessStatus === "正式" ? (
+                <Field label="服务到期">
                   <div className="relative">
                     <CalendarClock
                       size={14}
                       className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-[var(--color-ink-subtle)]"
                     />
                     <input
-                      value={trialEndsAt}
-                      onChange={(event) => setTrialEndsAt(event.target.value)}
+                      value={serviceExpiresAt}
+                      onChange={(event) => setServiceExpiresAt(event.target.value)}
                       type="datetime-local"
                       className="input-ink w-full pr-9 font-mono"
                     />

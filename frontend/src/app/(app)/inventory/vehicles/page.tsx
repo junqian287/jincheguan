@@ -4,8 +4,7 @@ export default function VehicleManagementPage() {
   return (
     <ProductManagementPage
       productType="整车"
-      title="整车管理"
-      addButtonLabel="新增整车"
+      addButtonLabel="新建车型"
       showVehicleTypeOrder
     />
   );

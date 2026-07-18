@@ -6,6 +6,8 @@ import type {
   PurchaseReturnOrderItemInput,
   PurchaseReturnOrderListResponse,
   PurchaseReturnProductOption,
+  PurchaseReturnSourceDetail,
+  PurchaseReturnSourceStockInOrder,
   PurchaseReturnStats,
   PurchaseReturnVehicleOption,
 } from "@/features/procurement/purchase-return/types/purchase-return";
@@ -15,6 +17,8 @@ const BASE = "/api/v1/purchase-return-orders";
 export interface PurchaseReturnUpsertPayload {
   return_at?: string;
   supplier_name?: string;
+  source_stock_in_order_id?: string;
+  source_stock_in_order_no?: string;
   handler_name?: string;
   warehouse_name?: string;
   remark?: string;
@@ -66,6 +70,28 @@ export async function fetchPurchaseReturnProductOptions(
   return res.data;
 }
 
+export async function fetchPurchaseReturnSourceStockInOrders(filters?: {
+  supplier_name?: string;
+  search?: string;
+  limit?: number;
+}): Promise<PurchaseReturnSourceStockInOrder[]> {
+  const params: Record<string, string | number> = {};
+  if (filters?.supplier_name?.trim()) params.supplier_name = filters.supplier_name.trim();
+  if (filters?.search?.trim()) params.search = filters.search.trim();
+  if (typeof filters?.limit === "number") params.limit = filters.limit;
+  const res = await apiClient.get<PurchaseReturnSourceStockInOrder[]>(`${BASE}/source-stock-in-orders`, {
+    params,
+  });
+  return res.data;
+}
+
+export async function fetchPurchaseReturnSourceStockInDetail(
+  sourceOrderId: string
+): Promise<PurchaseReturnSourceDetail> {
+  const res = await apiClient.get<PurchaseReturnSourceDetail>(`${BASE}/source-stock-in-orders/${sourceOrderId}`);
+  return res.data;
+}
+
 export async function getPurchaseReturnOrder(id: string): Promise<PurchaseReturnOrderDetail> {
   const res = await apiClient.get<PurchaseReturnOrderDetail>(`${BASE}/${id}`);
   return res.data;
@@ -111,4 +137,9 @@ export async function confirmExistingPurchaseReturnOrder(
 
 export async function deletePurchaseReturnDraft(id: string): Promise<void> {
   await apiClient.delete(`${BASE}/${id}`);
+}
+
+export async function voidPurchaseReturnOrder(id: string): Promise<PurchaseReturnOrderDetail> {
+  const res = await apiClient.post<PurchaseReturnOrderDetail>(`${BASE}/${id}/void`);
+  return res.data;
 }

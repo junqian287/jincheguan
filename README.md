@@ -24,15 +24,25 @@ alembic upgrade head
 uvicorn app.main:app --reload --port 8001
 ```
 
-### 4. 启动前端
+### 4. 启动业务前端
 ```bash
 cd frontend
 npm install
 npm run dev
 ```
 
-### 5. 访问
-- 前端：http://localhost:3100
+### 5. 可选：启动平台后台
+```bash
+cd admin-frontend
+npm install
+npm run dev
+```
+
+平台后台仅限平台管理员使用，开发时同样通过 `/api` 代理访问本机后端。
+
+### 6. 访问
+- 业务前端：http://localhost:3100
+- 平台后台：http://localhost:3200
 - 后端健康检查：http://localhost:8001/health
 - 后端 OpenAPI：http://localhost:8001/api/v1/openapi.json
 - PostgreSQL：localhost:5433
@@ -54,7 +64,7 @@ docker compose --profile dev up -d --build
 - `frontend-dev`：挂载 `frontend/` 本地源码，使用 `npm run dev`
 - `db`、`redis`、`minio`：仍然由 Docker 管理，`minio` 仅用于本地开发对象存储
 
-开发时访问仍然是：http://localhost:3100
+开发业务前端时访问仍然是：http://localhost:3100
 
 这种模式下，修改前端代码后刷新页面就会看到变化，不需要重新 build 前端镜像。
 如果改了 `frontend/package.json` 或 `frontend/package-lock.json`，重启前端开发容器：
@@ -71,9 +81,10 @@ docker compose restart frontend-dev
 docker compose --profile full up -d --build
 ```
 
-全 Docker 会同时启动前端、后端、PostgreSQL、Redis、本地 MinIO。这个模式用于本机自测或演示；阿里云部署使用 `deploy/aliyun/`，文件上传走 OSS。
+全 Docker 会同时启动业务前端、后端、PostgreSQL、Redis、本地 MinIO。这个模式用于本机自测或演示；阿里云部署使用 `deploy/aliyun/`，文件上传走 OSS。
 后端容器启动时会自动执行 Alembic 数据库迁移。
-全 Docker 的前端是构建后的生产包，不挂载本地源码；日常改前端不要用这个模式。
+全 Docker 的业务前端是构建后的生产包，不挂载本地源码；日常改前端不要用这个模式。
+独立平台后台不包含在根 `docker-compose.yml` 中，本地开发用 `admin-frontend/`，部署见 `deploy/admin-frontend/`。
 
 ## 上线前安全检查
 
@@ -88,6 +99,7 @@ docker compose --profile full up -d --build
 - `CORS_ORIGINS`、`AUTH_COOKIE_SECURE`、`AUTH_COOKIE_SAMESITE`、`AUTH_COOKIE_DOMAIN`：按真实 HTTPS 域名配置
 - `TRUST_PROXY_HEADERS`：只有后端不对公网直连、且可信反向代理会覆盖 `X-Forwarded-For` 时才设为 `true`
 - `PUBLIC_REGISTRATION_ENABLED=false`：公开自助注册已下线，客户公司由平台开户后台开通
+- `ADMIN_FRONTEND_URL`：独立平台后台域名；配置后主系统旧 `/platform/*` 路由会跳转到该后台
 - `EXPOSE_OPENAPI_IN_PRODUCTION`：生产默认保持 `false`
 
 数据库迁移要在同一套 `PII_FERNET_KEYS` 环境下执行：
@@ -158,9 +170,16 @@ uvicorn app.main:app --reload --port 8001
 ./scripts/restore_postgres.sh ./backups/postgres-20260415-210000.sql.gz
 ```
 
-### 前端
+### 业务前端
 ```bash
 cd frontend
+npm install
+npm run dev
+```
+
+### 平台后台
+```bash
+cd admin-frontend
 npm install
 npm run dev
 ```
@@ -177,6 +196,8 @@ npm run dev
 - 审计报告：[docs/audits/](docs/audits/)
 - 工程图谱：[docs/diagrams/](docs/diagrams/)
 - 排障和运维：[docs/runbooks/](docs/runbooks/)
+- 阿里云主系统部署：[deploy/aliyun/README.md](deploy/aliyun/README.md)
+- 独立平台后台部署：[deploy/admin-frontend/](deploy/admin-frontend/)
 
 本地文档和边界检查：
 
@@ -201,6 +222,12 @@ npm run smoke
 
 ```
 jincheguan/
+├── admin-frontend/
+│   └── src/
+│       ├── app/             # 独立平台后台路由
+│       ├── components/      # 平台后台布局和基础组件
+│       ├── features/        # 平台公司、审计、账号等后台功能
+│       └── shared/          # 平台后台共享认证、API、工具
 ├── backend/
 │   ├── app/
 │   │   ├── bootstrap/       # FastAPI 应用装配与路由聚合
@@ -222,7 +249,7 @@ jincheguan/
 │   └── marketing/raw/       # 原始营销素材
 └── frontend/
     └── src/
-        ├── app/             # Next.js 路由与薄包装
+        ├── app/             # 业务前端 Next.js 路由与薄包装
         ├── features/        # 按业务域划分的真实前端实现，含 documents 单据工具
         └── shared/          # 认证、布局、通用 UI、共享工具
 ```

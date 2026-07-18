@@ -4,7 +4,6 @@ import { useEffect, useMemo, useState, type ReactNode } from "react";
 import {
   ArrowLeft,
   Loader2,
-  MapPinHouse,
   Pencil,
   Plus,
   Search,
@@ -47,14 +46,6 @@ export default function WarehouseManagementPage({
   const deleteWarehouseMutation = useDeleteWarehouse();
 
   const warehouses = useMemo(() => data?.items ?? [], [data]);
-  const stats = useMemo(
-    () => ({
-      total: warehouses.length,
-      enabled: warehouses.filter((item) => item.status === "启用").length,
-      defaultWarehouse: warehouses.find((item) => item.is_default)?.name ?? "—",
-    }),
-    [warehouses]
-  );
   const assistantContextWarehouse = dialog.open ? dialog.warehouse : null;
 
   useEffect(() => {
@@ -126,35 +117,14 @@ export default function WarehouseManagementPage({
     );
   }
 
+  const contentClassName = embedded
+    ? "flex-1 overflow-auto px-6 py-5 sm:px-10 sm:py-6 lg:px-14"
+    : "flex-1 overflow-auto px-6 py-5 sm:px-10 sm:py-6 lg:px-14";
+
   return (
     <div className="flex h-full flex-col" style={{ backgroundColor: "var(--color-canvas)" }}>
-      <header
-        className={
-          embedded
-            ? "flex flex-col gap-4 px-6 pb-6 pt-8 sm:flex-row sm:items-end sm:justify-between sm:px-10 lg:px-14"
-            : "flex flex-col gap-4 px-6 pt-8 pb-6 sm:flex-row sm:items-end sm:justify-between sm:px-10 lg:px-14"
-        }
-        style={{ borderBottom: "1px solid var(--color-hairline)" }}
-      >
-        <div>
-          <h1 className={embedded ? "text-[28px] font-medium tracking-tight" : "text-4xl tracking-tight"}>
-            存货仓库
-          </h1>
-        </div>
-        <button onClick={() => setDialog({ open: true, warehouse: null })} className="btn-ink">
-          <Plus size={14} />
-          新建仓库
-        </button>
-      </header>
-
-      <div className="flex-1 overflow-auto px-6 py-8 sm:px-10 lg:px-14">
+      <div className={contentClassName}>
         <div className="space-y-6">
-          <section className="grid gap-4 md:grid-cols-3">
-            <StatCard icon={<WarehouseIcon size={16} />} label="仓库总数" value={String(stats.total)} tone="ink" />
-            <StatCard icon={<MapPinHouse size={16} />} label="启用仓库" value={String(stats.enabled)} tone="success" />
-            <StatCard icon={<WarehouseIcon size={16} />} label="默认仓库" value={stats.defaultWarehouse} tone="accent" />
-          </section>
-
           <section className="card-flat p-5">
             <div className="flex flex-col gap-3 sm:flex-row sm:items-end">
               <div className="flex flex-col gap-1.5 flex-1">
@@ -176,6 +146,10 @@ export default function WarehouseManagementPage({
               </div>
               <button onClick={() => setSearch(searchInput.trim())} className="btn-ink">
                 查询
+              </button>
+              <button onClick={() => setDialog({ open: true, warehouse: null })} className="btn-ink">
+                <Plus size={14} />
+                新建仓库
               </button>
             </div>
           </section>
@@ -330,7 +304,7 @@ function WarehouseFormPage({
             <WarehouseIcon size={18} />
           </div>
           <div>
-            <h1 className="text-[28px] font-medium tracking-tight">
+            <h1 className="text-[20px] font-medium tracking-tight">
               {warehouse ? "编辑仓库" : "新建仓库"}
             </h1>
             <p className="mt-1 text-[12px] text-[var(--color-ink-muted)]">
@@ -407,50 +381,6 @@ function WarehouseFormPage({
             </button>
           </div>
         </section>
-      </div>
-    </div>
-  );
-}
-
-function StatCard({
-  icon,
-  label,
-  value,
-  tone = "ink",
-}: {
-  icon: ReactNode;
-  label: string;
-  value: string;
-  tone?: "ink" | "success" | "warning" | "accent" | "danger";
-}) {
-  const toneStyle: Record<string, { bg: string; color: string }> = {
-    ink: { bg: "var(--color-ink-wash)", color: "var(--color-ink)" },
-    success: { bg: "var(--color-success-wash)", color: "var(--color-success)" },
-    warning: { bg: "var(--color-warning-wash)", color: "var(--color-warning)" },
-    accent: { bg: "var(--color-accent-wash)", color: "var(--color-accent)" },
-    danger: { bg: "var(--color-danger-wash)", color: "var(--color-danger)" },
-  };
-  const t = toneStyle[tone];
-  return (
-    <div className="card-flat p-5">
-      <div className="flex items-start justify-between">
-        <div>
-          <div className="text-[12px]" style={{ color: "var(--color-ink-muted)" }}>
-            {label}
-          </div>
-          <div
-            className="mt-3 font-display tracking-tight tabular-nums"
-            style={{ color: "var(--color-ink)", fontSize: "26px", lineHeight: 1.1 }}
-          >
-            {value}
-          </div>
-        </div>
-        <div
-          className="flex h-9 w-9 items-center justify-center"
-          style={{ borderRadius: "var(--radius-md)", backgroundColor: t.bg, color: t.color }}
-        >
-          {icon}
-        </div>
       </div>
     </div>
   );

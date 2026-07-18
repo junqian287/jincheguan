@@ -31,6 +31,7 @@ from app.modules.procurement.contracts.mobile_label_recognition import (
 )
 from app.modules.procurement.domain.stock_in import VehicleUnit
 from app.shared.config.settings import settings
+from app.shared.security.permissions import has_permission
 from app.shared.web.exceptions import BadRequestError
 
 
@@ -48,6 +49,10 @@ class MobileLabelRecognitionService:
         self.current_user = current_user
         self.owner_user_id = current_user.scope_owner_user_id
         self.client = client or MobileLabelModelClient()
+
+    @property
+    def _can_view_cost(self) -> bool:
+        return has_permission(self.current_user.permissions, "cost.view")
 
     async def recognize(
         self,
@@ -68,6 +73,13 @@ class MobileLabelRecognitionService:
         )
 
         fields = self._normalize_fields(provider_result.fields)
+        fields = await self._repair_model_name_prefix_split(fields)
+        fields = MobileLabelFields(
+            brand=None,
+            model_name=fields.model_name,
+            color=fields.color,
+            frame_number=fields.frame_number,
+        )
         confidence = self._normalize_confidence(provider_result.confidence)
         corrections = self._normalize_string_list(provider_result.corrections)
         provider_warnings = self._normalize_string_list(provider_result.warnings)
@@ -154,7 +166,7 @@ class MobileLabelRecognitionService:
                 vehicle_type=out.vehicle_type,
                 battery_spec=out.battery_spec,
                 color=sku.color,
-                default_unit_cost=out.cost_price,
+                default_unit_cost=out.cost_price if self._can_view_cost else None,
             )
 
         color_group_id = await self._ensure_mobile_color_group(
@@ -171,7 +183,7 @@ class MobileLabelRecognitionService:
                 vehicle_type=data.vehicle_type,
                 battery_spec=data.battery_spec,
                 motor_power=data.motor_power,
-                cost_price=data.cost_price,
+                cost_price=data.cost_price if self._can_view_cost else None,
                 skus=[SKUCreate(color=color)],
             )
         )
@@ -187,14 +199,13 @@ class MobileLabelRecognitionService:
             vehicle_type=out.vehicle_type,
             battery_spec=out.battery_spec,
             color=sku.color,
-            default_unit_cost=out.cost_price,
+            default_unit_cost=out.cost_price if self._can_view_cost else None,
         )
 
     async def _match_product(
         self, fields: MobileLabelFields
     ) -> tuple[MobileLabelProductMatch | None, list[MobileLabelProductMatch]]:
         model_key = _normalize_model_name_key(fields.model_name)
-        brand = _normalize_optional_text(fields.brand)
         color = ColorGroupService.normalize_color_name(fields.color)
         exact_match: MobileLabelProductMatch | None = None
         if model_key and color:
@@ -209,8 +220,6 @@ class MobileLabelRecognitionService:
                 )
                 .limit(2)
             )
-            if brand:
-                stmt = stmt.where(Vehicle.brand == brand)
             rows = (await self.db.execute(stmt)).all()
             if len(rows) == 1:
                 exact_match = self._to_product_match(rows[0][0], rows[0][1])
@@ -234,10 +243,53 @@ class MobileLabelRecognitionService:
             )
             .limit(5)
         )
-        if brand:
-            stmt = stmt.where(Vehicle.brand == brand)
         rows = (await self.db.execute(stmt)).all()
         return None, [self._to_product_match(vehicle, sku) for vehicle, sku in rows]
+
+    async def _repair_model_name_prefix_split(self, fields: MobileLabelFields) -> MobileLabelFields:
+        brand_prefix = _normalize_optional_text(fields.brand)
+        model_name = _normalize_optional_text(fields.model_name)
+        color = ColorGroupService.normalize_color_name(fields.color)
+        if not brand_prefix or not model_name or not color:
+            return fields
+
+        candidates = _unique_strings(
+            [
+                f"{brand_prefix}{model_name}",
+                f"{brand_prefix} {model_name}",
+            ]
+        )
+        for candidate in candidates:
+            row = await self._find_single_product_by_model_and_color(candidate, color)
+            if row is None:
+                continue
+            vehicle, _sku = row
+            return MobileLabelFields(
+                brand=None,
+                model_name=vehicle.model_name,
+                color=fields.color,
+                frame_number=fields.frame_number,
+            )
+        return fields
+
+    async def _find_single_product_by_model_and_color(
+        self, model_name: str, color: str
+    ) -> tuple[Vehicle, VehicleSKU] | None:
+        stmt = (
+            select(Vehicle, VehicleSKU)
+            .join(VehicleSKU, VehicleSKU.vehicle_id == Vehicle.id)
+            .where(
+                Vehicle.owner_user_id == self.owner_user_id,
+                Vehicle.product_type == "整车",
+                Vehicle.model_name_normalized == _normalize_model_name_key(model_name),
+                VehicleSKU.color == color,
+            )
+            .limit(2)
+        )
+        rows = (await self.db.execute(stmt)).all()
+        if len(rows) != 1:
+            return None
+        return rows[0][0], rows[0][1]
 
     async def _find_vehicle_by_model_name(self, model_name: str, *, brand: str) -> Vehicle | None:
         stmt = (
@@ -343,8 +395,7 @@ class MobileLabelRecognitionService:
         ]
         return any(value is None or value < CONFIDENCE_THRESHOLD for value in required_values)
 
-    @staticmethod
-    def _to_product_match(vehicle: Vehicle, sku: VehicleSKU) -> MobileLabelProductMatch:
+    def _to_product_match(self, vehicle: Vehicle, sku: VehicleSKU) -> MobileLabelProductMatch:
         return MobileLabelProductMatch(
             vehicle_id=uuid.UUID(str(vehicle.id)),
             sku_id=uuid.UUID(str(sku.id)),
@@ -354,7 +405,7 @@ class MobileLabelRecognitionService:
             vehicle_type=vehicle.vehicle_type,
             battery_spec=vehicle.battery_spec,
             color=sku.color,
-            default_unit_cost=vehicle.cost_price,
+            default_unit_cost=vehicle.cost_price if self._can_view_cost else None,
         )
 
 

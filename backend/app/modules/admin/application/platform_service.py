@@ -27,11 +27,6 @@ from app.modules.admin.contracts.platform import (
 from app.modules.admin.domain.company_access import CompanyAccess
 from app.modules.admin.domain.company_settings import CompanySettings
 from app.modules.admin.domain.navigation import NavigationItemOrder
-from app.modules.assistant.domain.memory import (
-    AssistantConversationMessage,
-    AssistantMemory,
-    AssistantTaskContext,
-)
 from app.modules.audit.application.audit_log_service import log_audit_event
 from app.modules.audit.domain.audit_log import AuditLog
 from app.modules.catalog.domain.color_group import ColorGroup
@@ -164,11 +159,11 @@ class PlatformService:
                 raise BadRequestError("账号信息无法使用，请更换后重试") from exc
             supabase_user_id = supabase_user.id
 
-        trial_started_at, trial_ends_at, activated_at, suspended_at = self._resolve_access_dates(
+        service_started_at, service_expires_at, activated_at, suspended_at = self._resolve_access_dates(
             status=data.access_status,
             now=now,
-            trial_days=data.trial_days,
-            trial_ends_at=data.trial_ends_at,
+            service_days=data.service_days,
+            service_expires_at=data.service_expires_at,
         )
         user = User(
             id=user_id,
@@ -184,14 +179,12 @@ class PlatformService:
             role="超级管理员",
             permission_codes=normalize_permission_codes("超级管理员"),
             status="启用",
-            trial_started_at=trial_started_at,
-            trial_ends_at=trial_ends_at,
         )
         access = CompanyAccess(
             owner_user_id=user_id,
             status=data.access_status,
-            trial_started_at=trial_started_at,
-            trial_ends_at=trial_ends_at,
+            service_started_at=service_started_at,
+            service_expires_at=service_expires_at,
             activated_at=activated_at,
             suspended_at=suspended_at,
             note=self._normalize_optional_text(data.note),
@@ -257,27 +250,23 @@ class PlatformService:
         now = datetime.now(timezone.utc)
         if data.access_status is not None:
             access.status = data.access_status
-            if data.access_status == "试用":
-                access.trial_started_at = access.trial_started_at or now
-                if data.trial_ends_at is not None:
-                    access.trial_ends_at = data.trial_ends_at
-                elif access.trial_ends_at is None:
-                    access.trial_ends_at = now + timedelta(days=7)
-                access.activated_at = None
-                access.suspended_at = None
-            elif data.access_status == "正式":
+            if data.access_status == "正式":
                 access.activated_at = access.activated_at or now
+                access.service_started_at = access.service_started_at or now
+                if data.service_expires_at is not None:
+                    access.service_expires_at = data.service_expires_at
+                elif access.service_expires_at is None:
+                    access.service_expires_at = now + timedelta(days=365)
                 access.suspended_at = None
             elif data.access_status == "停用":
                 access.suspended_at = now
-        elif data.trial_ends_at is not None:
-            access.trial_ends_at = data.trial_ends_at
+        elif data.service_expires_at is not None:
+            access.service_started_at = access.service_started_at or now
+            access.service_expires_at = data.service_expires_at
 
         if data.note is not None:
             access.note = self._normalize_optional_text(data.note)
 
-        user.trial_started_at = access.trial_started_at
-        user.trial_ends_at = access.trial_ends_at
         await self.db.flush()
         await self.db.refresh(user)
         await self.db.refresh(access)
@@ -540,22 +529,6 @@ class PlatformService:
                     VehicleInspectionTask.owner_user_id == company_id
                 ),
             ),
-            (
-                "AI 记忆",
-                select(AssistantMemory.id).where(AssistantMemory.owner_user_id == company_id),
-            ),
-            (
-                "AI 任务上下文",
-                select(AssistantTaskContext.id).where(
-                    AssistantTaskContext.owner_user_id == company_id
-                ),
-            ),
-            (
-                "AI 对话记录",
-                select(AssistantConversationMessage.id).where(
-                    AssistantConversationMessage.owner_user_id == company_id
-                ),
-            ),
         )
         blockers: list[str] = []
         for label, stmt in checks:
@@ -615,13 +588,11 @@ class PlatformService:
         *,
         status: str,
         now: datetime,
-        trial_days: int | None = None,
-        trial_ends_at: datetime | None = None,
+        service_days: int | None = None,
+        service_expires_at: datetime | None = None,
     ) -> tuple[datetime | None, datetime | None, datetime | None, datetime | None]:
-        if status == "试用":
-            return now, trial_ends_at or now + timedelta(days=trial_days or 7), None, None
         if status == "正式":
-            return None, None, now, None
+            return now, service_expires_at or now + timedelta(days=service_days or 365), now, None
         if status == "停用":
             return None, None, None, now
         raise BadRequestError("不支持的开通状态")

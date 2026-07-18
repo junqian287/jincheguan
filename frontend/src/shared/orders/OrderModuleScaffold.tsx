@@ -2,16 +2,9 @@
 
 import Link from "next/link";
 import { useState } from "react";
-import type { LucideIcon } from "lucide-react";
-import { ArrowRight, Boxes, CalendarRange, ClipboardList, Search, Wallet } from "lucide-react";
+import { ArrowRight, ClipboardList, Search } from "lucide-react";
 import { cn } from "@/shared/lib/utils";
 import { PortalDropdown } from "@/shared/ui";
-
-interface StatItem {
-  label: string;
-  value: string;
-  icon: LucideIcon;
-}
 
 interface RelatedLink {
   href: string;
@@ -26,7 +19,6 @@ interface OrderModuleScaffoldProps {
   partnerLabel: string;
   partnerOptions: string[];
   statusOptions: string[];
-  stats: StatItem[];
   emptyTitle: string;
   emptyDescription: string;
   notice: string;
@@ -40,34 +32,6 @@ function todayString() {
 function firstDayOfMonthString() {
   const now = new Date();
   return new Date(now.getFullYear(), now.getMonth(), 1).toISOString().slice(0, 10);
-}
-
-function StatCard({ label, value, icon: Icon }: StatItem) {
-  return (
-    <div className="card-flat p-5">
-      <div className="flex items-start justify-between">
-        <div>
-          <p className="label-caps">{label}</p>
-          <div
-            className="mt-2 font-display tracking-tight tabular-nums"
-            style={{ fontSize: "28px", color: "var(--color-ink)" }}
-          >
-            {value}
-          </div>
-        </div>
-        <div
-          className="flex h-9 w-9 items-center justify-center"
-          style={{
-            borderRadius: "var(--radius-md)",
-            backgroundColor: "var(--color-ink-wash)",
-            color: "var(--color-ink)",
-          }}
-        >
-          <Icon size={16} />
-        </div>
-      </div>
-    </div>
-  );
 }
 
 function FilterField({ label, children }: { label: string; children: React.ReactNode }) {
@@ -92,7 +56,6 @@ export function OrderModuleScaffold({
   partnerLabel,
   partnerOptions,
   statusOptions,
-  stats,
   emptyTitle,
   emptyDescription,
   notice,
@@ -125,12 +88,6 @@ export function OrderModuleScaffold({
 
       <div className="flex-1 overflow-auto px-8 py-6">
         <div className="space-y-5">
-          <section className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
-            {stats.map((item) => (
-              <StatCard key={item.label} {...item} />
-            ))}
-          </section>
-
           <section className="card-flat p-5">
             <div className="flex flex-wrap items-end gap-3">
               <FilterField label="单据类型">
@@ -277,10 +234,3 @@ export function OrderModuleScaffold({
     </div>
   );
 }
-
-export const orderModuleIcons = {
-  count: ClipboardList,
-  quantity: Boxes,
-  amount: Wallet,
-  pending: CalendarRange,
-} as const;

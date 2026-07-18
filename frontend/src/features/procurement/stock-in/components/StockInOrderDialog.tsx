@@ -82,6 +82,7 @@ interface StockInOrderDialogProps {
   onClose: () => void;
   onSaveDraft: (payload: DialogPayload) => Promise<StockInOrderDetail>;
   onConfirm: (payload: DialogPayload) => Promise<StockInOrderDetail>;
+  onReject?: (reason: string) => Promise<StockInOrderDetail>;
   onPrint?: () => void;
   onExport?: () => void;
 }
@@ -247,7 +248,7 @@ function mapOrderToForm(order: StockInOrderDetail | null, meta: StockInMeta | un
               selected_color: item.sku_color ?? "",
               sku_id: item.sku_id,
               quantity: String(item.quantity),
-              unit_cost: item.unit_cost,
+              unit_cost: item.unit_cost ?? "",
               frame_numbers_text: item.frame_numbers.join(","),
             })
           )
@@ -297,11 +298,14 @@ export function StockInOrderDialog({
   onClose,
   onSaveDraft,
   onConfirm,
+  onReject,
   onPrint,
   onExport,
 }: StockInOrderDialogProps) {
   const { user } = useAuth();
   const currentHandlerName = user?.real_name?.trim() || meta?.handlers[0] || DEFAULT_HANDLER;
+  const canViewCost = hasPermission(user, "cost.view");
+  const canApproveStockIn = hasPermission(user, "purchase.approve") || hasPermission(user, "purchase.manage");
   const readOnly = mode === "view";
   const isPageMode = presentation === "page";
   const handleReset = onReset ?? onClose;
@@ -764,8 +768,11 @@ export function StockInOrderDialog({
             : `第 ${index + 1} 行请填写入库数量`
         );
       }
-      if (row.unit_cost.trim() && (unitCost === undefined || unitCost < 0)) {
+      if (canViewCost && row.unit_cost.trim() && (unitCost === undefined || unitCost < 0)) {
         errors.push(`第 ${index + 1} 行进价格式不正确`);
+      }
+      if (canViewCost && canApproveStockIn && requireComplete && !row.unit_cost.trim()) {
+        errors.push(`第 ${index + 1} 行审核入库前必须填写进价`);
       }
       if (!requiresFrameTracking && frameNumbers.length > 0) {
         errors.push(`第 ${index + 1} 行当前商品无需录入车架号`);
@@ -786,7 +793,7 @@ export function StockInOrderDialog({
       return {
         sku_id: row.sku_id,
         quantity,
-        unit_cost: unitCost,
+        ...(canViewCost ? { unit_cost: unitCost } : {}),
         frame_numbers: frameNumbers,
       };
     });
@@ -831,6 +838,20 @@ export function StockInOrderDialog({
     }
   }
 
+  async function handleReject() {
+    const reason = window.prompt("请输入驳回原因");
+    if (!reason?.trim()) {
+      setValidationError("驳回原因不能为空");
+      return;
+    }
+    try {
+      setValidationError(null);
+      await onReject?.(reason.trim());
+    } catch (error) {
+      setValidationError(error instanceof Error ? error.message : "驳回失败");
+    }
+  }
+
   function handleAttemptClose() {
     if (isPageMode) {
       handleReset();
@@ -853,7 +874,7 @@ export function StockInOrderDialog({
       if (row.sku_id && Number.isInteger(quantity) && quantity > 0) {
         acc.vehicleTypes += 1;
         acc.quantity += quantity;
-        acc.amount += quantity * unitCost;
+        if (canViewCost) acc.amount += quantity * unitCost;
       }
       return acc;
     },
@@ -871,8 +892,17 @@ export function StockInOrderDialog({
     ? getFrameNumberStats(frameEditorRow.frame_numbers_text, frameEditorAllowedLengths)
     : null;
 
-  const titleText = mode === "create" ? "新建入库单" : mode === "edit" ? "编辑入库单" : "入库单详情";
+  const titleText =
+    mode === "create"
+      ? "新建入库单"
+      : mode === "edit" && order?.status === "待审核" && canApproveStockIn
+        ? "入库审核"
+        : mode === "edit"
+          ? "编辑入库单"
+          : "入库单详情";
   const resetLabel = readOnly ? "关闭" : isPageMode ? (mode === "edit" ? "放弃填写" : "清空") : "取消";
+  const confirmLabel = canApproveStockIn && canViewCost && order?.status === "待审核" ? "确认入库" : "提交审核";
+  const rejectionReason = order?.status === "已驳回" ? order.reject_reason?.trim() ?? "" : "";
 
   return (
     <>
@@ -900,6 +930,21 @@ export function StockInOrderDialog({
           />
 
           <OrderDialogBody>
+              {rejectionReason ? (
+                <div
+                  role="alert"
+                  className="mb-3 flex items-start gap-2 rounded-[6px] px-3 py-2.5 text-[12.5px] leading-relaxed"
+                  style={{
+                    border: "1px solid var(--color-danger)",
+                    backgroundColor: "var(--color-danger-wash)",
+                    color: "var(--color-danger)",
+                  }}
+                >
+                  <span className="mt-[7px] h-1.5 w-1.5 shrink-0 rounded-full bg-current" />
+                  <span>驳回原因：{rejectionReason}</span>
+                </div>
+              ) : null}
+
               <OrderDialogInfoSection>
                 <div className="grid grid-cols-1 gap-2 md:grid-cols-[150px_240px_180px_220px] md:items-end">
                     <OrderDialogField label="入库日期">
@@ -993,8 +1038,12 @@ export function StockInOrderDialog({
                         <th className="label-caps w-[9%] px-4 py-3 text-center">颜色</th>
                         <th className="label-caps w-[21%] px-4 py-3 text-left">车架号</th>
                         <th className="label-caps w-[8%] px-4 py-3 text-center">数量</th>
-                        <th className="label-caps w-[10%] px-4 py-3 text-center">进价（元）</th>
-                        <th className="label-caps w-[10%] px-4 py-3 text-center">小计（元）</th>
+                        {canViewCost ? (
+                          <>
+                            <th className="label-caps w-[10%] px-4 py-3 text-center">进价（元）</th>
+                            <th className="label-caps w-[10%] px-4 py-3 text-center">小计（元）</th>
+                          </>
+                        ) : null}
                         {!readOnly && <th className="label-caps w-[6%] px-4 py-3 text-center">操作</th>}
                       </tr>
                     </thead>
@@ -1231,46 +1280,50 @@ export function StockInOrderDialog({
                                   )}
                               </div>
                             </td>
-                            <td className="px-4 py-3 align-middle">
-                              <div className="flex min-h-11 items-center justify-center">
-                                  <div className="relative order-line-control-money">
-                                    <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-sm font-medium text-[var(--color-ink-faint)]">
-                                      ¥
-                                    </span>
-                                    <input
-                                      type="text"
-                                      inputMode="decimal"
-                                      disabled={readOnly}
-                                      value={row.unit_cost}
-                                      onChange={(e) =>
-                                        updateRow(row.tempId, (current) => ({
-                                          ...current,
-                                          unit_cost: e.target.value.replace(/[^\d.]/g, ""),
-                                        }))
-                                      }
-                                      className={cn(
-                                        inputClassName(readOnly),
-                                        "order-money-input h-11 w-full rounded-lg pl-8 pr-3 text-center"
-                                      )}
-                                      placeholder="输入进价"
-                                    />
+                            {canViewCost ? (
+                              <>
+                                <td className="px-4 py-3 align-middle">
+                                  <div className="flex min-h-11 items-center justify-center">
+                                      <div className="relative order-line-control-money">
+                                        <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-sm font-medium text-[var(--color-ink-faint)]">
+                                          ¥
+                                        </span>
+                                        <input
+                                          type="text"
+                                          inputMode="decimal"
+                                          disabled={readOnly}
+                                          value={row.unit_cost}
+                                          onChange={(e) =>
+                                            updateRow(row.tempId, (current) => ({
+                                              ...current,
+                                              unit_cost: e.target.value.replace(/[^\d.]/g, ""),
+                                            }))
+                                          }
+                                          className={cn(
+                                            inputClassName(readOnly),
+                                            "order-money-input h-11 w-full rounded-lg pl-8 pr-3 text-center"
+                                          )}
+                                          placeholder="输入进价"
+                                        />
+                                      </div>
                                   </div>
-                              </div>
-                            </td>
-                            <td className="px-4 py-3 text-center align-middle">
-                              <div className="flex min-h-11 items-center justify-center">
-                                <div
-                                  className="order-line-control order-line-control-money order-line-control-muted justify-center font-mono tabular-nums"
-                                  style={{
-                                    backgroundColor: "var(--color-ink-wash)",
-                                    color: "var(--color-ink)",
-                                    fontSize: "15px",
-                                  }}
-                                >
-                                  ¥{formatPrice(lineTotal)}
-                                </div>
-                              </div>
-                            </td>
+                                </td>
+                                <td className="px-4 py-3 text-center align-middle">
+                                  <div className="flex min-h-11 items-center justify-center">
+                                    <div
+                                      className="order-line-control order-line-control-money order-line-control-muted justify-center font-mono tabular-nums"
+                                      style={{
+                                        backgroundColor: "var(--color-ink-wash)",
+                                        color: "var(--color-ink)",
+                                        fontSize: "15px",
+                                      }}
+                                    >
+                                      ¥{formatPrice(lineTotal)}
+                                    </div>
+                                  </div>
+                                </td>
+                              </>
+                            ) : null}
                             {!readOnly && (
                               <td className="px-4 py-3 text-center align-middle">
                                 <div className="flex min-h-11 items-center justify-center">
@@ -1286,7 +1339,7 @@ export function StockInOrderDialog({
                           </tr>
                           {!readOnly && row.tempId === form.items[form.items.length - 1]?.tempId ? (
                             <tr>
-                              <td colSpan={8} className="px-4 pb-3 pt-0 text-center">
+                              <td colSpan={canViewCost ? 8 : 6} className="px-4 pb-3 pt-0 text-center">
                                 <button
                                   type="button"
                                   onClick={addRow}
@@ -1329,7 +1382,9 @@ export function StockInOrderDialog({
                 <div className="flex flex-wrap items-center gap-5 tabular-nums">
                   <span>商品数<span className="ml-1 font-mono" style={{ color: "var(--color-ink)" }}>{summary.vehicleTypes}</span></span>
                   <span>总数量<span className="ml-1 font-mono" style={{ color: "var(--color-ink)" }}>{summary.quantity}</span></span>
-                  <span>合计金额<span className="ml-1 font-mono" style={{ color: "var(--color-ink)" }}>¥{formatPrice(summary.amount)}</span></span>
+                  {canViewCost ? (
+                    <span>合计金额<span className="ml-1 font-mono" style={{ color: "var(--color-ink)" }}>¥{formatPrice(summary.amount)}</span></span>
+                  ) : null}
                 </div>
               </OrderDialogSummary>
 
@@ -1337,6 +1392,18 @@ export function StockInOrderDialog({
                 <button onClick={handleAttemptClose} className="btn-outline">
                   {resetLabel}
                 </button>
+                {!readOnly && (
+                  order?.status === "待审核" && canApproveStockIn && onReject ? (
+                    <button
+                      onClick={() => void handleReject()}
+                      disabled={busy}
+                      className="btn-outline disabled:opacity-60"
+                      style={{ color: "var(--color-danger)", borderColor: "var(--color-danger)" }}
+                    >
+                      驳回
+                    </button>
+                  ) : null
+                )}
                 {!readOnly && (
                   <button
                     onClick={() => void handleSaveDraft()}
@@ -1354,7 +1421,7 @@ export function StockInOrderDialog({
                     className="btn-ink disabled:opacity-60"
                   >
                     {busy ? <Loader2 size={14} className="animate-spin" /> : null}
-                    确认入库
+                    {confirmLabel}
                   </button>
                 )}
               </div>

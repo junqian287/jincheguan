@@ -15,6 +15,9 @@ const BASE = "/api/v1/sales-return-orders";
 export interface SalesReturnUpsertPayload {
   business_type?: SalesBusinessType;
   return_at?: string;
+  source_order_type?: "stock_out" | "sales_exchange";
+  source_order_id?: string;
+  source_order_no?: string;
   source_stock_out_order_id?: string;
   source_stock_out_order_no?: string;
   customer_name?: string;
@@ -103,4 +106,9 @@ export async function confirmExistingSalesReturnOrder(id: string, payload: Sales
 
 export async function deleteSalesReturnDraft(id: string): Promise<void> {
   await apiClient.delete(`${BASE}/${id}`);
+}
+
+export async function voidSalesReturnOrder(id: string): Promise<SalesReturnOrderDetail> {
+  const res = await apiClient.post<SalesReturnOrderDetail>(`${BASE}/${id}/void`);
+  return res.data;
 }

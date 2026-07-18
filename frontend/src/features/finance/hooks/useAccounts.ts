@@ -19,25 +19,27 @@ export const ACCOUNTS_KEY = "walletAccounts";
 export const ACCOUNT_STATS_KEY = "walletAccountStats";
 export const ACCOUNT_TRANSACTIONS_KEY = "walletAccountTransactions";
 
-export function useAccounts(search?: string) {
+export function useAccounts(search?: string, enabled = true) {
   return useQuery({
     queryKey: [ACCOUNTS_KEY, search ?? ""],
     queryFn: () => fetchAccounts(search),
+    enabled,
   });
 }
 
-export function useAccountStats() {
+export function useAccountStats(enabled = true) {
   return useQuery({
     queryKey: [ACCOUNT_STATS_KEY],
     queryFn: fetchAccountStats,
+    enabled,
   });
 }
 
-export function useAccountTransactions(accountId?: string) {
+export function useAccountTransactions(accountId?: string, enabled = true) {
   return useQuery({
     queryKey: [ACCOUNT_TRANSACTIONS_KEY, accountId ?? ""],
     queryFn: () => fetchAccountTransactions(accountId!),
-    enabled: Boolean(accountId),
+    enabled: enabled && Boolean(accountId),
   });
 }
 

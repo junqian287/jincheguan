@@ -93,13 +93,17 @@ class MobileLabelModelClient:
 def _build_prompt() -> str:
     return (
         "你是电动车门店入库标签识别助手。请只读取图片中真实可见的车辆标签文字，"
-        "重点识别二维码旁边或附近的品牌、车型、颜色、车架号。\n"
+        "重点识别一维条形码下方或二维码旁边附近的车型、颜色、车架号。\n"
         "要求：\n"
-        "1. 不要解析二维码内容，不要根据常识编造图片里看不到的信息。\n"
-        "2. 可以对容易混淆的字符做谨慎纠错，例如 O/0、I/1，但必须写入 corrections。\n"
-        "3. frame_number 只保留英文字母和数字并转大写；看不清则返回 null。\n"
-        "4. confidence 每个字段用 0 到 1 的数字表示确认程度。\n"
-        "5. 只能输出 JSON，不要输出 Markdown。\n\n"
+        "1. 不要解析右侧二维码内容，不要根据常识编造图片里看不到的信息。\n"
+        "2. 车架号通常是顶部一维条形码下方的英文字母数字串；frame_number 只保留英文字母和数字并转大写，看不清则返回 null。\n"
+        "3. 车型名称通常是车架号下面、颜色行上面的完整一行；不要把车型前缀拆成品牌，整行都放入 model_name。\n"
+        "4. 颜色只读取“颜色”后面的值。\n"
+        "5. brand 默认返回 null；只有图片中明确出现独立品牌字段时才填写，不要从车型名称推断品牌。\n"
+        "6. 忽略生产线、日期、印章、星标和其他入库暂不用字段。\n"
+        "7. 可以对容易混淆的字符做谨慎纠错，例如 O/0、I/1，但必须写入 corrections。\n"
+        "8. confidence 每个字段用 0 到 1 的数字表示确认程度。\n"
+        "9. 只能输出 JSON，不要输出 Markdown。\n\n"
         "输出 JSON 格式："
         '{"raw_text": string|null, "fields": {"brand": string|null, "model_name": string|null, '
         '"color": string|null, "frame_number": string|null}, "confidence": {"brand": number|null, '

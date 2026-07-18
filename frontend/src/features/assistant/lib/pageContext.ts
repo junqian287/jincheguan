@@ -128,10 +128,6 @@ export function inferResourceId(pathname: string, filters: Record<string, unknow
     "auditLogId",
     "log_id",
     "logId",
-    "knowledge_key",
-    "knowledgeKey",
-    "article_key",
-    "articleKey",
     "related_order_id",
     "relatedOrderId",
   ]) {
@@ -141,12 +137,6 @@ export function inferResourceId(pathname: string, filters: Record<string, unknow
     }
   }
 
-  for (const key of ["knowledge_key", "knowledgeKey", "article_key", "articleKey"]) {
-    const value = filters[key];
-    if (typeof value === "string" && isLikelyKnowledgeIdentifier(value)) {
-      return value.trim();
-    }
-  }
   return null;
 }
 
@@ -160,12 +150,6 @@ export function isLikelyResourceIdentifier(value: string) {
   );
 }
 
-export function isLikelyKnowledgeIdentifier(value: string) {
-  const text = value.trim();
-  if (!text || text.length > 80) return false;
-  return /^[a-zA-Z0-9_\-\u4e00-\u9fff]+$/.test(text);
-}
-
 export function inferResourceType(pathname: string): string | null {
   if (pathname.startsWith("/reference/color-groups")) return "color_group";
   if (pathname.startsWith("/stock/warehouses") || pathname.startsWith("/settings/warehouses")) {
@@ -175,7 +159,6 @@ export function inferResourceType(pathname: string): string | null {
   if (pathname.startsWith("/system-users")) return "admin_user";
   if (pathname.startsWith("/platform/companies")) return "platform_company";
   if (pathname.startsWith("/audit-logs") || pathname.startsWith("/platform/audit")) return "audit_log";
-  if (pathname.startsWith("/assistant/knowledge")) return "knowledge_article";
   if (pathname.startsWith("/settings/profile") || pathname.startsWith("/profile")) return "profile";
   if (pathname.startsWith("/stock-in")) return "stock_in_order";
   if (pathname.startsWith("/stock-out")) return "stock_out_order";

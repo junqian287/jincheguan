@@ -21,7 +21,7 @@ class PurchaseDocumentRowOut(BaseModel):
     counterparty_name: str | None = None
     total_items: int
     total_quantity: int
-    amount: Decimal
+    amount: Decimal | None = None
     status: str
     business_at: datetime
     business_type: str | None = None

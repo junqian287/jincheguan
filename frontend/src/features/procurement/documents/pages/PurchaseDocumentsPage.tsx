@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useSearchParams } from "next/navigation";
-import { ArchiveX, Boxes, CalendarRange, FileDown, FileText, Loader2, Search, Trash2 } from "lucide-react";
+import { FileDown, Loader2, Search, Trash2 } from "lucide-react";
 import { PurchaseExchangeOrderDialog, type PurchaseExchangeDialogPayload } from "@/features/procurement/purchase-exchange/components";
 import { PurchaseOrderDialog, type PurchaseOrderDialogPayload } from "@/features/procurement/purchase-order/components";
 import { PurchaseReturnOrderDialog, type PurchaseReturnDialogPayload } from "@/features/procurement/purchase-return/components";
@@ -11,13 +11,13 @@ import {
   type DialogPayload as StockInDialogPayload,
   type StockInMeta,
   type StockInOrderDetail,
-  useConfirmExistingStockInOrder,
-  useConfirmNewStockInOrder,
+  useApproveStockInOrder,
   useCreateStockInDraft,
   useDeleteStockInDraft,
+  useRejectStockInOrder,
+  useSubmitStockInOrder,
   useStockInMeta,
   useStockInOrder,
-  useStockInStats,
   useUpdateStockInDraft,
 } from "@/features/procurement/stock-in";
 import {
@@ -40,8 +40,8 @@ import {
   useDeletePurchaseExchangeDraft,
   usePurchaseExchangeMeta,
   usePurchaseExchangeOrder,
-  usePurchaseExchangeStats,
   useUpdatePurchaseExchangeDraft,
+  useVoidPurchaseExchangeOrder,
 } from "@/features/procurement/purchase-exchange/hooks/usePurchaseExchangeOrders";
 import {
   useConfirmExistingPurchaseOrder,
@@ -51,7 +51,6 @@ import {
   useMarkPurchaseOrderInbound,
   usePurchaseOrder,
   usePurchaseOrderMeta,
-  usePurchaseOrderStats,
   useUpdatePurchaseOrderDraft,
 } from "@/features/procurement/purchase-order/hooks/usePurchaseOrders";
 import type { PurchaseOrderMeta } from "@/features/procurement/purchase-order/types/purchase-order";
@@ -62,8 +61,8 @@ import {
   useDeletePurchaseReturnDraft,
   usePurchaseReturnMeta,
   usePurchaseReturnOrder,
-  usePurchaseReturnStats,
   useUpdatePurchaseReturnDraft,
+  useVoidPurchaseReturnOrder,
 } from "@/features/procurement/purchase-return/hooks/usePurchaseReturnOrders";
 import { setAssistantPageContextOverride } from "@/features/assistant/lib/pageContext";
 import { PortalDropdown } from "@/shared/ui";
@@ -109,8 +108,13 @@ function formatDateTime(value: string | null | undefined) {
 function statusPill(status: string) {
   if (status === "已入库" || status === "已退货" || status === "已下单" || status === "已完成") return "pill pill-success";
   if (status === "已作废") return "pill pill-danger";
-  if (status === "草稿") return "pill pill-warning";
+  if (status === "草稿" || status === "待审核") return "pill pill-warning";
+  if (status === "已驳回") return "pill pill-danger";
   return "pill";
+}
+
+function isEditableDocumentStatus(status: string | null | undefined) {
+  return status === "草稿" || status === "待审核" || status === "已驳回";
 }
 
 function documentTypePill(type: string) {
@@ -175,7 +179,7 @@ export default function PurchaseDocumentsPage() {
       setActiveDocument({
         kind: kind as PurchaseDocumentKind,
         id,
-        mode: status === "草稿" ? "edit" : "view",
+        mode: isEditableDocumentStatus(status) ? "edit" : "view",
       });
       return;
     }
@@ -204,13 +208,9 @@ export default function PurchaseDocumentsPage() {
   const total = documentQuery.data?.total ?? 0;
   const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
 
-  const { data: orderStats } = usePurchaseOrderStats();
   const { data: orderMeta } = usePurchaseOrderMeta();
-  const { data: stockInStats } = useStockInStats();
   const { data: stockInMeta } = useStockInMeta();
-  const { data: returnStats } = usePurchaseReturnStats();
   const { data: returnMeta } = usePurchaseReturnMeta();
-  const { data: exchangeStats } = usePurchaseExchangeStats();
   const { data: exchangeMeta } = usePurchaseExchangeMeta();
 
   const orderDetail = usePurchaseOrder(activeDocument?.kind === "purchase_order" ? activeDocument.id : null);
@@ -227,8 +227,9 @@ export default function PurchaseDocumentsPage() {
 
   const createStockInDraft = useCreateStockInDraft();
   const updateStockInDraft = useUpdateStockInDraft();
-  const confirmNewStockIn = useConfirmNewStockInOrder();
-  const confirmExistingStockIn = useConfirmExistingStockInOrder();
+  const submitStockIn = useSubmitStockInOrder();
+  const approveStockIn = useApproveStockInOrder();
+  const rejectStockIn = useRejectStockInOrder();
   const deleteStockInDraft = useDeleteStockInDraft();
 
   const createReturnDraft = useCreatePurchaseReturnDraft();
@@ -236,12 +237,14 @@ export default function PurchaseDocumentsPage() {
   const confirmNewReturn = useConfirmNewPurchaseReturnOrder();
   const confirmExistingReturn = useConfirmExistingPurchaseReturnOrder();
   const deleteReturnDraft = useDeletePurchaseReturnDraft();
+  const voidReturnOrder = useVoidPurchaseReturnOrder();
 
   const createExchangeDraft = useCreatePurchaseExchangeDraft();
   const updateExchangeDraft = useUpdatePurchaseExchangeDraft();
   const confirmNewExchange = useConfirmNewPurchaseExchangeOrder();
   const confirmExistingExchange = useConfirmExistingPurchaseExchangeOrder();
   const deleteExchangeDraft = useDeletePurchaseExchangeDraft();
+  const voidExchangeOrder = useVoidPurchaseExchangeOrder();
 
   const supplierOptions = useMemo(() => {
     return [
@@ -271,28 +274,6 @@ export default function PurchaseDocumentsPage() {
     }),
     [stockInMeta]
   );
-  const stats = {
-    todayCount:
-      (orderStats?.today_order_count ?? 0) +
-      (stockInStats?.today_confirmed_count ?? 0) +
-      (returnStats?.today_return_count ?? 0) +
-      (exchangeStats?.today_exchange_count ?? 0),
-    monthQuantity:
-      (orderStats?.month_order_quantity ?? 0) +
-      (stockInStats?.month_confirmed_quantity ?? 0) +
-      (returnStats?.month_return_quantity ?? 0) +
-      (exchangeStats?.month_exchange_quantity ?? 0),
-    draftCount:
-      (orderStats?.draft_count ?? 0) +
-      (stockInStats?.draft_count ?? 0) +
-      (returnStats?.draft_count ?? 0) +
-      (exchangeStats?.draft_count ?? 0),
-    monthAmount:
-      Number(orderStats?.month_order_amount ?? 0) +
-      Number(stockInStats?.month_confirmed_amount ?? 0) +
-      Number(returnStats?.month_return_amount ?? 0) +
-      Number(exchangeStats?.month_difference_amount ?? 0),
-  };
   const activeLoading =
     (activeDocument?.kind === "purchase_order" && orderDetail.isLoading && !orderDetail.data) ||
     (activeDocument?.kind === "stock_in" && stockInDetail.isLoading && !stockInDetail.data) ||
@@ -397,7 +378,7 @@ export default function PurchaseDocumentsPage() {
     setActiveDocument({
       kind: row.document_kind as PurchaseDocumentKind,
       id: row.id,
-      mode: row.status === "草稿" ? "edit" : "view",
+      mode: isEditableDocumentStatus(row.status) ? "edit" : "view",
     });
   }
 
@@ -424,26 +405,8 @@ export default function PurchaseDocumentsPage() {
 
   return (
     <div className="flex h-full flex-col" style={{ backgroundColor: "var(--color-canvas)" }}>
-      <header
-        className="flex flex-col gap-4 px-6 pt-8 pb-6 sm:flex-row sm:items-end sm:justify-between sm:px-10 lg:px-14"
-        style={{ borderBottom: "1px solid var(--color-hairline)" }}
-      >
-        <h1 className="text-4xl tracking-tight">采购单据汇总</h1>
-        <button onClick={exportCurrentPage} disabled={rows.length === 0} className="btn-outline disabled:opacity-50">
-          <FileDown size={14} />
-          导出当前页
-        </button>
-      </header>
-
-      <div className="flex-1 overflow-auto px-6 py-8 sm:px-10 lg:px-14">
+      <div className="flex-1 overflow-auto px-6 py-5 sm:px-10 sm:py-6 lg:px-14">
         <div className="space-y-6">
-          <section className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
-            <StatCard icon={<FileText size={16} />} label="今日采购单据" value={String(stats.todayCount)} tone="ink" />
-            <StatCard icon={<Boxes size={16} />} label="本月采购数量" value={String(stats.monthQuantity)} tone="success" />
-            <StatCard icon={<ArchiveX size={16} />} label="当前草稿单" value={String(stats.draftCount)} tone="warning" />
-            <StatCard icon={<CalendarRange size={16} />} label="本月采购金额" value={`¥${formatPrice(stats.monthAmount)}`} tone="accent" mono />
-          </section>
-
           <section className="card-flat p-5">
             <div className="flex flex-wrap items-end gap-3">
               <FilterField label="单据类型">
@@ -458,7 +421,7 @@ export default function PurchaseDocumentsPage() {
                 <PortalDropdown
                   value={filters.status}
                   onChange={(value) => updateFilters({ status: value })}
-                  options={["全部", "草稿", "已下单", "已入库", "已退货", "已完成"].map((item) => ({ value: item, label: item }))}
+                  options={["全部", "草稿", "待审核", "已驳回", "已下单", "已入库", "已退货", "已完成", "已作废"].map((item) => ({ value: item, label: item }))}
                   className="input-ink min-w-[140px]"
                 />
               </FilterField>
@@ -508,6 +471,10 @@ export default function PurchaseDocumentsPage() {
               </button>
               <button onClick={handleReset} className="btn-outline">
                 重置
+              </button>
+              <button onClick={exportCurrentPage} disabled={rows.length === 0} className="btn-outline disabled:opacity-50">
+                <FileDown size={14} />
+                导出当前页
               </button>
             </div>
           </section>
@@ -576,7 +543,7 @@ export default function PurchaseDocumentsPage() {
                         <TD align="right">
                           <div className="flex justify-end gap-1.5">
                             <button onClick={() => openRow(row)} className="btn-ghost text-[12px]">
-                              {row.status === "草稿" ? "编辑" : "详情"}
+                              {row.status === "待审核" ? "审核" : isEditableDocumentStatus(row.status) ? "编辑" : "详情"}
                             </button>
                             {row.document_kind === "purchase_order" && row.status === "已下单" ? (
                               <button
@@ -587,7 +554,7 @@ export default function PurchaseDocumentsPage() {
                                 标记入库
                               </button>
                             ) : null}
-                            {row.status === "草稿" ? (
+                            {row.status === "草稿" || row.status === "已驳回" ? (
                               <button
                                 onClick={() => setPendingAction({ type: "delete", row })}
                                 className="btn-ghost text-[12px]"
@@ -657,7 +624,7 @@ export default function PurchaseDocumentsPage() {
           mode={activeDocument.mode}
           order={(stockInDetail.data as StockInOrderDetail | undefined) ?? null}
           meta={stockInDialogMeta}
-          busy={createStockInDraft.isPending || updateStockInDraft.isPending || confirmNewStockIn.isPending || confirmExistingStockIn.isPending}
+          busy={createStockInDraft.isPending || updateStockInDraft.isPending || submitStockIn.isPending || approveStockIn.isPending || rejectStockIn.isPending}
           onClose={() => setActiveDocument(null)}
           onSaveDraft={async (payload: StockInDialogPayload) => {
             const detail = await updateStockInDraft.mutateAsync({ id: activeDocument.id, payload });
@@ -665,7 +632,18 @@ export default function PurchaseDocumentsPage() {
             return detail;
           }}
           onConfirm={async (payload: StockInDialogPayload) => {
-            const detail = await confirmExistingStockIn.mutateAsync({ id: activeDocument.id, payload });
+            const detail =
+              stockInDetail.data?.status === "待审核"
+                ? await approveStockIn.mutateAsync({ id: activeDocument.id, payload })
+                : await updateStockInDraft
+                    .mutateAsync({ id: activeDocument.id, payload })
+                    .then(() => submitStockIn.mutateAsync(activeDocument.id));
+            setActiveDocument(null);
+            await refreshAfterDialogAction();
+            return detail;
+          }}
+          onReject={async (reason: string) => {
+            const detail = await rejectStockIn.mutateAsync({ id: activeDocument.id, reason });
             setActiveDocument(null);
             await refreshAfterDialogAction();
             return detail;
@@ -681,7 +659,7 @@ export default function PurchaseDocumentsPage() {
           mode={activeDocument.mode}
           order={returnDetail.data ?? null}
           meta={returnMeta}
-          busy={createReturnDraft.isPending || updateReturnDraft.isPending || confirmNewReturn.isPending || confirmExistingReturn.isPending}
+          busy={createReturnDraft.isPending || updateReturnDraft.isPending || confirmNewReturn.isPending || confirmExistingReturn.isPending || voidReturnOrder.isPending}
           onClose={() => setActiveDocument(null)}
           onSaveDraft={async (payload: PurchaseReturnDialogPayload) => {
             await updateReturnDraft.mutateAsync({ id: activeDocument.id, payload });
@@ -689,6 +667,11 @@ export default function PurchaseDocumentsPage() {
           }}
           onConfirm={async (payload: PurchaseReturnDialogPayload) => {
             await confirmExistingReturn.mutateAsync({ id: activeDocument.id, payload });
+            setActiveDocument(null);
+            await refreshAfterDialogAction();
+          }}
+          onVoid={async () => {
+            await voidReturnOrder.mutateAsync(activeDocument.id);
             setActiveDocument(null);
             await refreshAfterDialogAction();
           }}
@@ -703,7 +686,7 @@ export default function PurchaseDocumentsPage() {
           mode={activeDocument.mode}
           order={exchangeDetail.data ?? null}
           meta={exchangeMeta}
-          busy={createExchangeDraft.isPending || updateExchangeDraft.isPending || confirmNewExchange.isPending || confirmExistingExchange.isPending}
+          busy={createExchangeDraft.isPending || updateExchangeDraft.isPending || confirmNewExchange.isPending || confirmExistingExchange.isPending || voidExchangeOrder.isPending}
           onClose={() => setActiveDocument(null)}
           onSaveDraft={async (payload: PurchaseExchangeDialogPayload) => {
             await updateExchangeDraft.mutateAsync({ id: activeDocument.id, payload });
@@ -711,6 +694,11 @@ export default function PurchaseDocumentsPage() {
           }}
           onConfirm={async (payload: PurchaseExchangeDialogPayload) => {
             await confirmExistingExchange.mutateAsync({ id: activeDocument.id, payload });
+            setActiveDocument(null);
+            await refreshAfterDialogAction();
+          }}
+          onVoid={async () => {
+            await voidExchangeOrder.mutateAsync(activeDocument.id);
             setActiveDocument(null);
             await refreshAfterDialogAction();
           }}
@@ -786,44 +774,6 @@ function TD({
     >
       {children}
     </td>
-  );
-}
-
-function StatCard({
-  icon,
-  label,
-  value,
-  tone,
-  mono,
-}: {
-  icon: ReactNode;
-  label: string;
-  value: string;
-  tone: "ink" | "success" | "warning" | "accent";
-  mono?: boolean;
-}) {
-  const colorVar =
-    tone === "success"
-      ? "var(--color-success)"
-      : tone === "warning"
-        ? "var(--color-warning)"
-        : tone === "accent"
-          ? "var(--color-accent)"
-          : "var(--color-ink)";
-  return (
-    <div className="card-flat p-5">
-      <div className="flex items-start justify-between gap-4">
-        <div>
-          <p className="label-caps">{label}</p>
-          <p className={`mt-2 text-[28px] tracking-tight ${mono ? "font-mono tabular-nums" : "font-display"}`} style={{ color: "var(--color-ink)" }}>
-            {value}
-          </p>
-        </div>
-        <div className="flex h-9 w-9 items-center justify-center" style={{ borderRadius: "var(--radius-md)", backgroundColor: "var(--color-ink-wash)", color: colorVar }}>
-          {icon}
-        </div>
-      </div>
-    </div>
   );
 }
 

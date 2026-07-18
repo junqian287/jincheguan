@@ -1,8 +1,8 @@
 "use client";
 
-import { useQueries } from "@tanstack/react-query";
+import { useQueries, useQuery } from "@tanstack/react-query";
 import { Fragment, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
-import { AlertCircle, FileDown, Loader2, Plus, Printer, Save, Trash2 } from "lucide-react";
+import { AlertCircle, ArchiveX, FileDown, Loader2, Plus, Printer, Save, Trash2 } from "lucide-react";
 import { useAuth } from "@/shared/auth";
 import { hasPermission } from "@/shared/auth/permissions";
 import {
@@ -20,7 +20,11 @@ import {
 } from "@/shared/ui";
 import { SupplierQuickCreateDialog } from "@/features/partners";
 import { setAssistantPageContextOverride } from "@/features/assistant/lib/pageContext";
-import { fetchPurchaseReturnProductOptions } from "@/features/procurement/purchase-return/api/purchase-return";
+import {
+  fetchPurchaseReturnProductOptions,
+  fetchPurchaseReturnSourceStockInDetail,
+  fetchPurchaseReturnSourceStockInOrders,
+} from "@/features/procurement/purchase-return/api/purchase-return";
 import {
   PURCHASE_RETURN_PRODUCT_OPTIONS_KEY,
   usePurchaseReturnVehicleOptions,
@@ -37,6 +41,7 @@ import type {
   PurchaseReturnOrderDetail,
   PurchaseReturnOrderItemInput,
   PurchaseReturnProductOption,
+  PurchaseReturnSourceItem,
   PurchaseReturnVehicleOption,
 } from "@/features/procurement/purchase-return/types/purchase-return";
 
@@ -52,6 +57,8 @@ interface DraftRow {
 
 interface FormState {
   return_date: string;
+  source_stock_in_order_id: string;
+  source_stock_in_order_no: string;
   supplier_name: string;
   handler_name: string;
   warehouse_name: string;
@@ -61,6 +68,8 @@ interface FormState {
 
 export interface PurchaseReturnDialogPayload {
   return_at?: string;
+  source_stock_in_order_id?: string;
+  source_stock_in_order_no?: string;
   supplier_name?: string;
   handler_name?: string;
   warehouse_name?: string;
@@ -79,6 +88,7 @@ interface PurchaseReturnOrderDialogProps {
   onClose: () => void;
   onSaveDraft: (payload: PurchaseReturnDialogPayload) => Promise<void>;
   onConfirm: (payload: PurchaseReturnDialogPayload) => Promise<void>;
+  onVoid?: () => Promise<void>;
   onPrint?: () => void;
   onExport?: () => void;
 }
@@ -157,6 +167,8 @@ function rowHasContent(row: DraftRow) {
 function mapDefaultForm(meta: PurchaseReturnMeta | undefined): FormState {
   return {
     return_date: todayString(),
+    source_stock_in_order_id: "",
+    source_stock_in_order_no: "",
     supplier_name: "",
     handler_name: meta?.handlers[0] ?? DEFAULT_HANDLER,
     warehouse_name: pickWarehouseName(undefined, meta?.warehouses),
@@ -169,6 +181,8 @@ function mapOrderToForm(order: PurchaseReturnOrderDetail | null, meta: PurchaseR
   if (!order) return mapDefaultForm(meta);
   return {
     return_date: order.return_at.slice(0, 10),
+    source_stock_in_order_id: order.source_stock_in_order_id ?? "",
+    source_stock_in_order_no: order.source_stock_in_order_no ?? "",
     supplier_name: order.supplier_name ?? "",
     handler_name: order.handler_name ?? meta?.handlers[0] ?? DEFAULT_HANDLER,
     warehouse_name: pickWarehouseName(order.warehouse_name, meta?.warehouses),
@@ -200,6 +214,7 @@ export function PurchaseReturnOrderDialog({
   onClose,
   onSaveDraft,
   onConfirm,
+  onVoid,
   onPrint,
   onExport,
 }: PurchaseReturnOrderDialogProps) {
@@ -250,6 +265,22 @@ export function PurchaseReturnOrderDialog({
     [form.items]
   );
   const vehicleOptionsQuery = usePurchaseReturnVehicleOptions(deferredVehicleQuery.trim(), open);
+  const sourceStockInOrdersQuery = useQuery({
+    queryKey: ["purchaseReturnSourceStockInOrders", form.supplier_name.trim()],
+    queryFn: () =>
+      fetchPurchaseReturnSourceStockInOrders({
+        supplier_name: form.supplier_name.trim() || undefined,
+        limit: 200,
+      }),
+    enabled: open && !readonly,
+    staleTime: 15_000,
+  });
+  const sourceStockInDetailQuery = useQuery({
+    queryKey: ["purchaseReturnSourceStockInDetail", form.source_stock_in_order_id],
+    queryFn: () => fetchPurchaseReturnSourceStockInDetail(form.source_stock_in_order_id),
+    enabled: open && !readonly && Boolean(form.source_stock_in_order_id),
+    staleTime: 10_000,
+  });
   useEffect(() => {
     const fetchedOptions = vehicleOptionsQuery.data ?? [];
     if (!open || fetchedOptions.length === 0) return;
@@ -269,23 +300,65 @@ export function PurchaseReturnOrderDialog({
       staleTime: 30_000,
     })),
   });
-  const productOptionsByVehicle = useMemo(() => {
+  const fetchedProductOptionsByVehicle = useMemo(() => {
     const map: Record<string, PurchaseReturnProductOption[]> = {};
     selectedVehicleIds.forEach((vehicleId, index) => {
       map[vehicleId] = productOptionQueries[index]?.data ?? [];
     });
     return map;
   }, [productOptionQueries, selectedVehicleIds]);
+  const sourceProducts = useMemo(
+    () => (readonly ? [] : sourceStockInDetailQuery.data?.items ?? []),
+    [readonly, sourceStockInDetailQuery.data?.items]
+  );
+  const hasLoadedSourceDetail = Boolean(form.source_stock_in_order_id) && sourceStockInDetailQuery.isSuccess;
+  const sourceProductOptionsByVehicle = useMemo(() => {
+    const map: Record<string, PurchaseReturnSourceItem[]> = {};
+    for (const item of sourceProducts) {
+      map[item.vehicle_id] = [...(map[item.vehicle_id] ?? []), item];
+    }
+    return map;
+  }, [sourceProducts]);
+  const productOptionsByVehicle = useMemo(() => {
+    if (hasLoadedSourceDetail) {
+      return sourceProductOptionsByVehicle;
+    }
+    return fetchedProductOptionsByVehicle;
+  }, [
+    fetchedProductOptionsByVehicle,
+    hasLoadedSourceDetail,
+    sourceProductOptionsByVehicle,
+  ]);
   const productLoadingByVehicle = useMemo(() => {
     const map: Record<string, boolean> = {};
     selectedVehicleIds.forEach((vehicleId, index) => {
       map[vehicleId] = Boolean(productOptionQueries[index]?.isLoading);
     });
+    if (form.source_stock_in_order_id && sourceStockInDetailQuery.isLoading) {
+      for (const vehicleId of selectedVehicleIds) map[vehicleId] = true;
+    }
     return map;
-  }, [productOptionQueries, selectedVehicleIds]);
+  }, [
+    form.source_stock_in_order_id,
+    productOptionQueries,
+    selectedVehicleIds,
+    sourceStockInDetailQuery.isLoading,
+  ]);
   const products = useMemo(
-    () => Object.values(productOptionsByVehicle).flat(),
-    [productOptionsByVehicle]
+    () => {
+      const fetchedProducts = Object.values(fetchedProductOptionsByVehicle).flat();
+      if (sourceProducts.length === 0) return fetchedProducts;
+      const sourceSkuIds = new Set(sourceProducts.map((item) => item.sku_id));
+      return [
+        ...sourceProducts,
+        ...fetchedProducts.filter((item) => !sourceSkuIds.has(item.sku_id)),
+      ];
+    },
+    [fetchedProductOptionsByVehicle, sourceProducts]
+  );
+  const sourceProductMap = useMemo(
+    () => Object.fromEntries(sourceProducts.map((item) => [item.sku_id, item])) as Record<string, PurchaseReturnSourceItem>,
+    [sourceProducts]
   );
   const selectedVehicleFallbackOptions = useMemo(
     () =>
@@ -303,6 +376,23 @@ export function PurchaseReturnOrderDialog({
         })
       ),
     [products]
+  );
+  const sourceVehicleOptions = useMemo(
+    () =>
+      buildVehicleOptionsFromProducts(
+        sourceProducts,
+        (product): PurchaseReturnVehicleOption => ({
+          vehicle_id: product.vehicle_id,
+          label: product.model_name,
+          brand: product.brand,
+          model_name: product.model_name,
+          vehicle_category: product.vehicle_category,
+          vehicle_type: product.vehicle_type,
+          battery_spec: product.battery_spec,
+          default_unit_cost: product.default_unit_cost,
+        })
+      ),
+    [sourceProducts]
   );
   const metaVehicleOptions = useMemo(
     () =>
@@ -324,15 +414,19 @@ export function PurchaseReturnOrderDialog({
   const vehicleOptions = useMemo(
     () =>
       mergeVehicleOptions(
-        vehicleOptionsQuery.data,
+        hasLoadedSourceDetail
+          ? sourceVehicleOptions
+          : vehicleOptionsQuery.data,
         selectedVehicleIds,
         vehicleOptionCache,
         [...selectedVehicleFallbackOptions, ...metaVehicleOptions]
       ),
     [
+      hasLoadedSourceDetail,
       metaVehicleOptions,
       selectedVehicleFallbackOptions,
       selectedVehicleIds,
+      sourceVehicleOptions,
       vehicleOptionCache,
       vehicleOptionsQuery.data,
     ]
@@ -410,6 +504,11 @@ export function PurchaseReturnOrderDialog({
     value: supplier,
     label: supplier,
   }));
+  const sourceStockInOptions: DropdownOption[] = (sourceStockInOrdersQuery.data ?? []).map((item) => ({
+    value: item.id,
+    label: `${item.order_no} · ${item.warehouse_name} · ${item.total_quantity} 台`,
+    searchText: `${item.order_no} ${item.supplier_name ?? ""} ${item.warehouse_name}`,
+  }));
   const warehouseOptions = buildWarehouseOptions(meta?.warehouses, form.warehouse_name);
   const vehicleSelectOptions: DropdownOption[] = vehicleOptions.map((item) => ({
     value: item.vehicle_id,
@@ -430,6 +529,17 @@ export function PurchaseReturnOrderDialog({
 
   function handleSupplierCreated(supplierName: string) {
     updateForm("supplier_name", supplierName);
+  }
+
+  function handleSelectSourceStockInOrder(sourceId: string) {
+    const source = sourceStockInOrdersQuery.data?.find((item) => item.id === sourceId);
+    setForm((prev) => ({
+      ...prev,
+      source_stock_in_order_id: sourceId,
+      source_stock_in_order_no: source?.order_no ?? prev.source_stock_in_order_no,
+      supplier_name: source?.supplier_name ?? prev.supplier_name,
+      warehouse_name: source?.warehouse_name ?? prev.warehouse_name,
+    }));
   }
 
   function updateRow(tempId: string, updater: (row: DraftRow) => DraftRow) {
@@ -485,6 +595,7 @@ export function PurchaseReturnOrderDialog({
     const errors: string[] = [];
     const cleanedRows = form.items.filter(rowHasContent);
     if (!form.return_date) errors.push("请选择退货日期");
+    if (!form.source_stock_in_order_id) errors.push("请先选择来源入库单");
     if (!form.supplier_name.trim()) errors.push("请填写供应商");
     if (!form.handler_name.trim()) errors.push("请填写经办人");
     if (cleanedRows.length === 0) errors.push("请至少添加一条商品明细");
@@ -515,6 +626,18 @@ export function PurchaseReturnOrderDialog({
       if (!requiresFrameTracking && frameNumbers.length > 0) {
         errors.push(`第 ${index + 1} 行当前商品无需录入车架号`);
       }
+      const sourceProduct = row.sku_id ? sourceProductMap[row.sku_id] : undefined;
+      if (hasLoadedSourceDetail && row.sku_id && !sourceProduct) {
+        errors.push(`第 ${index + 1} 行商品不属于来源入库单或已不可退`);
+      }
+      if (sourceProduct && requiresFrameTracking) {
+        const allowedFrames = new Set(sourceProduct.available_frame_numbers);
+        const invalidFrame = frameNumbers.find((frameNumber) => !allowedFrames.has(frameNumber));
+        if (invalidFrame) errors.push(`第 ${index + 1} 行车架号不在来源入库单可退范围：${invalidFrame}`);
+      }
+      if (sourceProduct && !requiresFrameTracking && quantity > sourceProduct.available_quantity) {
+        errors.push(`第 ${index + 1} 行退货数量超过来源入库单可退数量`);
+      }
       return {
         sku_id: row.sku_id,
         quantity,
@@ -527,6 +650,8 @@ export function PurchaseReturnOrderDialog({
 
     return {
       return_at: toReturnIso(form.return_date),
+      source_stock_in_order_id: form.source_stock_in_order_id || undefined,
+      source_stock_in_order_no: form.source_stock_in_order_no || undefined,
       supplier_name: form.supplier_name.trim() || undefined,
       handler_name: form.handler_name.trim() || undefined,
       warehouse_name: form.warehouse_name.trim() || undefined,
@@ -548,11 +673,36 @@ export function PurchaseReturnOrderDialog({
   async function handleConfirm() {
     try {
       setValidationError(null);
-      await onConfirm(buildPayload());
+      const payload = buildPayload();
+      const frameNumbers = payload.items.flatMap((item) => item.frame_numbers ?? []);
+      const ok = window.confirm(
+        [
+          "确认采购退货？",
+          `来源入库单：${form.source_stock_in_order_no || form.source_stock_in_order_id}`,
+          `库存影响：减少 ${summary.quantity} 台，仓库 ${form.warehouse_name}`,
+          `财务影响：生成供应商应退 ¥${formatPrice(summary.amount)}`,
+          `车架号：${frameNumbers.length > 0 ? frameNumbers.join("、") : "按数量处理"}`,
+        ].join("\n")
+      );
+      if (!ok) return;
+      await onConfirm(payload);
       if (!isPageMode) onClose();
     } catch (error) {
       setValidationError(error instanceof Error ? error.message : "确认退货失败");
     }
+  }
+
+  async function handleVoid() {
+    if (!order || !onVoid) return;
+    const ok = window.confirm(
+      [
+        `确认作废采购退货单 ${order.order_no}？`,
+        "系统会反向恢复库存、单车状态，并冲销关联财务记录。",
+        "如果车架号已经发生后续流转，后端会拒绝作废。",
+      ].join("\n")
+    );
+    if (!ok) return;
+    await onVoid();
   }
 
   const summary = form.items.reduce(
@@ -595,6 +745,12 @@ export function PurchaseReturnOrderDialog({
                   <Printer size={14} />
                   打印 / PDF
                 </button>
+                {order.status === "已退货" && onVoid ? (
+                  <button onClick={() => void handleVoid()} className="btn-outline" style={{ color: "var(--color-danger)" }}>
+                    <ArchiveX size={14} />
+                    作废
+                  </button>
+                ) : null}
               </>
             ) : null
           }
@@ -602,9 +758,33 @@ export function PurchaseReturnOrderDialog({
 
         <OrderDialogBody>
             <OrderDialogInfoSection>
-              <div className="grid grid-cols-1 gap-2 md:grid-cols-[150px_240px_180px_220px] md:items-end">
+              <div className="grid grid-cols-1 gap-2 md:grid-cols-[150px_260px_220px_180px_220px] md:items-end">
                 <OrderDialogField label="退货日期">
                   <input type="date" value={form.return_date} onChange={(e) => updateForm("return_date", e.target.value)} className={compactInputClassName()} disabled={readonly} />
+                </OrderDialogField>
+                <OrderDialogField label="来源入库单">
+                  <PortalDropdown
+                    value={form.source_stock_in_order_id}
+                    onChange={handleSelectSourceStockInOrder}
+                    options={sourceStockInOptions}
+                    placeholder={sourceStockInOrdersQuery.isLoading ? "加载来源单..." : "选择已入库单"}
+                    className={compactInputClassName()}
+                    disabled={readonly || sourceStockInOrdersQuery.isLoading}
+                    loading={sourceStockInOrdersQuery.isLoading}
+                    picker={{
+                      title: "选择来源入库单",
+                      searchPlaceholder: "搜索单号、供应商或仓库",
+                      columns: [
+                        {
+                          key: "stock_in",
+                          header: "入库单",
+                          render: (option) => (
+                            <span className="font-mono text-[var(--color-ink)]">{option.label}</span>
+                          ),
+                        },
+                      ],
+                    }}
+                  />
                 </OrderDialogField>
                 <OrderDialogField label="供应商">
                   <PortalDropdown

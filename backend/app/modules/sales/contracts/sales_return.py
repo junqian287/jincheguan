@@ -7,6 +7,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 SalesReturnOrderStatus = Literal["草稿", "已退货", "已作废"]
 SalesBusinessType = Literal["零售", "批发"]
+SalesReturnSourceOrderType = Literal["stock_out", "sales_exchange"]
 
 
 class SalesReturnProductOption(BaseModel):
@@ -55,6 +56,9 @@ class SalesReturnOrderItemInput(BaseModel):
 class SalesReturnOrderUpsert(BaseModel):
     business_type: SalesBusinessType | None = None
     return_at: datetime | None = None
+    source_order_type: SalesReturnSourceOrderType | None = None
+    source_order_id: uuid.UUID | None = None
+    source_order_no: str | None = Field(None, max_length=30)
     source_stock_out_order_id: uuid.UUID | None = None
     source_stock_out_order_no: str | None = Field(None, max_length=30)
     customer_name: str | None = Field(None, max_length=100)
@@ -93,6 +97,9 @@ class SalesReturnOrderSummaryOut(BaseModel):
     status: SalesReturnOrderStatus
     business_type: SalesBusinessType = "零售"
     return_at: datetime
+    source_order_type: SalesReturnSourceOrderType = "stock_out"
+    source_order_id: uuid.UUID | None = None
+    source_order_no: str | None = None
     source_stock_out_order_id: uuid.UUID | None = None
     source_stock_out_order_no: str | None = None
     customer_name: str | None = None

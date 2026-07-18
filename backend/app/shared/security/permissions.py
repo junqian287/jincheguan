@@ -10,10 +10,14 @@ PermissionCode = Literal[
     "inventory.manage",
     "counterparties.manage",
     "purchase.manage",
+    "purchase.submit",
+    "purchase.approve",
     "sales.manage",
     "finance.manage",
     "accounts.manage",
     "inspection.manage",
+    "cost.view",
+    "profit.view",
 ]
 
 UserRole = Literal["超级管理员", "店长", "销售", "财务", "仓管"]
@@ -26,10 +30,14 @@ ALL_PERMISSION_CODES: tuple[PermissionCode, ...] = (
     "inventory.manage",
     "counterparties.manage",
     "purchase.manage",
+    "purchase.submit",
+    "purchase.approve",
     "sales.manage",
     "finance.manage",
     "accounts.manage",
     "inspection.manage",
+    "cost.view",
+    "profit.view",
 )
 
 _PERMISSION_CODE_SET = set(ALL_PERMISSION_CODES)
@@ -42,10 +50,14 @@ ROLE_PERMISSION_MAP: dict[UserRole, tuple[PermissionCode, ...]] = {
         "inventory.manage",
         "counterparties.manage",
         "purchase.manage",
+        "purchase.submit",
+        "purchase.approve",
         "sales.manage",
         "finance.manage",
         "accounts.manage",
         "inspection.manage",
+        "cost.view",
+        "profit.view",
     ),
     "销售": (
         "counterparties.manage",
@@ -55,10 +67,12 @@ ROLE_PERMISSION_MAP: dict[UserRole, tuple[PermissionCode, ...]] = {
     "财务": (
         "finance.manage",
         "accounts.manage",
+        "cost.view",
+        "profit.view",
     ),
     "仓管": (
         "inventory.manage",
-        "purchase.manage",
+        "purchase.submit",
     ),
 }
 

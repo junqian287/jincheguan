@@ -1,1 +1,1 @@
-export { AssistantStockInPanel } from "@/features/assistant/components/AssistantStockInPanel";
+export { AssistantPanel } from "@/features/assistant/components/AssistantPanel";

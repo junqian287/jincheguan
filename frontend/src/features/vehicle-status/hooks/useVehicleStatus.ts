@@ -7,10 +7,11 @@ import type { VehicleStatusFilters } from "@/features/vehicle-status/types/vehic
 
 export const VEHICLE_STATUS_KEY = "vehicle-status";
 
-export function useVehicleStatus(filters: VehicleStatusFilters) {
+export function useVehicleStatus(filters: VehicleStatusFilters, enabled = true) {
   return useQuery({
     queryKey: [VEHICLE_STATUS_KEY, filters],
     queryFn: () => fetchVehicleStatus({ ...filters, limit: 200 }),
+    enabled,
     staleTime: 60_000,
   });
 }

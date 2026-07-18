@@ -13,6 +13,7 @@ import {
   fetchSalesExchangeStats,
   getSalesExchangeOrder,
   updateSalesExchangeDraft,
+  voidSalesExchangeOrder,
   type SalesExchangeUpsertPayload,
 } from "@/features/sales/sales-exchange/api/sales-exchange";
 import type { SalesBusinessType } from "@/features/sales/lib/business";
@@ -28,26 +29,30 @@ export const SALES_EXCHANGE_TARGET_FRAME_OPTIONS_KEY = "salesExchangeTargetFrame
 
 export function useSalesExchangeOrders(
   filters: Partial<SalesExchangeFilters>,
-  businessType?: SalesBusinessType
+  businessType?: SalesBusinessType,
+  enabled = true
 ) {
   return useQuery({
     queryKey: [SALES_EXCHANGE_ORDERS_KEY, businessType ?? "all", filters],
     queryFn: () => fetchSalesExchangeOrders(filters, businessType),
+    enabled,
   });
 }
 
-export function useSalesExchangeStats(businessType?: SalesBusinessType) {
+export function useSalesExchangeStats(businessType?: SalesBusinessType, enabled = true) {
   return useQuery({
     queryKey: [SALES_EXCHANGE_STATS_KEY, businessType ?? "all"],
     queryFn: () => fetchSalesExchangeStats(businessType),
+    enabled,
     staleTime: 15_000,
   });
 }
 
-export function useSalesExchangeMeta(businessType?: SalesBusinessType) {
+export function useSalesExchangeMeta(businessType?: SalesBusinessType, enabled = true) {
   return useQuery({
     queryKey: [SALES_EXCHANGE_META_KEY, businessType ?? "all"],
     queryFn: () => fetchSalesExchangeMeta(businessType),
+    enabled,
     staleTime: 30_000,
   });
 }
@@ -61,11 +66,11 @@ export function useSalesExchangeTargetVehicleOptions(search: string, enabled = t
   });
 }
 
-export function useSalesExchangeOrder(id: string | null) {
+export function useSalesExchangeOrder(id: string | null, enabled = true) {
   return useQuery({
     queryKey: [SALES_EXCHANGE_DETAIL_KEY, id],
     queryFn: () => getSalesExchangeOrder(id as string),
-    enabled: Boolean(id),
+    enabled: enabled && Boolean(id),
   });
 }
 
@@ -139,6 +144,18 @@ export function useDeleteSalesExchangeDraft() {
     onSuccess: () => {
       invalidate();
       toast.success("换货草稿已删除");
+    },
+    onError: (err: Error) => toast.error(err.message),
+  });
+}
+
+export function useVoidSalesExchangeOrder() {
+  const invalidate = useInvalidateSalesExchangeQueries();
+  return useMutation({
+    mutationFn: voidSalesExchangeOrder,
+    onSuccess: () => {
+      invalidate();
+      toast.success("换货单已作废");
     },
     onError: (err: Error) => toast.error(err.message),
   });

@@ -17,6 +17,27 @@ export interface PurchaseExchangeVehicleOption {
   model_name: string;
 }
 
+export interface PurchaseExchangeSourceStockInOrder {
+  id: string;
+  order_no: string;
+  inbound_at: string;
+  supplier_name: string | null;
+  warehouse_name: string;
+  total_quantity: number;
+  total_amount: string | null;
+}
+
+export interface PurchaseExchangeSourceItem extends PurchaseExchangeProductOption {
+  source_quantity: number;
+  available_quantity: number;
+  unit_cost: string | null;
+  available_frame_numbers: string[];
+}
+
+export interface PurchaseExchangeSourceDetail extends PurchaseExchangeSourceStockInOrder {
+  items: PurchaseExchangeSourceItem[];
+}
+
 export interface PurchaseExchangeOrderItemInput {
   from_sku_id: string;
   to_sku_id: string;
@@ -52,6 +73,8 @@ export interface PurchaseExchangeOrderSummary {
   status: PurchaseExchangeOrderStatus;
   exchange_at: string;
   supplier_name: string | null;
+  source_stock_in_order_id: string | null;
+  source_stock_in_order_no: string | null;
   handler_name: string | null;
   warehouse_name: string;
   remark: string | null;

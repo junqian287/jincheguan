@@ -9,6 +9,7 @@ import {
   VEHICLE_CATEGORIES,
   VEHICLE_STATUSES,
   VEHICLE_TYPES,
+  getProductTypeLabel,
 } from "@/features/catalog/inventory/types/vehicle";
 
 interface FilterBarProps {
@@ -27,53 +28,49 @@ export function FilterBar({
   hideProductTypeFilter = false,
 }: FilterBarProps) {
   return (
-    <div className="space-y-3">
-      <p className="label-caps">更多筛选</p>
-      <div className="flex items-end gap-3 flex-wrap">
-        {!hideProductTypeFilter && (
-          <CustomSelect
-            label="商品类型"
-            value={filters.product_type ?? "全部"}
-            options={["全部", ...PRODUCT_TYPES]}
-            onChange={(v) => onChange({
-              product_type: v,
-              vehicle_category: v === "整车" ? filters.vehicle_category : "全部",
-              vehicle_type: "全部",
-            })}
-          />
-        )}
+    <div className="flex flex-wrap items-end gap-3">
+      {!hideProductTypeFilter && (
         <CustomSelect
-          label="商品状态"
-          value={filters.status}
-          options={["全部", ...VEHICLE_STATUSES]}
-          onChange={(v) => onChange({ status: v })}
+          label="商品类型"
+          value={filters.product_type ?? "全部"}
+          options={["全部", ...PRODUCT_TYPES]}
+          getOptionLabel={getProductTypeLabel}
+          onChange={(v) => onChange({
+            product_type: v,
+            vehicle_category: v === "整车" ? filters.vehicle_category : "全部",
+            vehicle_type: "全部",
+          })}
         />
-        {filters.product_type === "整车" && (
-          <CustomSelect
-            label="整车大类"
-            value={filters.vehicle_category}
-            options={["全部", ...VEHICLE_CATEGORIES]}
-            onChange={(v) => {
-              onChange({ vehicle_category: v, vehicle_type: "全部" });
-            }}
-          />
-        )}
-        {filters.product_type === "整车" && filters.vehicle_category === "三轮车" && (
-          <CustomSelect
-            label="车型筛选"
-            value={filters.vehicle_type}
-            options={["全部", ...vehicleTypes]}
-            onChange={(v) => onChange({ vehicle_type: v })}
-          />
-        )}
+      )}
+      <CustomSelect
+        label="商品状态"
+        value={filters.status}
+        options={["全部", ...VEHICLE_STATUSES]}
+        onChange={(v) => onChange({ status: v })}
+      />
+      {filters.product_type === "整车" && (
+        <CustomSelect
+          label="车型大类"
+          value={filters.vehicle_category}
+          options={["全部", ...VEHICLE_CATEGORIES]}
+          onChange={(v) => {
+            onChange({ vehicle_category: v, vehicle_type: "全部" });
+          }}
+        />
+      )}
+      {filters.product_type === "整车" && filters.vehicle_category === "三轮车" && (
+        <CustomSelect
+          label="车型筛选"
+          value={filters.vehicle_type}
+          options={["全部", ...vehicleTypes]}
+          onChange={(v) => onChange({ vehicle_type: v })}
+        />
+      )}
 
-        <div className="h-6 w-px self-end mb-2 flex-shrink-0" style={{ backgroundColor: "var(--color-hairline)" }} />
-
-        <button onClick={onReset} className="btn-outline self-end">
-          <RotateCcw size={13} />
-          重置
-        </button>
-      </div>
+      <button onClick={onReset} className="btn-outline self-end">
+        <RotateCcw size={13} />
+        重置
+      </button>
     </div>
   );
 }
@@ -85,9 +82,10 @@ interface CustomSelectProps {
   value: string;
   options: string[];
   onChange: (v: string) => void;
+  getOptionLabel?: (v: string) => string;
 }
 
-function CustomSelect({ label, value, options, onChange }: CustomSelectProps) {
+function CustomSelect({ label, value, options, onChange, getOptionLabel = (v) => v }: CustomSelectProps) {
   const [open, setOpen] = useState(false);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
@@ -152,7 +150,7 @@ function CustomSelect({ label, value, options, onChange }: CustomSelectProps) {
         }}
       >
         <span className="truncate" style={{ color: "var(--color-ink)" }}>
-          {value || "全部"}
+          {getOptionLabel(value) || "全部"}
         </span>
         <ChevronDown
           size={12}
@@ -196,7 +194,7 @@ function CustomSelect({ label, value, options, onChange }: CustomSelectProps) {
                   if (!isActive) e.currentTarget.style.backgroundColor = "transparent";
                 }}
               >
-                {opt}
+                {getOptionLabel(opt)}
                 {isActive && <Check size={12} className="flex-shrink-0 ml-1" style={{ color: "var(--color-ink)" }} />}
               </button>
             );

@@ -3,18 +3,13 @@
 import { useMemo, useState } from "react";
 import {
   AlertTriangle,
-  ArrowDownUp,
-  CalendarDays,
   ChevronLeft,
   ChevronRight,
   Loader2,
   RefreshCcw,
   Search,
-  TrendingUp,
-  Wallet,
-  type LucideIcon,
 } from "lucide-react";
-import { type ProfitEventType, type ProfitFilters, useProfitLines, useProfitSummary } from "@/features/reporting";
+import { type ProfitEventType, type ProfitFilters, useProfitLines } from "@/features/reporting";
 import { cn, formatPrice } from "@/shared/lib/utils";
 
 const PAGE_SIZE = 20;
@@ -91,51 +86,10 @@ function amountClass(value: string | number | null | undefined) {
   return "text-[var(--color-ink)]";
 }
 
-function StatCard({
-  label,
-  value,
-  detail,
-  icon: Icon,
-  tone = "default",
-}: {
-  label: string;
-  value: string;
-  detail?: string;
-  icon: LucideIcon;
-  tone?: "default" | "success" | "warning";
-}) {
-  return (
-    <div className="card-editorial flex min-h-[128px] flex-col justify-between p-5">
-      <div className="flex items-center justify-between gap-4">
-        <span className="label-caps text-[var(--color-ink-muted)]">{label}</span>
-        <span
-          className={cn(
-            "inline-flex h-9 w-9 items-center justify-center rounded-[8px]",
-            tone === "success" && "bg-emerald-50 text-emerald-700",
-            tone === "warning" && "bg-amber-50 text-amber-700",
-            tone === "default" && "bg-[var(--color-surface-muted)] text-[var(--color-ink-muted)]"
-          )}
-        >
-          <Icon className="h-4 w-4" />
-        </span>
-      </div>
-      <div>
-        <div className="text-[26px] font-semibold tracking-[-0.01em] text-[var(--color-ink)]">{value}</div>
-        {detail ? <div className="mt-1 text-[12px] text-[var(--color-ink-muted)]">{detail}</div> : null}
-      </div>
-    </div>
-  );
-}
-
 function ProfitSkeleton() {
   return (
     <div className="mx-auto flex w-full max-w-[1440px] flex-col gap-6 px-6 py-8 lg:px-12">
       <div className="skeleton h-10 w-64" />
-      <div className="grid gap-4 lg:grid-cols-5">
-        {Array.from({ length: 5 }).map((_, index) => (
-          <div key={index} className="skeleton h-32 rounded-[10px]" />
-        ))}
-      </div>
       <div className="skeleton h-[520px] rounded-[10px]" />
     </div>
   );
@@ -163,9 +117,7 @@ export default function ProfitPage() {
     () => ({ ...filters, skip: page * PAGE_SIZE, limit: PAGE_SIZE }),
     [filters, page]
   );
-  const summaryQuery = useProfitSummary(filters);
   const linesQuery = useProfitLines(lineFilters);
-  const summary = summaryQuery.data;
   const lines = linesQuery.data?.items ?? [];
   const total = linesQuery.data?.total ?? 0;
   const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
@@ -179,64 +131,14 @@ export default function ProfitPage() {
     setPage(0);
   }
 
-  if (summaryQuery.isLoading && linesQuery.isLoading) return <ProfitSkeleton />;
+  if (linesQuery.isLoading) return <ProfitSkeleton />;
 
   return (
     <div className="min-h-full bg-[var(--color-canvas)]">
-      <div className="mx-auto flex w-full max-w-[1440px] flex-col gap-6 px-6 py-8 lg:px-12">
-        <header className="flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
-          <div>
-            <div className="label-caps text-[var(--color-ink-subtle)]">经营利润</div>
-            <h1 className="mt-2 text-[30px] font-semibold tracking-[-0.01em] text-[var(--color-ink)]">利润</h1>
-          </div>
-          <button
-            type="button"
-            onClick={resetFilters}
-            className="inline-flex h-10 items-center gap-2 rounded-[8px] border border-[var(--color-hairline)] px-4 text-[13px] font-medium text-[var(--color-ink)] transition hover:border-[var(--color-hairline-strong)] hover:bg-[var(--color-surface)]"
-          >
-            <RefreshCcw className="h-4 w-4" />
-            重置
-          </button>
-        </header>
-
-        <section className="grid gap-4 lg:grid-cols-5">
-          <StatCard
-            label="净销售额"
-            value={formatCurrency(summary?.net_sales_amount)}
-            detail={`${summary?.net_quantity ?? 0} 台净销量`}
-            icon={Wallet}
-          />
-          <StatCard
-            label="入库成本"
-            value={formatCurrency(summary?.cost_amount)}
-            detail="按车架号入库进价"
-            icon={ArrowDownUp}
-          />
-          <StatCard
-            label="毛利"
-            value={formatCurrency(summary?.gross_profit)}
-            detail={`毛利率 ${formatPercent(summary?.gross_margin)}`}
-            icon={TrendingUp}
-            tone="success"
-          />
-          <StatCard
-            label="销售台数"
-            value={`${summary?.sold_quantity ?? 0}`}
-            detail={`退换 ${summary?.return_exchange_quantity ?? 0} 台`}
-            icon={CalendarDays}
-          />
-          <StatCard
-            label="成本缺失"
-            value={`${summary?.cost_missing_count ?? 0}`}
-            detail="未匹配入库进价"
-            icon={AlertTriangle}
-            tone={summary?.cost_missing_count ? "warning" : "default"}
-          />
-        </section>
-
+      <div className="mx-auto flex w-full max-w-[1440px] flex-col gap-6 px-6 py-5 sm:py-6 lg:px-12">
         <section className="card-editorial overflow-hidden">
           <div className="border-b border-[var(--color-hairline)] p-5">
-            <div className="grid gap-3 xl:grid-cols-[160px_160px_150px_170px_minmax(220px,1fr)]">
+            <div className="grid gap-3 xl:grid-cols-[160px_160px_150px_170px_minmax(220px,1fr)_auto]">
               <input
                 type="date"
                 value={startDate}
@@ -295,10 +197,18 @@ export default function ProfitPage() {
                   placeholder="单号 / 车架号 / 车型 / 客户"
                 />
               </div>
+              <button
+                type="button"
+                onClick={resetFilters}
+                className="inline-flex h-10 items-center justify-center gap-2 rounded-[8px] border border-[var(--color-hairline)] px-4 text-[13px] font-medium text-[var(--color-ink)] transition hover:border-[var(--color-hairline-strong)] hover:bg-[var(--color-surface)]"
+              >
+                <RefreshCcw className="h-4 w-4" />
+                重置
+              </button>
             </div>
           </div>
 
-          {summaryQuery.isError || linesQuery.isError ? (
+          {linesQuery.isError ? (
             <div className="flex min-h-[320px] items-center justify-center px-6 py-12 text-center">
               <div>
                 <AlertTriangle className="mx-auto h-8 w-8 text-red-600" />

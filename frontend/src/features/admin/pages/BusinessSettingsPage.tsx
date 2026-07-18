@@ -113,47 +113,29 @@ export default function BusinessSettingsPage({
 
   return (
     <div className="flex h-full flex-col" style={{ backgroundColor: "var(--color-canvas)" }}>
-      {/* Editorial header */}
-      <header
-        className={
-          embedded
-            ? "flex flex-col gap-4 px-6 pb-6 pt-8 sm:flex-row sm:items-end sm:justify-between sm:px-10 lg:px-14"
-            : "flex flex-col gap-4 px-6 pt-8 pb-6 sm:flex-row sm:items-end sm:justify-between sm:px-10 lg:px-14"
-        }
-        style={{ borderBottom: "1px solid var(--color-hairline)" }}
-      >
-        <div>
-          {!embedded ? (
-            <Link
-              href="/settings"
-              className="inline-flex items-center gap-1.5 text-[12px] mb-3 transition-colors"
-              style={{ color: "var(--color-ink-muted)" }}
-            >
-              <ArrowLeft size={12} />
-              <span className="label-caps m-0">返回设置</span>
-            </Link>
-          ) : null}
-          <h1 className={embedded ? "text-[28px] font-medium tracking-tight" : "text-4xl tracking-tight"}>
-            业务基础设置
-          </h1>
-        </div>
-        <button
-          onClick={() => void handleSave()}
-          disabled={isLoading || updateMutation.isPending}
-          className="btn-ink disabled:opacity-60"
-        >
-          {updateMutation.isPending ? (
-            <Loader2 size={14} className="animate-spin" />
-          ) : (
-            <Save size={14} />
-          )}
-          保存设置
-          <span className="kbd ml-1">⌘S</span>
-        </button>
-      </header>
-
-      <div className="flex-1 overflow-auto px-6 py-8 sm:px-10 lg:px-14">
+      <div className="flex-1 overflow-auto px-6 py-5 sm:px-10 sm:py-6 lg:px-14">
         <section className="max-w-6xl">
+          <div className="mb-5 flex flex-wrap items-center justify-end gap-3">
+            {!embedded ? (
+              <Link href="/settings" className="btn-outline mr-auto">
+                <ArrowLeft size={13} />
+                返回设置
+              </Link>
+            ) : null}
+            <button
+              onClick={() => void handleSave()}
+              disabled={isLoading || updateMutation.isPending}
+              className="btn-ink disabled:opacity-60"
+            >
+              {updateMutation.isPending ? (
+                <Loader2 size={14} className="animate-spin" />
+              ) : (
+                <Save size={14} />
+              )}
+              保存设置
+              <span className="kbd ml-1">⌘S</span>
+            </button>
+          </div>
           {isLoading ? (
             <div className="card-flat py-20 text-center">
               <Loader2

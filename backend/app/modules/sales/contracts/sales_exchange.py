@@ -5,7 +5,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-SalesExchangeOrderStatus = Literal["草稿", "已完成"]
+SalesExchangeOrderStatus = Literal["草稿", "已完成", "已作废"]
 SalesBusinessType = Literal["零售", "批发"]
 
 
@@ -93,6 +93,7 @@ class SalesExchangeOrderSummaryOut(BaseModel):
     total_quantity: int
     total_difference_amount: Decimal
     confirmed_at: datetime | None = None
+    voided_at: datetime | None = None
     created_at: datetime
     updated_at: datetime
 

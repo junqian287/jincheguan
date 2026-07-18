@@ -12,6 +12,7 @@ import {
   deleteVehicle,
   fetchBrands,
   fetchStockStats,
+  fetchVehicleUnitByFrameNumber,
   transferVehicleUnits,
   stocktakeVehicleSku,
   fetchVehicleUnits,
@@ -27,6 +28,7 @@ export const BRANDS_KEY = "brands";
 export const VEHICLE_TYPE_ORDERS_KEY = "vehicleTypeOrders";
 export const STOCK_STATS_KEY = "stockStats";
 export const VEHICLE_UNITS_KEY = "vehicleUnits";
+export const VEHICLE_UNIT_LOOKUP_KEY = "vehicleUnitLookup";
 export const VEHICLE_COLOR_SUGGESTIONS_KEY = "vehicleColorSuggestions";
 
 export function useBrands(productType?: string) {
@@ -37,10 +39,11 @@ export function useBrands(productType?: string) {
   });
 }
 
-export function useVehicles(filters: Partial<VehicleFilters>) {
+export function useVehicles(filters: Partial<VehicleFilters>, enabled = true) {
   return useQuery({
     queryKey: [VEHICLES_KEY, filters],
     queryFn: () => fetchVehicles(filters),
+    enabled,
   });
 }
 
@@ -117,6 +120,16 @@ export function useVehicleUnits(vehicleId: string | null, enabled = true) {
     queryKey: [VEHICLE_UNITS_KEY, vehicleId],
     queryFn: () => fetchVehicleUnits(vehicleId as string),
     enabled: enabled && Boolean(vehicleId),
+  });
+}
+
+export function useVehicleUnitLookup(frameNumber: string, enabled = true) {
+  const normalizedFrameNumber = frameNumber.trim().toUpperCase();
+  return useQuery({
+    queryKey: [VEHICLE_UNIT_LOOKUP_KEY, normalizedFrameNumber],
+    queryFn: () => fetchVehicleUnitByFrameNumber(normalizedFrameNumber),
+    enabled: enabled && normalizedFrameNumber.length > 0,
+    retry: false,
   });
 }
 

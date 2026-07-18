@@ -12,7 +12,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.modules.admin.application.company_settings_service import CompanySettingsService
 from app.modules.admin.application.platform_service import PlatformService
 from app.modules.audit.application.audit_log_service import AuditLogService
-from app.modules.assistant.application.knowledge_service import AssistantKnowledgeService
 from app.modules.catalog.application.color_group_service import ColorGroupService
 from app.modules.catalog.application.vehicle_service import VehicleService
 from app.modules.finance.application.account_service import AccountService
@@ -70,6 +69,8 @@ class BusinessQueryAgentService:
         )
         if not response.items:
             return "没找到相关车辆状态记录。车辆状态只统计已经出库、进入后续交付流程的车辆。"
+        if response.total == 1 and _looks_like_exact_frame_number(query):
+            return _format_single_vehicle_status_answer(response.items[0])
 
         lines = [f"找到 {response.total} 条车辆状态记录。"]
         for index, item in enumerate(response.items[:8], start=1):
@@ -312,14 +313,6 @@ class BusinessQueryAgentService:
         if not brands:
             return f"当前还没有{label}品牌。"
         return f"当前共有 {len(brands)} 个{label}品牌：{'、'.join(brands)}。"
-
-    async def answer_knowledge(self, *, query: str) -> str:
-        return await AssistantKnowledgeService(self.db, self.current_user).answer(query=query)
-
-    async def answer_knowledge_list(self, *, source: str = "全部") -> str:
-        return await AssistantKnowledgeService(self.db, self.current_user).answer_article_list(
-            source=source
-        )
 
     async def answer_warehouses(self, *, query: str | None = None) -> str:
         response = await WarehouseService(self.db, self.current_user).list_warehouses(
@@ -1104,7 +1097,7 @@ class BusinessQueryAgentService:
             return "只有平台管理员可以查询客户公司列表。"
 
         normalized_query = (query or "").strip() or None
-        normalized_status = access_status if access_status in {"全部", "试用", "正式", "停用"} else "全部"
+        normalized_status = access_status if access_status in {"全部", "正式", "停用"} else "全部"
         response = await PlatformService(self.db, self.current_user).list_companies(
             search=normalized_query,
             limit=100,
@@ -1123,7 +1116,11 @@ class BusinessQueryAgentService:
         lines = [f"找到 {len(items)} 个{status_label}客户公司，当前列出 {min(len(items), 10)} 个。"]
         for index, item in enumerate(items[:10], start=1):
             access = item.access
-            trial_ends_at = access.trial_ends_at.strftime("%Y-%m-%d") if access.trial_ends_at else "未设置"
+            service_expires_at = (
+                access.service_expires_at.strftime("%Y-%m-%d")
+                if access.service_expires_at
+                else "未设置"
+            )
             activated_at = access.activated_at.strftime("%Y-%m-%d") if access.activated_at else "未设置"
             suspended_at = access.suspended_at.strftime("%Y-%m-%d") if access.suspended_at else "未设置"
             lines.extend(
@@ -1132,7 +1129,7 @@ class BusinessQueryAgentService:
                     f"   管理员：{item.real_name}（账号 {item.username}）",
                     f"   电话：{item.phone or '未设置'}",
                     f"   开通状态：{access.status}",
-                    f"   试用截止：{trial_ends_at}",
+                    f"   服务到期：{service_expires_at}",
                     f"   正式开通：{activated_at}",
                     f"   停用时间：{suspended_at}",
                     f"   账号状态：{item.user_status}",
@@ -1798,6 +1795,29 @@ def _inspection_task_status_label(status: str | None) -> str:
         "completed": "已完成",
         "canceled": "已取消",
     }.get(status or "", "验车任务")
+
+
+def _looks_like_exact_frame_number(value: str | None) -> bool:
+    if not value:
+        return False
+    compact = re.sub(r"[^0-9A-Za-z]", "", value).upper()
+    return len(compact) >= 10 and bool(re.search(r"[A-Z]", compact)) and bool(re.search(r"\d", compact))
+
+
+def _format_single_vehicle_status_answer(item: Any) -> str:
+    current_step = next((step_item for step_item in item.steps if step_item.key == item.current_step_key), None)
+    step_text = current_step.summary if current_step else "流程已完成或暂无待处理步骤"
+    lines = [
+        f"{item.vehicle_name or '未知车型'} {item.sku_color or '未记录颜色'}，车架号 {item.frame_number}。",
+        f"当前步骤：{step_text}。",
+    ]
+    if current_step and current_step.detail:
+        lines.append(f"说明：{current_step.detail}。")
+    if item.outbound_order_no:
+        lines.append(f"出库单：{item.outbound_order_no}。")
+    if item.customer_name:
+        lines.append(f"客户：{item.customer_name}。")
+    return "\n".join(lines)
 
 
 def _plate_status_label(status: str | None) -> str:

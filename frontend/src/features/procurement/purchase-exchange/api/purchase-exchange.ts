@@ -6,6 +6,8 @@ import type {
   PurchaseExchangeOrderItemInput,
   PurchaseExchangeOrderListResponse,
   PurchaseExchangeProductOption,
+  PurchaseExchangeSourceDetail,
+  PurchaseExchangeSourceStockInOrder,
   PurchaseExchangeStats,
   PurchaseExchangeVehicleOption,
 } from "@/features/procurement/purchase-exchange/types/purchase-exchange";
@@ -15,6 +17,8 @@ const BASE = "/api/v1/purchase-exchange-orders";
 export interface PurchaseExchangeUpsertPayload {
   exchange_at?: string;
   supplier_name?: string;
+  source_stock_in_order_id?: string;
+  source_stock_in_order_no?: string;
   handler_name?: string;
   warehouse_name?: string;
   remark?: string;
@@ -65,6 +69,28 @@ export async function fetchPurchaseExchangeProductOptions(
   return res.data;
 }
 
+export async function fetchPurchaseExchangeSourceStockInOrders(filters?: {
+  supplier_name?: string;
+  search?: string;
+  limit?: number;
+}): Promise<PurchaseExchangeSourceStockInOrder[]> {
+  const params: Record<string, string | number> = {};
+  if (filters?.supplier_name?.trim()) params.supplier_name = filters.supplier_name.trim();
+  if (filters?.search?.trim()) params.search = filters.search.trim();
+  if (typeof filters?.limit === "number") params.limit = filters.limit;
+  const res = await apiClient.get<PurchaseExchangeSourceStockInOrder[]>(`${BASE}/source-stock-in-orders`, {
+    params,
+  });
+  return res.data;
+}
+
+export async function fetchPurchaseExchangeSourceStockInDetail(
+  sourceOrderId: string
+): Promise<PurchaseExchangeSourceDetail> {
+  const res = await apiClient.get<PurchaseExchangeSourceDetail>(`${BASE}/source-stock-in-orders/${sourceOrderId}`);
+  return res.data;
+}
+
 export async function getPurchaseExchangeOrder(id: string): Promise<PurchaseExchangeOrderDetail> {
   const res = await apiClient.get<PurchaseExchangeOrderDetail>(`${BASE}/${id}`);
   return res.data;
@@ -110,4 +136,9 @@ export async function confirmExistingPurchaseExchangeOrder(
 
 export async function deletePurchaseExchangeDraft(id: string): Promise<void> {
   await apiClient.delete(`${BASE}/${id}`);
+}
+
+export async function voidPurchaseExchangeOrder(id: string): Promise<PurchaseExchangeOrderDetail> {
+  const res = await apiClient.post<PurchaseExchangeOrderDetail>(`${BASE}/${id}/void`);
+  return res.data;
 }

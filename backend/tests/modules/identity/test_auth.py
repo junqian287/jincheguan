@@ -327,9 +327,9 @@ async def test_supabase_refresh_denies_expired_company(
     db_session.add(
         CompanyAccess(
             owner_user_id=company_id,
-            status="试用",
-            trial_started_at=datetime.now(timezone.utc) - timedelta(days=2),
-            trial_ends_at=datetime.now(timezone.utc) - timedelta(days=1),
+            status="正式",
+            service_started_at=datetime.now(timezone.utc) - timedelta(days=366),
+            service_expires_at=datetime.now(timezone.utc) - timedelta(days=1),
         )
     )
     await db_session.commit()
@@ -350,7 +350,7 @@ async def test_supabase_refresh_denies_expired_company(
 
     res = await unauth_client.post("/api/v1/auth/refresh")
     assert res.status_code == 403
-    assert "试用已结束" in res.json()["detail"]
+    assert "服务已到期" in res.json()["detail"]
     assert "new-access-token" not in res.headers.get("set-cookie", "")
 
 

@@ -73,8 +73,8 @@ async function createSmokeUser() {
       phone: `139${String(suffix).slice(-8).padStart(8, "0")}`,
       password,
       real_name: "冒烟测试",
-      access_status: "试用",
-      trial_days: 7,
+      access_status: "正式",
+      service_days: 365,
     },
   });
   if (response.status() !== 201) {

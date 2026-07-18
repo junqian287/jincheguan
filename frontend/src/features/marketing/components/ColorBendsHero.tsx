@@ -13,19 +13,12 @@ import {
   PackageCheck,
   RefreshCw,
   Search,
-  ShieldCheck,
   Truck,
   Wallet,
   Warehouse,
 } from "lucide-react";
 import { LOGIN_PATH } from "@/shared/auth";
 import { ProductLogo } from "@/shared/ui/ProductLogo";
-
-const metrics = [
-  { label: "库存总量", value: "1,268", detail: "低库存 18 · 缺货 6" },
-  { label: "库存货值", value: "¥ 8.42M", detail: "按当前商品成本汇总" },
-  { label: "待处理单据", value: "42", detail: "采购、入库、退换货" },
-];
 
 const featureBlocks: Array<{
   icon: LucideIcon;
@@ -112,18 +105,6 @@ export function ColorBendsHero() {
               <Link href={LOGIN_PATH} className="btn-outline h-11 px-5 text-[14px]">
                 登录系统
               </Link>
-            </div>
-            <div className="mt-10 grid max-w-2xl grid-cols-1 gap-3 sm:grid-cols-3">
-              {metrics.map((metric) => (
-                <div
-                  key={metric.label}
-                  className="rounded-lg border border-hairline bg-surface/82 p-4 shadow-xs backdrop-blur"
-                >
-                  <p className="label-caps">{metric.label}</p>
-                  <p className="mt-2 font-mono text-[22px] text-ink">{metric.value}</p>
-                  <p className="mt-2 text-[12px] text-ink-subtle">{metric.detail}</p>
-                </div>
-              ))}
             </div>
           </div>
 
@@ -221,7 +202,7 @@ export function ColorBendsHero() {
             <span
               className="inline-flex h-11 items-center justify-center rounded-md bg-rail-ink px-5 text-[14px] font-medium text-rail transition hover:bg-white"
             >
-              微信联系开通
+              开始
             </span>
             <Link
               href={LOGIN_PATH}
@@ -310,13 +291,7 @@ function ProductPreview() {
                 </button>
               </div>
 
-              <div className="grid gap-3 md:grid-cols-3">
-                <MiniMetric label="今日出库" value="36" tone="ink" />
-                <MiniMetric label="待确认入库" value="12" tone="warning" />
-                <MiniMetric label="低库存车型" value="18" tone="danger" />
-              </div>
-
-              <div className="mt-5 grid gap-5 xl:grid-cols-[1.05fr_0.95fr]">
+              <div className="grid gap-5 xl:grid-cols-[1.05fr_0.95fr]">
                 <div className="rounded-[10px] border border-hairline bg-surface">
                   <div className="flex items-center justify-between border-b border-hairline px-4 py-3">
                     <h3 className="text-[14px] font-semibold text-ink">单车台账</h3>
@@ -371,10 +346,6 @@ function ProductPreview() {
                       <p className="mt-1 text-[14px] font-semibold text-ink">库存风险和经营指标集中查看</p>
                     </div>
                   </div>
-                  <div className="grid grid-cols-2 gap-3">
-                    <StatusTile icon={ShieldCheck} label="公司作用域" value="已隔离" />
-                    <StatusTile icon={FileText} label="附件归档" value="可导出" />
-                  </div>
                 </div>
               </div>
             </div>
@@ -403,53 +374,6 @@ function SideItem({
     >
       <Icon size={16} />
       {label}
-    </div>
-  );
-}
-
-function MiniMetric({
-  label,
-  value,
-  tone,
-}: {
-  label: string;
-  value: string;
-  tone: "ink" | "warning" | "danger";
-}) {
-  const toneClass =
-    tone === "warning"
-      ? "bg-warning-wash text-warning"
-      : tone === "danger"
-        ? "bg-danger-wash text-danger"
-        : "bg-surface-muted text-ink";
-
-  return (
-    <div className="rounded-[10px] border border-hairline bg-surface p-4">
-      <p className="label-caps">{label}</p>
-      <div className="mt-4 flex items-end justify-between">
-        <p className="font-mono text-[28px] leading-none text-ink">{value}</p>
-        <span className={`rounded-md px-2 py-1 text-[12px] ${toneClass}`}>实时</span>
-      </div>
-    </div>
-  );
-}
-
-function StatusTile({
-  icon: Icon,
-  label,
-  value,
-}: {
-  icon: LucideIcon;
-  label: string;
-  value: string;
-}) {
-  return (
-    <div className="rounded-[10px] border border-hairline bg-surface p-4">
-      <div className="mb-4 flex h-9 w-9 items-center justify-center rounded-md bg-surface-muted text-ink-muted">
-        <Icon size={18} />
-      </div>
-      <p className="text-[12px] text-ink-subtle">{label}</p>
-      <p className="mt-1 text-[15px] font-semibold text-ink">{value}</p>
     </div>
   );
 }

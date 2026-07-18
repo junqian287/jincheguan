@@ -8,6 +8,8 @@ export const metadata: Metadata = {
   description: "金车管手机端入库录入",
 };
 
+export const dynamic = "force-dynamic";
+
 export default async function MobileLayout({
   children,
 }: {

@@ -5,7 +5,6 @@ import {
   AlertTriangle,
   CheckCircle2,
   Loader2,
-  Route,
   Search,
 } from "lucide-react";
 import { VehicleStatusActionDrawer } from "@/features/vehicle-status/components/VehicleStatusActionDrawer";
@@ -72,8 +71,6 @@ export default function VehicleStatusPage() {
   );
   const statusQuery = useVehicleStatus(filters);
   const rows = statusQuery.data?.items ?? [];
-  const dangerCount = rows.filter((row) => row.overall_tone === "danger").length;
-  const doneCount = rows.filter((row) => row.overall_tone === "success").length;
   const selectedRow = selected
     ? rows.find((row) => row.frame_number === selected.frameNumber) ?? null
     : null;
@@ -108,28 +105,8 @@ export default function VehicleStatusPage() {
 
   return (
     <div className="flex h-full flex-col" style={{ backgroundColor: "var(--color-canvas)" }}>
-      <header
-        className="flex flex-col gap-4 px-6 pt-8 pb-6 sm:flex-row sm:items-end sm:justify-between sm:px-10 lg:px-14"
-        style={{ borderBottom: "1px solid var(--color-hairline)" }}
-      >
-        <div className="flex items-start gap-3">
-          <Route className="mt-1 h-8 w-8" style={{ color: "var(--color-ink-muted)" }} />
-          <div>
-            <h1 className="text-4xl tracking-tight">车辆状态</h1>
-            <p className="mt-1 text-[13px]" style={{ color: "var(--color-ink-muted)" }}>
-              按车架号查看付款、资料、送验、验回、选号和完成进度。
-            </p>
-          </div>
-        </div>
-        <div className="flex flex-wrap gap-2 text-[12px]">
-          <StatusMetric label="当前列表" value={`${statusQuery.data?.total ?? 0}`} tone="muted" />
-          <StatusMetric label="已完成" value={`${doneCount}`} tone="success" />
-          <StatusMetric label="异常" value={`${dangerCount}`} tone="danger" />
-        </div>
-      </header>
-
-      <main className="flex-1 overflow-auto px-6 py-8 sm:px-10 lg:px-14">
-        <section className="mb-5 flex flex-wrap items-end gap-3">
+      <main className="flex-1 overflow-auto px-6 py-5 sm:px-10 sm:py-6 lg:px-14">
+        <section className="mb-5">
           <div className="relative">
             <Search
               size={14}
@@ -191,30 +168,6 @@ export default function VehicleStatusPage() {
         onClose={() => setDrawerOpen(false)}
         onExited={() => setSelected(null)}
       />
-    </div>
-  );
-}
-
-function StatusMetric({
-  label,
-  value,
-  tone,
-}: {
-  label: string;
-  value: string;
-  tone: VehicleStatusTone;
-}) {
-  return (
-    <div
-      className="inline-flex h-9 items-center gap-2 rounded-md px-3"
-      style={{
-        backgroundColor: toneWash(tone),
-        color: tone === "muted" ? "var(--color-ink-muted)" : toneColor(tone),
-        boxShadow: "inset 0 0 0 1px var(--color-hairline)",
-      }}
-    >
-      <span className="label-caps">{label}</span>
-      <span className="font-mono tabular-nums">{value}</span>
     </div>
   );
 }

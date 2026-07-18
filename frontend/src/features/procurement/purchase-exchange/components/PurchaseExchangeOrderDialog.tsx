@@ -1,8 +1,8 @@
 "use client";
 
-import { useQueries } from "@tanstack/react-query";
+import { useQueries, useQuery } from "@tanstack/react-query";
 import { Fragment, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
-import { AlertCircle, FileDown, Loader2, Plus, Printer, Save, Trash2 } from "lucide-react";
+import { AlertCircle, ArchiveX, FileDown, Loader2, Plus, Printer, Save, Trash2 } from "lucide-react";
 import { useAuth } from "@/shared/auth";
 import { hasPermission } from "@/shared/auth/permissions";
 import {
@@ -20,7 +20,11 @@ import {
 } from "@/shared/ui";
 import { SupplierQuickCreateDialog } from "@/features/partners";
 import { setAssistantPageContextOverride } from "@/features/assistant/lib/pageContext";
-import { fetchPurchaseExchangeProductOptions } from "@/features/procurement/purchase-exchange/api/purchase-exchange";
+import {
+  fetchPurchaseExchangeProductOptions,
+  fetchPurchaseExchangeSourceStockInDetail,
+  fetchPurchaseExchangeSourceStockInOrders,
+} from "@/features/procurement/purchase-exchange/api/purchase-exchange";
 import {
   PURCHASE_EXCHANGE_PRODUCT_OPTIONS_KEY,
   usePurchaseExchangeVehicleOptions,
@@ -37,6 +41,7 @@ import type {
   PurchaseExchangeOrderDetail,
   PurchaseExchangeOrderItemInput,
   PurchaseExchangeProductOption,
+  PurchaseExchangeSourceItem,
   PurchaseExchangeVehicleOption,
 } from "@/features/procurement/purchase-exchange/types/purchase-exchange";
 
@@ -54,6 +59,8 @@ interface DraftRow {
 
 interface FormState {
   exchange_date: string;
+  source_stock_in_order_id: string;
+  source_stock_in_order_no: string;
   supplier_name: string;
   handler_name: string;
   warehouse_name: string;
@@ -63,6 +70,8 @@ interface FormState {
 
 export interface PurchaseExchangeDialogPayload {
   exchange_at?: string;
+  source_stock_in_order_id?: string;
+  source_stock_in_order_no?: string;
   supplier_name?: string;
   handler_name?: string;
   warehouse_name?: string;
@@ -81,6 +90,7 @@ interface PurchaseExchangeOrderDialogProps {
   onClose: () => void;
   onSaveDraft: (payload: PurchaseExchangeDialogPayload) => Promise<void>;
   onConfirm: (payload: PurchaseExchangeDialogPayload) => Promise<void>;
+  onVoid?: () => Promise<void>;
   onPrint?: () => void;
   onExport?: () => void;
 }
@@ -147,6 +157,8 @@ function rowHasContent(row: DraftRow) {
 function mapDefaultForm(meta: PurchaseExchangeMeta | undefined): FormState {
   return {
     exchange_date: todayString(),
+    source_stock_in_order_id: "",
+    source_stock_in_order_no: "",
     supplier_name: "",
     handler_name: meta?.handlers[0] ?? DEFAULT_HANDLER,
     warehouse_name: pickWarehouseName(undefined, meta?.warehouses),
@@ -159,6 +171,8 @@ function mapOrderToForm(order: PurchaseExchangeOrderDetail | null, meta: Purchas
   if (!order) return mapDefaultForm(meta);
   return {
     exchange_date: order.exchange_at.slice(0, 10),
+    source_stock_in_order_id: order.source_stock_in_order_id ?? "",
+    source_stock_in_order_no: order.source_stock_in_order_no ?? "",
     supplier_name: order.supplier_name ?? "",
     handler_name: order.handler_name ?? meta?.handlers[0] ?? DEFAULT_HANDLER,
     warehouse_name: pickWarehouseName(order.warehouse_name, meta?.warehouses),
@@ -199,6 +213,7 @@ export function PurchaseExchangeOrderDialog({
   onClose,
   onSaveDraft,
   onConfirm,
+  onVoid,
   onPrint,
   onExport,
 }: PurchaseExchangeOrderDialogProps) {
@@ -256,6 +271,22 @@ export function PurchaseExchangeOrderDialog({
     [form.items]
   );
   const vehicleOptionsQuery = usePurchaseExchangeVehicleOptions(deferredVehicleQuery.trim(), open);
+  const sourceStockInOrdersQuery = useQuery({
+    queryKey: ["purchaseExchangeSourceStockInOrders", form.supplier_name.trim()],
+    queryFn: () =>
+      fetchPurchaseExchangeSourceStockInOrders({
+        supplier_name: form.supplier_name.trim() || undefined,
+        limit: 200,
+      }),
+    enabled: open && !readonly,
+    staleTime: 15_000,
+  });
+  const sourceStockInDetailQuery = useQuery({
+    queryKey: ["purchaseExchangeSourceStockInDetail", form.source_stock_in_order_id],
+    queryFn: () => fetchPurchaseExchangeSourceStockInDetail(form.source_stock_in_order_id),
+    enabled: open && !readonly && Boolean(form.source_stock_in_order_id),
+    staleTime: 10_000,
+  });
   useEffect(() => {
     const fetchedOptions = vehicleOptionsQuery.data ?? [];
     if (!open || fetchedOptions.length === 0) return;
@@ -282,6 +313,18 @@ export function PurchaseExchangeOrderDialog({
     });
     return map;
   }, [productOptionQueries, selectedVehicleIds]);
+  const sourceProducts = useMemo(
+    () => (readonly ? [] : sourceStockInDetailQuery.data?.items ?? []),
+    [readonly, sourceStockInDetailQuery.data?.items]
+  );
+  const hasLoadedSourceDetail = Boolean(form.source_stock_in_order_id) && sourceStockInDetailQuery.isSuccess;
+  const sourceProductOptionsByVehicle = useMemo(() => {
+    const map: Record<string, PurchaseExchangeSourceItem[]> = {};
+    for (const item of sourceProducts) {
+      map[item.vehicle_id] = [...(map[item.vehicle_id] ?? []), item];
+    }
+    return map;
+  }, [sourceProducts]);
   const productLoadingByVehicle = useMemo(() => {
     const map: Record<string, boolean> = {};
     selectedVehicleIds.forEach((vehicleId, index) => {
@@ -290,10 +333,22 @@ export function PurchaseExchangeOrderDialog({
     return map;
   }, [productOptionQueries, selectedVehicleIds]);
   const products = useMemo(() => Object.values(productOptionsByVehicle).flat(), [productOptionsByVehicle]);
+  const allProducts = useMemo(() => {
+    if (sourceProducts.length === 0) return products;
+    const sourceSkuIds = new Set(sourceProducts.map((item) => item.sku_id));
+    return [
+      ...sourceProducts,
+      ...products.filter((item) => !sourceSkuIds.has(item.sku_id)),
+    ];
+  }, [products, sourceProducts]);
+  const sourceProductMap = useMemo(
+    () => Object.fromEntries(sourceProducts.map((item) => [item.sku_id, item])) as Record<string, PurchaseExchangeSourceItem>,
+    [sourceProducts]
+  );
   const selectedVehicleFallbackOptions = useMemo(
     () =>
       buildVehicleOptionsFromProducts(
-        products,
+        allProducts,
         (product): PurchaseExchangeVehicleOption => ({
           vehicle_id: product.vehicle_id,
           label: product.model_name,
@@ -301,7 +356,20 @@ export function PurchaseExchangeOrderDialog({
           model_name: product.model_name,
         })
       ),
-    [products]
+    [allProducts]
+  );
+  const sourceVehicleOptions = useMemo(
+    () =>
+      buildVehicleOptionsFromProducts(
+        sourceProducts,
+        (product): PurchaseExchangeVehicleOption => ({
+          vehicle_id: product.vehicle_id,
+          label: product.model_name,
+          brand: product.brand,
+          model_name: product.model_name,
+        })
+      ),
+    [sourceProducts]
   );
   const metaVehicleOptions = useMemo(
     () =>
@@ -342,8 +410,8 @@ export function PurchaseExchangeOrderDialog({
   );
   const productMap = useMemo(
     () =>
-      Object.fromEntries(products.map((item) => [item.sku_id, item])) as Record<string, PurchaseExchangeProductOption>,
-    [products]
+      Object.fromEntries(allProducts.map((item) => [item.sku_id, item])) as Record<string, PurchaseExchangeProductOption>,
+    [allProducts]
   );
   const vehicleDropdownOptions: DropdownOption[] = useMemo(
     () =>
@@ -353,6 +421,15 @@ export function PurchaseExchangeOrderDialog({
         searchText: `${item.brand} ${item.model_name}`,
       })),
     [vehicleOptions]
+  );
+  const sourceVehicleDropdownOptions: DropdownOption[] = useMemo(
+    () =>
+      sourceVehicleOptions.map((item) => ({
+        value: item.vehicle_id,
+        label: item.label,
+        searchText: `${item.brand} ${item.model_name}`,
+      })),
+    [sourceVehicleOptions]
   );
 
   useEffect(() => {
@@ -403,6 +480,11 @@ export function PurchaseExchangeOrderDialog({
     value: supplier,
     label: supplier,
   }));
+  const sourceStockInOptions: DropdownOption[] = (sourceStockInOrdersQuery.data ?? []).map((item) => ({
+    value: item.id,
+    label: `${item.order_no} · ${item.warehouse_name} · ${item.total_quantity} 台`,
+    searchText: `${item.order_no} ${item.supplier_name ?? ""} ${item.warehouse_name}`,
+  }));
   const warehouseOptions = buildWarehouseOptions(meta?.warehouses, form.warehouse_name);
 
   function updateForm<K extends keyof FormState>(key: K, value: FormState[K]) {
@@ -416,6 +498,17 @@ export function PurchaseExchangeOrderDialog({
 
   function handleSupplierCreated(supplierName: string) {
     updateForm("supplier_name", supplierName);
+  }
+
+  function handleSelectSourceStockInOrder(sourceId: string) {
+    const source = sourceStockInOrdersQuery.data?.find((item) => item.id === sourceId);
+    setForm((prev) => ({
+      ...prev,
+      source_stock_in_order_id: sourceId,
+      source_stock_in_order_no: source?.order_no ?? prev.source_stock_in_order_no,
+      supplier_name: source?.supplier_name ?? prev.supplier_name,
+      warehouse_name: source?.warehouse_name ?? prev.warehouse_name,
+    }));
   }
 
   function updateRow(tempId: string, updater: (row: DraftRow) => DraftRow) {
@@ -474,6 +567,15 @@ export function PurchaseExchangeOrderDialog({
       if (quantity && toFrameNumbers.length > 0 && toFrameNumbers.length !== quantity) {
         errors.push(`第 ${index + 1} 行换入车架号数量必须等于换货数量`);
       }
+      const sourceProduct = row.from_sku_id ? sourceProductMap[row.from_sku_id] : undefined;
+      if (hasLoadedSourceDetail && row.from_sku_id && !sourceProduct) {
+        errors.push(`第 ${index + 1} 行换出商品不属于来源入库单或已不可换`);
+      }
+      if (sourceProduct) {
+        const allowedFrames = new Set(sourceProduct.available_frame_numbers);
+        const invalidFrame = frameNumbers.find((frameNumber) => !allowedFrames.has(frameNumber));
+        if (invalidFrame) errors.push(`第 ${index + 1} 行换出车架号不在来源入库单可换范围：${invalidFrame}`);
+      }
       return {
         from_sku_id: row.from_sku_id,
         to_sku_id: row.to_sku_id,
@@ -485,6 +587,7 @@ export function PurchaseExchangeOrderDialog({
     });
 
     if (!form.exchange_date) errors.push("请选择换货日期");
+    if (!form.source_stock_in_order_id) errors.push("请先选择来源入库单");
     if (!form.supplier_name.trim()) errors.push("请填写供应商");
     if (!form.handler_name.trim()) errors.push("请填写经办人");
     if (items.length === 0) errors.push("请至少添加一条换货明细");
@@ -492,6 +595,8 @@ export function PurchaseExchangeOrderDialog({
 
     return {
       exchange_at: toExchangeIso(form.exchange_date),
+      source_stock_in_order_id: form.source_stock_in_order_id || undefined,
+      source_stock_in_order_no: form.source_stock_in_order_no || undefined,
       supplier_name: form.supplier_name.trim() || undefined,
       handler_name: form.handler_name.trim() || undefined,
       warehouse_name: form.warehouse_name.trim() || undefined,
@@ -513,11 +618,38 @@ export function PurchaseExchangeOrderDialog({
   async function handleConfirm() {
     try {
       setValidationError(null);
-      await onConfirm(buildPayload({ requireFrames: true }));
+      const payload = buildPayload({ requireFrames: true });
+      const outFrames = payload.items.flatMap((item) => item.frame_numbers ?? []);
+      const inFrames = payload.items.flatMap((item) => item.to_frame_numbers ?? []);
+      const ok = window.confirm(
+        [
+          "确认采购换货？",
+          `来源入库单：${form.source_stock_in_order_no || form.source_stock_in_order_id}`,
+          `库存影响：换出减少 ${summary.quantity} 台，换入增加 ${summary.quantity} 台，仓库 ${form.warehouse_name}`,
+          `财务影响：补退差额 ¥${formatPrice(summary.amount)}`,
+          `换出车架号：${outFrames.join("、")}`,
+          `换入车架号：${inFrames.join("、")}`,
+        ].join("\n")
+      );
+      if (!ok) return;
+      await onConfirm(payload);
       if (!isPageMode) onClose();
     } catch (error) {
       setValidationError(error instanceof Error ? error.message : "确认换货失败");
     }
+  }
+
+  async function handleVoid() {
+    if (!order || !onVoid) return;
+    const ok = window.confirm(
+      [
+        `确认作废采购换货单 ${order.order_no}？`,
+        "系统会反向恢复换出/换入库存、单车状态，并冲销关联财务记录。",
+        "如果换入车已经发生后续流转，后端会拒绝作废。",
+      ].join("\n")
+    );
+    if (!ok) return;
+    await onVoid();
   }
 
   const summary = form.items.reduce(
@@ -555,6 +687,12 @@ export function PurchaseExchangeOrderDialog({
                   <Printer size={14} />
                   打印 / PDF
                 </button>
+                {order.status === "已完成" && onVoid ? (
+                  <button onClick={() => void handleVoid()} className="btn-outline" style={{ color: "var(--color-danger)" }}>
+                    <ArchiveX size={14} />
+                    作废
+                  </button>
+                ) : null}
               </>
             ) : null
           }
@@ -562,9 +700,33 @@ export function PurchaseExchangeOrderDialog({
 
         <OrderDialogBody>
             <OrderDialogInfoSection>
-              <div className="grid grid-cols-1 gap-2 md:grid-cols-[150px_240px_180px_220px] md:items-end">
+              <div className="grid grid-cols-1 gap-2 md:grid-cols-[150px_260px_220px_180px_220px] md:items-end">
                 <OrderDialogField label="换货日期">
                   <input type="date" value={form.exchange_date} onChange={(e) => updateForm("exchange_date", e.target.value)} className={compactInputClassName()} disabled={readonly} />
+                </OrderDialogField>
+                <OrderDialogField label="来源入库单">
+                  <PortalDropdown
+                    value={form.source_stock_in_order_id}
+                    onChange={handleSelectSourceStockInOrder}
+                    options={sourceStockInOptions}
+                    placeholder={sourceStockInOrdersQuery.isLoading ? "加载来源单..." : "选择已入库单"}
+                    className={compactInputClassName()}
+                    disabled={readonly || sourceStockInOrdersQuery.isLoading}
+                    loading={sourceStockInOrdersQuery.isLoading}
+                    picker={{
+                      title: "选择来源入库单",
+                      searchPlaceholder: "搜索单号、供应商或仓库",
+                      columns: [
+                        {
+                          key: "stock_in",
+                          header: "入库单",
+                          render: (option) => (
+                            <span className="font-mono text-[var(--color-ink)]">{option.label}</span>
+                          ),
+                        },
+                      ],
+                    }}
+                  />
                 </OrderDialogField>
                 <OrderDialogField label="供应商">
                   <PortalDropdown
@@ -646,8 +808,12 @@ export function PurchaseExchangeOrderDialog({
                     {form.items.map((row) => {
                       const fromProduct = productMap[row.from_sku_id];
                       const toProduct = productMap[row.to_sku_id];
-                      const fromProducts = productOptionsByVehicle[row.from_vehicle_id] ?? [];
+                      const fromProducts = hasLoadedSourceDetail
+                        ? sourceProductOptionsByVehicle[row.from_vehicle_id] ?? []
+                        : productOptionsByVehicle[row.from_vehicle_id] ?? [];
                       const toProducts = productOptionsByVehicle[row.to_vehicle_id] ?? [];
+                      const fromProductLoading =
+                        (hasLoadedSourceDetail ? sourceStockInDetailQuery.isLoading : productLoadingByVehicle[row.from_vehicle_id]) ?? false;
                       return (
                         <Fragment key={row.tempId}>
                           <tr className="order-line-row" style={{ borderTop: "1px solid var(--color-hairline)" }}>
@@ -656,11 +822,19 @@ export function PurchaseExchangeOrderDialog({
                                 <PortalDropdown
                                   value={row.from_vehicle_id}
                                   onChange={(value) => handleSelectVehicle(row.tempId, "from", value)}
-                                  options={vehicleDropdownOptions}
+                                  options={hasLoadedSourceDetail ? sourceVehicleDropdownOptions : vehicleDropdownOptions}
                                   placeholder="选择换出车型"
                                   className="order-picker-control order-line-control order-line-control-fill"
-                                  disabled={readonly || vehicleOptionsQuery.isLoading}
-                                  loading={vehicleOptionsQuery.isLoading || vehicleOptionsQuery.isFetching}
+                                  disabled={
+                                    readonly ||
+                                    vehicleOptionsQuery.isLoading ||
+                                    sourceStockInDetailQuery.isLoading
+                                  }
+                                  loading={
+                                    vehicleOptionsQuery.isLoading ||
+                                    vehicleOptionsQuery.isFetching ||
+                                    sourceStockInDetailQuery.isLoading
+                                  }
                                   onOpenChange={(nextOpen) => {
                                     if (!nextOpen) setVehicleQuery("");
                                   }}
@@ -692,7 +866,7 @@ export function PurchaseExchangeOrderDialog({
                                   placeholder={
                                     !row.from_vehicle_id
                                       ? "先选择换出车型"
-                                      : (productLoadingByVehicle[row.from_vehicle_id] ?? false)
+                                      : fromProductLoading
                                         ? "加载换出商品中"
                                         : "选择换出商品"
                                   }
@@ -700,7 +874,7 @@ export function PurchaseExchangeOrderDialog({
                                   disabled={
                                     readonly ||
                                     !row.from_vehicle_id ||
-                                    (productLoadingByVehicle[row.from_vehicle_id] ?? false)
+                                    fromProductLoading
                                   }
                                 />
                               </div>

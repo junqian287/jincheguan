@@ -74,6 +74,13 @@ def patch_dashscope_connectivity_client(
     return captured
 
 
+def patch_public_assistant_hostname(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(
+        "app.modules.admin.application.platform_service.socket.getaddrinfo",
+        lambda *_args, **_kwargs: [(None, None, None, None, ("93.184.216.34", 0))],
+    )
+
+
 async def enable_supabase_platform_admin_session(
     db_session: AsyncSession,
     monkeypatch: pytest.MonkeyPatch,
@@ -111,7 +118,7 @@ async def test_platform_admin_itself_is_not_listed_as_customer_company(client: A
 
 
 @pytest.mark.asyncio
-async def test_platform_admin_can_open_trial_company(client: AsyncClient):
+async def test_platform_admin_can_open_paid_company_for_one_year(client: AsyncClient):
     create_res = await client.post(
         "/api/v1/platform/companies",
         json={
@@ -120,15 +127,19 @@ async def test_platform_admin_can_open_trial_company(client: AsyncClient):
             "phone": "13900009001",
             "password": "Platform-owner-2026",
             "real_name": "平台开户管理员",
-            "access_status": "试用",
-            "trial_days": 14,
+            "access_status": "正式",
+            "service_days": 365,
+            "note": "已付款一年",
         },
     )
     assert create_res.status_code == 201
     body = create_res.json()
     assert body["company_name"] == "平台开户测试公司"
-    assert body["access"]["status"] == "试用"
-    assert body["access"]["trial_ends_at"] is not None
+    assert body["access"]["status"] == "正式"
+    assert body["access"]["service_started_at"] is not None
+    assert body["access"]["service_expires_at"] is not None
+    assert "trial_ends_at" not in body["access"]
+    assert body["access"]["note"] == "已付款一年"
 
     list_res = await client.get("/api/v1/platform/companies", params={"search": "平台开户测试"})
     assert list_res.status_code == 200
@@ -141,7 +152,24 @@ async def test_platform_admin_can_open_trial_company(client: AsyncClient):
     assert login_res.status_code == 200
     user = login_res.json()["user"]
     assert user["role"] == "超级管理员"
-    assert user["company_access"]["status"] == "试用"
+    assert user["company_access"]["status"] == "正式"
+    assert user["company_access"]["service_expires_at"] is not None
+
+
+@pytest.mark.asyncio
+async def test_platform_rejects_trial_access_status(client: AsyncClient):
+    res = await client.post(
+        "/api/v1/platform/companies",
+        json={
+            "company_name": "不再试用公司",
+            "username": "no-trial-owner@example.com",
+            "password": "No-trial-owner-2026",
+            "real_name": "不再试用管理员",
+            "access_status": "试用",
+            "trial_days": 7,
+        },
+    )
+    assert res.status_code == 422
 
 
 @pytest.mark.asyncio
@@ -153,8 +181,8 @@ async def test_platform_company_defaults_login_account_to_company_name(client: A
             "phone": "13900009002",
             "password": "Default-owner-2026",
             "real_name": "默认账号管理员",
-            "access_status": "试用",
-            "trial_days": 14,
+            "access_status": "正式",
+            "service_days": 365,
         },
     )
     assert create_res.status_code == 201
@@ -266,8 +294,8 @@ async def test_non_platform_admin_cannot_open_company(client: AsyncClient):
             "username": "forbidden-owner@example.com",
             "password": "Forbidden-owner-2026",
             "real_name": "无权管理员",
-            "access_status": "试用",
-            "trial_days": 7,
+            "access_status": "正式",
+            "service_days": 365,
         },
     )
     assert res.status_code == 403
@@ -282,19 +310,19 @@ async def test_non_platform_admin_cannot_open_company(client: AsyncClient):
 
 
 @pytest.mark.asyncio
-async def test_expired_trial_blocks_business_api_but_allows_me(
+async def test_expired_paid_service_blocks_business_api_but_allows_me(
     client: AsyncClient,
     db_session: AsyncSession,
 ):
     create_res = await client.post(
         "/api/v1/platform/companies",
         json={
-            "company_name": "过期试用公司",
-            "username": "expired-owner@example.com",
+            "company_name": "过期服务公司",
+            "username": "expired-service-owner@example.com",
             "password": "Expired-owner-2026",
             "real_name": "过期管理员",
-            "access_status": "试用",
-            "trial_days": 1,
+            "access_status": "正式",
+            "service_days": 365,
         },
     )
     assert create_res.status_code == 201
@@ -304,12 +332,13 @@ async def test_expired_trial_blocks_business_api_but_allows_me(
         select(CompanyAccess).where(CompanyAccess.owner_user_id == company_id)
     )
     access = result.scalar_one()
-    access.trial_ends_at = datetime.now(timezone.utc) - timedelta(days=1)
+    access.service_started_at = datetime.now(timezone.utc) - timedelta(days=366)
+    access.service_expires_at = datetime.now(timezone.utc) - timedelta(days=1)
     await db_session.flush()
 
     login_res = await client.post(
         "/api/v1/auth/login",
-        json={"username": "expired-owner@example.com", "password": "Expired-owner-2026"},
+        json={"username": "expired-service-owner@example.com", "password": "Expired-owner-2026"},
     )
     assert login_res.status_code == 200
     token = login_res.cookies.get("ev_erp_access_token")
@@ -321,7 +350,7 @@ async def test_expired_trial_blocks_business_api_but_allows_me(
 
     business_res = await client.get("/api/v1/vehicles", headers={"Authorization": f"Bearer {token}"})
     assert business_res.status_code == 403
-    assert "试用已结束" in business_res.json()["detail"]
+    assert "服务已到期" in business_res.json()["detail"]
 
     profile_res = await client.put(
         "/api/v1/auth/profile",
@@ -329,7 +358,7 @@ async def test_expired_trial_blocks_business_api_but_allows_me(
         json={"real_name": "过期后修改"},
     )
     assert profile_res.status_code == 403
-    assert "试用已结束" in profile_res.json()["detail"]
+    assert "服务已到期" in profile_res.json()["detail"]
 
     password_res = await client.put(
         "/api/v1/auth/password",
@@ -337,7 +366,7 @@ async def test_expired_trial_blocks_business_api_but_allows_me(
         json={"current_password": "Expired-owner-2026", "new_password": "Expired-owner-9876"},
     )
     assert password_res.status_code == 403
-    assert "试用已结束" in password_res.json()["detail"]
+    assert "服务已到期" in password_res.json()["detail"]
 
     user = await db_session.get(User, company_id)
     assert user is not None
@@ -345,32 +374,36 @@ async def test_expired_trial_blocks_business_api_but_allows_me(
 
 
 @pytest.mark.asyncio
-async def test_platform_can_convert_trial_to_active(client: AsyncClient, db_session: AsyncSession):
+async def test_platform_can_extend_paid_service(client: AsyncClient, db_session: AsyncSession):
     create_res = await client.post(
         "/api/v1/platform/companies",
         json={
-            "company_name": "转正式公司",
+            "company_name": "续费正式公司",
             "username": "active-owner@example.com",
             "password": "Active-owner-2026",
             "real_name": "正式管理员",
-            "access_status": "试用",
-            "trial_days": 7,
+            "access_status": "正式",
+            "service_days": 365,
         },
     )
     assert create_res.status_code == 201
     company_id = uuid.UUID(create_res.json()["id"])
 
+    new_expiry = (datetime.now(timezone.utc) + timedelta(days=730)).isoformat()
     update_res = await client.put(
         f"/api/v1/platform/companies/{company_id}",
-        json={"access_status": "正式", "note": "已线下付款"},
+        json={"access_status": "正式", "service_expires_at": new_expiry, "note": "续费两年"},
     )
     assert update_res.status_code == 200
     assert update_res.json()["access"]["status"] == "正式"
     assert update_res.json()["access"]["activated_at"] is not None
+    assert update_res.json()["access"]["service_expires_at"].startswith(new_expiry[:10])
 
-    result = await db_session.execute(select(User).where(User.id == company_id))
-    user = result.scalar_one()
-    assert user.trial_ends_at is not None
+    result = await db_session.execute(
+        select(CompanyAccess).where(CompanyAccess.owner_user_id == company_id)
+    )
+    access = result.scalar_one()
+    assert access.service_expires_at is not None
 
     audit_result = await db_session.execute(
         select(AuditLog).where(
@@ -380,8 +413,9 @@ async def test_platform_can_convert_trial_to_active(client: AsyncClient, db_sess
         )
     )
     audit_log = audit_result.scalar_one()
-    assert audit_log.summary == "更新客户公司 转正式公司"
+    assert audit_log.summary == "更新客户公司 续费正式公司"
     assert audit_log.detail["changes"]["access_status"] == "正式"
+    assert audit_log.detail["changes"]["service_expires_at"].startswith(new_expiry[:10])
 
 
 @pytest.mark.asyncio
@@ -703,7 +737,9 @@ async def test_platform_admin_can_manage_company_assistant_key(
 async def test_platform_admin_can_clear_saved_assistant_model_overrides(
     client: AsyncClient,
     db_session: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
 ):
+    patch_public_assistant_hostname(monkeypatch)
     create_res = await client.post(
         "/api/v1/platform/companies",
         json={
@@ -777,7 +813,9 @@ async def test_platform_assistant_base_url_rejects_internal_hosts(client: AsyncC
 @pytest.mark.asyncio
 async def test_platform_assistant_key_test_saved_key_rejects_base_url_override(
     client: AsyncClient,
+    monkeypatch: pytest.MonkeyPatch,
 ):
+    patch_public_assistant_hostname(monkeypatch)
     create_res = await client.post(
         "/api/v1/platform/companies",
         json={

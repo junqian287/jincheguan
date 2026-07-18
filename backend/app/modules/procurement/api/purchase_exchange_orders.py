@@ -14,6 +14,8 @@ from app.modules.procurement.contracts.purchase_exchange import (
     PurchaseExchangeOrderListResponse,
     PurchaseExchangeOrderUpsert,
     PurchaseExchangeProductOption,
+    PurchaseExchangeSourceDetailOut,
+    PurchaseExchangeSourceStockInOrderOut,
     PurchaseExchangeStatsOut,
     PurchaseExchangeVehicleOption,
 )
@@ -80,6 +82,28 @@ async def list_purchase_exchange_product_options(
     return await service.list_product_options(vehicle_id)
 
 
+@router.get("/source-stock-in-orders", response_model=list[PurchaseExchangeSourceStockInOrderOut])
+async def list_purchase_exchange_source_stock_in_orders(
+    service: ServiceDep,
+    supplier_name: str | None = Query(None),
+    search: str | None = Query(None),
+    limit: int = Query(200, ge=1, le=500),
+) -> list[PurchaseExchangeSourceStockInOrderOut]:
+    return await service.list_source_stock_in_orders(
+        supplier_name=supplier_name,
+        search=search,
+        limit=limit,
+    )
+
+
+@router.get("/source-stock-in-orders/{source_order_id}", response_model=PurchaseExchangeSourceDetailOut)
+async def get_purchase_exchange_source_stock_in_detail(
+    source_order_id: uuid.UUID,
+    service: ServiceDep,
+) -> PurchaseExchangeSourceDetailOut:
+    return await service.get_source_stock_in_detail(source_order_id)
+
+
 @router.post("", response_model=PurchaseExchangeOrderDetailOut, status_code=201)
 async def create_purchase_exchange_draft(
     data: PurchaseExchangeOrderUpsert, service: ServiceDep
@@ -118,6 +142,14 @@ async def confirm_existing_purchase_exchange_order(
     data: PurchaseExchangeOrderUpsert | None = Body(default=None),
 ) -> PurchaseExchangeOrderDetailOut:
     return await service.confirm_existing(order_id, data, idempotency_key=idempotency_key)
+
+
+@router.post("/{order_id}/void", response_model=PurchaseExchangeOrderDetailOut)
+async def void_purchase_exchange_order(
+    order_id: uuid.UUID,
+    service: ServiceDep,
+) -> PurchaseExchangeOrderDetailOut:
+    return await service.void_confirmed(order_id)
 
 
 @router.delete("/{order_id}", status_code=204)

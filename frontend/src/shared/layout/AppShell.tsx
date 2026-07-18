@@ -1,6 +1,7 @@
 "use client";
 
-import { cloneElement, isValidElement, useEffect, useRef, useState } from "react";
+import { cloneElement, isValidElement, useEffect, useMemo, useRef, useState } from "react";
+import Image from "next/image";
 import Link from "next/link";
 import {
   Bell,
@@ -14,12 +15,19 @@ import {
   Sparkles,
   UserRound,
 } from "lucide-react";
-import { usePathname, useSearchParams } from "next/navigation";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { UserAvatar, useAuth } from "@/shared/auth";
+import { PageTabs } from "@/shared/layout/PageTabs";
 import { Sidebar } from "@/shared/layout/Sidebar";
-import { canAccessPath } from "@/shared/auth/permissions";
+import {
+  buildPageTabFromRoute,
+  closePageTab,
+  usePageTabs,
+} from "@/shared/layout/workspaceTabs";
+import { canAccessPath, hasPermission } from "@/shared/auth/permissions";
 import { ProductLogo } from "@/shared/ui/ProductLogo";
 import { cn } from "@/shared/lib/utils";
+import { useDashboardOverview } from "@/features/reporting/hooks/useDashboard";
 
 const SCROLL_STATE_PREFIX = "jincheguan.pageScroll.v1";
 
@@ -31,9 +39,9 @@ type BreadcrumbItem = {
 const ROUTE_BREADCRUMBS: Array<{ path: string; items: BreadcrumbItem[] }> = [
   { path: "/dashboard", items: [{ label: "经营总览" }] },
   { path: "/assistant", items: [{ label: "金车管 AI 助手" }] },
-  { path: "/inventory/vehicles", items: [{ label: "商品信息" }, { label: "整车" }] },
-  { path: "/inventory/accessories", items: [{ label: "商品信息" }, { label: "配件" }] },
-  { path: "/inventory/batteries", items: [{ label: "商品信息" }, { label: "电瓶" }] },
+  { path: "/inventory/vehicles", items: [{ label: "商品" }, { label: "车型" }] },
+  { path: "/inventory/accessories", items: [{ label: "商品" }, { label: "配件" }] },
+  { path: "/inventory/batteries", items: [{ label: "商品" }, { label: "电瓶" }] },
   { path: "/reference/brands", items: [{ label: "资料" }, { label: "品牌管理" }] },
   { path: "/reference/color-groups", items: [{ label: "资料" }, { label: "颜色管理" }] },
   { path: "/counterparties", items: [{ label: "资料" }, { label: "往来对象" }] },
@@ -66,6 +74,19 @@ const ROUTE_BREADCRUMBS: Array<{ path: string; items: BreadcrumbItem[] }> = [
   { path: "/profile", items: [{ label: "个人中心" }] },
 ];
 
+const ORDER_WORKSPACE_PATHS = [
+  "/purchase-order",
+  "/stock-in",
+  "/purchase-return",
+  "/purchase-exchange",
+  "/stock-out",
+  "/sales-return",
+  "/sales-exchange",
+  "/wholesale-out",
+  "/wholesale-return",
+  "/wholesale-exchange",
+] as const;
+
 function getBreadcrumbItems(pathname: string): BreadcrumbItem[] {
   const matched = [...ROUTE_BREADCRUMBS]
     .sort((a, b) => b.path.length - a.path.length)
@@ -74,9 +95,9 @@ function getBreadcrumbItems(pathname: string): BreadcrumbItem[] {
   return [{ label: "经营总览" }];
 }
 
-function getTrialDaysRemaining(trialEndsAt: string | null | undefined) {
-  if (!trialEndsAt) return null;
-  const end = new Date(trialEndsAt).getTime();
+function getServiceDaysRemaining(serviceExpiresAt: string | null | undefined) {
+  if (!serviceExpiresAt) return null;
+  const end = new Date(serviceExpiresAt).getTime();
   if (Number.isNaN(end)) return null;
   const remaining = end - Date.now();
   return Math.max(0, Math.ceil(remaining / (24 * 60 * 60 * 1000)));
@@ -86,8 +107,8 @@ function isCompanyAccessBlocked(user: ReturnType<typeof useAuth>["user"]) {
   const access = user?.company_access;
   if (!access || user?.is_platform_admin) return false;
   if (access.status === "停用") return true;
-  if (access.status === "试用") {
-    const end = access.trial_ends_at ? new Date(access.trial_ends_at).getTime() : null;
+  if (access.status === "正式") {
+    const end = access.service_expires_at ? new Date(access.service_expires_at).getTime() : null;
     return end !== null && Number.isFinite(end) && end <= Date.now();
   }
   return false;
@@ -100,6 +121,7 @@ export function AppShell({
   children: React.ReactNode;
   assistantPanel?: React.ReactNode;
 }) {
+  const router = useRouter();
   const pathname = usePathname();
   const searchParams = useSearchParams();
   const { user, logout } = useAuth();
@@ -109,13 +131,22 @@ export function AppShell({
   const mainRef = useRef<HTMLElement | null>(null);
   const canAccess = canAccessPath(user, pathname);
   const companyAccessBlocked = isCompanyAccessBlocked(user);
-  const trialDaysRemaining =
-    user?.company_access?.status === "试用"
-      ? getTrialDaysRemaining(user.company_access.trial_ends_at)
+  const serviceDaysRemaining =
+    user?.company_access?.status === "正式"
+      ? getServiceDaysRemaining(user.company_access.service_expires_at)
       : null;
-  const currentHref = searchParams.toString() ? `${pathname}?${searchParams.toString()}` : pathname;
+  const currentSearch = searchParams.toString();
+  const currentHref = currentSearch ? `${pathname}?${currentSearch}` : pathname;
+  const currentTab = useMemo(
+    () => buildPageTabFromRoute(pathname, currentSearch),
+    [currentSearch, pathname]
+  );
+  const { tabs: pageTabs, setTabs: setPageTabs } = usePageTabs(currentTab, user);
   const isSettingsWorkspace = pathname === "/settings" || pathname.startsWith("/settings/");
   const isAssistantWorkspace = pathname === "/assistant" || pathname.startsWith("/assistant/");
+  const isOrderWorkspace = ORDER_WORKSPACE_PATHS.some(
+    (path) => pathname === path || pathname.startsWith(`${path}/`)
+  );
   const showAssistant = Boolean(user) && !companyAccessBlocked && !isAssistantWorkspace;
   const assistantAvailable = showAssistant && Boolean(assistantPanel);
 
@@ -135,6 +166,14 @@ export function AppShell({
       return;
     }
     setMobileSidebarOpen(true);
+  }
+
+  function handlePageTabClose(key: string) {
+    const next = closePageTab(pageTabs, key, currentTab.key);
+    setPageTabs(next.tabs);
+    if (next.activeHref !== currentHref) {
+      router.push(next.activeHref);
+    }
   }
 
   useEffect(() => {
@@ -199,6 +238,7 @@ export function AppShell({
     <div className="relative flex h-screen flex-col overflow-hidden bg-[var(--color-canvas)]">
       <TopBar
         breadcrumbItems={getBreadcrumbItems(pathname)}
+        hideBreadcrumb={isOrderWorkspace}
         user={user}
         sidebarCollapsed={desktopSidebarCollapsed}
         assistantAvailable={assistantAvailable}
@@ -239,18 +279,26 @@ export function AppShell({
           </div>
         </div>
 
-        <main ref={mainRef} className="relative min-w-0 flex-1 overflow-auto">
-          {companyAccessBlocked ? (
-            <CompanyAccessBlockedState />
-          ) : canAccess ? (
-            <div className="flex h-full flex-col">
-              {trialDaysRemaining !== null ? <TrialBanner daysRemaining={trialDaysRemaining} /> : null}
-              {children}
-            </div>
-          ) : (
-            <NoAccessState />
-          )}
-        </main>
+        <div className="relative flex min-w-0 flex-1 flex-col overflow-hidden">
+          <PageTabs
+            tabs={pageTabs}
+            activeKey={currentTab.key}
+            onClose={handlePageTabClose}
+          />
+
+          <main ref={mainRef} className="relative min-h-0 min-w-0 flex-1 overflow-auto">
+            {companyAccessBlocked ? (
+              <CompanyAccessBlockedState />
+            ) : canAccess ? (
+              <div className="flex h-full flex-col">
+                {serviceDaysRemaining !== null ? <ServiceBanner daysRemaining={serviceDaysRemaining} /> : null}
+                {children}
+              </div>
+            ) : (
+              <NoAccessState />
+            )}
+          </main>
+        </div>
       </div>
       {assistantPanel ? (
         <AssistantSideDrawer
@@ -265,6 +313,7 @@ export function AppShell({
 
 function TopBar({
   breadcrumbItems,
+  hideBreadcrumb,
   user,
   sidebarCollapsed,
   assistantAvailable,
@@ -274,6 +323,7 @@ function TopBar({
   onLogout,
 }: {
   breadcrumbItems: BreadcrumbItem[];
+  hideBreadcrumb: boolean;
   user: ReturnType<typeof useAuth>["user"];
   sidebarCollapsed: boolean;
   assistantAvailable: boolean;
@@ -283,21 +333,35 @@ function TopBar({
   onLogout: () => Promise<void>;
 }) {
   const displayName = user?.real_name || user?.username || "未登录";
+  const [helpMenuOpen, setHelpMenuOpen] = useState(false);
   const [userMenuOpen, setUserMenuOpen] = useState(false);
+  const [notificationOpen, setNotificationOpen] = useState(false);
+  const helpMenuRef = useRef<HTMLDivElement | null>(null);
   const userMenuRef = useRef<HTMLDivElement | null>(null);
+  const notificationMenuRef = useRef<HTMLDivElement | null>(null);
+  const canLoadTodos = hasPermission(user, "finance.manage");
+  const { data: dashboardOverview } = useDashboardOverview(canLoadTodos);
+  const todoItems = dashboardOverview?.todo_items ?? [];
+  const todoCount = todoItems.reduce((sum, item) => sum + item.count, 0);
 
   useEffect(() => {
-    if (!userMenuOpen) return;
+    if (!helpMenuOpen && !userMenuOpen && !notificationOpen) return;
 
     function handlePointerDown(event: MouseEvent) {
       const target = event.target;
+      if (target instanceof Node && helpMenuRef.current?.contains(target)) return;
       if (target instanceof Node && userMenuRef.current?.contains(target)) return;
+      if (target instanceof Node && notificationMenuRef.current?.contains(target)) return;
+      setHelpMenuOpen(false);
       setUserMenuOpen(false);
+      setNotificationOpen(false);
     }
 
     function handleKeyDown(event: KeyboardEvent) {
       if (event.key === "Escape") {
+        setHelpMenuOpen(false);
         setUserMenuOpen(false);
+        setNotificationOpen(false);
       }
     }
 
@@ -307,9 +371,28 @@ function TopBar({
       document.removeEventListener("mousedown", handlePointerDown);
       document.removeEventListener("keydown", handleKeyDown);
     };
-  }, [userMenuOpen]);
+  }, [helpMenuOpen, notificationOpen, userMenuOpen]);
+
+  function handleHelpButtonClick() {
+    setNotificationOpen(false);
+    setUserMenuOpen(false);
+    setHelpMenuOpen((open) => !open);
+  }
+
+  function handleUserMenuButtonClick() {
+    setNotificationOpen(false);
+    setHelpMenuOpen(false);
+    setUserMenuOpen((open) => !open);
+  }
+
+  function handleNotificationButtonClick() {
+    setHelpMenuOpen(false);
+    setUserMenuOpen(false);
+    setNotificationOpen((open) => !open);
+  }
 
   async function handleLogout() {
+    setNotificationOpen(false);
     setUserMenuOpen(false);
     await onLogout();
   }
@@ -354,36 +437,38 @@ function TopBar({
       </div>
 
       <div className="flex min-w-0 flex-1 items-center justify-between gap-4 px-4 sm:px-6">
-        <nav aria-label="当前位置" className="min-w-0">
-          <ol className="flex min-w-0 items-center gap-2 text-[14px] font-medium">
-            {breadcrumbItems.map((item, index) => {
-              const isLast = index === breadcrumbItems.length - 1;
-              return (
-                <li key={`${item.label}-${index}`} className="flex min-w-0 items-center gap-2">
-                  {item.href && !isLast ? (
-                    <Link
-                      href={item.href}
-                      className="truncate text-[var(--color-ink-muted)] transition-colors hover:text-[var(--color-ink)]"
-                    >
-                      {item.label}
-                    </Link>
-                  ) : (
-                    <span
-                      className={isLast ? "truncate text-[var(--color-ink)]" : "truncate text-[var(--color-ink-muted)]"}
-                    >
-                      {item.label}
-                    </span>
-                  )}
-                  {!isLast ? (
-                    <ChevronRight size={15} className="shrink-0 text-[var(--color-ink-subtle)]" />
-                  ) : null}
-                </li>
-              );
-            })}
-          </ol>
-        </nav>
+        {!hideBreadcrumb && breadcrumbItems.length > 0 ? (
+          <nav aria-label="当前位置" className="min-w-0">
+            <ol className="flex min-w-0 items-center gap-2 text-[14px] font-medium">
+              {breadcrumbItems.map((item, index) => {
+                const isLast = index === breadcrumbItems.length - 1;
+                return (
+                  <li key={`${item.label}-${index}`} className="flex min-w-0 items-center gap-2">
+                    {item.href && !isLast ? (
+                      <Link
+                        href={item.href}
+                        className="truncate text-[var(--color-ink-muted)] transition-colors hover:text-[var(--color-ink)]"
+                      >
+                        {item.label}
+                      </Link>
+                    ) : (
+                      <span
+                        className={isLast ? "truncate text-[var(--color-ink)]" : "truncate text-[var(--color-ink-muted)]"}
+                      >
+                        {item.label}
+                      </span>
+                    )}
+                    {!isLast ? (
+                      <ChevronRight size={15} className="shrink-0 text-[var(--color-ink-subtle)]" />
+                    ) : null}
+                  </li>
+                );
+              })}
+            </ol>
+          </nav>
+        ) : null}
 
-        <div className="flex shrink-0 items-center gap-2 sm:gap-3">
+        <div className="ml-auto flex shrink-0 items-center gap-2 sm:gap-3">
           {assistantAvailable ? (
             <button
               type="button"
@@ -400,31 +485,109 @@ function TopBar({
               <Sparkles size={20} strokeWidth={1.8} />
             </button>
           ) : null}
-          <button
-            type="button"
-            aria-label="通知，暂未开放"
-            title="通知，暂未开放"
-            className="relative inline-flex h-9 w-9 items-center justify-center rounded-md text-[var(--color-ink-muted)] transition-colors duration-[var(--duration-fast)] hover:bg-[var(--color-surface-muted)] hover:text-[var(--color-ink)]"
-          >
-            <Bell size={19} />
-            <span className="absolute right-1 top-1 min-w-4 rounded-full bg-[var(--color-danger)] px-1 text-center text-[10px] font-semibold leading-4 text-white">
-              12
-            </span>
-          </button>
-          <button
-            type="button"
-            aria-label="帮助，暂未开放"
-            title="帮助，暂未开放"
-            className="inline-flex h-9 w-9 items-center justify-center rounded-md text-[var(--color-ink-muted)] transition-colors duration-[var(--duration-fast)] hover:bg-[var(--color-surface-muted)] hover:text-[var(--color-ink)]"
-          >
-            <CircleHelp size={20} />
-          </button>
+          <div ref={notificationMenuRef} className="relative">
+            <button
+              type="button"
+              aria-label="待办通知"
+              title="待办通知"
+              aria-haspopup="menu"
+              aria-expanded={notificationOpen}
+              onClick={handleNotificationButtonClick}
+              className={cn(
+                "relative inline-flex h-9 w-9 items-center justify-center rounded-md transition-colors duration-[var(--duration-fast)]",
+                notificationOpen
+                  ? "bg-[var(--color-surface-muted)] text-[var(--color-ink)]"
+                  : "text-[var(--color-ink-muted)] hover:bg-[var(--color-surface-muted)] hover:text-[var(--color-ink)]"
+              )}
+            >
+              <Bell size={19} />
+              {todoCount > 0 ? (
+                <span className="absolute right-1 top-1 min-w-4 rounded-full bg-[var(--color-danger)] px-1 text-center text-[10px] font-semibold leading-4 text-white">
+                  {todoCount > 99 ? "99+" : todoCount}
+                </span>
+              ) : null}
+            </button>
+            {notificationOpen ? (
+              <div
+                role="menu"
+                className="absolute right-0 top-11 z-50 w-72 overflow-hidden rounded-md border border-[var(--color-hairline)] bg-[var(--color-surface)] shadow-[0_18px_45px_rgba(15,23,42,0.14)]"
+              >
+                <div className="border-b border-[var(--color-hairline)] px-4 py-3">
+                  <div className="text-sm font-semibold text-[var(--color-ink)]">待办中心</div>
+                  <div className="mt-0.5 text-xs text-[var(--color-ink-muted)]">
+                    {todoCount > 0 ? `${todoCount} 项待处理` : "暂无待办"}
+                  </div>
+                </div>
+                <div className="max-h-80 overflow-y-auto py-1">
+                  {todoItems.length > 0 ? (
+                    todoItems.map((item) => (
+                      <Link
+                        key={item.key}
+                        href={item.href}
+                        role="menuitem"
+                        onClick={() => setNotificationOpen(false)}
+                        className="flex items-center justify-between gap-3 px-4 py-3 text-sm transition-colors hover:bg-[var(--color-surface-muted)]"
+                      >
+                        <span className="min-w-0 truncate text-[var(--color-ink)]">{item.label}</span>
+                        <span className="shrink-0 rounded-full bg-[var(--color-danger-wash)] px-2 py-0.5 text-xs font-semibold text-[var(--color-danger)]">
+                          {item.count}
+                        </span>
+                      </Link>
+                    ))
+                  ) : (
+                    <div className="px-4 py-6 text-center text-sm text-[var(--color-ink-muted)]">
+                      暂无待处理事项
+                    </div>
+                  )}
+                </div>
+              </div>
+            ) : null}
+          </div>
+          <div ref={helpMenuRef} className="relative">
+            <button
+              type="button"
+              aria-label="帮助与微信支持"
+              title="帮助与微信支持"
+              aria-haspopup="dialog"
+              aria-expanded={helpMenuOpen}
+              onClick={handleHelpButtonClick}
+              className={cn(
+                "inline-flex h-9 w-9 items-center justify-center rounded-md transition-colors duration-[var(--duration-fast)]",
+                helpMenuOpen
+                  ? "bg-[var(--color-surface-muted)] text-[var(--color-ink)]"
+                  : "text-[var(--color-ink-muted)] hover:bg-[var(--color-surface-muted)] hover:text-[var(--color-ink)]"
+              )}
+            >
+              <CircleHelp size={20} />
+            </button>
+
+            {helpMenuOpen ? (
+              <div
+                role="dialog"
+                aria-label="微信支持"
+                className="absolute right-0 top-full z-50 mt-2 w-[248px] overflow-hidden rounded-lg border border-[var(--color-hairline)] bg-[var(--color-surface)] p-4 text-center shadow-[0_18px_60px_rgb(15_23_42_/_0.18)]"
+              >
+                <div className="text-[14px] font-semibold text-[var(--color-ink)]">微信支持</div>
+                <div className="mt-3 rounded-md border border-[var(--color-hairline)] bg-white p-2">
+                  <Image
+                    src="/contact/wechat-friend-qr.png"
+                    alt="金车管微信支持二维码"
+                    width={180}
+                    height={180}
+                    sizes="180px"
+                    priority
+                    className="h-auto w-full"
+                  />
+                </div>
+              </div>
+            ) : null}
+          </div>
           <div ref={userMenuRef} className="relative">
             <button
               type="button"
               aria-haspopup="menu"
               aria-expanded={userMenuOpen}
-              onClick={() => setUserMenuOpen((open) => !open)}
+              onClick={handleUserMenuButtonClick}
               className="group inline-flex min-w-0 items-center gap-2 rounded-md px-1.5 py-1 transition-colors duration-[var(--duration-fast)] hover:bg-[var(--color-surface-muted)]"
             >
               <UserAvatar user={user} size="sm" />
@@ -569,7 +732,7 @@ function CompanyAccessBlockedState() {
         </div>
         <h1 className="text-[28px]">当前公司暂不可用</h1>
         <p className="mx-auto mt-3 max-w-xs text-[13.5px] leading-6 text-[var(--color-ink-muted)] text-balance">
-          试用已结束或公司账号已停用，请联系平台开通后继续使用。
+          当前公司服务已到期或账号已停用，请联系平台续费或开通后继续使用。
         </p>
         <p className="mt-6 text-[13px] font-medium text-[var(--color-ink)]">请微信联系平台开通。</p>
       </div>
@@ -577,7 +740,7 @@ function CompanyAccessBlockedState() {
   );
 }
 
-function TrialBanner({ daysRemaining }: { daysRemaining: number }) {
+function ServiceBanner({ daysRemaining }: { daysRemaining: number }) {
   const isEnded = daysRemaining <= 0;
   return (
     <div className="sticky top-0 z-20 border-b border-[var(--color-hairline)] bg-[var(--color-surface)]/90 backdrop-blur-md">
@@ -587,23 +750,23 @@ function TrialBanner({ daysRemaining }: { daysRemaining: number }) {
           <span className="text-[var(--color-ink)]">
             {isEnded ? (
               <>
-                <span className="font-medium">免费试用已结束</span>
-                <span className="ml-2 text-[var(--color-ink-muted)]">· 继续使用请联系开通正式套餐</span>
+                <span className="font-medium">服务已到期</span>
+                <span className="ml-2 text-[var(--color-ink-muted)]">· 继续使用请联系平台续费</span>
               </>
             ) : (
               <>
-                免费试用剩余{" "}
+                服务剩余{" "}
                 <span className="tabular-nums font-mono font-medium text-[var(--color-ink)]">
                   {daysRemaining}
                 </span>{" "}
                 天
-                <span className="ml-2 text-[var(--color-ink-muted)]">· 试用期结束后部分模块将受限</span>
+                <span className="ml-2 text-[var(--color-ink-muted)]">· 到期前请联系平台续费</span>
               </>
             )}
           </span>
         </div>
         <span className="self-start rounded-full px-3 py-1 text-[12px] font-medium text-[var(--color-accent)] md:self-auto">
-          微信联系开通
+          微信联系续费
         </span>
       </div>
     </div>

@@ -5,7 +5,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-StockInOrderStatus = Literal["草稿", "已入库", "已作废"]
+StockInOrderStatus = Literal["草稿", "待审核", "已驳回", "已入库", "已作废"]
 
 
 class StockInProductOption(BaseModel):
@@ -65,8 +65,8 @@ class StockInOrderItemOut(BaseModel):
     battery_spec: str | None = None
     sku_color: str | None = None
     quantity: int
-    unit_cost: Decimal
-    line_total: Decimal
+    unit_cost: Decimal | None = None
+    line_total: Decimal | None = None
     frame_numbers: list[str] = Field(default_factory=list)
     sort_order: int
     created_at: datetime
@@ -84,9 +84,13 @@ class StockInOrderSummaryOut(BaseModel):
     warehouse_name: str
     total_vehicle_types: int
     total_quantity: int
-    total_amount: Decimal
+    total_amount: Decimal | None = None
     confirmed_at: datetime | None = None
     voided_at: datetime | None = None
+    submitted_at: datetime | None = None
+    reviewed_at: datetime | None = None
+    reviewer_name: str | None = None
+    reject_reason: str | None = None
     created_at: datetime
     updated_at: datetime
 
@@ -111,4 +115,9 @@ class StockInStatsOut(BaseModel):
     today_confirmed_count: int
     month_confirmed_quantity: int
     draft_count: int
-    month_confirmed_amount: Decimal
+    pending_approval_count: int
+    month_confirmed_amount: Decimal | None = None
+
+
+class StockInRejectIn(BaseModel):
+    reason: str = Field(..., min_length=1, max_length=200)

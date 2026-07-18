@@ -1,4 +1,4 @@
-export type SalesExchangeOrderStatus = "草稿" | "已完成";
+export type SalesExchangeOrderStatus = "草稿" | "已完成" | "已作废";
 
 export interface SalesExchangeProductOption {
   sku_id: string;
@@ -68,6 +68,7 @@ export interface SalesExchangeOrderSummary {
   total_quantity: number;
   total_difference_amount: string;
   confirmed_at: string | null;
+  voided_at: string | null;
   created_at: string;
   updated_at: string;
 }

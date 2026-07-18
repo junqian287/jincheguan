@@ -7,11 +7,14 @@ import {
   confirmNewStockInOrder,
   createStockInDraft,
   deleteStockInDraft,
+  approveStockInOrder,
   fetchStockInMeta,
   fetchStockInVehicleOptions,
   fetchStockInOrders,
   fetchStockInStats,
   getStockInOrder,
+  rejectStockInOrder,
+  submitStockInOrder,
   updateStockInDraft,
   type StockInUpsertPayload,
 } from "@/features/procurement/stock-in/api/stock-in";
@@ -77,6 +80,7 @@ function useInvalidateStockInQueries() {
     qc.invalidateQueries({ queryKey: [STOCK_IN_DETAIL_KEY] });
     qc.invalidateQueries({ queryKey: [STOCK_IN_VEHICLE_OPTIONS_KEY] });
     qc.invalidateQueries({ queryKey: [STOCK_IN_PRODUCT_OPTIONS_KEY] });
+    qc.invalidateQueries({ queryKey: ["dashboardOverview"] });
     qc.invalidateQueries({ queryKey: [VEHICLES_KEY] });
     qc.invalidateQueries({ queryKey: [STOCK_STATS_KEY] });
   };
@@ -127,6 +131,43 @@ export function useConfirmExistingStockInOrder() {
     onSuccess: () => {
       invalidate();
       toast.success("入库已确认");
+    },
+    onError: (err: Error) => toast.error(err.message),
+  });
+}
+
+export function useSubmitStockInOrder() {
+  const invalidate = useInvalidateStockInQueries();
+  return useMutation({
+    mutationFn: (id: string) => submitStockInOrder(id),
+    onSuccess: () => {
+      invalidate();
+      toast.success("入库单已提交，等待审核");
+    },
+    onError: (err: Error) => toast.error(err.message),
+  });
+}
+
+export function useApproveStockInOrder() {
+  const invalidate = useInvalidateStockInQueries();
+  return useMutation({
+    mutationFn: ({ id, payload }: { id: string; payload: StockInUpsertPayload }) =>
+      approveStockInOrder(id, payload),
+    onSuccess: () => {
+      invalidate();
+      toast.success("入库已审核并确认");
+    },
+    onError: (err: Error) => toast.error(err.message),
+  });
+}
+
+export function useRejectStockInOrder() {
+  const invalidate = useInvalidateStockInQueries();
+  return useMutation({
+    mutationFn: ({ id, reason }: { id: string; reason: string }) => rejectStockInOrder(id, reason),
+    onSuccess: () => {
+      invalidate();
+      toast.success("入库单已驳回");
     },
     onError: (err: Error) => toast.error(err.message),
   });

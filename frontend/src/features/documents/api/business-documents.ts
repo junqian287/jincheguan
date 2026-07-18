@@ -24,7 +24,7 @@ export interface BusinessDocumentRow {
   counterparty_name: string | null;
   total_items: number;
   total_quantity: number;
-  amount: string;
+  amount: string | null;
   status: string;
   business_at: string;
   business_type?: SalesBusinessType | null;

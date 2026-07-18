@@ -1,7 +1,7 @@
 "use client";
 
-import { useEffect, useMemo, useState, type ReactNode } from "react";
-import { BadgeCheck, Loader2, Pencil, Plus, Search, Tags, Trash2, X } from "lucide-react";
+import { useEffect, useState, type ReactNode } from "react";
+import { Loader2, Pencil, Plus, Search, Tags, Trash2, X } from "lucide-react";
 import {
   useCatalogBrands,
   useCreateCatalogBrand,
@@ -33,15 +33,6 @@ export function BrandsPage() {
   const updateMutation = useUpdateCatalogBrand();
   const deleteMutation = useDeleteCatalogBrand();
 
-  const stats = useMemo(
-    () => ({
-      total: brands.length,
-      enabled: brands.filter((item) => item.status === "启用").length,
-      disabled: brands.filter((item) => item.status === "停用").length,
-    }),
-    [brands]
-  );
-
   async function handleSubmit(payload: { name: string; status: BrandStatus }) {
     if (dialog.brand) {
       await updateMutation.mutateAsync({ id: dialog.brand.id, payload });
@@ -61,27 +52,8 @@ export function BrandsPage() {
 
   return (
     <div className="flex h-full flex-col" style={{ backgroundColor: "var(--color-canvas)" }}>
-      <header
-        className="flex flex-col gap-4 px-6 pt-8 pb-6 sm:flex-row sm:items-end sm:justify-between sm:px-10 lg:px-14"
-        style={{ borderBottom: "1px solid var(--color-hairline)" }}
-      >
-        <div>
-          <h1 className="text-4xl tracking-tight">品牌管理</h1>
-        </div>
-        <button onClick={() => setDialog({ open: true, brand: null })} className="btn-ink">
-          <Plus size={14} />
-          新建品牌
-        </button>
-      </header>
-
-      <div className="flex-1 overflow-auto px-6 py-8 sm:px-10 lg:px-14">
+      <div className="flex-1 overflow-auto px-6 py-5 sm:px-10 sm:py-6 lg:px-14">
         <div className="space-y-6">
-          <section className="grid gap-4 md:grid-cols-3">
-            <StatCard icon={<Tags size={16} />} label="品牌总数" value={String(stats.total)} />
-            <StatCard icon={<BadgeCheck size={16} />} label="启用品牌" value={String(stats.enabled)} tone="success" />
-            <StatCard icon={<Tags size={16} />} label="停用品牌" value={String(stats.disabled)} tone="muted" />
-          </section>
-
           <section className="card-flat p-5">
             <div className="flex flex-col gap-3 sm:flex-row sm:items-end">
               <div className="flex flex-1 flex-col gap-1.5">
@@ -111,6 +83,10 @@ export function BrandsPage() {
               </div>
               <button onClick={() => setSearch(searchInput.trim())} className="btn-ink">
                 查询
+              </button>
+              <button onClick={() => setDialog({ open: true, brand: null })} className="btn-ink">
+                <Plus size={14} />
+                新建品牌
               </button>
             </div>
           </section>
@@ -334,42 +310,6 @@ function BrandDialog({
               保存品牌
             </button>
           </div>
-        </div>
-      </div>
-    </div>
-  );
-}
-
-function StatCard({
-  icon,
-  label,
-  value,
-  tone = "accent",
-}: {
-  icon: ReactNode;
-  label: string;
-  value: string;
-  tone?: "accent" | "success" | "muted";
-}) {
-  const color = tone === "success" ? "var(--color-success)" : tone === "muted" ? "var(--color-ink-muted)" : "var(--color-accent)";
-  return (
-    <div className="card-flat p-5">
-      <div className="flex items-center gap-3">
-        <span
-          className="flex h-9 w-9 items-center justify-center"
-          style={{
-            borderRadius: "var(--radius-md)",
-            backgroundColor: "var(--color-surface-muted)",
-            color,
-          }}
-        >
-          {icon}
-        </span>
-        <div>
-          <p className="label-caps">{label}</p>
-          <p className="mt-1 font-mono text-[22px] tabular-nums" style={{ color: "var(--color-ink)" }}>
-            {value}
-          </p>
         </div>
       </div>
     </div>

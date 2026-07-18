@@ -13,6 +13,7 @@ import {
   fetchPurchaseReturnStats,
   getPurchaseReturnOrder,
   updatePurchaseReturnDraft,
+  voidPurchaseReturnOrder,
   type PurchaseReturnUpsertPayload,
 } from "@/features/procurement/purchase-return/api/purchase-return";
 import type { PurchaseReturnFilters } from "@/features/procurement/purchase-return/types/purchase-return";
@@ -24,25 +25,28 @@ export const PURCHASE_RETURN_DETAIL_KEY = "purchaseReturnDetail";
 export const PURCHASE_RETURN_VEHICLE_OPTIONS_KEY = "purchaseReturnVehicleOptions";
 export const PURCHASE_RETURN_PRODUCT_OPTIONS_KEY = "purchaseReturnProductOptions";
 
-export function usePurchaseReturnOrders(filters: Partial<PurchaseReturnFilters>) {
+export function usePurchaseReturnOrders(filters: Partial<PurchaseReturnFilters>, enabled = true) {
   return useQuery({
     queryKey: [PURCHASE_RETURN_ORDERS_KEY, filters],
     queryFn: () => fetchPurchaseReturnOrders(filters),
+    enabled,
   });
 }
 
-export function usePurchaseReturnStats() {
+export function usePurchaseReturnStats(enabled = true) {
   return useQuery({
     queryKey: [PURCHASE_RETURN_STATS_KEY],
     queryFn: fetchPurchaseReturnStats,
+    enabled,
     staleTime: 15_000,
   });
 }
 
-export function usePurchaseReturnMeta() {
+export function usePurchaseReturnMeta(enabled = true) {
   return useQuery({
     queryKey: [PURCHASE_RETURN_META_KEY],
     queryFn: fetchPurchaseReturnMeta,
+    enabled,
     staleTime: 30_000,
   });
 }
@@ -56,11 +60,11 @@ export function usePurchaseReturnVehicleOptions(search: string, enabled = true) 
   });
 }
 
-export function usePurchaseReturnOrder(id: string | null) {
+export function usePurchaseReturnOrder(id: string | null, enabled = true) {
   return useQuery({
     queryKey: [PURCHASE_RETURN_DETAIL_KEY, id],
     queryFn: () => getPurchaseReturnOrder(id as string),
-    enabled: Boolean(id),
+    enabled: enabled && Boolean(id),
   });
 }
 
@@ -135,6 +139,18 @@ export function useDeletePurchaseReturnDraft() {
     onSuccess: () => {
       invalidate();
       toast.success("采购退货草稿已删除");
+    },
+    onError: (err: Error) => toast.error(err.message),
+  });
+}
+
+export function useVoidPurchaseReturnOrder() {
+  const invalidate = useInvalidatePurchaseReturnQueries();
+  return useMutation({
+    mutationFn: voidPurchaseReturnOrder,
+    onSuccess: () => {
+      invalidate();
+      toast.success("采购退货已作废");
     },
     onError: (err: Error) => toast.error(err.message),
   });

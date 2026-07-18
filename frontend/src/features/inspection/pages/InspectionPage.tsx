@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { CalendarClock, ClipboardCheck, Loader2, Search } from "lucide-react";
+import { CalendarClock, Loader2, Search } from "lucide-react";
 import { InspectionTaskDialog } from "@/features/inspection/components/InspectionTaskDialog";
 import { fetchCounterparties } from "@/features/partners/api/counterparties";
 import {
@@ -174,22 +174,7 @@ export default function InspectionPage() {
 
   return (
     <div className="flex h-full flex-col" style={{ backgroundColor: "var(--color-canvas)" }}>
-      <header
-        className="flex flex-col gap-4 px-6 pt-8 pb-6 sm:flex-row sm:items-end sm:justify-between sm:px-10 lg:px-14"
-        style={{ borderBottom: "1px solid var(--color-hairline)" }}
-      >
-        <div className="flex items-start gap-3">
-          <ClipboardCheck className="mt-1 h-8 w-8" style={{ color: "var(--color-ink-muted)" }} />
-          <div>
-            <h1 className="text-4xl tracking-tight">验车与上牌</h1>
-            <p className="mt-1 text-[13px]" style={{ color: "var(--color-ink-muted)" }}>
-              待安排车辆来自销售出库且勾选了代办验车；上牌流程在验车通过后可继续。
-            </p>
-          </div>
-        </div>
-      </header>
-
-      <div className="border-b px-6 sm:px-10 lg:px-14" style={{ borderColor: "var(--color-hairline)" }}>
+      <div className="border-b px-6 pt-4 sm:px-10 lg:px-14" style={{ borderColor: "var(--color-hairline)" }}>
         <nav className="flex gap-1">
           {(
             [
@@ -215,7 +200,7 @@ export default function InspectionPage() {
         </nav>
       </div>
 
-      <div className="flex-1 overflow-auto px-6 py-8 sm:px-10 lg:px-14">
+      <div className="flex-1 overflow-auto px-6 py-5 sm:px-10 sm:py-6 lg:px-14">
         {tab === "pending" ? (
           <section className="space-y-4">
             <div className="flex flex-wrap items-end gap-3">

@@ -3,6 +3,13 @@ export type DashboardTone = "slate" | "blue" | "amber" | "red" | "green";
 export interface DashboardHero {
   current_period_start: string;
   current_period_end: string;
+  today_sales_amount: string;
+  yesterday_sales_amount: string;
+  today_sales_change_rate: number | null;
+  today_income: string;
+  today_expense: string;
+  today_net: string;
+  yesterday_net: string;
   month_income: string;
   month_expense: string;
   month_net: string;
@@ -62,6 +69,13 @@ export interface DashboardTrendPoint {
   net: string;
 }
 
+export interface DashboardSalesTrendPoint {
+  label: string;
+  period_start: string;
+  period_end: string;
+  sold_quantity: number;
+}
+
 export interface DashboardOverview {
   generated_at: string;
   hero: DashboardHero;
@@ -71,4 +85,7 @@ export interface DashboardOverview {
   recent_documents: DashboardRecentDocument[];
   monthly_trend: DashboardTrendPoint[];
   weekly_trend: DashboardTrendPoint[];
+  sales_monthly_trend: DashboardSalesTrendPoint[];
+  sales_weekly_trend: DashboardSalesTrendPoint[];
+  sales_week_period_label: string;
 }

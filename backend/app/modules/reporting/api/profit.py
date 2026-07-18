@@ -4,7 +4,7 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.modules.identity.application.auth_service import ManageFinanceDep
+from app.modules.identity.application.auth_service import ViewProfitDep
 from app.modules.reporting.application.profit_report_service import ProfitReportService
 from app.modules.reporting.contracts.profit import ProfitLineListResponse, ProfitSummaryOut
 from app.shared.db.database import get_db
@@ -15,7 +15,7 @@ router = APIRouter(prefix="/profit", tags=["profit"])
 DbDep = Annotated[AsyncSession, Depends(get_db)]
 
 
-def get_service(db: DbDep, current_user: ManageFinanceDep) -> ProfitReportService:
+def get_service(db: DbDep, current_user: ViewProfitDep) -> ProfitReportService:
     return ProfitReportService(db, current_user)
 
 

@@ -1,6 +1,6 @@
 import pytest
 
-from .test_stock_out import confirm_stock_in, create_account, create_vehicle_with_sku, self_plate_inputs
+from .test_stock_out import confirm_stock_in, create_account, create_battery_product, create_vehicle_with_sku, self_plate_inputs
 
 
 @pytest.mark.asyncio
@@ -104,6 +104,63 @@ async def test_confirm_sales_return_order_increases_stock(client):
     assert finance_record["entry_type"] == "支出"
     assert finance_record["reference_amount"] == "7960.00"
     assert finance_record["unsettled_amount"] == "7960.00"
+
+
+@pytest.mark.asyncio
+async def test_sales_return_quantity_only_product_uses_source_quantity(client):
+    product = await create_battery_product(client)
+    account = await create_account(client, name="销售退货测试账户-电池")
+    sku_id = product["skus"][0]["id"]
+    stock_in_res = await client.post(
+        "/api/v1/stock-in-orders/confirm",
+        json={
+            "inbound_at": "2026-04-11T09:00:00Z",
+            "supplier_name": "天能",
+            "handler_name": "陈学文",
+            "items": [{"sku_id": sku_id, "quantity": 5, "unit_cost": 520, "frame_numbers": []}],
+        },
+    )
+    assert stock_in_res.status_code == 201
+    outbound_res = await client.post(
+        "/api/v1/stock-out-orders/confirm",
+        json={
+            "outbound_type": "零售",
+            "outbound_at": "2026-04-12T10:00:00Z",
+            "customer_name": "电池客户",
+            "account_id": account["id"],
+            "handler_name": "陈学文",
+            "items": [{"sku_id": sku_id, "quantity": 3, "unit_price": 680, "frame_numbers": []}],
+        },
+    )
+    assert outbound_res.status_code == 201
+    source_order = outbound_res.json()
+
+    confirm_res = await client.post(
+        "/api/v1/sales-return-orders/confirm",
+        json={
+            "return_at": "2026-04-12T11:00:00Z",
+            "source_stock_out_order_id": source_order["id"],
+            "source_stock_out_order_no": source_order["order_no"],
+            "customer_name": "电池客户",
+            "handler_name": "陈学文",
+            "items": [{"sku_id": sku_id, "quantity": 2, "unit_price": 680, "frame_numbers": []}],
+        },
+    )
+    assert confirm_res.status_code == 201
+
+    exceed_res = await client.post(
+        "/api/v1/sales-return-orders/confirm",
+        json={
+            "return_at": "2026-04-12T12:00:00Z",
+            "source_stock_out_order_id": source_order["id"],
+            "source_stock_out_order_no": source_order["order_no"],
+            "customer_name": "电池客户",
+            "handler_name": "陈学文",
+            "items": [{"sku_id": sku_id, "quantity": 2, "unit_price": 680, "frame_numbers": []}],
+        },
+    )
+    assert exceed_res.status_code == 400
+    assert "超过来源单可退数量" in exceed_res.json()["detail"]
 
 
 @pytest.mark.asyncio
@@ -339,3 +396,176 @@ async def test_sales_return_returnable_orders_can_be_filtered_by_business_type(c
     )
     assert wholesale_res.status_code == 200
     assert [item["order_no"] for item in wholesale_res.json()] == [wholesale_order_res.json()["order_no"]]
+
+
+@pytest.mark.asyncio
+async def test_sales_return_can_use_sales_exchange_as_source(client):
+    source_vehicle = await create_vehicle_with_sku(client)
+    replacement_vehicle = await create_vehicle_with_sku(client)
+    account = await create_account(client, name="换后退货账户")
+    source_sku_id = source_vehicle["skus"][0]["id"]
+    replacement_sku_id = replacement_vehicle["skus"][0]["id"]
+    sold_frame = ["L6TSRCHAIN0000001"]
+    replacement_frame = ["L6TSRCHAIN0000002"]
+    await confirm_stock_in(client, source_sku_id, sold_frame)
+    await confirm_stock_in(client, replacement_sku_id, replacement_frame)
+
+    stock_out_res = await client.post(
+        "/api/v1/stock-out-orders/confirm",
+        json={
+            "outbound_type": "零售",
+            "outbound_at": "2026-04-12T09:00:00Z",
+            "customer_name": "王亿",
+            "account_id": account["id"],
+            "handler_name": "陈学文",
+            "items": [
+                {
+                    "sku_id": source_sku_id,
+                    "quantity": 1,
+                    "unit_price": 4399,
+                    "frame_numbers": sold_frame,
+                    "vehicle_unit_inputs": self_plate_inputs(sold_frame),
+                }
+            ],
+        },
+    )
+    assert stock_out_res.status_code == 201
+    stock_out = stock_out_res.json()
+
+    exchange_res = await client.post(
+        "/api/v1/sales-exchange-orders/confirm",
+        json={
+            "exchange_at": "2026-04-12T11:00:00Z",
+            "source_stock_out_order_id": stock_out["id"],
+            "source_stock_out_order_no": stock_out["order_no"],
+            "customer_name": "王亿",
+            "handler_name": "陈学文",
+            "items": [
+                {
+                    "from_sku_id": source_sku_id,
+                    "to_sku_id": replacement_sku_id,
+                    "quantity": 1,
+                    "frame_numbers": sold_frame,
+                    "to_frame_numbers": replacement_frame,
+                    "difference_amount": 0,
+                }
+            ],
+        },
+    )
+    assert exchange_res.status_code == 201
+    exchange = exchange_res.json()
+
+    exchanged_detail_res = await client.get(f"/api/v1/stock-out-orders/{stock_out['id']}")
+    assert exchanged_detail_res.status_code == 200
+    exchanged_frame_status = exchanged_detail_res.json()["items"][0]["frame_after_sales"][0]
+    assert exchanged_frame_status["frame_number"] == sold_frame[0]
+    assert exchanged_frame_status["status"] == "已换"
+    assert exchanged_frame_status["sales_exchange_order_no"] == exchange["order_no"]
+    assert exchanged_frame_status["replacement_frame_number"] == replacement_frame[0]
+
+    return_res = await client.post(
+        "/api/v1/sales-return-orders/confirm",
+        json={
+            "return_at": "2026-04-13T09:00:00Z",
+            "source_order_type": "sales_exchange",
+            "source_order_id": exchange["id"],
+            "source_order_no": exchange["order_no"],
+            "customer_name": "王亿",
+            "handler_name": "陈学文",
+            "items": [
+                {
+                    "sku_id": replacement_sku_id,
+                    "quantity": 1,
+                    "unit_price": 4399,
+                    "frame_numbers": replacement_frame,
+                }
+            ],
+        },
+    )
+    assert return_res.status_code == 201
+    body = return_res.json()
+    assert body["status"] == "已退货"
+    assert body["source_order_type"] == "sales_exchange"
+    assert body["source_order_no"] == exchange["order_no"]
+    assert body["source_stock_out_order_no"] == stock_out["order_no"]
+
+    vehicles_res = await client.get("/api/v1/vehicles")
+    replacement_after = next(item for item in vehicles_res.json()["items"] if item["id"] == replacement_vehicle["id"])
+    assert replacement_after["skus"][0]["stock"] == 1
+
+    returned_detail_res = await client.get(f"/api/v1/stock-out-orders/{stock_out['id']}")
+    assert returned_detail_res.status_code == 200
+    returned_frame_status = returned_detail_res.json()["items"][0]["frame_after_sales"][0]
+    assert returned_frame_status["frame_number"] == sold_frame[0]
+    assert returned_frame_status["status"] == "换后已退"
+    assert returned_frame_status["sales_exchange_order_no"] == exchange["order_no"]
+    assert returned_frame_status["sales_return_order_no"] == body["order_no"]
+
+
+@pytest.mark.asyncio
+async def test_void_confirmed_sales_return_reverses_inventory_and_finance(client):
+    vehicle = await create_vehicle_with_sku(client)
+    account = await create_account(client, name="销售退货作废账户")
+    sku_id = vehicle["skus"][0]["id"]
+    frame_numbers = ["L6TSRVOID00000001"]
+    await confirm_stock_in(client, sku_id, frame_numbers)
+
+    stock_out_res = await client.post(
+        "/api/v1/stock-out-orders/confirm",
+        json={
+            "outbound_type": "零售",
+            "outbound_at": "2026-04-12T09:00:00Z",
+            "customer_name": "王亿",
+            "account_id": account["id"],
+            "handler_name": "陈学文",
+            "items": [
+                {
+                    "sku_id": sku_id,
+                    "quantity": 1,
+                    "unit_price": 4399,
+                    "frame_numbers": frame_numbers,
+                    "vehicle_unit_inputs": self_plate_inputs(frame_numbers),
+                }
+            ],
+        },
+    )
+    assert stock_out_res.status_code == 201
+    stock_out = stock_out_res.json()
+
+    return_res = await client.post(
+        "/api/v1/sales-return-orders/confirm",
+        json={
+            "return_at": "2026-04-13T09:00:00Z",
+            "source_stock_out_order_id": stock_out["id"],
+            "source_stock_out_order_no": stock_out["order_no"],
+            "customer_name": "王亿",
+            "handler_name": "陈学文",
+            "items": [{"sku_id": sku_id, "quantity": 1, "unit_price": 4399, "frame_numbers": frame_numbers}],
+        },
+    )
+    assert return_res.status_code == 201
+    order = return_res.json()
+
+    finance_res = await client.get("/api/v1/financial-records")
+    source_record = next(item for item in finance_res.json()["items"] if item["related_order_no"] == order["order_no"])
+    pay_res = await client.post(
+        f"/api/v1/financial-records/{source_record['id']}/pay",
+        json={"amount": 4399, "payment_method": "现金"},
+    )
+    assert pay_res.status_code == 200
+
+    void_res = await client.post(f"/api/v1/sales-return-orders/{order['id']}/void")
+    assert void_res.status_code == 200
+    assert void_res.json()["status"] == "已作废"
+
+    stock_out_detail_res = await client.get(f"/api/v1/stock-out-orders/{stock_out['id']}")
+    assert stock_out_detail_res.status_code == 200
+    assert stock_out_detail_res.json()["special_status"] == "无"
+
+    finance_after_res = await client.get("/api/v1/financial-records")
+    records = finance_after_res.json()["items"]
+    original = next(item for item in records if item["id"] == source_record["id"])
+    reversal = next(item for item in records if item["reversal_of_record_id"] == source_record["id"])
+    assert original["reversal_status"] == "已冲销"
+    assert reversal["entry_type"] == "收入"
+    assert reversal["reference_amount"] == "4399.00"

@@ -42,25 +42,28 @@ export {
   STOCK_OUT_VEHICLE_OPTIONS_KEY,
 };
 
-export function useStockOutOrders(filters: Partial<StockOutFilters>) {
+export function useStockOutOrders(filters: Partial<StockOutFilters>, enabled = true) {
   return useQuery({
     queryKey: [STOCK_OUT_ORDERS_KEY, filters],
     queryFn: () => fetchStockOutOrders(filters),
+    enabled,
   });
 }
 
-export function useStockOutStats(businessType?: SalesBusinessType) {
+export function useStockOutStats(businessType?: SalesBusinessType, enabled = true) {
   return useQuery({
     queryKey: [STOCK_OUT_STATS_KEY, businessType ?? "all"],
     queryFn: () => fetchStockOutStats(businessType),
+    enabled,
     staleTime: 15_000,
   });
 }
 
-export function useStockOutMeta(businessType?: SalesBusinessType) {
+export function useStockOutMeta(businessType?: SalesBusinessType, enabled = true) {
   return useQuery({
     queryKey: [STOCK_OUT_META_KEY, businessType ?? "all"],
     queryFn: () => fetchStockOutMeta(businessType),
+    enabled,
     staleTime: 30_000,
   });
 }
@@ -74,11 +77,11 @@ export function useStockOutVehicleOptions(search: string, enabled = true) {
   });
 }
 
-export function useStockOutOrder(id: string | null) {
+export function useStockOutOrder(id: string | null, enabled = true) {
   return useQuery({
     queryKey: [STOCK_OUT_DETAIL_KEY, id],
     queryFn: () => getStockOutOrder(id as string),
-    enabled: Boolean(id),
+    enabled: enabled && Boolean(id),
   });
 }
 

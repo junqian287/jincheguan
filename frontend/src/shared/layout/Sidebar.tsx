@@ -10,7 +10,6 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { useAuth } from "@/shared/auth";
-import { useNavigationItems } from "@/shared/layout/hooks/useNavigation";
 import {
   canAccessNavKey,
   canAccessPath,
@@ -20,6 +19,10 @@ import {
   NAV_GROUP_BY_KEY,
   NAV_ITEM_MAP,
 } from "@/shared/layout/navigationConfig";
+import {
+  getActiveNavigationHref,
+  isNavigationHrefActive,
+} from "@/shared/layout/sidebarActivePath";
 import { cn } from "@/shared/lib/utils";
 
 interface SidebarChildItem {
@@ -58,14 +61,11 @@ export function Sidebar({
 }) {
   const pathname = usePathname();
   const { user } = useAuth();
-  const { data: navigationItems } = useNavigationItems();
   const sidebarRef = useRef<HTMLElement | null>(null);
   const [openGroupKeys, setOpenGroupKeys] = useState<string[]>([]);
   const [flyout, setFlyout] = useState<SidebarFlyoutState | null>(null);
 
-  const orderedKeys: string[] = ensureRequiredNavKeys(
-    navigationItems?.map((item) => item.key) ?? [...DEFAULT_NAV_KEYS]
-  );
+  const orderedKeys: string[] = [...DEFAULT_NAV_KEYS];
   const normalizedOrderedKeys = orderedKeys
     .filter((key) => key !== "assistant")
     .filter((key) => key !== "wholesale")
@@ -88,12 +88,16 @@ export function Sidebar({
     .filter((item): item is NonNullable<typeof item> => item != null);
 
   function isPathActive(href: string) {
-    return pathname === href || pathname.startsWith(`${href}/`);
+    return isNavigationHrefActive(pathname, href);
+  }
+
+  function getActiveChildHref(children: readonly SidebarChildItem[]) {
+    return getActiveNavigationHref(pathname, children.map((item) => item.href));
   }
 
   function getGroupActive(group: (typeof navItems)[number]) {
     if (!("children" in group)) return false;
-    return group.children.some((item) => isPathActive(item.href));
+    return getActiveChildHref(group.children) != null;
   }
 
   const activeGroup = navItems.find((item) => "children" in item && getGroupActive(item));
@@ -247,6 +251,7 @@ export function Sidebar({
               );
             }
 
+            const activeChildHref = getActiveChildHref(item.children);
             return (
               <div key={item.key} className="space-y-px">
                 <button
@@ -267,7 +272,7 @@ export function Sidebar({
                 {expanded ? (
                   <div className="ml-[18px] mt-1 space-y-px border-l border-[color:var(--color-sidebar-hairline)] pl-2.5">
                     {item.children.map(({ href, label, icon: ChildIcon }) => {
-                      const childActive = isPathActive(href);
+                      const childActive = activeChildHref === href;
                       return (
                         <Link
                           key={href}
@@ -317,7 +322,7 @@ export function Sidebar({
         <SidebarFlyoutMenu
           group={activeFlyoutGroup}
           top={flyout?.top ?? 12}
-          isPathActive={isPathActive}
+          activeHref={getActiveChildHref(activeFlyoutGroup.children)}
           onNavigate={() => {
             setFlyout(null);
             onNavigate?.();
@@ -349,10 +354,6 @@ export function Sidebar({
   );
 }
 
-function ensureRequiredNavKeys(keys: string[]): string[] {
-  return keys;
-}
-
 function ensureDashboardNavKey(keys: string[]): string[] {
   if (keys.includes("dashboard")) return keys;
   return ["dashboard", ...keys];
@@ -361,12 +362,12 @@ function ensureDashboardNavKey(keys: string[]): string[] {
 function SidebarFlyoutMenu({
   group,
   top,
-  isPathActive,
+  activeHref,
   onNavigate,
 }: {
   group: SidebarGroupItem;
   top: number;
-  isPathActive: (href: string) => boolean;
+  activeHref: string | null;
   onNavigate?: () => void;
 }) {
   return (
@@ -377,7 +378,7 @@ function SidebarFlyoutMenu({
       <div className="rounded-md border border-[var(--color-hairline)] bg-[var(--color-surface)] p-2 text-[var(--color-ink)] shadow-[0_18px_42px_-24px_rgba(12,13,16,0.35),0_8px_20px_-16px_rgba(12,13,16,0.22)]">
         <div className="space-y-1">
           {group.children.map(({ href, label, icon: ChildIcon }) => {
-            const active = isPathActive(href);
+            const active = activeHref === href;
             return (
               <Link
                 key={href}

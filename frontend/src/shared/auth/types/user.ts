@@ -6,19 +6,23 @@ export type PermissionCode =
   | "inventory.manage"
   | "counterparties.manage"
   | "purchase.manage"
+  | "purchase.submit"
+  | "purchase.approve"
   | "sales.manage"
   | "finance.manage"
   | "accounts.manage"
-  | "inspection.manage";
+  | "inspection.manage"
+  | "cost.view"
+  | "profit.view";
 
 export type UserRole = "超级管理员" | "店长" | "销售" | "财务" | "仓管";
 export type UserStatus = "启用" | "停用";
-export type CompanyAccessStatus = "试用" | "正式" | "停用";
+export type CompanyAccessStatus = "正式" | "停用";
 
 export interface CompanyAccessSummary {
   status: CompanyAccessStatus;
-  trial_started_at: string | null;
-  trial_ends_at: string | null;
+  service_started_at: string | null;
+  service_expires_at: string | null;
   activated_at: string | null;
   suspended_at: string | null;
   note: string | null;
@@ -40,8 +44,6 @@ export interface User {
   company_access: CompanyAccessSummary | null;
   avatar_url: string | null;
   last_login_at: string | null;
-  trial_started_at: string | null;
-  trial_ends_at: string | null;
   created_at: string;
   updated_at: string;
 }

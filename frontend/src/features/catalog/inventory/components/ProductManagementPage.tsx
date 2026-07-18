@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { ArrowUpDown, Plus, AlertTriangle, Loader2 } from "lucide-react";
 import { BrandTabs } from "@/features/catalog/inventory/components/BrandTabs";
 import { FilterBar, SearchBar } from "@/features/catalog/inventory/components/FilterBar";
@@ -22,7 +23,6 @@ import { usePersistentPageState } from "@/shared/layout/hooks/usePersistentPageS
 
 interface ProductManagementPageProps {
   productType: ProductType;
-  title: string;
   addButtonLabel: string;
   showVehicleTypeOrder?: boolean;
 }
@@ -50,10 +50,13 @@ function buildDefaultFilters(productType: ProductType): Omit<VehicleFilters, "st
 
 export function ProductManagementPage({
   productType,
-  title,
   addButtonLabel,
   showVehicleTypeOrder = false,
 }: ProductManagementPageProps) {
+  const router = useRouter();
+  const pathname = usePathname();
+  const searchParams = useSearchParams();
+  const requestedAction = searchParams.get("action");
   const defaultFilters = useMemo(() => buildDefaultFilters(productType), [productType]);
   const stateKey = `product-management.${productType}`;
   const [activeBrand, setActiveBrand] = usePersistentPageState(`${stateKey}.activeBrand`, "全部");
@@ -66,6 +69,7 @@ export function ProductManagementPage({
   const [editingVehicle, setEditingVehicle] = useState<Vehicle | null>(null);
   const [deletingVehicle, setDeletingVehicle] = useState<Vehicle | null>(null);
   const [orderDialogOpen, setOrderDialogOpen] = useState(false);
+  const handledActionRef = useRef<string | null>(null);
 
   const deleteMutation = useDeleteVehicle();
   const { data: brandsData = [] } = useBrands(productType);
@@ -108,6 +112,18 @@ export function ProductManagementPage({
   const orderedVehicleTypes = vehicleTypeOrders.length > 0
     ? vehicleTypeOrders.map((item) => item.key)
     : VEHICLE_TYPES;
+
+  useEffect(() => {
+    if (requestedAction !== "new") {
+      handledActionRef.current = null;
+      return;
+    }
+    if (handledActionRef.current === "new") return;
+    handledActionRef.current = "new";
+    setEditingVehicle(null);
+    setDrawerOpen(true);
+    router.replace(pathname, { scroll: false });
+  }, [pathname, requestedAction, router]);
 
   function handleReset() {
     setFilters(buildDefaultFilters(productType));
@@ -160,48 +176,35 @@ export function ProductManagementPage({
 
   return (
     <div className="flex h-full flex-col" style={{ backgroundColor: "var(--color-canvas)" }}>
-      <header
-        className="flex flex-col gap-4 px-6 pt-8 pb-6 sm:flex-row sm:items-end sm:justify-between sm:px-10 lg:px-14"
-        style={{ borderBottom: "1px solid var(--color-hairline)" }}
-      >
-        <div>
-          <h1 className="text-4xl tracking-tight">{title}</h1>
-        </div>
-        <div className="flex flex-shrink-0 flex-wrap items-center gap-2">
-          {showVehicleTypeOrder ? (
-            <button onClick={() => setOrderDialogOpen(true)} className="btn-outline">
-              <ArrowUpDown size={14} />
-              整车分类排序
-            </button>
-          ) : null}
-          <button onClick={handleAddNew} className="btn-ink">
-            <Plus size={14} />
-            {addButtonLabel}
-          </button>
-        </div>
-      </header>
-
       <div className="flex-1 overflow-auto">
-        <div className="space-y-6 px-6 py-8 sm:px-10 lg:px-14">
-          <section className="card-flat space-y-5 px-6 py-5">
-            <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
-              <div className="min-w-0 flex-1">
-                <p className="label-caps mb-2.5">品牌筛选</p>
+        <div className="space-y-6 px-6 py-5 sm:px-10 sm:py-6 lg:px-14">
+          <section aria-label="商品筛选工具栏" className="card-flat px-5 py-4 sm:px-6">
+            <div className="flex flex-col gap-4 xl:flex-row xl:items-end xl:justify-between">
+              <div className="flex min-w-0 flex-1 flex-col gap-3 lg:flex-row lg:flex-wrap lg:items-end">
                 <BrandTabs brands={brandsData} active={activeBrand} onChange={setActiveBrand} />
+                <FilterBar
+                  filters={productFilters}
+                  onChange={(partial) => setFilters((prev) => ({ ...prev, ...partial }))}
+                  onReset={handleReset}
+                  vehicleTypes={orderedVehicleTypes}
+                  hideProductTypeFilter
+                />
               </div>
-              <div className="w-full lg:w-auto lg:flex-shrink-0">
+              <div className="flex w-full flex-col gap-3 sm:flex-row sm:items-end sm:justify-between xl:w-auto xl:flex-shrink-0 xl:justify-end">
                 <SearchBar value={searchInput} onChange={setSearchInput} onSearch={handleSearch} />
+                <div className="flex flex-wrap items-center gap-2 lg:justify-end">
+                  {showVehicleTypeOrder ? (
+                    <button onClick={() => setOrderDialogOpen(true)} className="btn-outline">
+                      <ArrowUpDown size={14} />
+                      车型分类排序
+                    </button>
+                  ) : null}
+                  <button onClick={handleAddNew} className="btn-ink">
+                    <Plus size={14} />
+                    {addButtonLabel}
+                  </button>
+                </div>
               </div>
-            </div>
-
-            <div className="pt-5" style={{ borderTop: "1px solid var(--color-hairline)" }}>
-              <FilterBar
-                filters={productFilters}
-                onChange={(partial) => setFilters((prev) => ({ ...prev, ...partial }))}
-                onReset={handleReset}
-                vehicleTypes={orderedVehicleTypes}
-                hideProductTypeFilter
-              />
             </div>
           </section>
 

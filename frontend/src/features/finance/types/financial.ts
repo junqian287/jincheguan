@@ -2,6 +2,7 @@ import type { CounterpartyRole } from "@/features/partners/types/counterparty";
 
 export type FinancialEntryType = "收入" | "支出";
 export type FinancialRecordStatus = "已结清" | "未结清";
+export type FinancialReversalStatus = "正常" | "已冲销" | "冲销记录";
 export type RelatedOrderType =
   | "无"
   | "入库单"
@@ -45,9 +46,9 @@ export interface FinancialRelatedOrderDetailItem {
   battery_spec: string | null;
   sku_color: string | null;
   quantity: number;
-  unit_amount: string;
+  unit_amount: string | null;
   unit_amount_label: string;
-  line_total: string;
+  line_total: string | null;
   frame_numbers: string[];
   remark: string | null;
 }
@@ -66,7 +67,7 @@ export interface FinancialRelatedOrderDetail {
   outbound_type: string | null;
   total_vehicle_types: number;
   total_quantity: number;
-  total_amount: string;
+  total_amount: string | null;
   remark: string | null;
   attachment_count: number;
   items: FinancialRelatedOrderDetailItem[];
@@ -98,6 +99,10 @@ export interface FinancialRecord {
   related_order_type: RelatedOrderType;
   related_order_id: string | null;
   related_order_no: string | null;
+  reversal_status: FinancialReversalStatus;
+  reversal_of_record_id: string | null;
+  reversed_by_record_id: string | null;
+  reversed_at: string | null;
   unsettled_amount: string;
   remark: string | null;
   attachments: FinancialAttachment[];
@@ -141,6 +146,10 @@ export interface FinancialStatementItem {
   payment_method: string | null;
   related_order_type: RelatedOrderType;
   related_order_no: string | null;
+  reversal_status: FinancialReversalStatus;
+  reversal_of_record_id: string | null;
+  reversed_by_record_id: string | null;
+  reversed_at: string | null;
   remark: string | null;
   attachment_count: number;
 }

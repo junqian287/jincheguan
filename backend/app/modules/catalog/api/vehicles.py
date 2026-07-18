@@ -11,6 +11,7 @@ from app.modules.catalog.contracts.vehicle import (
     VehicleListResponse,
     VehicleOut,
     VehicleSkuStocktakeInput,
+    VehicleUnitLookupOut,
     VehicleUnitTransferInput,
     VehicleUnitsOut,
     VehicleTypeOrderItem,
@@ -23,7 +24,8 @@ from app.modules.catalog.application.vehicle_service import (
     StockFilter,
     VehicleService,
 )
-from app.modules.identity.application.auth_service import ManageInventoryDep
+from app.modules.identity.application.auth_service import ManageInventoryDep, require_any_permission
+from app.modules.identity.domain.user import User
 
 router = APIRouter(prefix="/vehicles", tags=["vehicles"])
 
@@ -35,6 +37,26 @@ def get_service(db: DbDep, current_user: ManageInventoryDep) -> VehicleService:
 
 
 ServiceDep = Annotated[VehicleService, Depends(get_service)]
+FrameLookupUserDep = Annotated[
+    User,
+    Depends(
+        require_any_permission(
+            "inventory.manage",
+            "sales.manage",
+            "purchase.manage",
+            "purchase.submit",
+            "purchase.approve",
+            "inspection.manage",
+        )
+    ),
+]
+
+
+def get_frame_lookup_service(db: DbDep, current_user: FrameLookupUserDep) -> VehicleService:
+    return VehicleService(db, current_user)
+
+
+FrameLookupServiceDep = Annotated[VehicleService, Depends(get_frame_lookup_service)]
 
 
 @router.get("", response_model=VehicleListResponse)
@@ -79,6 +101,14 @@ async def list_brands(
 @router.get("/type-orders", response_model=list[VehicleTypeOrderItem])
 async def list_vehicle_type_orders(service: ServiceDep) -> list[VehicleTypeOrderItem]:
     return await service.list_vehicle_type_orders()
+
+
+@router.get("/units/by-frame", response_model=VehicleUnitLookupOut)
+async def get_vehicle_unit_by_frame_number(
+    service: FrameLookupServiceDep,
+    frame_number: str = Query(..., min_length=1, description="车架号"),
+) -> VehicleUnitLookupOut:
+    return await service.get_vehicle_unit_by_frame_number(frame_number)
 
 
 @router.get("/{vehicle_id}/units", response_model=VehicleUnitsOut)

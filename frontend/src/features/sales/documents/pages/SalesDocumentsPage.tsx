@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useSearchParams } from "next/navigation";
-import { ArchiveX, Boxes, CalendarRange, FileDown, FileText, Loader2, Search, Trash2 } from "lucide-react";
+import { FileDown, Loader2, Search, Trash2 } from "lucide-react";
 import { SalesExchangeOrderDialog, type SalesExchangeDialogPayload } from "@/features/sales/sales-exchange/components";
 import { SalesReturnOrderDialog, type SalesReturnDialogPayload } from "@/features/sales/sales-return/components";
 import {
@@ -16,7 +16,6 @@ import {
   useDeleteStockOutDraft,
   useStockOutMeta,
   useStockOutOrder,
-  useStockOutStats,
   useUpdateStockOutDraft,
 } from "@/features/sales/stock-out";
 import {
@@ -43,8 +42,8 @@ import {
   useDeleteSalesExchangeDraft,
   useSalesExchangeMeta,
   useSalesExchangeOrder,
-  useSalesExchangeStats,
   useUpdateSalesExchangeDraft,
+  useVoidSalesExchangeOrder,
 } from "@/features/sales/sales-exchange/hooks/useSalesExchangeOrders";
 import {
   useConfirmExistingSalesReturnOrder,
@@ -53,8 +52,8 @@ import {
   useDeleteSalesReturnDraft,
   useSalesReturnMeta,
   useSalesReturnOrder,
-  useSalesReturnStats,
   useUpdateSalesReturnDraft,
+  useVoidSalesReturnOrder,
 } from "@/features/sales/sales-return/hooks/useSalesReturnOrders";
 import { setAssistantPageContextOverride } from "@/features/assistant/lib/pageContext";
 import { PortalDropdown } from "@/shared/ui";
@@ -139,10 +138,8 @@ function salesDocumentResourceType(kind: SalesDocumentKind) {
 
 export default function SalesDocumentsPage({
   businessType: initialBusinessType = "零售",
-  title,
 }: {
   businessType?: SalesBusinessType;
-  title?: string;
 } = {}) {
   const [businessType, setBusinessType] = useState<SalesBusinessType>(initialBusinessType);
   const moduleLabel = getModuleLabelForBusiness(businessType);
@@ -210,11 +207,8 @@ export default function SalesDocumentsPage({
   const total = documentQuery.data?.total ?? 0;
   const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
 
-  const { data: outStats } = useStockOutStats(businessType);
   const { data: outMeta } = useStockOutMeta(businessType);
-  const { data: returnStats } = useSalesReturnStats(businessType);
   const { data: returnMeta } = useSalesReturnMeta(businessType);
-  const { data: exchangeStats } = useSalesExchangeStats(businessType);
   const { data: exchangeMeta } = useSalesExchangeMeta(businessType);
 
   const outDetail = useStockOutOrder(activeDocument?.kind === "stock_out" ? activeDocument.id : null);
@@ -232,12 +226,14 @@ export default function SalesDocumentsPage({
   const confirmNewReturn = useConfirmNewSalesReturnOrder();
   const confirmExistingReturn = useConfirmExistingSalesReturnOrder();
   const deleteReturnDraft = useDeleteSalesReturnDraft();
+  const voidReturnOrder = useVoidSalesReturnOrder();
 
   const createExchangeDraft = useCreateSalesExchangeDraft();
   const updateExchangeDraft = useUpdateSalesExchangeDraft();
   const confirmNewExchange = useConfirmNewSalesExchangeOrder();
   const confirmExistingExchange = useConfirmExistingSalesExchangeOrder();
   const deleteExchangeDraft = useDeleteSalesExchangeDraft();
+  const voidExchangeOrder = useVoidSalesExchangeOrder();
 
   const customerOptions = useMemo(() => {
     return ["全部", ...new Set([...(outMeta?.customers ?? []), ...(returnMeta?.customers ?? []), ...(exchangeMeta?.customers ?? [])])];
@@ -254,15 +250,6 @@ export default function SalesDocumentsPage({
       },
     [businessType, outMeta]
   );
-  const stats = {
-    todayCount: (outStats?.today_confirmed_count ?? 0) + (returnStats?.today_return_count ?? 0) + (exchangeStats?.today_exchange_count ?? 0),
-    monthQuantity: (outStats?.month_confirmed_quantity ?? 0) + (returnStats?.month_return_quantity ?? 0) + (exchangeStats?.month_exchange_quantity ?? 0),
-    draftCount: (outStats?.draft_count ?? 0) + (returnStats?.draft_count ?? 0) + (exchangeStats?.draft_count ?? 0),
-    monthAmount:
-      Number(outStats?.month_confirmed_amount ?? 0) +
-      Number(returnStats?.month_return_amount ?? 0) +
-      Number(exchangeStats?.month_difference_amount ?? 0),
-  };
   const activeLoading =
     (activeDocument?.kind === "stock_out" && outDetail.isLoading && !outDetail.data) ||
     (activeDocument?.kind === "sales_return" && returnDetail.isLoading && !returnDetail.data) ||
@@ -396,26 +383,8 @@ export default function SalesDocumentsPage({
 
   return (
     <div className="flex h-full flex-col" style={{ backgroundColor: "var(--color-canvas)" }}>
-      <header
-        className="flex flex-col gap-4 px-6 pt-8 pb-6 sm:flex-row sm:items-end sm:justify-between sm:px-10 lg:px-14"
-        style={{ borderBottom: "1px solid var(--color-hairline)" }}
-      >
-        <h1 className="text-4xl tracking-tight">{title ?? "销售单据汇总"}</h1>
-        <button onClick={exportCurrentPage} disabled={rows.length === 0} className="btn-outline disabled:opacity-50">
-          <FileDown size={14} />
-          导出当前页
-        </button>
-      </header>
-
-      <div className="flex-1 overflow-auto px-6 py-8 sm:px-10 lg:px-14">
+      <div className="flex-1 overflow-auto px-6 py-5 sm:px-10 sm:py-6 lg:px-14">
         <div className="space-y-6">
-          <section className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
-            <StatCard icon={<FileText size={16} />} label={`今日${moduleLabel}单据`} value={String(stats.todayCount)} tone="ink" />
-            <StatCard icon={<Boxes size={16} />} label={`本月${moduleLabel}数量`} value={String(stats.monthQuantity)} tone="success" />
-            <StatCard icon={<ArchiveX size={16} />} label="当前草稿单" value={String(stats.draftCount)} tone="warning" />
-            <StatCard icon={<CalendarRange size={16} />} label={`本月${moduleLabel}金额`} value={`¥${formatPrice(stats.monthAmount)}`} tone="accent" mono />
-          </section>
-
           <section className="card-flat p-5">
             <div className="flex flex-wrap items-end gap-3">
               <FilterField label="业务类型">
@@ -474,6 +443,10 @@ export default function SalesDocumentsPage({
               </button>
               <button onClick={handleReset} className="btn-outline">
                 重置
+              </button>
+              <button onClick={exportCurrentPage} disabled={rows.length === 0} className="btn-outline disabled:opacity-50">
+                <FileDown size={14} />
+                导出当前页
               </button>
             </div>
           </section>
@@ -625,7 +598,7 @@ export default function SalesDocumentsPage({
           businessType={businessType}
           moduleLabel={moduleLabel}
           customerLabel={customerLabel}
-          busy={createReturnDraft.isPending || updateReturnDraft.isPending || confirmNewReturn.isPending || confirmExistingReturn.isPending}
+          busy={createReturnDraft.isPending || updateReturnDraft.isPending || confirmNewReturn.isPending || confirmExistingReturn.isPending || voidReturnOrder.isPending}
           onClose={() => setActiveDocument(null)}
           onSaveDraft={async (payload: SalesReturnDialogPayload) => {
             await updateReturnDraft.mutateAsync({ id: activeDocument.id, payload });
@@ -633,6 +606,11 @@ export default function SalesDocumentsPage({
           }}
           onConfirm={async (payload: SalesReturnDialogPayload) => {
             await confirmExistingReturn.mutateAsync({ id: activeDocument.id, payload });
+            setActiveDocument(null);
+            await refreshAfterDialogAction();
+          }}
+          onVoid={async () => {
+            await voidReturnOrder.mutateAsync(activeDocument.id);
             setActiveDocument(null);
             await refreshAfterDialogAction();
           }}
@@ -650,7 +628,7 @@ export default function SalesDocumentsPage({
           businessType={businessType}
           moduleLabel={moduleLabel}
           customerLabel={customerLabel}
-          busy={createExchangeDraft.isPending || updateExchangeDraft.isPending || confirmNewExchange.isPending || confirmExistingExchange.isPending}
+          busy={createExchangeDraft.isPending || updateExchangeDraft.isPending || confirmNewExchange.isPending || confirmExistingExchange.isPending || voidExchangeOrder.isPending}
           onClose={() => setActiveDocument(null)}
           onSaveDraft={async (payload: SalesExchangeDialogPayload) => {
             await updateExchangeDraft.mutateAsync({ id: activeDocument.id, payload });
@@ -658,6 +636,11 @@ export default function SalesDocumentsPage({
           }}
           onConfirm={async (payload: SalesExchangeDialogPayload) => {
             await confirmExistingExchange.mutateAsync({ id: activeDocument.id, payload });
+            setActiveDocument(null);
+            await refreshAfterDialogAction();
+          }}
+          onVoid={async () => {
+            await voidExchangeOrder.mutateAsync(activeDocument.id);
             setActiveDocument(null);
             await refreshAfterDialogAction();
           }}
@@ -727,44 +710,6 @@ function TD({
     >
       {children}
     </td>
-  );
-}
-
-function StatCard({
-  icon,
-  label,
-  value,
-  tone,
-  mono,
-}: {
-  icon: ReactNode;
-  label: string;
-  value: string;
-  tone: "ink" | "success" | "warning" | "accent";
-  mono?: boolean;
-}) {
-  const colorVar =
-    tone === "success"
-      ? "var(--color-success)"
-      : tone === "warning"
-        ? "var(--color-warning)"
-        : tone === "accent"
-          ? "var(--color-accent)"
-          : "var(--color-ink)";
-  return (
-    <div className="card-flat p-5">
-      <div className="flex items-start justify-between gap-4">
-        <div>
-          <p className="label-caps">{label}</p>
-          <p className={`mt-2 text-[28px] tracking-tight ${mono ? "font-mono tabular-nums" : "font-display"}`} style={{ color: "var(--color-ink)" }}>
-            {value}
-          </p>
-        </div>
-        <div className="flex h-9 w-9 items-center justify-center" style={{ borderRadius: "var(--radius-md)", backgroundColor: "var(--color-ink-wash)", color: colorVar }}>
-          {icon}
-        </div>
-      </div>
-    </div>
   );
 }
 

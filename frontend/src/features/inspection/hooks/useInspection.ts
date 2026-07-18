@@ -24,32 +24,35 @@ const QK = {
   plate: ["inspection", "plate-vehicles"] as const,
 };
 
-export function usePendingInspectionVehicles(search: string) {
+export function usePendingInspectionVehicles(search: string, enabled = true) {
   return useQuery({
     queryKey: [...QK.pending, search],
     queryFn: () => fetchPendingInspectionVehicles({ search: search || undefined, limit: 200 }),
+    enabled,
   });
 }
 
-export function useInspectionTasks() {
+export function useInspectionTasks(enabled = true) {
   return useQuery({
     queryKey: QK.tasks,
     queryFn: () => fetchInspectionTasks({ limit: 200 }),
+    enabled,
   });
 }
 
-export function useInspectionTask(id: string | null) {
+export function useInspectionTask(id: string | null, enabled = true) {
   return useQuery({
     queryKey: id ? QK.task(id) : QK.task(""),
     queryFn: () => fetchInspectionTask(id!),
-    enabled: Boolean(id),
+    enabled: enabled && Boolean(id),
   });
 }
 
-export function usePlateVehicles(search: string) {
+export function usePlateVehicles(search: string, enabled = true) {
   return useQuery({
     queryKey: [...QK.plate, search],
     queryFn: () => fetchPlateVehicles({ search: search || undefined, limit: 200 }),
+    enabled,
   });
 }
 

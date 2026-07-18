@@ -21,10 +21,11 @@ import { STOCK_OUT_META_KEY } from "@/features/sales/stock-out/hooks/useStockOut
 
 export const COUNTERPARTIES_KEY = "counterparties";
 
-export function useCounterparties(filters: Partial<CounterpartyFilters>) {
+export function useCounterparties(filters: Partial<CounterpartyFilters>, enabled = true) {
   return useQuery({
     queryKey: [COUNTERPARTIES_KEY, filters],
     queryFn: () => fetchCounterparties(filters),
+    enabled,
   });
 }
 

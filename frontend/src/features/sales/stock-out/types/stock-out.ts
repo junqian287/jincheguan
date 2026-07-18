@@ -1,6 +1,7 @@
 export type StockOutOrderStatus = "草稿" | "已出库" | "已作废";
 export type StockOutType = "批发" | "零售" | "其他";
 export type StockOutSpecialStatus = "无" | "部分退货" | "已退货" | "部分换货" | "已换货" | "部分退换" | "已退换";
+export type StockOutFrameAfterSalesStatus = "可退" | "已退" | "已换" | "换后已退";
 
 export interface StockOutAccountOption {
   id: string;
@@ -62,6 +63,16 @@ export interface StockOutOrderItemInput {
   remark?: string;
 }
 
+export interface StockOutFrameAfterSales {
+  frame_number: string;
+  status: StockOutFrameAfterSalesStatus;
+  sales_return_order_id: string | null;
+  sales_return_order_no: string | null;
+  sales_exchange_order_id: string | null;
+  sales_exchange_order_no: string | null;
+  replacement_frame_number: string | null;
+}
+
 export interface StockOutOrderItem {
   id: string;
   vehicle_id: string;
@@ -76,6 +87,7 @@ export interface StockOutOrderItem {
   unit_price: string;
   line_total: string;
   frame_numbers: string[];
+  frame_after_sales: StockOutFrameAfterSales[];
   vehicle_unit_inputs?: VehicleUnitOutboundFlags[];
   remark: string | null;
   sort_order: number;

@@ -2,6 +2,8 @@ import type { User } from "@/shared/auth/types/user";
 
 export const AUTH_SCOPED_STORAGE_PREFIXES = [
   "jincheguan.pageState.v1.",
+  "jincheguan.pageTabs.v1.",
+  "jincheguan.stockOut.plateHandling.v1.",
   "jincheguan.assistant.conversationId.",
   "jincheguan.assistant.float.position",
 ];

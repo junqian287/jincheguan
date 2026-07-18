@@ -13,6 +13,7 @@ import {
   fetchSalesReturnStats,
   getSalesReturnOrder,
   updateSalesReturnDraft,
+  voidSalesReturnOrder,
   type SalesReturnUpsertPayload,
 } from "@/features/sales/sales-return/api/sales-return";
 import type { SalesBusinessType } from "@/features/sales/lib/business";
@@ -26,47 +27,52 @@ export const SALES_RETURN_RETURNABLE_ORDERS_KEY = "salesReturnReturnableOrders";
 
 export function useSalesReturnOrders(
   filters: Partial<SalesReturnFilters>,
-  businessType?: SalesBusinessType
+  businessType?: SalesBusinessType,
+  enabled = true
 ) {
   return useQuery({
     queryKey: [SALES_RETURN_ORDERS_KEY, businessType ?? "all", filters],
     queryFn: () => fetchSalesReturnOrders(filters, businessType),
+    enabled,
   });
 }
 
-export function useSalesReturnStats(businessType?: SalesBusinessType) {
+export function useSalesReturnStats(businessType?: SalesBusinessType, enabled = true) {
   return useQuery({
     queryKey: [SALES_RETURN_STATS_KEY, businessType ?? "all"],
     queryFn: () => fetchSalesReturnStats(businessType),
+    enabled,
     staleTime: 15_000,
   });
 }
 
-export function useSalesReturnMeta(businessType?: SalesBusinessType) {
+export function useSalesReturnMeta(businessType?: SalesBusinessType, enabled = true) {
   return useQuery({
     queryKey: [SALES_RETURN_META_KEY, businessType ?? "all"],
     queryFn: () => fetchSalesReturnMeta(businessType),
+    enabled,
     staleTime: 30_000,
   });
 }
 
 export function useSalesReturnReturnableOrders(
   customerName?: string,
-  businessType?: SalesBusinessType
+  businessType?: SalesBusinessType,
+  enabled = true
 ) {
   return useQuery({
     queryKey: [SALES_RETURN_RETURNABLE_ORDERS_KEY, businessType ?? "all", customerName ?? ""],
     queryFn: () => fetchSalesReturnReturnableOrders(customerName as string, businessType),
-    enabled: Boolean(customerName),
+    enabled: enabled && Boolean(customerName),
     staleTime: 10_000,
   });
 }
 
-export function useSalesReturnOrder(id: string | null) {
+export function useSalesReturnOrder(id: string | null, enabled = true) {
   return useQuery({
     queryKey: [SALES_RETURN_DETAIL_KEY, id],
     queryFn: () => getSalesReturnOrder(id as string),
-    enabled: Boolean(id),
+    enabled: enabled && Boolean(id),
   });
 }
 
@@ -138,6 +144,18 @@ export function useDeleteSalesReturnDraft() {
     onSuccess: () => {
       invalidate();
       toast.success("退货草稿已删除");
+    },
+    onError: (err: Error) => toast.error(err.message),
+  });
+}
+
+export function useVoidSalesReturnOrder() {
+  const invalidate = useInvalidateSalesReturnQueries();
+  return useMutation({
+    mutationFn: voidSalesReturnOrder,
+    onSuccess: () => {
+      invalidate();
+      toast.success("退货单已作废");
     },
     onError: (err: Error) => toast.error(err.message),
   });

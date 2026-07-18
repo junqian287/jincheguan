@@ -12,7 +12,7 @@ class SalesExchangeOrder(Base):
     __tablename__ = "sales_exchange_orders"
     __table_args__ = (
         CheckConstraint(
-            "status IN ('草稿', '已完成')",
+            "status IN ('草稿', '已完成', '已作废')",
             name="ck_sales_exchange_orders_status",
         ),
         CheckConstraint(
@@ -57,6 +57,7 @@ class SalesExchangeOrder(Base):
         Numeric(12, 2), nullable=False, default=0, server_default="0"
     )
     confirmed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    voided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
     )

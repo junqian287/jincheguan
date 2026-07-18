@@ -4,16 +4,16 @@
 
 ## 1. 视觉气质
 
-**关键词**：编辑感、技术感、克制、高信息密度、键盘优先。
+**关键词**：稳重 ERP、后台管理感、克制、高信息密度、键盘优先。
 
 **参考方向**：
-- 结构和密度参考 Linear：紧凑行高、细分割线、单一强调色
-- 精度和字重参考 Vercel：Geist 字体、黑白精确、轻微动效
-- 标题排版参考 Notion：serif 标题作为品质锚点
-- 强调色参考 Claude：暖陶色，避免常见商务蓝
-- 留白节奏参考 Apple：留白清晰，信息不拥挤
+- 结构和密度参考后台 ERP：字段对齐、表格优先、稳定行高
+- 信息组织参考 Linear：紧凑行高、细分割线、单一强调色
+- 精度参考 Vercel：Geist 字体、黑白精确、克制动效
+- 强调色参考 Claude：暖陶色，但只用于关键动作和少量状态
+- 留白节奏以业务效率为先：清晰但不展示化
 
-**布局策略**：应用内使用低对比浅色侧栏 + 亮色内容区。登录等品牌叙事页可以继续使用深色 rail。
+**布局策略**：应用内使用低对比浅色侧栏 + 亮色内容区。主应用采用 B2 稳重 ERP 气质，用 1px 边框、浅灰表头、字段对齐和稳定行高表达层级；不使用大圆角、玻璃拟态、大面积渐变或强投影。登录、营销和品牌叙事页可以保留更强视觉表达。
 
 ## 2. 颜色
 
@@ -88,7 +88,7 @@
 | 层级 | 字体 | 大小 | 字重 | 行高 | 字距 |
 |---|---|---|---|---|---|
 | 营销大标题 | Instrument Serif | 64px / 80px | 400 | 1.05 | -0.02em |
-| 页面 H1 | Instrument Serif | 40px | 400 | 1.1 | -0.015em |
+| 页面 H1 | Geist Sans | 28px | 600 | 1.2 | 0 |
 | 分区 H2 | Geist Sans | 22px | 600 | 1.25 | -0.01em |
 | 卡片 H3 | Geist Sans | 15px | 600 | 1.3 | -0.005em |
 | 正文 | Geist Sans | 14px | 400 | 1.55 | 0 |
@@ -97,7 +97,7 @@
 | 数字 | Geist Mono | 按场景 | 500 | 1.1 | tabular-nums |
 
 规则：
-- H1 用 serif；H2/H3 用 sans。
+- 主应用 H1/H2/H3 用 sans，避免后台页面过于杂志化；营销页和登录页可使用 serif 品牌标题。
 - 金额、日期、编号、百分比、计数一律使用 Geist Mono + tabular-nums。
 - 小标签使用 11px、大写、字距 +0.08em。
 
@@ -105,24 +105,26 @@
 
 ### 按钮
 
-- 主按钮：`bg-ink text-white`，高度 36px，圆角 6px，`font-medium`
+- 主按钮：`bg-ink text-white`，高度 32-36px，圆角 4-6px，`font-medium`
 - 强调按钮：同主按钮，但底色使用 `--accent`
 - 次级按钮：`text-ink-muted hover:bg-surface-muted hover:text-ink`
-- 纯图标按钮：32px 正方形，圆角 6px
+- 纯图标按钮：32px 正方形，圆角 4-6px
 - 所有按钮 active 时使用 `scale-[0.98]`，过渡 120ms
 
 ### 卡片
 
-- 背景 `--surface`，1px `--hairline` 边框，圆角 10px
-- 优先使用细边框和留白，少用阴影
+- 主应用背景 `--surface`，1px `--hairline` 边框，圆角 4-6px
+- 优先使用细边框和留白，不使用阴影
 - 内边距 20px（紧凑）或 28px（宽松）
+- `card-editorial` 只用于营销页、登录页、空状态等少量展示场景，不进入出入库、退换货、库存台账等主业务工作台。
 
 ### 输入框
 
-- 高度 36px，圆角 6px，1px `--hairline` 边框
+- 高度 32-36px，圆角 4px，1px `--hairline` 边框
 - 背景 `--surface`
 - focus 时只切换为 `--color-focus-line` 边框和轻微底色，不使用外发光或橙色 ring
 - placeholder 使用 `--ink-subtle`
+- 主应用输入、下拉、行内选择器不使用渐变、内高光或投影。
 
 ### 下拉 / 选择器
 
@@ -131,13 +133,15 @@
 - 下拉面板渲染到 `document.body`，用 trigger 的 `getBoundingClientRect()` 和 `position: fixed` 定位。
 - 展开后监听 `scroll` / `resize` 重新计算位置，避免被父容器裁切或错位。
 - 不要在业务页面重复手写下拉定位逻辑；先复用 `frontend/src/shared/ui/PortalDropdown.tsx`。
+- 搜索型 Picker 弹窗采用管理表格选择器风格：小圆角、细边框、浅灰表头、紧凑行高、轻遮罩，不使用 `card-editorial`、玻璃拟态或大阴影。
 
 ### 表格
 
 - 表头使用 `--surface-muted` 背景、11px 大写标签。
 - 行之间使用 1px `--hairline` 底边线，不给整行套粗边框。
-- 行高 44px（紧凑）或 52px（带状态）。
+- 行高 36-44px（紧凑）或 52px（带状态）。
 - 所有数字列右对齐，并使用 Geist Mono。
+- 出入库、退换货明细区优先使用表格结构；行内控件视觉高度接近普通单元格，避免控件像浮在表格上。
 
 ### 应用侧栏
 
@@ -165,7 +169,7 @@
 
 ## 6. 阴影
 
-大部分场景优先用细边框，阴影只用于浮层和弹窗。
+主应用优先用细边框和浅灰底，默认不用阴影。阴影只用于真正浮层和弹窗，且必须克制。
 
 | Token | 值 | 场景 |
 |---|---|---|
@@ -188,7 +192,7 @@
 
 应该做：
 - 数字使用 Geist Mono + tabular-nums
-- 页面标题使用 Instrument Serif
+- 主应用页面标题使用 Geist Sans，营销和登录页可使用 Instrument Serif
 - 小标签使用 11px、大写、字距 +0.08em
 - 一页最多一种强调色用法
 - 优先用细边框和留白划分信息
@@ -196,6 +200,7 @@
 不要做：
 - 不要使用廉价的多彩渐变
 - 不要多层叠加玻璃拟物
+- 不要在主应用单据页使用大圆角、强阴影、强 blur 或展示型入场动画
 - 不要大面积使用纯黑 `#000` 或纯白 `#fff`
 - 不要让文字小于 12px，除非是大写标签
 - 不要在同一视图里使用过多字号层级
@@ -210,10 +215,11 @@
 细线：hsl(220 13% 91%)
 
 正文：Geist Sans 14/1.55
-H1：Instrument Serif 40/1.1
+H1：Geist Sans 28/1.2（营销页可用 Instrument Serif）
 数字：Geist Mono + tabular-nums
 
-按钮：h-9 rounded-md bg-ink text-white
-卡片：rounded-[10px] border border-hairline bg-surface p-6
-输入：h-9 rounded-md border-hairline，focus 只变边框和底色，不加外发光
+按钮：h-8/h-9 rounded bg-ink text-white
+卡片：rounded border border-hairline bg-surface p-5，不加阴影
+输入：h-8/h-9 rounded border-hairline bg-surface，focus 只变边框和底色，不加外发光
+选择器：PortalDropdown 保留搜索和 portal 能力，但 picker 面板使用管理表格风格
 ```

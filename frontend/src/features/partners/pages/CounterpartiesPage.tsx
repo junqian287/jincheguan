@@ -2,15 +2,10 @@
 
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import {
-  Clock3,
   Loader2,
   Plus,
   Search,
   Trash2,
-  TrendingDown,
-  TrendingUp,
-  Users,
-  Wallet,
   X,
 } from "lucide-react";
 import {
@@ -82,16 +77,6 @@ export default function CounterpartiesPage() {
   const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
   const pagedRows = rows.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE);
   const assistantContextCounterparty = dialogOpen ? editingItem : statementItem;
-
-  const roleStats = useMemo(
-    () => ({
-      total: rows.length,
-      customers: rows.filter((item) => item.roles.includes("客户")).length,
-      suppliers: rows.filter((item) => item.roles.includes("供应商")).length,
-      dealers: rows.filter((item) => item.roles.includes("经销商")).length,
-    }),
-    [rows]
-  );
 
   useEffect(() => {
     if (!assistantContextCounterparty) return undefined;
@@ -208,30 +193,8 @@ export default function CounterpartiesPage() {
 
   return (
     <div className="flex h-full flex-col" style={{ backgroundColor: "var(--color-canvas)" }}>
-      {/* Editorial header ---------------------------------------------- */}
-      <header
-        className="flex flex-col gap-4 px-6 pt-8 pb-6 sm:flex-row sm:items-end sm:justify-between sm:px-10 lg:px-14"
-        style={{ borderBottom: "1px solid var(--color-hairline)" }}
-      >
-        <div>
-          <h1 className="text-4xl tracking-tight">往来对象</h1>
-        </div>
-        <button onClick={handleOpenCreate} className="btn-ink whitespace-nowrap">
-          <Plus size={14} />
-          新增往来对象
-        </button>
-      </header>
-
-      <div className="flex-1 overflow-auto px-6 py-8 sm:px-10 lg:px-14">
+      <div className="flex-1 overflow-auto px-6 py-5 sm:px-10 sm:py-6 lg:px-14">
         <div className="space-y-6">
-          {/* Stat strip ---------------------------------------------- */}
-          <section className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-            <StatCard label="往来对象总数" value={roleStats.total} tone="ink" />
-            <StatCard label="客户数量" value={roleStats.customers} tone="muted" />
-            <StatCard label="供应商数量" value={roleStats.suppliers} tone="muted" />
-            <StatCard label="经销商数量" value={roleStats.dealers} tone="muted" />
-          </section>
-
           {/* Filter bar ---------------------------------------------- */}
           <section className="card-flat p-5">
             <div className="flex flex-wrap items-end gap-3">
@@ -274,6 +237,10 @@ export default function CounterpartiesPage() {
                 <button onClick={handleSearch} className="btn-ink">
                   <Search size={13} />
                   搜索
+                </button>
+                <button onClick={handleOpenCreate} className="btn-ink whitespace-nowrap">
+                  <Plus size={14} />
+                  新增往来对象
                 </button>
               </div>
             </div>
@@ -791,41 +758,6 @@ function CounterpartyStatementDialog({
             </div>
           ) : statement ? (
             <>
-              <div className="mt-6 grid gap-3 md:grid-cols-2 xl:grid-cols-4">
-                <StatementMetric
-                  label="应收未收"
-                  value={statement.summary.unsettled_income}
-                  icon={<TrendingUp size={14} />}
-                  tone="success"
-                />
-                <StatementMetric
-                  label="应付未付"
-                  value={statement.summary.unsettled_expense}
-                  icon={<TrendingDown size={14} />}
-                  tone="danger"
-                />
-                <StatementMetric
-                  label="往来差额"
-                  value={statement.summary.unsettled_balance}
-                  icon={<Wallet size={14} />}
-                  tone="ink"
-                />
-                <StatementMetric
-                  label="往来记录数"
-                  value={`${statement.summary.record_count}`}
-                  suffix="条"
-                  icon={<Clock3 size={14} />}
-                  tone="muted"
-                />
-              </div>
-
-              <div className="mt-3 grid gap-3 md:grid-cols-4">
-                <MiniMetric label="累计收入" value={statement.summary.period_income} />
-                <MiniMetric label="累计支出" value={statement.summary.period_expense} />
-                <MiniMetric label="累计净额" value={statement.summary.period_net} />
-                <MiniMetric label="当前未结清" value={statement.summary.unsettled_balance} />
-              </div>
-
               <div className="mt-5 overflow-hidden card-flat">
                 <div className="overflow-x-auto">
                   <table className="w-full min-w-[1100px] text-[13px]">
@@ -919,94 +851,6 @@ function CounterpartyStatementDialog({
 // ============================================================================
 // Subcomponents
 // ============================================================================
-
-function StatCard({
-  label,
-  value,
-  tone = "muted",
-}: {
-  label: string;
-  value: number | string;
-  tone?: "ink" | "muted";
-}) {
-  return (
-    <div className="card-flat p-5">
-      <p className="label-caps">{label}</p>
-      <p
-        className="mt-3 font-display text-3xl tracking-tight tabular-nums"
-        style={{
-          color: tone === "ink" ? "var(--color-ink)" : "var(--color-ink)",
-          lineHeight: 1,
-        }}
-      >
-        {value}
-      </p>
-      <div className="mt-3 flex items-center gap-1.5">
-        <Users size={11} style={{ color: "var(--color-ink-subtle)" }} />
-        <span className="text-[11px]" style={{ color: "var(--color-ink-subtle)" }}>
-          当前过滤下
-        </span>
-      </div>
-    </div>
-  );
-}
-
-function StatementMetric({
-  label,
-  value,
-  icon,
-  tone,
-  suffix,
-}: {
-  label: string;
-  value: string;
-  icon: ReactNode;
-  tone: "success" | "danger" | "ink" | "muted";
-  suffix?: string;
-}) {
-  const color =
-    tone === "success"
-      ? "var(--color-success)"
-      : tone === "danger"
-        ? "var(--color-danger)"
-        : tone === "ink"
-          ? "var(--color-ink)"
-          : "var(--color-ink-muted)";
-  return (
-    <div className="card-flat p-5">
-      <div className="flex items-center gap-1.5">
-        <span style={{ color }}>{icon}</span>
-        <p className="label-caps">{label}</p>
-      </div>
-      <p
-        className="mt-3 font-display text-[26px] tracking-tight tabular-nums"
-        style={{ color, lineHeight: 1 }}
-      >
-        {suffix ? `${value}${suffix}` : formatPrice(Number(value))}
-      </p>
-    </div>
-  );
-}
-
-function MiniMetric({ label, value }: { label: string; value: string }) {
-  return (
-    <div
-      className="rounded-md px-4 py-3"
-      style={{
-        backgroundColor: "var(--color-surface-muted)",
-        boxShadow: "inset 0 0 0 1px var(--color-hairline)",
-      }}
-    >
-      <p className="label-caps">{label}</p>
-      <p
-        className="mt-1.5 text-[15px] font-mono tabular-nums"
-        style={{ color: "var(--color-ink)", fontWeight: 500 }}
-      >
-        {formatPrice(Number(value))}
-      </p>
-    </div>
-  );
-}
 
 function FilterField({ label, children }: { label: string; children: ReactNode }) {
   return (

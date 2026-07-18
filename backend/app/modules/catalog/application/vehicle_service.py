@@ -21,6 +21,7 @@ from app.modules.catalog.contracts.vehicle import (
     VehicleListResponse,
     VehicleOut,
     VehicleSkuStocktakeInput,
+    VehicleUnitLookupOut,
     VehicleUnitRecordOut,
     VehicleUnitTransferInput,
     VehicleUnitsOut,
@@ -140,6 +141,58 @@ class VehicleService:
     async def get_vehicle(self, vehicle_id: uuid.UUID) -> VehicleOut:
         vehicle = await self._get_or_404(vehicle_id)
         return self._serialize_vehicle(vehicle)
+
+    async def get_vehicle_unit_by_frame_number(self, frame_number: str) -> VehicleUnitLookupOut:
+        normalized_frame_number = self._normalize_required_text(frame_number, "车架号").upper()
+        if not await self._has_stock_in_order_items_table():
+            raise NotFoundError("车辆台账")
+
+        result = await self.db.execute(
+            select(VehicleUnit, Vehicle)
+            .join(Vehicle, Vehicle.id == VehicleUnit.vehicle_id)
+            .where(
+                Vehicle.owner_user_id == self.owner_user_id,
+                VehicleUnit.frame_number == normalized_frame_number,
+            )
+            .limit(1)
+        )
+        row = result.first()
+        if row is None:
+            raise NotFoundError("车辆台账")
+
+        unit, vehicle = row
+        return VehicleUnitLookupOut(
+            frame_number=unit.frame_number,
+            sku_id=unit.sku_id,
+            sku_color=unit.sku_color,
+            order_id=unit.order_id,
+            order_no=unit.order_no,
+            source_order_type=unit.source_order_type,
+            source_order_id=unit.source_order_id,
+            source_order_no=unit.source_order_no,
+            inbound_at=unit.inbound_at,
+            supplier_name=unit.supplier_name,
+            handler_name=unit.handler_name,
+            warehouse_name=unit.warehouse_name,
+            status=unit.status,
+            outbound_order_id=unit.outbound_order_id,
+            outbound_order_no=unit.outbound_order_no,
+            outbound_type=unit.outbound_type,
+            customer_name=unit.customer_name,
+            outbound_at=unit.outbound_at,
+            vehicle_id=vehicle.id,
+            vehicle_name=unit.vehicle_name or vehicle.model_name,
+            brand=vehicle.brand,
+            product_type=vehicle.product_type,
+            vehicle_category=vehicle.vehicle_category,
+            vehicle_type=vehicle.vehicle_type,
+            battery_spec=vehicle.battery_spec,
+            needs_plate=unit.needs_plate,
+            needs_inspection=unit.needs_inspection,
+            inspection_status=unit.inspection_status,
+            plate_status=unit.plate_status,
+            plate_number=unit.plate_number,
+        )
 
     async def get_vehicle_units(self, vehicle_id: uuid.UUID) -> VehicleUnitsOut:
         vehicle = await self._get_or_404(vehicle_id)

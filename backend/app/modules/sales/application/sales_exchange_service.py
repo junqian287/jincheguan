@@ -14,6 +14,7 @@ from app.modules.sales.domain.stock_out import StockOutOrder
 from app.modules.identity.domain.user import User
 from app.modules.catalog.domain.vehicle import Vehicle, VehicleSKU
 from app.modules.finance.domain.finance import FinancialRecord
+from app.modules.finance.application.finance_service import FinanceService
 from app.modules.partners.domain.counterparty import Counterparty
 from app.modules.sales.contracts.sales_exchange import (
     SalesExchangeFrameOptionsOut,
@@ -267,6 +268,130 @@ class SalesExchangeService:
         )
         await self.db.delete(order)
         await self.db.flush()
+
+    async def void_confirmed(self, order_id: uuid.UUID) -> SalesExchangeOrderDetailOut:
+        order = await self._get_order_or_404(order_id, for_update=True)
+        before = SalesExchangeOrderDetailOut.model_validate(order).model_dump(mode="json")
+        if order.status != "已完成":
+            raise BadRequestError("只有已确认销售换货单可以作废")
+
+        sku_map = await lock_owned_skus(
+            self.db,
+            owner_user_id=self.owner_user_id,
+            sku_ids=[sku_id for item in order.items for sku_id in (item.from_sku_id, item.to_sku_id)],
+        )
+        source_frames = [frame for item in order.items for frame in item.frame_numbers]
+        target_frames = [frame for item in order.items for frame in item.to_frame_numbers]
+        source_units_by_frame = await lock_vehicle_units_by_frame_numbers(
+            self.db,
+            source_frames,
+            owner_user_id=self.owner_user_id,
+            status="in_stock",
+        )
+        target_units_by_frame = await lock_vehicle_units_by_frame_numbers(
+            self.db,
+            target_frames,
+            owner_user_id=self.owner_user_id,
+            status="out_stock",
+        )
+
+        for item in order.items:
+            if item.from_sku_id not in sku_map or item.to_sku_id not in sku_map:
+                raise BadRequestError("存在已失效的 SKU，无法作废销售换货单")
+            source_missing = next(
+                (
+                    frame
+                    for frame in item.frame_numbers
+                    if frame not in source_units_by_frame
+                    or source_units_by_frame[frame].sku_id != item.from_sku_id
+                    or source_units_by_frame[frame].outbound_order_id is not None
+                ),
+                None,
+            )
+            if source_missing:
+                raise BadRequestError(f"换回车架号已有后续流转，不能作废：{source_missing}")
+            target_missing = next(
+                (
+                    frame
+                    for frame in item.to_frame_numbers
+                    if frame not in target_units_by_frame
+                    or target_units_by_frame[frame].sku_id != item.to_sku_id
+                    or target_units_by_frame[frame].outbound_order_id != order.id
+                ),
+                None,
+            )
+            if target_missing:
+                raise BadRequestError(f"换出车架号已有后续流转，不能作废：{target_missing}")
+
+        source_order = await self.db.get(StockOutOrder, order.source_stock_out_order_id)
+        if source_order is None or source_order.owner_user_id != self.owner_user_id:
+            raise BadRequestError("来源销售出库单不存在")
+
+        for item in order.items:
+            from_sku = sku_map[item.from_sku_id]
+            to_sku = sku_map[item.to_sku_id]
+            from_sku.stock -= item.quantity
+            await adjust_warehouse_stock(
+                self.db,
+                owner_user_id=self.owner_user_id,
+                sku_id=item.from_sku_id,
+                warehouse_name=order.warehouse_name,
+                quantity_delta=-item.quantity,
+                product_label=f"{item.from_vehicle_name}{f' · {item.from_sku_color}' if item.from_sku_color else ''}",
+            )
+            to_sku.stock += item.quantity
+            await adjust_warehouse_stock(
+                self.db,
+                owner_user_id=self.owner_user_id,
+                sku_id=item.to_sku_id,
+                warehouse_name=order.warehouse_name,
+                quantity_delta=item.quantity,
+                product_label=f"{item.to_vehicle_name}{f' · {item.to_sku_color}' if item.to_sku_color else ''}",
+            )
+            for frame in item.frame_numbers:
+                unit = source_units_by_frame[frame]
+                unit.status = "out_stock"
+                unit.outbound_order_id = source_order.id
+                unit.outbound_order_no = source_order.order_no
+                unit.outbound_type = source_order.outbound_type
+                unit.customer_name = order.customer_name
+                unit.outbound_at = source_order.outbound_at
+            for frame in item.to_frame_numbers:
+                unit = target_units_by_frame[frame]
+                unit.status = "in_stock"
+                unit.warehouse_name = order.warehouse_name
+                unit.outbound_order_id = None
+                unit.outbound_order_no = None
+                unit.outbound_type = None
+                unit.customer_name = None
+                unit.outbound_at = None
+
+        order.status = "已作废"
+        order.voided_at = datetime.now(timezone.utc)
+        await FinanceService(self.db, self.current_user).reverse_source_records(
+            related_order_type="销售换货",
+            related_order_id=order.id,
+            occurred_at=order.exchange_at,
+            handler_name=order.handler_name,
+            reason=f"销售换货单 {order.order_no} 作废",
+        )
+        from app.modules.reporting.application.profit_snapshot_service import ProfitSnapshotService
+
+        await ProfitSnapshotService(self.db, self.owner_user_id).refresh_sales_exchange_order(order)
+        await self.db.flush()
+        out = await self.get_order(order.id)
+        await log_audit_event(
+            self.db,
+            current_user=self.current_user,
+            action="void",
+            resource_type="sales_exchange_order",
+            resource_id=order.id,
+            resource_no=order.order_no,
+            resource_name=order.customer_name,
+            summary=f"作废销售换货单 {order.order_no}",
+            detail={"before": before, "after": out.model_dump(mode="json")},
+        )
+        return out
 
     async def get_stats(self, business_type: str | None = None) -> SalesExchangeStatsOut:
         today_start, tomorrow_start = utc_day_bounds()

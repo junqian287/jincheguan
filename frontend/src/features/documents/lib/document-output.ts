@@ -176,6 +176,7 @@ export function printPurchaseOrder(order: PurchaseOrderDetail) {
 }
 
 export function exportStockInOrderDetailCsv(order: StockInOrderDetail) {
+  const showAmount = order.total_amount != null;
   downloadCsvFile(`stock-in-${order.order_no}.csv`, [
     ["入库单明细"],
     ["单号", order.order_no],
@@ -185,21 +186,21 @@ export function exportStockInOrderDetailCsv(order: StockInOrderDetail) {
     ["仓库", order.warehouse_name],
     ["经办人", order.handler_name ?? ""],
     ["总数量", order.total_quantity],
-    ["总金额", order.total_amount],
+    ...(showAmount ? ([["总金额", order.total_amount]] as Array<Array<string | number | null>>) : []),
     [],
-    ["车型", "颜色", "数量", "单价", "小计", "车架号"],
+    showAmount ? ["车型", "颜色", "数量", "单价", "小计", "车架号"] : ["车型", "颜色", "数量", "车架号"],
     ...order.items.map((item) => [
       item.vehicle_name,
       item.sku_color ?? "",
       item.quantity,
-      item.unit_cost,
-      item.line_total,
+      ...(showAmount ? [item.unit_cost, item.line_total] : []),
       item.frame_numbers.join("、"),
     ]),
   ]);
 }
 
 export function printStockInOrder(order: StockInOrderDetail) {
+  const showAmount = order.total_amount != null;
   printStructuredDocument({
     title: `入库单 ${order.order_no}`,
     subtitleLines: [
@@ -213,19 +214,18 @@ export function printStockInOrder(order: StockInOrderDetail) {
       { label: "经办人", value: order.handler_name ?? "—" },
       { label: "商品种类", value: String(order.total_vehicle_types) },
       { label: "总数量", value: String(order.total_quantity) },
-      { label: "总金额", value: `¥${formatPrice(order.total_amount)}` },
+      ...(showAmount ? [{ label: "总金额", value: `¥${formatPrice(order.total_amount)}` }] : []),
     ],
-    columns: ["车型", "颜色", "数量", "单价", "小计", "车架号"],
+    columns: showAmount ? ["车型", "颜色", "数量", "单价", "小计", "车架号"] : ["车型", "颜色", "数量", "车架号"],
     rows: order.items.map((item) => [
       item.vehicle_name,
       item.sku_color ?? "—",
       String(item.quantity),
-      `¥${formatPrice(item.unit_cost)}`,
-      `¥${formatPrice(item.line_total)}`,
+      ...(showAmount ? [`¥${formatPrice(item.unit_cost)}`, `¥${formatPrice(item.line_total)}`] : []),
       item.frame_numbers.join("、") || "—",
     ]),
     notes: [],
-    numericColumns: [2, 3, 4],
+    numericColumns: showAmount ? [2, 3, 4] : [2],
   });
 }
 

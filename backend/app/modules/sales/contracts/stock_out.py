@@ -8,6 +8,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 StockOutOrderStatus = Literal["草稿", "已出库", "已作废"]
 StockOutType = Literal["批发", "零售", "其他"]
 StockOutSpecialStatus = Literal["无", "部分退货", "已退货", "部分换货", "已换货", "部分退换", "已退换"]
+StockOutFrameAfterSalesStatus = Literal["可退", "已退", "已换", "换后已退"]
 PlateHandlingType = Literal["none", "agency", "self"]
 
 
@@ -84,6 +85,16 @@ class StockOutOrderItemInput(BaseModel):
     remark: str | None = Field(None, max_length=200)
 
 
+class StockOutFrameAfterSalesOut(BaseModel):
+    frame_number: str
+    status: StockOutFrameAfterSalesStatus
+    sales_return_order_id: uuid.UUID | None = None
+    sales_return_order_no: str | None = None
+    sales_exchange_order_id: uuid.UUID | None = None
+    sales_exchange_order_no: str | None = None
+    replacement_frame_number: str | None = None
+
+
 class StockOutOrderUpsert(BaseModel):
     outbound_type: StockOutType = "批发"
     outbound_at: datetime | None = None
@@ -114,6 +125,7 @@ class StockOutOrderItemOut(BaseModel):
     unit_price: Decimal
     line_total: Decimal
     frame_numbers: list[str] = Field(default_factory=list)
+    frame_after_sales: list[StockOutFrameAfterSalesOut] = Field(default_factory=list)
     vehicle_unit_inputs: list[VehicleUnitOutboundFlags] = Field(default_factory=list)
     remark: str | None = None
     sort_order: int

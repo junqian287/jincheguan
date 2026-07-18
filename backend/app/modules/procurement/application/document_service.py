@@ -12,6 +12,7 @@ from app.modules.procurement.domain.purchase_exchange import PurchaseExchangeOrd
 from app.modules.procurement.domain.purchase_order import PurchaseOrder
 from app.modules.procurement.domain.purchase_return import PurchaseReturnOrder
 from app.modules.procurement.domain.stock_in import StockInOrder
+from app.shared.security.permissions import has_permission
 
 PURCHASE_DOCUMENT_KINDS = {
     "purchase_order",
@@ -26,6 +27,8 @@ class PurchaseDocumentService:
         self.db = db
         self.current_user = current_user
         self.owner_user_id = current_user.scope_owner_user_id
+        self.can_manage_purchase = has_permission(current_user.permissions, "purchase.manage")
+        self.can_view_cost = has_permission(current_user.permissions, "cost.view")
 
     async def list_documents(
         self,
@@ -99,11 +102,12 @@ class PurchaseDocumentService:
         )
 
     def _selected_kinds(self, kind: str | None) -> set[str]:
+        allowed_kinds = set(PURCHASE_DOCUMENT_KINDS) if self.can_manage_purchase else {"stock_in"}
         if not kind or kind == "全部" or kind == "all":
-            return set(PURCHASE_DOCUMENT_KINDS)
+            return allowed_kinds
         if kind not in PURCHASE_DOCUMENT_KINDS:
             return set()
-        return {kind}
+        return {kind} if kind in allowed_kinds else set()
 
     def _base_select(
         self,
@@ -119,6 +123,7 @@ class PurchaseDocumentService:
         source_order_no_column=None,
     ):
         source_order_no = source_order_no_column if source_order_no_column is not None else literal(None)
+        visible_amount_column = amount_column if self.can_view_cost else literal(None)
         return select(
             model.id.label("id"),
             literal(document_kind).label("document_kind"),
@@ -127,7 +132,7 @@ class PurchaseDocumentService:
             counterparty_column.label("counterparty_name"),
             total_items_column.label("total_items"),
             total_quantity_column.label("total_quantity"),
-            amount_column.label("amount"),
+            visible_amount_column.label("amount"),
             model.status.label("status"),
             business_at_column.label("business_at"),
             literal(None).label("business_type"),

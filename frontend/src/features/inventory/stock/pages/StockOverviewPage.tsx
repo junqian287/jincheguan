@@ -3,9 +3,6 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   Package,
-  Boxes,
-  AlertTriangle,
-  XCircle,
   Search,
   RotateCcw,
   ChevronLeft,
@@ -19,7 +16,6 @@ import { cn } from "@/shared/lib/utils";
 import { VehicleUnitsModal } from "@/features/inventory/stock/components";
 import {
   useVehicles,
-  useStockStats,
   useBrands,
 } from "@/features/catalog/inventory/hooks/useVehicles";
 import type {
@@ -31,6 +27,7 @@ import {
   PRODUCT_TYPES,
   VEHICLE_TYPES,
   STOCK_STATUSES,
+  getProductTypeLabel,
   getTotalStock,
   getSalePrice,
   getStockStatusLabel,
@@ -142,7 +139,6 @@ export default function StockPage() {
   const [selectedVehicle, setSelectedVehicle] = useState<Vehicle | null>(null);
 
   const { data: brandsData = [] } = useBrands(filters.product_type ?? "全部");
-  const { data: stats } = useStockStats();
 
   const queryFilters = {
     ...filters,
@@ -215,67 +211,10 @@ export default function StockPage() {
     setPage(0);
   }
 
-  const statCards: Array<{
-    label: string;
-    value: number | string;
-    icon: ReactNode;
-    tone: "ink" | "success" | "warning" | "danger";
-  }> = [
-    {
-      label: "商品总数",
-      value: stats?.total_models ?? "—",
-      icon: <Package size={12} />,
-      tone: "ink",
-    },
-    {
-      label: "库存总量",
-      value: stats?.total_stock ?? "—",
-      icon: <Boxes size={12} />,
-      tone: "success",
-    },
-    {
-      label: "低库存商品数",
-      value: stats?.low_stock_models ?? "—",
-      icon: <AlertTriangle size={12} />,
-      tone: "warning",
-    },
-    {
-      label: "缺货商品数",
-      value: stats?.out_of_stock_models ?? "—",
-      icon: <XCircle size={12} />,
-      tone: "danger",
-    },
-  ];
-
   return (
     <div className="flex h-full flex-col" style={{ backgroundColor: "var(--color-canvas)" }}>
-      {/* Editorial header ---------------------------------------------- */}
-      <header
-        className="flex flex-col gap-3 px-6 pt-8 pb-6 sm:flex-row sm:items-end sm:justify-between sm:px-10 lg:px-14"
-        style={{ borderBottom: "1px solid var(--color-hairline)" }}
-      >
-        <div>
-          <h1 className="text-4xl tracking-tight">库存查看中心</h1>
-        </div>
-        <div
-          className="hidden items-center gap-2 text-[11px] sm:flex"
-          style={{ color: "var(--color-ink-subtle)" }}
-        >
-          <span className="kbd">⌘</span>
-          <span className="kbd">K</span>
-          <span>搜索</span>
-        </div>
-      </header>
-
       <div className="flex-1 overflow-auto">
-        <div className="space-y-6 px-6 py-8 sm:px-10 lg:px-14">
-          {/* Stats --------------------------------------------------- */}
-          <section className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-            {statCards.map((card) => (
-              <StatCard key={card.label} {...card} />
-            ))}
-          </section>
-
+        <div className="space-y-6 px-6 py-5 sm:px-10 sm:py-6 lg:px-14">
           {/* Filter bar ---------------------------------------------- */}
           <section className="card-flat p-5">
             <div className="flex flex-wrap items-end gap-3">
@@ -283,6 +222,7 @@ export default function StockPage() {
                 label="商品类型"
                 value={filters.product_type ?? "全部"}
                 options={["全部", ...PRODUCT_TYPES]}
+                getOptionLabel={getProductTypeLabel}
                 onChange={(v) => {
                   setFilters((f) => ({
                     ...f,
@@ -501,41 +441,6 @@ export default function StockPage() {
    Subcomponents
    ──────────────────────────────────────────────────────────────────────── */
 
-function StatCard({
-  label,
-  value,
-  icon,
-  tone,
-}: {
-  label: string;
-  value: number | string;
-  icon: ReactNode;
-  tone: "ink" | "success" | "warning" | "danger";
-}) {
-  const color =
-    tone === "success"
-      ? "var(--color-success)"
-      : tone === "warning"
-        ? "hsl(35 85% 36%)"
-        : tone === "danger"
-          ? "var(--color-danger)"
-          : "var(--color-ink)";
-  return (
-    <div className="card-flat p-5">
-      <div className="flex items-center gap-1.5">
-        <span style={{ color }}>{icon}</span>
-        <p className="label-caps">{label}</p>
-      </div>
-      <p
-        className="mt-3 font-display text-[32px] tabular-nums tracking-tight"
-        style={{ color, lineHeight: 1 }}
-      >
-        {typeof value === "number" ? value.toLocaleString() : value}
-      </p>
-    </div>
-  );
-}
-
 function StockRow({
   vehicle,
   onOpenUnits,
@@ -696,11 +601,13 @@ function FilterSelect({
   value,
   options,
   onChange,
+  getOptionLabel = (v) => v,
 }: {
   label: string;
   value: string;
   options: string[];
   onChange: (v: string) => void;
+  getOptionLabel?: (v: string) => string;
 }) {
   const [open, setOpen] = useState(false);
   const triggerRef = useRef<HTMLButtonElement>(null);
@@ -771,7 +678,7 @@ function FilterSelect({
         }
       >
         <span className="truncate" style={{ color: "var(--color-ink)" }}>
-          {value || "全部"}
+          {getOptionLabel(value) || "全部"}
         </span>
         <ChevronDown
           size={13}
@@ -820,10 +727,10 @@ function FilterSelect({
                   onMouseLeave={(e) => {
                     if (!active) e.currentTarget.style.backgroundColor = "transparent";
                   }}
-                >
-                  {opt}
-                  {active && <Check size={13} className="ml-1 shrink-0" />}
-                </button>
+              >
+                {getOptionLabel(opt)}
+                {active && <Check size={13} className="ml-1 shrink-0" />}
+              </button>
               );
             })}
           </div>

@@ -4,7 +4,7 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.modules.identity.application.auth_service import ManagePurchasesDep
+from app.modules.identity.application.auth_service import AccessStockInDep
 from app.modules.procurement.application.document_service import PurchaseDocumentService
 from app.modules.procurement.contracts.documents import PurchaseDocumentListResponse
 from app.shared.db.database import get_db
@@ -15,7 +15,7 @@ router = APIRouter(prefix="/purchase-documents", tags=["purchase-documents"])
 DbDep = Annotated[AsyncSession, Depends(get_db)]
 
 
-def get_service(db: DbDep, current_user: ManagePurchasesDep) -> PurchaseDocumentService:
+def get_service(db: DbDep, current_user: AccessStockInDep) -> PurchaseDocumentService:
     return PurchaseDocumentService(db, current_user)
 
 

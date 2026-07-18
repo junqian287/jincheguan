@@ -274,6 +274,7 @@ class FinanceService:
         base_stmt = select(FinancialRecord).where(
             FinancialRecord.owner_user_id == self.owner_user_id,
             FinancialRecord.counterparty_name == normalized_counterparty_name,
+            FinancialRecord.reversal_status != "已冲销",
         )
 
         item_stmt = base_stmt.order_by(
@@ -358,6 +359,10 @@ class FinanceService:
                     payment_method=item.payment_method,
                     related_order_type=item.related_order_type,
                     related_order_no=item.related_order_no,
+                    reversal_status=item.reversal_status,
+                    reversal_of_record_id=item.reversal_of_record_id,
+                    reversed_by_record_id=item.reversed_by_record_id,
+                    reversed_at=item.reversed_at,
                     remark=item.remark,
                     attachment_count=len(item.attachments or []),
                 )
@@ -383,6 +388,7 @@ class FinanceService:
             .where(
                 FinancialRecord.owner_user_id == self.owner_user_id,
                 FinancialRecord.status == "未结清",
+                FinancialRecord.reversal_status != "已冲销",
                 FinancialRecord.occurred_at <= cutoff,
             )
             .order_by(FinancialRecord.occurred_at.asc(), FinancialRecord.created_at.asc())
@@ -550,7 +556,10 @@ class FinanceService:
                     ),
                     0,
                 ),
-            ).where(FinancialRecord.owner_user_id == self.owner_user_id)
+            ).where(
+                FinancialRecord.owner_user_id == self.owner_user_id,
+                FinancialRecord.reversal_status != "已冲销",
+            )
         )
         month_income, month_expense, unsettled_amount = result.one()
 
@@ -838,6 +847,59 @@ class FinanceService:
 
         raise BadRequestError("关联单据类型不合法")
 
+    async def reverse_source_records(
+        self,
+        *,
+        related_order_type: str,
+        related_order_id: uuid.UUID,
+        occurred_at: datetime | None,
+        handler_name: str | None,
+        reason: str,
+    ) -> None:
+        result = await self.db.execute(
+            select(FinancialRecord)
+            .where(
+                FinancialRecord.owner_user_id == self.owner_user_id,
+                FinancialRecord.related_order_type == related_order_type,
+                FinancialRecord.related_order_id == related_order_id,
+                FinancialRecord.reversal_status == "正常",
+                FinancialRecord.reversal_of_record_id.is_(None),
+            )
+            .with_for_update()
+        )
+        records = list(result.scalars().all())
+        reversed_at = datetime.now(timezone.utc)
+        for record in records:
+            settled_amount = Decimal(str(record.amount or 0))
+            record.reversal_status = "已冲销"
+            record.reversed_at = reversed_at
+            if settled_amount <= 0:
+                continue
+
+            reversal = FinancialRecord(
+                owner_user_id=self.owner_user_id,
+                record_no=await self._generate_record_no(),
+                entry_type=self._opposite_entry_type(record.entry_type),
+                category=self._reversal_category(record.entry_type),
+                amount=Decimal("0"),
+                reference_amount=settled_amount,
+                occurred_at=occurred_at or reversed_at,
+                counterparty_id=record.counterparty_id,
+                counterparty_name=record.counterparty_name,
+                handler_name=handler_name or record.handler_name,
+                payment_method=None,
+                status="未结清",
+                related_order_type=record.related_order_type,
+                related_order_id=record.related_order_id,
+                related_order_no=record.related_order_no,
+                reversal_status="冲销记录",
+                reversal_of_record_id=record.id,
+                remark=f"冲销 {record.record_no}: {reason}",
+            )
+            self.db.add(reversal)
+            await self.db.flush()
+            record.reversed_by_record_id = reversal.id
+
     async def _build_payload(
         self,
         data: FinancialRecordUpsert,
@@ -1096,6 +1158,8 @@ class FinanceService:
 
     @staticmethod
     def _get_unsettled_amount(item: FinancialRecord) -> Decimal:
+        if item.reversal_status == "已冲销":
+            return Decimal("0")
         if item.status != "未结清":
             return Decimal("0")
         amount = Decimal(str(item.amount))
@@ -1132,6 +1196,14 @@ class FinanceService:
 
     async def _sync_account_transaction(self, item: FinancialRecord) -> None:
         await self._account_service().sync_financial_record_transaction(item)
+
+    @staticmethod
+    def _opposite_entry_type(entry_type: str) -> str:
+        return "支出" if entry_type == "收入" else "收入"
+
+    @staticmethod
+    def _reversal_category(original_entry_type: str) -> str:
+        return "售后费用" if original_entry_type == "收入" else "其他收入"
 
     def _account_service(self) -> AccountService:
         return AccountService(self.db, self.current_user)
