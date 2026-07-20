@@ -56,6 +56,7 @@ const EMPTY_SKU = {
 };
 
 const DUPLICATE_MODEL_NAME_MESSAGE = "车型名称已存在";
+const DUPLICATE_BATTERY_NAME_MESSAGE = "该品牌下电池名称已存在";
 const JINPENG_OFFICIAL_WEBSITE_URL = "https://www.jpddc.com/";
 
 function normalizeVehicleModelNameForCompare(value: string | null | undefined) {
@@ -95,16 +96,16 @@ function buildFormPayload(data: VehicleFormValues) {
   }
 
   if (data.product_type === "电池") {
-    const batterySpec = data.battery_spec?.trim() ?? "";
     return {
       ...data,
-      model_name: batterySpec,
+      model_name: data.model_name?.trim() ?? "",
       compatible_model: "",
       color_group_id: null,
       vehicle_category: null,
       vehicle_type: null,
       motor_power: undefined as unknown as number,
-      battery_spec: batterySpec,
+      battery_spec: "",
+      status: "在售" as const,
       skus: [],
     };
   }
@@ -192,7 +193,7 @@ export function VehicleDrawer({
         vehicle_category: vehicle.vehicle_category,
         vehicle_type: vehicle.vehicle_type ?? undefined,
         motor_power: vehicle.motor_power ?? (undefined as unknown as number),
-        battery_spec: vehicle.battery_spec ?? "",
+        battery_spec: vehicle.product_type === "整车" ? vehicle.battery_spec ?? "" : "",
         cost_price: vehicle.cost_price ?? "",
         sale_price: vehicle.sale_price ?? "",
         wholesale_price: vehicle.wholesale_price ?? "",
@@ -249,21 +250,23 @@ export function VehicleDrawer({
     }
   }
 
-  async function validateVehicleModelNameUnique(
+  async function validateProductNameUnique(
     modelName: string | null | undefined,
     productType: ProductType
   ) {
-    if (productType !== "整车") {
+    if (productType !== "整车" && productType !== "电池") {
       clearErrors("model_name");
       return true;
     }
 
     const normalizedName = normalizeVehicleModelNameForCompare(modelName);
     if (!normalizedName) return true;
+    if (productType === "电池" && !normalizedBrand) return true;
 
     try {
       const result = await fetchVehicles({
-        product_type: "整车",
+        product_type: productType,
+        brand: productType === "电池" ? normalizedBrand : undefined,
         search: normalizedName,
         limit: 100,
       });
@@ -275,7 +278,9 @@ export function VehicleDrawer({
       if (duplicate) {
         setError("model_name", {
           type: "manual",
-          message: DUPLICATE_MODEL_NAME_MESSAGE,
+          message: productType === "电池"
+            ? DUPLICATE_BATTERY_NAME_MESSAGE
+            : DUPLICATE_MODEL_NAME_MESSAGE,
         });
         return false;
       }
@@ -292,7 +297,7 @@ export function VehicleDrawer({
       product_type: lockProductType ? defaultProductType : data.product_type,
     });
 
-    const isUniqueModelName = await validateVehicleModelNameUnique(
+    const isUniqueModelName = await validateProductNameUnique(
       payload.model_name,
       payload.product_type
     );
@@ -312,10 +317,17 @@ export function VehicleDrawer({
       }
       onClose();
     } catch (error) {
-      if (error instanceof Error && error.message.includes(DUPLICATE_MODEL_NAME_MESSAGE)) {
+      if (
+        error instanceof Error &&
+        [DUPLICATE_MODEL_NAME_MESSAGE, DUPLICATE_BATTERY_NAME_MESSAGE].some((message) =>
+          error.message.includes(message)
+        )
+      ) {
         setError("model_name", {
           type: "server",
-          message: DUPLICATE_MODEL_NAME_MESSAGE,
+          message: error.message.includes(DUPLICATE_BATTERY_NAME_MESSAGE)
+            ? DUPLICATE_BATTERY_NAME_MESSAGE
+            : DUPLICATE_MODEL_NAME_MESSAGE,
         });
         return;
       }
@@ -355,9 +367,9 @@ export function VehicleDrawer({
   });
 
   useEffect(() => {
-    if (isVehicleProduct) return;
+    if (isVehicleProduct || isBatteryProduct) return;
     clearErrors("model_name");
-  }, [clearErrors, isVehicleProduct]);
+  }, [clearErrors, isBatteryProduct, isVehicleProduct]);
 
   useEffect(() => {
     if (isAccessoryProduct) return;
@@ -539,7 +551,7 @@ export function VehicleDrawer({
         >
           {/* ── 基本信息 ── */}
           <Section icon={<Info size={14} />} title="基本信息">
-            <div className="grid grid-cols-2 gap-4">
+            <div className={cn("grid gap-4", isBatteryProduct ? "grid-cols-1" : "grid-cols-2")}>
               <Field label="商品类型" error={errors.product_type?.message}>
                 {lockProductType ? (
                   <StaticValue value={getProductTypeLabel(defaultProductType)} />
@@ -575,20 +587,22 @@ export function VehicleDrawer({
                   />
                 )}
               </Field>
-              <Field label="商品状态" error={errors.status?.message}>
-                <Controller
-                  name="status"
-                  control={control}
-                  render={({ field }) => (
-                    <PortalSelect
-                      value={field.value ?? ""}
-                      onChange={field.onChange}
-                      options={VEHICLE_STATUSES}
-                      hasError={!!errors.status}
-                    />
-                  )}
-                />
-              </Field>
+              {!isBatteryProduct && (
+                <Field label="商品状态" error={errors.status?.message}>
+                  <Controller
+                    name="status"
+                    control={control}
+                    render={({ field }) => (
+                      <PortalSelect
+                        value={field.value ?? ""}
+                        onChange={field.onChange}
+                        options={VEHICLE_STATUSES}
+                        hasError={!!errors.status}
+                      />
+                    )}
+                  />
+                </Field>
+              )}
             </div>
 
             <div className="grid grid-cols-2 gap-4">
@@ -605,34 +619,28 @@ export function VehicleDrawer({
                   )}
                 />
               </Field>
-              {isBatteryProduct ? (
-                <Field label="电池规格" error={errors.battery_spec?.message}>
-                  <input
-                    {...register("battery_spec")}
-                    className={inputCls(!!errors.battery_spec)}
-                    placeholder="例如：60V48Ah水电"
-                  />
-                </Field>
-              ) : (
-                <Field
-                  label={isVehicleProduct ? "车型名称" : "配件名称"}
-                  error={errors.model_name?.message}
-                >
-                  <input
-                    {...register("model_name", {
-                      onChange: () => {
-                        if (errors.model_name?.message === DUPLICATE_MODEL_NAME_MESSAGE) {
-                          clearErrors("model_name");
-                        }
-                      },
-                      onBlur: (event: React.FocusEvent<HTMLInputElement>) => {
-                        void validateVehicleModelNameUnique(event.target.value, currentProductType);
-                      },
-                    })}
-                    className={inputCls(!!errors.model_name)}
-                  />
-                </Field>
-              )}
+              <Field
+                label={isVehicleProduct ? "车型名称" : isBatteryProduct ? "电池名称" : "配件名称"}
+                error={errors.model_name?.message}
+              >
+                <input
+                  {...register("model_name", {
+                    onChange: () => {
+                      if (
+                        errors.model_name?.message === DUPLICATE_MODEL_NAME_MESSAGE ||
+                        errors.model_name?.message === DUPLICATE_BATTERY_NAME_MESSAGE
+                      ) {
+                        clearErrors("model_name");
+                      }
+                    },
+                    onBlur: (event: React.FocusEvent<HTMLInputElement>) => {
+                      void validateProductNameUnique(event.target.value, currentProductType);
+                    },
+                  })}
+                  className={inputCls(!!errors.model_name)}
+                  placeholder={isBatteryProduct ? "例如：4812金彭专用" : undefined}
+                />
+              </Field>
             </div>
 
             {isAccessoryProduct && (

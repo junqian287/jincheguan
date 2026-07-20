@@ -64,3 +64,42 @@ test("buildVehicleCreatePayload omits blank prices before JSON serialization", (
   assert.equal("motor_power" in serialized, false);
   assert.deepEqual(serialized.skus, [{ color: "银白" }]);
 });
+
+test("buildVehicleCreatePayload keeps a user-entered battery name", () => {
+  const payload = buildVehicleCreatePayload({
+    product_type: "电池",
+    color_group_id: null,
+    brand: "天能",
+    model_name: " 4812金彭专用 ",
+    compatible_model: "",
+    vehicle_category: null,
+    vehicle_type: null,
+    motor_power: null,
+    battery_spec: "",
+    cost_price: "420",
+    sale_price: "520",
+    wholesale_price: "480",
+    image_url: "",
+    status: "在售",
+    skus: [],
+  });
+
+  const serialized = JSON.parse(JSON.stringify(payload));
+
+  assert.equal(serialized.model_name, "4812金彭专用");
+  assert.equal("battery_spec" in serialized, false);
+  assert.deepEqual(serialized.skus, []);
+});
+
+test("buildVehicleUpdatePayload does not recreate a stocked battery SKU", () => {
+  const payload = buildVehicleUpdatePayload({
+    product_type: "电池",
+    brand: "天能",
+    model_name: "4812金彭专用",
+    battery_spec: "",
+    status: "在售",
+  });
+
+  assert.equal(payload.model_name, "4812金彭专用");
+  assert.equal("skus" in payload, false);
+});

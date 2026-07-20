@@ -41,8 +41,6 @@ export async function fetchVehicles(
     params.vehicle_category = filters.vehicle_category;
   if (filters.vehicle_type && filters.vehicle_type !== "全部")
     params.vehicle_type = filters.vehicle_type;
-  if (filters.stock_status && filters.stock_status !== "全部")
-    params.stock_status = filters.stock_status;
   if (filters.search?.trim()) params.search = filters.search.trim();
   if (typeof filters.skip === "number") params.skip = String(filters.skip);
   if (typeof filters.limit === "number") params.limit = String(filters.limit);
@@ -85,13 +83,13 @@ export function buildVehicleCreatePayload(data: VehicleFormValues) {
 
   return normalizeNumericFields({
     ...data,
-    model_name: productType === "电池" ? batterySpec : modelName,
+    model_name: modelName,
     color_group_id: productType === "整车" ? data.color_group_id ?? undefined : undefined,
     compatible_model: productType === "配件" ? compatibleModel : undefined,
     vehicle_category: productType === "整车" ? data.vehicle_category ?? undefined : undefined,
     vehicle_type: productType === "整车" ? data.vehicle_type ?? undefined : undefined,
     motor_power: productType === "整车" ? data.motor_power : undefined,
-    battery_spec: productType === "配件" ? undefined : batterySpec || undefined,
+    battery_spec: productType === "整车" ? batterySpec || undefined : undefined,
     skus: productType === "整车"
       ? data.skus.map((sku) => ({
         color: sku.color?.trim() ?? "",
@@ -101,10 +99,7 @@ export function buildVehicleCreatePayload(data: VehicleFormValues) {
 }
 
 export function buildVehicleUpdatePayload(data: Partial<VehicleFormValues>) {
-  const shouldBuildFullPayload = Boolean(
-    data.skus ||
-    data.product_type === "电池"
-  );
+  const shouldBuildFullPayload = Boolean(data.skus);
   if (shouldBuildFullPayload) {
     return buildVehicleCreatePayload(data as VehicleFormValues);
   }

@@ -144,7 +144,7 @@ export function VehicleCard({ vehicle, onEdit, onDelete }: VehicleCardProps) {
           )}
         </div>
 
-        {vehicle.status === "停售" && (
+        {!isBattery && vehicle.status === "停售" && (
           <div
             className="absolute bottom-2 left-2 px-2 py-0.5 text-[10px]"
             style={{
@@ -170,12 +170,14 @@ export function VehicleCard({ vehicle, onEdit, onDelete }: VehicleCardProps) {
             <span style={{ color: "var(--color-ink-faint)" }}>品牌</span>
             <span style={{ color: "var(--color-ink-muted)" }}>{vehicle.brand}</span>
           </div>
-          <div className="flex justify-between">
-            <span style={{ color: "var(--color-ink-faint)" }}>{isVehicle ? "电池" : isBattery ? "规格" : "所属车型"}</span>
-            <span className="truncate ml-2" style={{ color: "var(--color-ink-muted)" }}>
-              {isVehicle ? vehicle.battery_spec ?? "—" : isBattery ? vehicle.battery_spec ?? "—" : vehicle.compatible_model ?? "—"}
-            </span>
-          </div>
+          {!isBattery && (
+            <div className="flex justify-between">
+              <span style={{ color: "var(--color-ink-faint)" }}>{isVehicle ? "电池" : "所属车型"}</span>
+              <span className="truncate ml-2" style={{ color: "var(--color-ink-muted)" }}>
+                {isVehicle ? vehicle.battery_spec ?? "—" : vehicle.compatible_model ?? "—"}
+              </span>
+            </div>
+          )}
         </div>
 
         <div

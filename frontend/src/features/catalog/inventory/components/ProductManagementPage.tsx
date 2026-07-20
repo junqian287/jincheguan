@@ -27,17 +27,7 @@ interface ProductManagementPageProps {
   showVehicleTypeOrder?: boolean;
 }
 
-type ProductManagementFilters = Omit<VehicleFilters, "stock_status"> & {
-  stock_status?: string;
-};
-
-function stripStockStatus(filters: ProductManagementFilters): Omit<VehicleFilters, "stock_status"> {
-  const next = { ...filters };
-  delete next.stock_status;
-  return next;
-}
-
-function buildDefaultFilters(productType: ProductType): Omit<VehicleFilters, "stock_status"> {
+function buildDefaultFilters(productType: ProductType): VehicleFilters {
   return {
     product_type: productType,
     brand: "全部",
@@ -60,7 +50,7 @@ export function ProductManagementPage({
   const defaultFilters = useMemo(() => buildDefaultFilters(productType), [productType]);
   const stateKey = `product-management.${productType}`;
   const [activeBrand, setActiveBrand] = usePersistentPageState(`${stateKey}.activeBrand`, "全部");
-  const [filters, setFilters] = usePersistentPageState<ProductManagementFilters>(
+  const [filters, setFilters] = usePersistentPageState<VehicleFilters>(
     `${stateKey}.filters`,
     defaultFilters
   );
@@ -76,13 +66,7 @@ export function ProductManagementPage({
   const { data: vehicleTypeOrders = [] } = useVehicleTypeOrders();
   const updateVehicleTypeOrdersMutation = useUpdateVehicleTypeOrders();
 
-  const productFilters = useMemo(() => stripStockStatus(filters), [filters]);
   const assistantContextVehicle = drawerOpen ? editingVehicle : deletingVehicle;
-
-  useEffect(() => {
-    if (!("stock_status" in filters)) return;
-    setFilters(stripStockStatus(filters));
-  }, [filters, setFilters]);
 
   useEffect(() => {
     if (!assistantContextVehicle) return undefined;
@@ -103,8 +87,9 @@ export function ProductManagementPage({
   }, [assistantContextVehicle]);
 
   const queryFilters = {
-    ...productFilters,
+    ...filters,
     product_type: productType,
+    status: productType === "电池" ? "全部" : filters.status,
     brand: activeBrand === "全部" ? undefined : activeBrand,
   };
 
@@ -183,15 +168,21 @@ export function ProductManagementPage({
               <div className="flex min-w-0 flex-1 flex-col gap-3 lg:flex-row lg:flex-wrap lg:items-end">
                 <BrandTabs brands={brandsData} active={activeBrand} onChange={setActiveBrand} />
                 <FilterBar
-                  filters={productFilters}
+                  filters={filters}
                   onChange={(partial) => setFilters((prev) => ({ ...prev, ...partial }))}
                   onReset={handleReset}
                   vehicleTypes={orderedVehicleTypes}
                   hideProductTypeFilter
+                  hideStatusFilter={productType === "电池"}
                 />
               </div>
               <div className="flex w-full flex-col gap-3 sm:flex-row sm:items-end sm:justify-between xl:w-auto xl:flex-shrink-0 xl:justify-end">
-                <SearchBar value={searchInput} onChange={setSearchInput} onSearch={handleSearch} />
+                <SearchBar
+                  value={searchInput}
+                  onChange={setSearchInput}
+                  onSearch={handleSearch}
+                  placeholder={productType === "电池" ? "搜索电池名称" : undefined}
+                />
                 <div className="flex flex-wrap items-center gap-2 lg:justify-end">
                   {showVehicleTypeOrder ? (
                     <button onClick={() => setOrderDialogOpen(true)} className="btn-outline">

@@ -22,8 +22,8 @@ export function ProductLogo({
     <Image
       src={mark ? PRODUCT_LOGO_MARK_SRC : PRODUCT_LOGO_SRC}
       alt={alt}
-      width={mark ? 512 : 760}
-      height={mark ? 512 : 300}
+      width={mark ? 512 : 1024}
+      height={mark ? 512 : 1024}
       priority={priority}
       className={cn("object-contain", className)}
     />

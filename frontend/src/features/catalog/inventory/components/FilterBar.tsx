@@ -13,11 +13,12 @@ import {
 } from "@/features/catalog/inventory/types/vehicle";
 
 interface FilterBarProps {
-  filters: Omit<VehicleFilters, "stock_status">;
-  onChange: (f: Partial<Omit<VehicleFilters, "stock_status">>) => void;
+  filters: VehicleFilters;
+  onChange: (f: Partial<VehicleFilters>) => void;
   onReset: () => void;
   vehicleTypes?: VehicleType[];
   hideProductTypeFilter?: boolean;
+  hideStatusFilter?: boolean;
 }
 
 export function FilterBar({
@@ -26,6 +27,7 @@ export function FilterBar({
   onReset,
   vehicleTypes = VEHICLE_TYPES,
   hideProductTypeFilter = false,
+  hideStatusFilter = false,
 }: FilterBarProps) {
   return (
     <div className="flex flex-wrap items-end gap-3">
@@ -42,12 +44,14 @@ export function FilterBar({
           })}
         />
       )}
-      <CustomSelect
-        label="商品状态"
-        value={filters.status}
-        options={["全部", ...VEHICLE_STATUSES]}
-        onChange={(v) => onChange({ status: v })}
-      />
+      {!hideStatusFilter && (
+        <CustomSelect
+          label="商品状态"
+          value={filters.status}
+          options={["全部", ...VEHICLE_STATUSES]}
+          onChange={(v) => onChange({ status: v })}
+        />
+      )}
       {filters.product_type === "整车" && (
         <CustomSelect
           label="车型大类"
@@ -211,9 +215,15 @@ interface SearchBarProps {
   value: string;
   onChange: (v: string) => void;
   onSearch: () => void;
+  placeholder?: string;
 }
 
-export function SearchBar({ value, onChange, onSearch }: SearchBarProps) {
+export function SearchBar({
+  value,
+  onChange,
+  onSearch,
+  placeholder = "搜索商品名称、规格或所属车型",
+}: SearchBarProps) {
   return (
     <div className="relative w-full lg:w-[320px]">
       <Search
@@ -223,7 +233,7 @@ export function SearchBar({ value, onChange, onSearch }: SearchBarProps) {
       />
       <input
         type="text"
-        placeholder="搜索商品名称、规格或所属车型"
+        placeholder={placeholder}
         value={value}
         onChange={(e) => onChange(e.target.value)}
         onKeyDown={(e) => e.key === "Enter" && onSearch()}

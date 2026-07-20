@@ -4,7 +4,6 @@ import { X } from "lucide-react";
 import {
   getProductTypeLabel,
   getSalePrice,
-  getStockStatusLabel,
   getTotalStock,
   type Vehicle,
 } from "@/features/catalog/inventory/types/vehicle";
@@ -30,6 +29,7 @@ export function MobileVehicleDetailSheet({
   const wholesalePrice = vehicle.wholesale_price ? parseFloat(vehicle.wholesale_price) : null;
   const costPrice = vehicle.cost_price ? parseFloat(vehicle.cost_price) : null;
   const stockUnit = vehicle.product_type === "整车" ? "台" : "件";
+  const isBattery = vehicle.product_type === "电池";
 
   return (
     <div className="fixed inset-0 z-50 bg-black/35" role="presentation" onClick={onClose}>
@@ -59,24 +59,25 @@ export function MobileVehicleDetailSheet({
 
         <div className="grid grid-cols-2 gap-2">
           <DetailMetric label="总库存" value={`${totalStock} ${stockUnit}`} />
-          <DetailMetric label="库存状态" value={getStockStatusLabel(vehicle)} />
           <DetailMetric label="零售价" value={salePrice == null ? "未填写" : `¥${formatPrice(salePrice)}`} />
           <DetailMetric label="批发价" value={wholesalePrice == null ? "未填写" : `¥${formatPrice(wholesalePrice)}`} />
-          <DetailMetric label="预警值" value={`${vehicle.stock_warning} ${stockUnit}`} />
+          {!isBattery ? <DetailMetric label="预警值" value={`${vehicle.stock_warning} ${stockUnit}`} /> : null}
           <DetailMetric
             label="成本"
             value={!showCost ? "按权限隐藏" : costPrice == null ? "未填写" : `¥${formatPrice(costPrice)}`}
           />
         </div>
 
-        <section className="mt-5">
-          <h3 className="mb-2 text-[14px] font-semibold text-[#111827]">规格信息</h3>
-          <div className="rounded-xl border border-[#e5e7eb] bg-[#f8fafc] p-3 text-[13px] text-[#475569]">
-            <div>分类：{[vehicle.vehicle_category, vehicle.vehicle_type].filter(Boolean).join(" · ") || "未配置"}</div>
-            <div className="mt-1">电机：{vehicle.motor_power ? `${vehicle.motor_power}W` : "未配置"}</div>
-            <div className="mt-1">电池：{vehicle.battery_spec || "未配置"}</div>
-          </div>
-        </section>
+        {!isBattery ? (
+          <section className="mt-5">
+            <h3 className="mb-2 text-[14px] font-semibold text-[#111827]">规格信息</h3>
+            <div className="rounded-xl border border-[#e5e7eb] bg-[#f8fafc] p-3 text-[13px] text-[#475569]">
+              <div>分类：{[vehicle.vehicle_category, vehicle.vehicle_type].filter(Boolean).join(" · ") || "未配置"}</div>
+              <div className="mt-1">电机：{vehicle.motor_power ? `${vehicle.motor_power}W` : "未配置"}</div>
+              <div className="mt-1">电池：{vehicle.battery_spec || "未配置"}</div>
+            </div>
+          </section>
+        ) : null}
 
         <section className="mt-5">
           <h3 className="mb-2 text-[14px] font-semibold text-[#111827]">颜色 / SKU</h3>

@@ -37,7 +37,7 @@ async def create_battery_product(client: AsyncClient):
         json={
             "product_type": "电池",
             "brand": "天能",
-            "battery_spec": "60V20Ah",
+            "model_name": f"6020通用-{uuid.uuid4().hex[:8]}",
             "cost_price": 520,
             "sale_price": 680,
             "wholesale_price": 620,
@@ -406,13 +406,13 @@ async def test_stock_out_vehicle_options_include_battery_products(client: AsyncC
 
     vehicle_options_res = await client.get(
         "/api/v1/stock-out-orders/vehicle-options",
-        params={"search": "60V20Ah"},
+        params={"search": battery["model_name"]},
     )
     assert vehicle_options_res.status_code == 200
     vehicle_option = next(
         item for item in vehicle_options_res.json() if item["vehicle_id"] == battery["id"]
     )
-    assert vehicle_option["label"] == "60V20Ah"
+    assert vehicle_option["label"] == battery["model_name"]
     assert vehicle_option["vehicle_category"] == "电池"
     assert vehicle_option["available"] is True
 

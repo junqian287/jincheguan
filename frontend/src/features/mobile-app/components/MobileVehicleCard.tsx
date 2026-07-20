@@ -4,7 +4,7 @@ import { ChevronRight, Package } from "lucide-react";
 import {
   getProductTypeLabel,
   getSalePrice,
-  getStockStatusLabel,
+  getStockCostTotal,
   getTotalStock,
   type Vehicle,
 } from "@/features/catalog/inventory/types/vehicle";
@@ -13,18 +13,21 @@ import { formatPrice } from "@/shared/lib/utils";
 interface MobileVehicleCardProps {
   vehicle: Vehicle;
   mode?: "catalog" | "stock" | "search";
+  showCost?: boolean;
   onOpen: (vehicle: Vehicle) => void;
 }
 
 export function MobileVehicleCard({
   vehicle,
   mode = "catalog",
+  showCost = false,
   onOpen,
 }: MobileVehicleCardProps) {
   const totalStock = getTotalStock(vehicle);
   const salePrice = getSalePrice(vehicle);
-  const status = getStockStatusLabel(vehicle);
+  const stockCostTotal = getStockCostTotal(vehicle);
   const stockUnit = vehicle.product_type === "整车" ? "台" : "件";
+  const isBattery = vehicle.product_type === "电池";
   const colors = vehicle.skus
     .map((sku) => sku.color)
     .filter((color): color is string => Boolean(color));
@@ -49,19 +52,33 @@ export function MobileVehicleCard({
           <div className="mt-1 truncate text-[16px] font-semibold text-[#111827]">
             {vehicle.model_name}
           </div>
-          <div className="mt-1 text-[12px] text-[#64748b]">
-            {[vehicle.vehicle_category, vehicle.vehicle_type, vehicle.battery_spec]
-              .filter(Boolean)
-              .join(" · ") || "未配置规格"}
-          </div>
+          {!isBattery ? (
+            <div className="mt-1 text-[12px] text-[#64748b]">
+              {[vehicle.vehicle_category, vehicle.vehicle_type, vehicle.battery_spec]
+                .filter(Boolean)
+                .join(" · ") || "未配置规格"}
+            </div>
+          ) : null}
         </div>
         <ChevronRight className="mt-3 shrink-0 text-[#94a3b8]" size={18} />
       </div>
 
-      <div className="mt-3 grid grid-cols-3 gap-2 text-[12px]">
+      <div
+        className={`mt-3 grid gap-2 text-[12px] ${
+          mode === "stock" && !showCost ? "grid-cols-1" : "grid-cols-2"
+        }`}
+      >
         <CardMetric label={mode === "catalog" ? "总库存" : "当前库存"} value={`${totalStock} ${stockUnit}`} />
-        <CardMetric label="状态" value={status} />
-        <CardMetric label="售价" value={salePrice == null ? "未填" : `¥${formatPrice(salePrice)}`} />
+        {mode === "stock" ? (
+          showCost ? (
+            <CardMetric
+              label="库存进价总额"
+              value={stockCostTotal == null ? "未填" : `¥${formatPrice(stockCostTotal)}`}
+            />
+          ) : null
+        ) : (
+          <CardMetric label="售价" value={salePrice == null ? "未填" : `¥${formatPrice(salePrice)}`} />
+        )}
       </div>
 
       {colors.length > 0 ? (

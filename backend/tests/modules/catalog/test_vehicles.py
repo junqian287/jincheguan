@@ -8,8 +8,11 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_asyn
 from app.shared.db.database import Base, get_db
 from app.shared.security.security import create_access_token, get_password_hash
 from app.main import app
+from app.modules.catalog.application.vehicle_service import VehicleService
 from app.modules.identity.domain.user import User
+from app.modules.catalog.domain.vehicle import Vehicle, VehicleSKU
 from app.modules.catalog.contracts.vehicle import VEHICLE_TYPE_OPTIONS
+from app.modules.inventory.domain.warehouse import WarehouseStockBalance
 from app.modules.procurement.domain.stock_in import VehicleUnit
 from tests.helpers import create_brand, with_color_group
 
@@ -66,7 +69,7 @@ async def test_create_vehicle_requires_active_brand(client: AsyncClient):
         json={
             "product_type": "电池",
             "brand": "未建商品品牌",
-            "battery_spec": "48V20Ah",
+            "model_name": "4812通用",
             "status": "在售",
         },
     )
@@ -86,7 +89,7 @@ async def test_create_vehicle_requires_active_brand(client: AsyncClient):
         json={
             "product_type": "电池",
             "brand": "停用商品品牌",
-            "battery_spec": "60V20Ah",
+            "model_name": "6020通用",
             "status": "在售",
         },
     )
@@ -117,22 +120,28 @@ async def test_create_vehicle(client: AsyncClient):
 
 
 @pytest.mark.asyncio
-async def test_create_battery_product(client: AsyncClient):
+async def test_create_battery_product(client: AsyncClient, db_session: AsyncSession):
     await create_brand(client, "天能")
+    before_stats_res = await client.get("/api/v1/vehicles/stats")
+    assert before_stats_res.status_code == 200
+    before_stats = before_stats_res.json()
 
     payload = {
         "product_type": "电池",
         "brand": "天能",
-        "battery_spec": "48V32Ah",
+        "model_name": "4832金彭专用",
         "sale_price": 699,
-        "status": "在售",
+        "stock_warning": 12,
+        "status": "停售",
     }
     res = await client.post("/api/v1/vehicles", json=payload)
     assert res.status_code == 201
     data = res.json()
     assert data["product_type"] == "电池"
-    assert data["model_name"] == "48V32Ah"
-    assert data["battery_spec"] == "48V32Ah"
+    assert data["model_name"] == "4832金彭专用"
+    assert data["battery_spec"] is None
+    assert data["status"] == "在售"
+    assert data["stock_warning"] == 0
     assert data["skus"] == [
         {
             "id": data["skus"][0]["id"],
@@ -144,6 +153,67 @@ async def test_create_battery_product(client: AsyncClient):
             "updated_at": data["skus"][0]["updated_at"],
         }
     ]
+    battery_sku = await db_session.get(VehicleSKU, uuid.UUID(data["skus"][0]["id"]))
+    assert battery_sku is not None
+    battery_sku.stock = 6
+    db_session.add(
+        WarehouseStockBalance(
+            owner_user_id=uuid.UUID("4d7db27f-1fcb-4a7e-99a8-6a67e3e4c100"),
+            sku_id=uuid.UUID(data["skus"][0]["id"]),
+            warehouse_name="主仓库",
+            quantity=6,
+        )
+    )
+    await db_session.flush()
+
+    list_res = await client.get(
+        "/api/v1/vehicles",
+        params={"product_type": "电池", "search": "4832金彭专用"},
+    )
+    assert list_res.status_code == 200
+    assert list_res.json()["items"][0]["warehouse_stocks"] == [
+        {"warehouse_name": "主仓库", "quantity": 6}
+    ]
+    after_stats_res = await client.get("/api/v1/vehicles/stats")
+    assert after_stats_res.status_code == 200
+    assert after_stats_res.json()["out_of_stock_models"] == before_stats["out_of_stock_models"]
+
+
+@pytest.mark.asyncio
+async def test_battery_name_is_unique_within_brand(client: AsyncClient):
+    await create_brand(client, "天能")
+    await create_brand(client, "超威")
+
+    first_res = await client.post(
+        "/api/v1/vehicles",
+        json={
+            "product_type": "电池",
+            "brand": "天能",
+            "model_name": " 4812   金彭专用 ",
+        },
+    )
+    assert first_res.status_code == 201, first_res.text
+
+    duplicate_res = await client.post(
+        "/api/v1/vehicles",
+        json={
+            "product_type": "电池",
+            "brand": "天能",
+            "model_name": "4812 金彭专用",
+        },
+    )
+    assert duplicate_res.status_code == 400
+    assert duplicate_res.json()["detail"] == "该品牌下电池名称已存在"
+
+    other_brand_res = await client.post(
+        "/api/v1/vehicles",
+        json={
+            "product_type": "电池",
+            "brand": "超威",
+            "model_name": "4812 金彭专用",
+        },
+    )
+    assert other_brand_res.status_code == 201
 
 
 @pytest.mark.asyncio
@@ -205,7 +275,7 @@ async def test_list_products_can_include_all_product_types(client: AsyncClient):
         json={
             "product_type": "电池",
             "brand": "超威",
-            "battery_spec": "72V32Ah",
+            "model_name": "7232通用",
             "status": "在售",
         },
     )
@@ -329,6 +399,71 @@ async def test_vehicle_stats_aggregate_in_sql(client: AsyncClient):
     after = after_res.json()
     assert after["total_models"] == before["total_models"] + 1
     assert after["out_of_stock_models"] == before["out_of_stock_models"] + 1
+
+
+@pytest.mark.asyncio
+async def test_internal_stock_risk_query_remains_available_for_warnings(
+    db_session: AsyncSession,
+):
+    owner = await db_session.get(
+        User,
+        uuid.UUID("4d7db27f-1fcb-4a7e-99a8-6a67e3e4c100"),
+    )
+    assert owner is not None
+
+    low_stock_vehicle = Vehicle(
+        owner_user_id=owner.id,
+        brand="风险查询测试",
+        model_name="内部风险筛选低库存",
+        model_name_normalized="内部风险筛选低库存",
+        vehicle_category="两轮车",
+        stock_warning=2,
+        status="在售",
+    )
+    out_of_stock_vehicle = Vehicle(
+        owner_user_id=owner.id,
+        brand="风险查询测试",
+        model_name="内部风险筛选缺货",
+        model_name_normalized="内部风险筛选缺货",
+        vehicle_category="两轮车",
+        stock_warning=2,
+        status="在售",
+    )
+    normal_stock_vehicle = Vehicle(
+        owner_user_id=owner.id,
+        brand="风险查询测试",
+        model_name="内部风险筛选库存充足",
+        model_name_normalized="内部风险筛选库存充足",
+        vehicle_category="两轮车",
+        stock_warning=2,
+        status="在售",
+    )
+    db_session.add_all(
+        [low_stock_vehicle, out_of_stock_vehicle, normal_stock_vehicle]
+    )
+    await db_session.flush()
+    db_session.add_all(
+        [
+            VehicleSKU(vehicle_id=low_stock_vehicle.id, color="低库存色", stock=1),
+            VehicleSKU(vehicle_id=normal_stock_vehicle.id, color="充足色", stock=3),
+        ]
+    )
+    await db_session.flush()
+
+    service = VehicleService(db_session, owner)
+    low_stock_result = await service.list_vehicles(
+        product_type="整车",
+        search="内部风险筛选",
+        stock_risk="low_stock",
+    )
+    out_of_stock_result = await service.list_vehicles(
+        product_type="整车",
+        search="内部风险筛选",
+        stock_risk="out_of_stock",
+    )
+
+    assert [item.model_name for item in low_stock_result.items] == ["内部风险筛选低库存"]
+    assert [item.model_name for item in out_of_stock_result.items] == ["内部风险筛选缺货"]
 
 
 @pytest.mark.asyncio

@@ -11,34 +11,38 @@ const frontendRoot = resolve(scriptDir, "..");
 const repoRoot = resolve(frontendRoot, "..");
 const brandDir = resolve(frontendRoot, "public/brand");
 const adminBrandDir = resolve(repoRoot, "admin-frontend/public/brand");
-const markSvg = await readFile(resolve(brandDir, "yuncheguan-logo-mark.svg"));
-const logoSvg = await readFile(resolve(brandDir, "yuncheguan-logo.svg"));
+const adminAppDir = resolve(repoRoot, "admin-frontend/src/app");
+const sourceLogo = await readFile(resolve(brandDir, "yuncheguan-logo.png"));
 
 await mkdir(adminBrandDir, { recursive: true });
+await mkdir(adminAppDir, { recursive: true });
 
-await sharp(logoSvg)
-  .resize(760, 300)
-  .png()
-  .toFile(resolve(brandDir, "yuncheguan-logo.png"));
-
-await sharp(markSvg)
+await sharp(sourceLogo)
   .resize(512, 512)
   .png()
   .toFile(resolve(brandDir, "yuncheguan-logo-mark.png"));
 
 await Promise.all([
-  copyFile(resolve(brandDir, "yuncheguan-logo.png"), resolve(adminBrandDir, "yuncheguan-logo.png")),
-  copyFile(resolve(brandDir, "yuncheguan-logo-mark.png"), resolve(adminBrandDir, "yuncheguan-logo-mark.png")),
-  copyFile(resolve(brandDir, "yuncheguan-logo.svg"), resolve(adminBrandDir, "yuncheguan-logo.svg")),
-  copyFile(resolve(brandDir, "yuncheguan-logo-mark.svg"), resolve(adminBrandDir, "yuncheguan-logo-mark.svg")),
+  sharp(sourceLogo).png().toFile(resolve(brandDir, "jincheguan-logo.png")),
+  sharp(sourceLogo).resize(512, 512).png().toFile(resolve(brandDir, "jincheguan-logo-mark.png")),
 ]);
 
-await sharp(markSvg).resize(512, 512).png().toFile(resolve(frontendRoot, "src/app/icon.png"));
-await sharp(markSvg).resize(180, 180).png().toFile(resolve(frontendRoot, "src/app/apple-icon.png"));
+await Promise.all([
+  copyFile(resolve(brandDir, "yuncheguan-logo.png"), resolve(adminBrandDir, "yuncheguan-logo.png")),
+  copyFile(resolve(brandDir, "yuncheguan-logo-mark.png"), resolve(adminBrandDir, "yuncheguan-logo-mark.png")),
+  copyFile(resolve(brandDir, "jincheguan-logo.png"), resolve(adminBrandDir, "jincheguan-logo.png")),
+  copyFile(resolve(brandDir, "jincheguan-logo-mark.png"), resolve(adminBrandDir, "jincheguan-logo-mark.png")),
+  copyFile(resolve(brandDir, "yuncheguan-logo.svg"), resolve(adminBrandDir, "yuncheguan-logo.svg")),
+  copyFile(resolve(brandDir, "yuncheguan-logo-mark.svg"), resolve(adminBrandDir, "yuncheguan-logo-mark.svg")),
+  copyFile(resolve(brandDir, "jincheguan-logo.svg"), resolve(adminBrandDir, "jincheguan-logo.svg")),
+]);
+
+await sharp(sourceLogo).resize(512, 512).png().toFile(resolve(frontendRoot, "src/app/icon.png"));
+await sharp(sourceLogo).resize(180, 180).png().toFile(resolve(frontendRoot, "src/app/apple-icon.png"));
 
 const faviconSizes = [16, 32, 48];
 const faviconImages = await Promise.all(
-  faviconSizes.map((size) => sharp(markSvg).resize(size, size).png().toBuffer())
+  faviconSizes.map((size) => sharp(sourceLogo).resize(size, size).png().toBuffer())
 );
 const faviconHeader = Buffer.alloc(6 + faviconImages.length * 16);
 faviconHeader.writeUInt16LE(0, 0);
@@ -59,6 +63,11 @@ await writeFile(
   resolve(frontendRoot, "src/app/favicon.ico"),
   Buffer.concat([faviconHeader, ...faviconImages])
 );
+await Promise.all([
+  copyFile(resolve(frontendRoot, "src/app/icon.png"), resolve(adminAppDir, "icon.png")),
+  copyFile(resolve(frontendRoot, "src/app/apple-icon.png"), resolve(adminAppDir, "apple-icon.png")),
+  copyFile(resolve(frontendRoot, "src/app/favicon.ico"), resolve(adminAppDir, "favicon.ico")),
+]);
 
 const androidRes = resolve(repoRoot, "mobile-shell/android/app/src/main/res");
 const densitySizes = {
@@ -71,8 +80,8 @@ const densitySizes = {
 
 for (const [density, size] of Object.entries(densitySizes)) {
   const targetDir = resolve(androidRes, `mipmap-${density}`);
-  const icon = await sharp(markSvg).resize(size, size).png().toBuffer();
-  const foreground = await sharp(markSvg).resize(size * 2.25, size * 2.25).png().toBuffer();
+  const icon = await sharp(sourceLogo).resize(size, size).png().toBuffer();
+  const foreground = await sharp(sourceLogo).resize(size * 2.25, size * 2.25).png().toBuffer();
   await Promise.all([
     sharp(icon).toFile(resolve(targetDir, "ic_launcher.png")),
     sharp(icon).toFile(resolve(targetDir, "ic_launcher_round.png")),
@@ -95,8 +104,8 @@ const splashTargets = [
 ];
 
 for (const [relativePath, width, height] of splashTargets) {
-  const markSize = Math.round(Math.min(width, height) * 0.18);
-  const mark = await sharp(markSvg).resize(markSize, markSize).png().toBuffer();
+  const markSize = Math.round(Math.min(width, height) * 0.3);
+  const mark = await sharp(sourceLogo).resize(markSize, markSize).png().toBuffer();
   await sharp({
     create: {
       width,

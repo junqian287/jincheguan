@@ -5,7 +5,6 @@ import { join } from "node:path";
 
 const layoutDir = join(process.cwd(), "src", "shared", "layout");
 const appShellPath = join(layoutDir, "AppShell.tsx");
-const pageTabsPath = join(layoutDir, "PageTabs.tsx");
 const sidebarPath = join(layoutDir, "Sidebar.tsx");
 const navigationConfigPath = join(layoutDir, "navigationConfig.ts");
 
@@ -20,48 +19,26 @@ test("app shell exposes assistant through top bar drawer, not floating entry", (
   assert.match(source, /<AssistantSideDrawer/);
 });
 
-test("app shell renders unlimited workspace page tabs in the content area beside sidebar", () => {
+test("app shell uses breadcrumb hierarchy without workspace tabs", () => {
   const source = readFileSync(appShellPath, "utf8");
-  const pageTabsSource = readFileSync(pageTabsPath, "utf8");
 
-  assert.match(source, /<PageTabs/);
-  assert.match(source, /usePageTabs/);
-  assert.ok(source.indexOf("<PageTabs") > source.indexOf("<Sidebar"));
-  assert.match(source, /<div className="relative flex min-w-0 flex-1 flex-col overflow-hidden">\s*<PageTabs/);
-  assert.match(pageTabsSource, /aria-label="已打开页面"/);
-  assert.match(pageTabsSource, /overflow-x-auto/);
-  assert.equal(pageTabsSource.includes("slice(0,"), false);
+  assert.match(source, /ROUTE_BREADCRUMBS/);
+  assert.match(source, /getBreadcrumbItems\(pathname\)/);
+  assert.match(source, /breadcrumbItems\.length > 0/);
+  assert.match(source, /aria-label="当前位置"/);
+  assert.match(source, /<ChevronRight size=\{15\}/);
+  assert.doesNotMatch(source, /PageTabs/);
+  assert.doesNotMatch(source, /workspaceTabs/);
+  assert.doesNotMatch(source, /已打开页面/);
 });
 
-test("order workspaces hide duplicated breadcrumbs while keeping standard page tab selection shape", () => {
+test("breadcrumb hierarchy covers representative business routes", () => {
   const source = readFileSync(appShellPath, "utf8");
-  const pageTabsSource = readFileSync(pageTabsPath, "utf8");
 
-  for (const path of [
-    "/purchase-order",
-    "/stock-in",
-    "/purchase-return",
-    "/purchase-exchange",
-    "/stock-out",
-    "/sales-return",
-    "/sales-exchange",
-    "/wholesale-out",
-    "/wholesale-return",
-    "/wholesale-exchange",
-  ]) {
-    assert.match(source, new RegExp(`"${path}"`));
-  }
-
-  assert.match(source, /const isOrderWorkspace = ORDER_WORKSPACE_PATHS\.some/);
-  assert.match(source, /hideBreadcrumb=\{isOrderWorkspace\}/);
-  assert.doesNotMatch(source, /compact=\{isOrderWorkspace\}/);
-  assert.match(source, /breadcrumbItems\.length > 0/);
-
-  assert.doesNotMatch(pageTabsSource, /compact\?: boolean/);
-  assert.doesNotMatch(pageTabsSource, /compact = false/);
-  assert.doesNotMatch(pageTabsSource, /compact \?/);
-  assert.match(pageTabsSource, /className="z-20 flex h-11/);
-  assert.match(pageTabsSource, /h-10 max-w-\[220px\].*rounded-t-md/);
+  assert.match(source, /\{ path: "\/inventory\/vehicles", items: \[\{ label: "商品" \}, \{ label: "车型" \}\] \}/);
+  assert.match(source, /\{ path: "\/stock", items: \[\{ label: "库存" \}, \{ label: "库存查看" \}\] \}/);
+  assert.match(source, /\{ path: "\/purchase-order", items: \[\{ label: "采购" \}, \{ label: "采购下单" \}\] \}/);
+  assert.match(source, /\{ path: "\/finance", items: \[\{ label: "财务" \}, \{ label: "经营收支" \}\] \}/);
 });
 
 test("app shell help button opens WeChat support dropdown", () => {
@@ -96,7 +73,6 @@ test("inventory navigation group uses concise product label", () => {
   assert.match(navigationSource, /export const INVENTORY_GROUP = \{\n\s+key: "inventory",\n\s+label: "商品"/);
   assert.match(navigationSource, /\{ href: "\/inventory\/vehicles", label: "车型"/);
   assert.equal(navigationSource.includes('label: "商品信息"'), false);
-  assert.equal(appShellSource.includes('{ label: "商品信息" }, { label: "整车" }'), false);
   assert.match(appShellSource, /\{ path: "\/inventory\/vehicles", items: \[\{ label: "商品" \}, \{ label: "车型" \}\] \}/);
 });
 
@@ -114,4 +90,21 @@ test("assistant is not rendered in left navigation", () => {
   assert.equal(navigationSource.includes("assistant: { href: \"/assistant\""), false);
   assert.match(sidebarSource, /\.filter\(\(key\) => key !== "assistant"\)/);
   assert.equal(sidebarSource.includes('return ["assistant"'), false);
+});
+
+test("sidebar keeps flyout hover distinct from route selection", () => {
+  const source = readFileSync(sidebarPath, "utf8");
+
+  assert.match(source, /const flyoutRowClass/);
+  assert.match(source, /const flyoutIconClass/);
+  assert.match(
+    source,
+    /groupActive\s*\? activeRowClass\s*:\s*flyoutOpen\s*\? flyoutRowClass\s*:\s*inactiveRowClass/
+  );
+  assert.match(
+    source,
+    /groupActive\s*\? activeIconClass\s*:\s*flyoutOpen\s*\? flyoutIconClass\s*:\s*inactiveIconClass/
+  );
+  assert.doesNotMatch(source, /groupActive \|\| flyoutOpen \? activeRowClass/);
+  assert.doesNotMatch(source, /groupActive \|\| flyoutOpen \? activeIconClass/);
 });

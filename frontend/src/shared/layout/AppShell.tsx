@@ -1,6 +1,6 @@
 "use client";
 
-import { cloneElement, isValidElement, useEffect, useMemo, useRef, useState } from "react";
+import { cloneElement, isValidElement, useEffect, useRef, useState } from "react";
 import Image from "next/image";
 import Link from "next/link";
 import {
@@ -15,15 +15,9 @@ import {
   Sparkles,
   UserRound,
 } from "lucide-react";
-import { usePathname, useRouter, useSearchParams } from "next/navigation";
+import { usePathname, useSearchParams } from "next/navigation";
 import { UserAvatar, useAuth } from "@/shared/auth";
-import { PageTabs } from "@/shared/layout/PageTabs";
 import { Sidebar } from "@/shared/layout/Sidebar";
-import {
-  buildPageTabFromRoute,
-  closePageTab,
-  usePageTabs,
-} from "@/shared/layout/workspaceTabs";
 import { canAccessPath, hasPermission } from "@/shared/auth/permissions";
 import { ProductLogo } from "@/shared/ui/ProductLogo";
 import { cn } from "@/shared/lib/utils";
@@ -74,19 +68,6 @@ const ROUTE_BREADCRUMBS: Array<{ path: string; items: BreadcrumbItem[] }> = [
   { path: "/profile", items: [{ label: "个人中心" }] },
 ];
 
-const ORDER_WORKSPACE_PATHS = [
-  "/purchase-order",
-  "/stock-in",
-  "/purchase-return",
-  "/purchase-exchange",
-  "/stock-out",
-  "/sales-return",
-  "/sales-exchange",
-  "/wholesale-out",
-  "/wholesale-return",
-  "/wholesale-exchange",
-] as const;
-
 function getBreadcrumbItems(pathname: string): BreadcrumbItem[] {
   const matched = [...ROUTE_BREADCRUMBS]
     .sort((a, b) => b.path.length - a.path.length)
@@ -121,7 +102,6 @@ export function AppShell({
   children: React.ReactNode;
   assistantPanel?: React.ReactNode;
 }) {
-  const router = useRouter();
   const pathname = usePathname();
   const searchParams = useSearchParams();
   const { user, logout } = useAuth();
@@ -137,16 +117,8 @@ export function AppShell({
       : null;
   const currentSearch = searchParams.toString();
   const currentHref = currentSearch ? `${pathname}?${currentSearch}` : pathname;
-  const currentTab = useMemo(
-    () => buildPageTabFromRoute(pathname, currentSearch),
-    [currentSearch, pathname]
-  );
-  const { tabs: pageTabs, setTabs: setPageTabs } = usePageTabs(currentTab, user);
   const isSettingsWorkspace = pathname === "/settings" || pathname.startsWith("/settings/");
   const isAssistantWorkspace = pathname === "/assistant" || pathname.startsWith("/assistant/");
-  const isOrderWorkspace = ORDER_WORKSPACE_PATHS.some(
-    (path) => pathname === path || pathname.startsWith(`${path}/`)
-  );
   const showAssistant = Boolean(user) && !companyAccessBlocked && !isAssistantWorkspace;
   const assistantAvailable = showAssistant && Boolean(assistantPanel);
 
@@ -166,14 +138,6 @@ export function AppShell({
       return;
     }
     setMobileSidebarOpen(true);
-  }
-
-  function handlePageTabClose(key: string) {
-    const next = closePageTab(pageTabs, key, currentTab.key);
-    setPageTabs(next.tabs);
-    if (next.activeHref !== currentHref) {
-      router.push(next.activeHref);
-    }
   }
 
   useEffect(() => {
@@ -238,7 +202,6 @@ export function AppShell({
     <div className="relative flex h-screen flex-col overflow-hidden bg-[var(--color-canvas)]">
       <TopBar
         breadcrumbItems={getBreadcrumbItems(pathname)}
-        hideBreadcrumb={isOrderWorkspace}
         user={user}
         sidebarCollapsed={desktopSidebarCollapsed}
         assistantAvailable={assistantAvailable}
@@ -280,12 +243,6 @@ export function AppShell({
         </div>
 
         <div className="relative flex min-w-0 flex-1 flex-col overflow-hidden">
-          <PageTabs
-            tabs={pageTabs}
-            activeKey={currentTab.key}
-            onClose={handlePageTabClose}
-          />
-
           <main ref={mainRef} className="relative min-h-0 min-w-0 flex-1 overflow-auto">
             {companyAccessBlocked ? (
               <CompanyAccessBlockedState />
@@ -313,7 +270,6 @@ export function AppShell({
 
 function TopBar({
   breadcrumbItems,
-  hideBreadcrumb,
   user,
   sidebarCollapsed,
   assistantAvailable,
@@ -323,7 +279,6 @@ function TopBar({
   onLogout,
 }: {
   breadcrumbItems: BreadcrumbItem[];
-  hideBreadcrumb: boolean;
   user: ReturnType<typeof useAuth>["user"];
   sidebarCollapsed: boolean;
   assistantAvailable: boolean;
@@ -420,7 +375,7 @@ function TopBar({
               aria-label="云车管首页"
               className="group flex min-w-0 items-center rounded-md px-1 py-1 transition-colors duration-[var(--duration-fast)] hover:bg-[var(--color-surface-muted)]"
             >
-              <ProductLogo alt="" priority className="h-8 w-auto" />
+              <ProductLogo alt="" priority className="h-9 w-auto" />
               <span className="sr-only">云车管</span>
             </Link>
             <button
@@ -437,7 +392,7 @@ function TopBar({
       </div>
 
       <div className="flex min-w-0 flex-1 items-center justify-between gap-4 px-4 sm:px-6">
-        {!hideBreadcrumb && breadcrumbItems.length > 0 ? (
+        {breadcrumbItems.length > 0 ? (
           <nav aria-label="当前位置" className="min-w-0">
             <ol className="flex min-w-0 items-center gap-2 text-[14px] font-medium">
               {breadcrumbItems.map((item, index) => {

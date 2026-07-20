@@ -44,9 +44,8 @@ interface SidebarFlyoutState {
 }
 
 /**
- * Layered light sidebar.
- * The app shell now uses a Codex-like low-contrast side panel while auth pages
- * can keep the darker editorial rail tokens.
+ * Standard blue application sidebar.
+ * Auth pages keep the separate darker editorial rail tokens.
  */
 export function Sidebar({
   mobile = false,
@@ -157,8 +156,11 @@ export function Sidebar({
   const inactiveRowClass =
     "text-[var(--color-sidebar-ink-muted)] hover:bg-[var(--color-sidebar-hover)] hover:text-[var(--color-sidebar-ink)]";
   const activeRowClass =
-    "bg-[var(--color-sidebar-active)] text-[var(--color-sidebar-ink)]";
-  const activeIconClass = "text-[var(--color-sidebar-ink-muted)]";
+    "bg-[var(--color-sidebar-active)] text-[var(--color-sidebar-active-ink)] shadow-[0_1px_2px_hsl(217_85%_25%_/_0.18)]";
+  const flyoutRowClass =
+    "bg-[var(--color-sidebar-hover)] text-[var(--color-sidebar-ink)]";
+  const activeIconClass = "text-[var(--color-sidebar-active-ink)]";
+  const flyoutIconClass = "text-[var(--color-sidebar-ink-muted)]";
   const inactiveIconClass =
     "text-[var(--color-sidebar-ink-subtle)] group-hover:text-[var(--color-sidebar-ink-muted)]";
   const childRowClass =
@@ -223,7 +225,11 @@ export function Sidebar({
                     onClick={(event) => openFlyout(item, event.currentTarget)}
                     className={cn(
                       collapsed ? collapsedNavRowClass : navRowClass,
-                      groupActive || flyoutOpen ? activeRowClass : inactiveRowClass
+                      groupActive
+                        ? activeRowClass
+                        : flyoutOpen
+                          ? flyoutRowClass
+                          : inactiveRowClass
                     )}
                     aria-haspopup="menu"
                     aria-expanded={flyoutOpen}
@@ -232,7 +238,13 @@ export function Sidebar({
                   >
                     <Icon
                       size={16}
-                      className={groupActive || flyoutOpen ? activeIconClass : inactiveIconClass}
+                      className={
+                        groupActive
+                          ? activeIconClass
+                          : flyoutOpen
+                            ? flyoutIconClass
+                            : inactiveIconClass
+                      }
                     />
                     {collapsed ? null : (
                       <>
@@ -241,7 +253,12 @@ export function Sidebar({
                           size={14}
                           className={cn(
                             "text-[var(--color-sidebar-ink-subtle)] transition-transform duration-[var(--duration-fast)]",
-                            flyoutOpen ? "translate-x-0.5 text-[var(--color-sidebar-ink-muted)]" : ""
+                            flyoutOpen ? "translate-x-0.5" : "",
+                            groupActive
+                              ? "text-[var(--color-sidebar-active-ink)]"
+                              : flyoutOpen
+                                ? "text-[var(--color-sidebar-ink-muted)]"
+                                : ""
                           )}
                         />
                       </>
@@ -388,7 +405,7 @@ function SidebarFlyoutMenu({
                 className={cn(
                   "group flex min-h-8 items-center gap-2 rounded-md px-2.5 py-[7px] text-[13px] font-medium transition-colors duration-[var(--duration-fast)]",
                   active
-                    ? "bg-[var(--color-sidebar-active)] text-[var(--color-ink)]"
+                    ? "bg-[var(--color-sidebar)] text-[var(--color-sidebar-active)]"
                     : "text-[var(--color-ink-muted)] hover:bg-[var(--color-surface-muted)] hover:text-[var(--color-ink)]"
                 )}
               >
@@ -397,7 +414,7 @@ function SidebarFlyoutMenu({
                   className={cn(
                     "shrink-0 transition-colors duration-[var(--duration-fast)]",
                     active
-                      ? "text-[var(--color-ink-muted)]"
+                      ? "text-[var(--color-sidebar-active)]"
                       : "text-[var(--color-ink-subtle)] group-hover:text-[var(--color-ink-muted)]"
                   )}
                 />

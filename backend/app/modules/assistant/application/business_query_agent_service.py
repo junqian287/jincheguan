@@ -957,9 +957,9 @@ class BusinessQueryAgentService:
         if "low_stock" in scopes:
             low_response = await VehicleService(self.db, self.current_user).list_vehicles(
                 product_type="整车",
-                stock_status="低库存",
                 search=normalized_query,
                 limit=8,
+                stock_risk="low_stock",
             )
             if low_response.items:
                 lines.append("低库存车型：")
@@ -967,9 +967,9 @@ class BusinessQueryAgentService:
         if "out_of_stock" in scopes:
             out_response = await VehicleService(self.db, self.current_user).list_vehicles(
                 product_type="整车",
-                stock_status="缺货",
                 search=normalized_query,
                 limit=8,
+                stock_risk="out_of_stock",
             )
             if out_response.items:
                 lines.append("缺货车型：")

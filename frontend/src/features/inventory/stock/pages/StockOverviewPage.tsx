@@ -9,7 +9,6 @@ import {
   ChevronRight,
   ChevronDown,
   Check,
-  CircleAlert,
 } from "lucide-react";
 import Image from "next/image";
 import { cn } from "@/shared/lib/utils";
@@ -26,14 +25,14 @@ import {
   VEHICLE_CATEGORIES,
   PRODUCT_TYPES,
   VEHICLE_TYPES,
-  STOCK_STATUSES,
   getProductTypeLabel,
   getTotalStock,
-  getSalePrice,
-  getStockStatusLabel,
+  getStockCostTotal,
   getDisplayImage,
 } from "@/features/catalog/inventory/types/vehicle";
 import { formatPrice } from "@/shared/lib/utils";
+import { useAuth } from "@/shared/auth";
+import { hasPermission } from "@/shared/auth/permissions";
 import { usePersistentPageState } from "@/shared/layout/hooks/usePersistentPageState";
 
 const PAGE_SIZE = 15;
@@ -48,91 +47,18 @@ function getVehicleTypeSortOrder(vehicle: Vehicle) {
   return index === -1 ? VEHICLE_TYPES.length : index;
 }
 
-function StockStatusHelp() {
-  const [open, setOpen] = useState(false);
-  const wrapperRef = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    if (!open) return;
-    function handleMouseDown(event: MouseEvent) {
-      if (wrapperRef.current?.contains(event.target as Node)) return;
-      setOpen(false);
-    }
-    document.addEventListener("mousedown", handleMouseDown);
-    return () => document.removeEventListener("mousedown", handleMouseDown);
-  }, [open]);
-
-  return (
-    <div ref={wrapperRef} className="relative inline-flex">
-      <button
-        type="button"
-        aria-label="查看库存状态说明"
-        onClick={() => setOpen((value) => !value)}
-        className="inline-flex h-4 w-4 items-center justify-center rounded-full transition-colors"
-        style={{
-          backgroundColor: open ? "var(--color-accent-wash)" : "var(--color-surface)",
-          color: open ? "var(--color-accent-pressed)" : "var(--color-ink-subtle)",
-          boxShadow: "inset 0 0 0 1px var(--color-hairline)",
-        }}
-      >
-        <CircleAlert size={10} strokeWidth={2.1} />
-      </button>
-
-      {open && (
-        <div
-          className="absolute left-1/2 top-6 z-20 w-72 -translate-x-1/2 animate-fade-in-up card-editorial p-4 text-left"
-          style={{ borderRadius: "var(--radius-lg)" }}
-        >
-          <p className="label-caps mb-3">库存状态说明</p>
-          <div className="space-y-2 text-[12px]">
-            <HelpRow dot="var(--color-danger)" name="缺货" rule="当前库存 = 0" />
-            <HelpRow dot="hsl(35 85% 50%)" name="低库存" rule="0 < 库存 ≤ 预警值" />
-            <HelpRow dot="var(--color-success)" name="库存正常" rule="当前库存 > 预警值" />
-          </div>
-        </div>
-      )}
-    </div>
-  );
-}
-
-function HelpRow({
-  dot,
-  name,
-  rule,
-}: {
-  dot: string;
-  name: string;
-  rule: string;
-}) {
-  return (
-    <div
-      className="flex items-center gap-2 rounded-md px-2.5 py-1.5"
-      style={{ backgroundColor: "var(--color-surface-muted)" }}
-    >
-      <span
-        className="h-1.5 w-1.5 rounded-full shrink-0"
-        style={{ backgroundColor: dot }}
-      />
-      <span className="font-medium" style={{ color: "var(--color-ink)" }}>
-        {name}
-      </span>
-      <span className="font-mono text-[11px]" style={{ color: "var(--color-ink-muted)" }}>
-        {rule}
-      </span>
-    </div>
-  );
-}
-
 const DEFAULT_FILTERS: VehicleFilters = {
   product_type: "全部",
   status: "全部",
   vehicle_category: "全部",
   vehicle_type: "全部",
-  stock_status: "全部",
   search: "",
 };
 
 export default function StockPage() {
+  const { user } = useAuth();
+  const showCost = hasPermission(user, "cost.view");
+  const columnCount = showCost ? 9 : 8;
   const [filters, setFilters] = usePersistentPageState<VehicleFilters>("stock.filters", DEFAULT_FILTERS);
   const [searchInput, setSearchInput] = usePersistentPageState("stock.searchInput", "");
   const [page, setPage] = usePersistentPageState("stock.page", 0);
@@ -264,16 +190,6 @@ export default function StockPage() {
                   }}
                 />
               )}
-              <FilterSelect
-                label="库存状态"
-                value={filters.stock_status}
-                options={STOCK_STATUSES}
-                onChange={(v) => {
-                  setFilters((f) => ({ ...f, stock_status: v }));
-                  setPage(0);
-                }}
-              />
-
               <div className="flex flex-col gap-1.5">
                 <label className="label-caps">搜索</label>
                 <div className="relative">
@@ -319,21 +235,16 @@ export default function StockPage() {
                     <TH>品牌</TH>
                     <TH>分类</TH>
                     <TH>规格/适配</TH>
+                    <TH>仓库库存</TH>
                     <TH align="center">当前库存</TH>
-                    <TH align="center">
-                      <span className="inline-flex items-center gap-1.5">
-                        状态
-                        <StockStatusHelp />
-                      </span>
-                    </TH>
-                    <TH align="right">售价</TH>
+                    {showCost && <TH align="right">库存进价总额</TH>}
                     <TH align="center">最后更新</TH>
                   </tr>
                 </thead>
                 <tbody>
                   {isLoading ? (
                     <tr>
-                      <td colSpan={9} className="py-20 text-center">
+                      <td colSpan={columnCount} className="py-20 text-center">
                         <div
                           className="mx-auto h-5 w-5 animate-spin rounded-full"
                           style={{
@@ -346,7 +257,7 @@ export default function StockPage() {
                   ) : pagedVehicles.length === 0 ? (
                     <tr>
                       <td
-                        colSpan={9}
+                        colSpan={columnCount}
                         className="py-20 text-center text-[13px]"
                         style={{ color: "var(--color-ink-subtle)" }}
                       >
@@ -355,7 +266,12 @@ export default function StockPage() {
                     </tr>
                   ) : (
                     pagedVehicles.map((v) => (
-                      <StockRow key={v.id} vehicle={v} onOpenUnits={setSelectedVehicle} />
+                      <StockRow
+                        key={v.id}
+                        vehicle={v}
+                        showCost={showCost}
+                        onOpenUnits={setSelectedVehicle}
+                      />
                     ))
                   )}
                 </tbody>
@@ -443,15 +359,16 @@ export default function StockPage() {
 
 function StockRow({
   vehicle,
+  showCost,
   onOpenUnits,
 }: {
   vehicle: Vehicle;
+  showCost: boolean;
   onOpenUnits: (vehicle: Vehicle) => void;
 }) {
   const totalStock = getTotalStock(vehicle);
-  const salePrice = getSalePrice(vehicle);
+  const stockCostTotal = getStockCostTotal(vehicle);
   const imgUrl = getDisplayImage(vehicle);
-  const statusLabel = getStockStatusLabel(vehicle);
   const isVehicleProduct = vehicle.product_type === "整车";
   const isBatteryProduct = vehicle.product_type === "电池";
   const vehicleCategory = vehicle.vehicle_category ?? "未分类";
@@ -463,24 +380,8 @@ function StockRow({
   const detail = isVehicleProduct
     ? vehicle.battery_spec ?? "—"
     : isBatteryProduct
-      ? vehicle.battery_spec ?? "—"
+      ? "—"
       : vehicle.compatible_model ?? "—";
-
-  const stockColor =
-    totalStock === 0
-      ? "var(--color-danger)"
-      : totalStock <= vehicle.stock_warning
-        ? "hsl(35 85% 36%)"
-        : "var(--color-ink)";
-
-  const statusPillClass =
-    statusLabel === "库存正常"
-      ? "pill pill-success"
-      : statusLabel === "低库存"
-        ? "pill pill-warning"
-        : statusLabel === "缺货"
-          ? "pill pill-danger"
-          : "pill";
 
   return (
     <tr
@@ -542,26 +443,36 @@ function StockRow({
       <td className="px-4 py-3" style={{ color: "var(--color-ink-muted)" }}>
         {detail}
       </td>
+      <td className="px-4 py-3" style={{ color: "var(--color-ink-muted)" }}>
+        {vehicle.warehouse_stocks && vehicle.warehouse_stocks.length > 0 ? (
+          <div className="flex flex-wrap gap-1.5">
+            {vehicle.warehouse_stocks.map((stock) => (
+              <span key={stock.warehouse_name} className="pill whitespace-nowrap">
+                {stock.warehouse_name}
+                <span className="ml-1 font-mono tabular-nums" style={{ color: "var(--color-ink)" }}>
+                  {stock.quantity}
+                </span>
+              </span>
+            ))}
+          </div>
+        ) : "—"}
+      </td>
       <td className="px-4 py-3 text-center">
         <span
           className="font-mono text-[18px] tabular-nums"
-          style={{ color: stockColor, fontWeight: 500 }}
+          style={{ color: "var(--color-ink)", fontWeight: 500 }}
         >
           {totalStock}
         </span>
       </td>
-      <td className="px-4 py-3 text-center">
-        <span className={statusPillClass}>
-          <span className="dot" />
-          {statusLabel}
-        </span>
-      </td>
-      <td
-        className="px-4 py-3 text-right font-mono tabular-nums"
-        style={{ color: "var(--color-ink)", fontWeight: 500 }}
-      >
-        {salePrice !== null ? `¥${formatPrice(salePrice)}` : "—"}
-      </td>
+      {showCost && (
+        <td
+          className="px-4 py-3 text-right font-mono tabular-nums"
+          style={{ color: "var(--color-ink)", fontWeight: 500 }}
+        >
+          {stockCostTotal !== null ? `¥${formatPrice(stockCostTotal)}` : "—"}
+        </td>
+      )}
       <td
         className="px-4 py-3 text-center text-[11px] font-mono"
         style={{ color: "var(--color-ink-subtle)" }}

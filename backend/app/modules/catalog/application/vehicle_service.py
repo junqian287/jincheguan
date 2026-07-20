@@ -38,8 +38,8 @@ from app.modules.inventory.application.stock_balance_service import (
     get_sku_stock_consistency,
 )
 from app.modules.inventory.application.warehouse_service import resolve_warehouse_name
+from app.modules.inventory.domain.warehouse import WarehouseStockBalance
 
-StockFilter = Literal["全部", "库存正常", "低库存", "缺货"]
 StatusFilter = Literal["全部", "在售", "停售"]
 ProductTypeFilter = Literal["全部", "整车", "电池", "配件"]
 
@@ -73,25 +73,33 @@ class VehicleService:
         status: StatusFilter = "全部",
         vehicle_category: str | None = None,
         vehicle_type: str | None = None,
-        stock_status: StockFilter = "全部",
         search: str | None = None,
         skip: int = 0,
         limit: int = 100,
+        stock_risk: Literal["low_stock", "out_of_stock"] | None = None,
     ) -> VehicleListResponse:
-        stock_totals = (
-            select(
-                VehicleSKU.vehicle_id.label("vehicle_id"),
-                func.coalesce(func.sum(VehicleSKU.stock), 0).label("total_stock"),
+        base_stmt = select(Vehicle.id).where(Vehicle.owner_user_id == self.owner_user_id)
+
+        if stock_risk is not None:
+            stock_totals = (
+                select(
+                    VehicleSKU.vehicle_id.label("vehicle_id"),
+                    func.coalesce(func.sum(VehicleSKU.stock), 0).label("total_stock"),
+                )
+                .group_by(VehicleSKU.vehicle_id)
+                .subquery()
             )
-            .group_by(VehicleSKU.vehicle_id)
-            .subquery()
-        )
-        total_stock = func.coalesce(stock_totals.c.total_stock, 0)
-        base_stmt = select(Vehicle.id).outerjoin(
-            stock_totals, stock_totals.c.vehicle_id == Vehicle.id
-        ).where(
-            Vehicle.owner_user_id == self.owner_user_id
-        )
+            total_stock = func.coalesce(stock_totals.c.total_stock, 0)
+            base_stmt = base_stmt.outerjoin(
+                stock_totals, stock_totals.c.vehicle_id == Vehicle.id
+            )
+            if stock_risk == "out_of_stock":
+                base_stmt = base_stmt.where(total_stock == 0)
+            else:
+                base_stmt = base_stmt.where(
+                    total_stock > 0,
+                    total_stock <= Vehicle.stock_warning,
+                )
 
         if brand and brand != "全部":
             base_stmt = base_stmt.where(Vehicle.brand == brand)
@@ -112,13 +120,6 @@ class VehicleService:
                     Vehicle.compatible_model.ilike(keyword),
                 )
             )
-        if stock_status == "缺货":
-            base_stmt = base_stmt.where(total_stock == 0)
-        elif stock_status == "低库存":
-            base_stmt = base_stmt.where(total_stock > 0, total_stock <= Vehicle.stock_warning)
-        elif stock_status == "库存正常":
-            base_stmt = base_stmt.where(total_stock > Vehicle.stock_warning)
-
         base_stmt = base_stmt.order_by(Vehicle.created_at.desc(), Vehicle.id.desc())
         total = await count_rows(self.db, base_stmt)
         vehicle_ids = await paginate_scalars(self.db, base_stmt, skip=skip, limit=limit)
@@ -132,10 +133,17 @@ class VehicleService:
         )
         vehicles = {vehicle.id: vehicle for vehicle in result.scalars().all()}
         items = [vehicles[vehicle_id] for vehicle_id in vehicle_ids if vehicle_id in vehicles]
+        warehouse_stocks = await self._load_warehouse_stocks(vehicle_ids)
 
         return VehicleListResponse(
             total=total,
-            items=[self._serialize_vehicle(v) for v in items],
+            items=[
+                self._serialize_vehicle(
+                    vehicle,
+                    warehouse_stocks=warehouse_stocks.get(vehicle.id, []),
+                )
+                for vehicle in items
+            ],
         )
 
     async def get_vehicle(self, vehicle_id: uuid.UUID) -> VehicleOut:
@@ -505,6 +513,11 @@ class VehicleService:
         model_name_normalized = self._normalize_model_name_key(product_fields["model_name"])
         if product_fields["product_type"] == "整车":
             await self._ensure_vehicle_model_name_unique(model_name_normalized)
+        elif product_fields["product_type"] == "电池":
+            await self._ensure_battery_name_unique(
+                product_fields["brand"],
+                model_name_normalized,
+            )
         color_group_id = await self._resolve_color_group_id(
             product_fields["product_type"],
             data.color_group_id,
@@ -515,11 +528,13 @@ class VehicleService:
             data.skus,
             color_group_id=color_group_id,
         )
-        stock_warning = (
-            data.stock_warning
-            if "stock_warning" in data.model_fields_set
-            else await self._company_settings_service().get_default_stock_warning()
-        )
+        stock_warning = 0
+        if product_fields["product_type"] != "电池":
+            stock_warning = (
+                data.stock_warning
+                if "stock_warning" in data.model_fields_set
+                else await self._company_settings_service().get_default_stock_warning()
+            )
         vehicle = Vehicle(
             owner_user_id=self.owner_user_id,
             color_group_id=color_group_id,
@@ -537,7 +552,7 @@ class VehicleService:
             sale_price=data.sale_price,
             wholesale_price=data.wholesale_price,
             image_url=self._normalize_asset_reference(data.image_url),
-            status=data.status,
+            status="在售" if product_fields["product_type"] == "电池" else data.status,
         )
         self.db.add(vehicle)
         try:
@@ -641,6 +656,12 @@ class VehicleService:
                 model_name_normalized,
                 exclude_id=vehicle.id,
             )
+        elif prepared_fields["product_type"] == "电池":
+            await self._ensure_battery_name_unique(
+                prepared_fields["brand"],
+                model_name_normalized,
+                exclude_id=vehicle.id,
+            )
         product_type_changed = prepared_fields["product_type"] != vehicle.product_type
         next_color_group_id = await self._resolve_color_group_id(
             prepared_fields["product_type"],
@@ -687,11 +708,15 @@ class VehicleService:
             vehicle.sale_price = data.sale_price
         if data.wholesale_price is not None:
             vehicle.wholesale_price = data.wholesale_price
-        if data.stock_warning is not None:
+        if prepared_fields["product_type"] == "电池":
+            vehicle.stock_warning = 0
+        elif data.stock_warning is not None:
             vehicle.stock_warning = data.stock_warning
         if data.image_url is not None:
             vehicle.image_url = self._normalize_asset_reference(data.image_url)
-        if data.status is not None:
+        if prepared_fields["product_type"] == "电池":
+            vehicle.status = "在售"
+        elif data.status is not None:
             vehicle.status = data.status
 
         if sku_payloads is not None:
@@ -757,14 +782,29 @@ class VehicleService:
                 func.count(Vehicle.id),
                 func.coalesce(func.sum(total_stock_expr), 0),
                 func.coalesce(
-                    func.sum(case((total_stock_expr == 0, 1), else_=0)),
+                    func.sum(
+                        case(
+                            (
+                                and_(
+                                    Vehicle.product_type == "整车",
+                                    total_stock_expr == 0,
+                                ),
+                                1,
+                            ),
+                            else_=0,
+                        )
+                    ),
                     0,
                 ),
                 func.coalesce(
                     func.sum(
                         case(
                             (
-                                and_(total_stock_expr > 0, total_stock_expr <= Vehicle.stock_warning),
+                                and_(
+                                    Vehicle.product_type == "整车",
+                                    total_stock_expr > 0,
+                                    total_stock_expr <= Vehicle.stock_warning,
+                                ),
                                 1,
                             ),
                             else_=0,
@@ -882,13 +922,13 @@ class VehicleService:
                 raise BadRequestError("三轮车请选择车型分类")
             compatible_model = None
         elif product_type == "电池":
-            if not battery_spec:
-                raise BadRequestError("请填写电池规格")
-            model_name = battery_spec
+            if not model_name:
+                raise BadRequestError("请填写电池名称")
             compatible_model = None
             vehicle_category = None
             vehicle_type = None
             motor_power = None
+            battery_spec = None
         elif product_type == "配件":
             if not model_name:
                 raise BadRequestError("请填写配件名称")
@@ -931,6 +971,28 @@ class VehicleService:
         result = await self.db.execute(stmt.limit(1))
         if result.scalar_one_or_none() is not None:
             raise BadRequestError("车型名称已存在")
+
+    async def _ensure_battery_name_unique(
+        self,
+        brand: str,
+        model_name_normalized: str,
+        exclude_id: uuid.UUID | None = None,
+    ) -> None:
+        if not model_name_normalized:
+            return
+
+        stmt = select(Vehicle.id).where(
+            Vehicle.owner_user_id == self.owner_user_id,
+            Vehicle.product_type == "电池",
+            Vehicle.brand == brand,
+            Vehicle.model_name_normalized == model_name_normalized,
+        )
+        if exclude_id is not None:
+            stmt = stmt.where(Vehicle.id != exclude_id)
+
+        result = await self.db.execute(stmt.limit(1))
+        if result.scalar_one_or_none() is not None:
+            raise BadRequestError("该品牌下电池名称已存在")
 
     async def _resolve_color_group_id(
         self,
@@ -1083,7 +1145,46 @@ class VehicleService:
             raise BadRequestError("车型名称已存在") from exc
         raise BadRequestError("商品数据冲突，请检查后重试") from exc
 
-    def _serialize_vehicle(self, vehicle: Vehicle) -> VehicleOut:
+    async def _load_warehouse_stocks(
+        self,
+        vehicle_ids: list[uuid.UUID],
+    ) -> dict[uuid.UUID, list[dict[str, str | int]]]:
+        if not vehicle_ids:
+            return {}
+
+        result = await self.db.execute(
+            select(
+                VehicleSKU.vehicle_id,
+                WarehouseStockBalance.warehouse_name,
+                func.sum(WarehouseStockBalance.quantity),
+            )
+            .join(
+                WarehouseStockBalance,
+                WarehouseStockBalance.sku_id == VehicleSKU.id,
+            )
+            .where(
+                VehicleSKU.vehicle_id.in_(vehicle_ids),
+                WarehouseStockBalance.owner_user_id == self.owner_user_id,
+            )
+            .group_by(VehicleSKU.vehicle_id, WarehouseStockBalance.warehouse_name)
+            .order_by(WarehouseStockBalance.warehouse_name)
+        )
+        stocks: dict[uuid.UUID, list[dict[str, str | int]]] = {}
+        for vehicle_id, warehouse_name, quantity in result.all():
+            stocks.setdefault(vehicle_id, []).append(
+                {
+                    "warehouse_name": warehouse_name,
+                    "quantity": int(quantity or 0),
+                }
+            )
+        return stocks
+
+    def _serialize_vehicle(
+        self,
+        vehicle: Vehicle,
+        *,
+        warehouse_stocks: list[dict[str, str | int]] | None = None,
+    ) -> VehicleOut:
         payload = VehicleOut.model_validate(vehicle).model_dump()
         payload["image_url"] = storage_service.resolve_access_url(
             vehicle.image_url, expected_owner_user_id=self.owner_user_id
@@ -1098,6 +1199,7 @@ class VehicleService:
             }
             for sku_payload in payload["skus"]
         ]
+        payload["warehouse_stocks"] = warehouse_stocks or []
         return VehicleOut.model_validate(payload)
 
     def _company_settings_service(self) -> CompanySettingsService:
