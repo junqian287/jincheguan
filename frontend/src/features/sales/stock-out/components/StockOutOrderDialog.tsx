@@ -1632,8 +1632,13 @@ export function StockOutOrderDialog({
                   }
                   onMouseLeave={(e) => (e.currentTarget.style.backgroundColor = "transparent")}
                 >
-                  <div className="text-[13px]" style={{ color: "var(--color-ink)" }}>
-                    {item.label}
+                  <div className="min-w-0">
+                    <div className="truncate text-[13px]" style={{ color: "var(--color-ink)" }}>
+                      {item.label}
+                    </div>
+                    <div className="mt-1 text-[11px]" style={{ color: "var(--color-ink-muted)" }}>
+                      {item.brand} · {item.vehicle_category}
+                    </div>
                   </div>
                   {item.available === false ? (
                     <span className="ml-3 text-[11px]" style={{ color: "var(--color-danger)" }}>

@@ -1,13 +1,9 @@
 export type ProductType = "整车" | "电池" | "配件";
 export type VehicleCategory = "两轮车" | "三轮车";
 export type VehicleType = string;
-export type StockStatus = "全部" | "库存正常" | "低库存" | "缺货";
 
 export const PRODUCT_TYPES: ProductType[] = ["整车", "电池", "配件"];
 export const VEHICLE_CATEGORIES: VehicleCategory[] = ["两轮车", "三轮车"];
-export const STOCK_STATUSES: StockStatus[] = ["全部", "库存正常", "低库存", "缺货"];
-
-export const LOW_STOCK_THRESHOLD = 10;
 
 export function getProductTypeLabel(productType: string | null | undefined): string {
   if (!productType) return "";
@@ -22,6 +18,11 @@ export interface VehicleSKU {
   image_url: string | null;
   created_at: string;
   updated_at: string;
+}
+
+export interface WarehouseStock {
+  warehouse_name: string;
+  quantity: number;
 }
 
 export interface Vehicle {
@@ -41,6 +42,7 @@ export interface Vehicle {
   wholesale_price: string | null;
   image_url: string | null;
   skus: VehicleSKU[];
+  warehouse_stocks?: WarehouseStock[];
   created_at: string;
   updated_at: string;
 }
@@ -63,7 +65,6 @@ export interface VehicleFilters {
   product_type?: string;
   vehicle_category: string;
   vehicle_type: string;
-  stock_status: string;
   search: string;
   skip?: number;
   limit?: number;
@@ -79,18 +80,10 @@ export function getSalePrice(vehicle: Vehicle): number | null {
   return vehicle.sale_price ? parseFloat(vehicle.sale_price) : null;
 }
 
-/** 展示用的库存状态（基于车型预警值） */
-export function getStockStatusLabel(vehicle: Vehicle): string {
-  const total = getTotalStock(vehicle);
-  if (total === 0) return "缺货";
-  if (total <= vehicle.stock_warning) return "低库存";
-  return "库存正常";
-}
-
-export function getStockBadgeStyle(total: number, warning = LOW_STOCK_THRESHOLD): string {
-  if (total === 0) return "text-[var(--color-danger)]";
-  if (total <= warning) return "text-[var(--color-warning)]";
-  return "text-[var(--color-ink)]";
+/** 当前库存按商品档案进价计算的合计金额 */
+export function getStockCostTotal(vehicle: Vehicle): number | null {
+  const costPrice = vehicle.cost_price ? parseFloat(vehicle.cost_price) : null;
+  return costPrice === null ? null : costPrice * getTotalStock(vehicle);
 }
 
 export interface StockStats {

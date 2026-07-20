@@ -144,7 +144,11 @@ class DashboardService:
                     func.sum(
                         case(
                             (
-                                and_(total_stock_expr > 0, total_stock_expr <= Vehicle.stock_warning),
+                                and_(
+                                    Vehicle.product_type == "整车",
+                                    total_stock_expr > 0,
+                                    total_stock_expr <= Vehicle.stock_warning,
+                                ),
                                 1,
                             ),
                             else_=0,
@@ -152,7 +156,21 @@ class DashboardService:
                     ),
                     0,
                 ),
-                func.coalesce(func.sum(case((total_stock_expr == 0, 1), else_=0)), 0),
+                func.coalesce(
+                    func.sum(
+                        case(
+                            (
+                                and_(
+                                    Vehicle.product_type == "整车",
+                                    total_stock_expr == 0,
+                                ),
+                                1,
+                            ),
+                            else_=0,
+                        )
+                    ),
+                    0,
+                ),
                 func.coalesce(
                     func.sum(
                         case(

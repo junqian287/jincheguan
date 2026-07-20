@@ -1,4 +1,5 @@
 import pytest
+import uuid
 from httpx import AsyncClient
 
 from tests.helpers import create_brand, with_color_group
@@ -27,8 +28,7 @@ async def create_battery_product(client: AsyncClient):
         json={
             "product_type": "电池",
             "brand": "天能",
-            "model_name": "60V32Ah",
-            "battery_spec": "60V32Ah",
+            "model_name": f"6032通用-{uuid.uuid4().hex[:8]}",
             "cost_price": 800,
             "sale_price": 980,
             "skus": [],

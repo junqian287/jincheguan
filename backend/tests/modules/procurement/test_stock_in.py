@@ -83,7 +83,7 @@ async def create_battery_product(client: AsyncClient):
         json={
             "product_type": "电池",
             "brand": "超威",
-            "battery_spec": "48V32Ah",
+            "model_name": f"4832通用-{uuid.uuid4().hex[:8]}",
             "cost_price": 420,
             "sale_price": 560,
         },
@@ -182,7 +182,7 @@ async def test_stock_in_vehicle_options_include_battery_and_accessory_products(c
     options = options_res.json()
 
     battery_option = next(item for item in options if item["vehicle_id"] == battery["id"])
-    assert battery_option["label"] == "48V32Ah"
+    assert battery_option["label"] == battery["model_name"]
     assert battery_option["product_type"] == "电池"
     assert battery_option["vehicle_category"] == "电池"
     assert battery_option["requires_frame_tracking"] is False

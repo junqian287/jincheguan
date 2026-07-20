@@ -7,9 +7,6 @@ from pydantic import BaseModel, ConfigDict, Field
 
 ProductType = Literal["整车", "电池", "配件"]
 VehicleCategory = Literal["两轮车", "三轮车"]
-StockStatus = Literal["全部", "库存正常", "低库存", "缺货"]
-
-LOW_STOCK_THRESHOLD = 10
 
 
 # ─── SKU（颜色 + 库存 + 可选图片）────────────────────────────────────────────────
@@ -31,6 +28,11 @@ class SKUOut(SKUBase):
     stock: int = Field(0, ge=0, description="库存数量")
     created_at: datetime
     updated_at: datetime
+
+
+class WarehouseStockOut(BaseModel):
+    warehouse_name: str
+    quantity: int = Field(0, ge=0)
 
 
 # ─── Vehicle ─────────────────────────────────────────────────────────────────
@@ -80,21 +82,13 @@ class VehicleOut(VehicleBase):
     id: uuid.UUID
     model_name: str
     skus: list[SKUOut] = []
+    warehouse_stocks: list[WarehouseStockOut] = []
     created_at: datetime
     updated_at: datetime
 
     @property
     def total_stock(self) -> int:
         return sum(s.stock for s in self.skus)
-
-    @property
-    def stock_status(self) -> StockStatus:
-        total = self.total_stock
-        if total == 0:
-            return "缺货"
-        if total <= self.stock_warning:
-            return "低库存"
-        return "库存正常"
 
 
 class VehicleListResponse(BaseModel):

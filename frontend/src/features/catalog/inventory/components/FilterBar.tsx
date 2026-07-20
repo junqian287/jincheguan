@@ -11,8 +11,8 @@ import {
 } from "@/features/catalog/inventory/types/vehicle";
 
 interface FilterBarProps {
-  filters: Omit<VehicleFilters, "stock_status">;
-  onChange: (f: Partial<Omit<VehicleFilters, "stock_status">>) => void;
+  filters: VehicleFilters;
+  onChange: (f: Partial<VehicleFilters>) => void;
   onReset: () => void;
   vehicleTypes?: VehicleType[];
   hideProductTypeFilter?: boolean;
@@ -203,9 +203,15 @@ interface SearchBarProps {
   value: string;
   onChange: (v: string) => void;
   onSearch: () => void;
+  placeholder?: string;
 }
 
-export function SearchBar({ value, onChange, onSearch }: SearchBarProps) {
+export function SearchBar({
+  value,
+  onChange,
+  onSearch,
+  placeholder = "搜索商品名称、规格或所属车型",
+}: SearchBarProps) {
   return (
     <div className="relative w-full lg:w-[320px]">
       <Search
@@ -215,7 +221,7 @@ export function SearchBar({ value, onChange, onSearch }: SearchBarProps) {
       />
       <input
         type="text"
-        placeholder="搜索商品名称、规格或所属车型"
+        placeholder={placeholder}
         value={value}
         onChange={(e) => onChange(e.target.value)}
         onKeyDown={(e) => e.key === "Enter" && onSearch()}

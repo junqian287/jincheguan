@@ -119,11 +119,11 @@ export const vehicleFormSchema = z
     }
 
     if (data.product_type === "电池") {
-      if (!data.battery_spec?.trim()) {
+      if (!data.model_name?.trim()) {
         ctx.addIssue({
           code: z.ZodIssueCode.custom,
-          message: "请填写电池规格",
-          path: ["battery_spec"],
+          message: "请填写电池名称",
+          path: ["model_name"],
         });
       }
       return;

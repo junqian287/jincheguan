@@ -15,7 +15,7 @@ test("resolves legacy vehicle categories as whole vehicles", () => {
 
 test("presents batteries and accessories as quantity-managed products", () => {
   assert.equal(requiresFrameTracking({ product_type: "电池" }), false);
-  assert.equal(getProductVariantLabel({ product_type: "电池", battery_spec: "60V32Ah" }), "60V32Ah");
+  assert.equal(getProductVariantLabel({ product_type: "电池", battery_spec: "60V32Ah" }), "—");
   assert.equal(
     getProductVariantLabel({ product_type: "配件", compatible_model: "先锋 Pro" }),
     "适配 先锋 Pro"

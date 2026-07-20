@@ -2,14 +2,8 @@
 
 import { Search } from "lucide-react";
 import { useMemo, useState } from "react";
-import {
-  STOCK_STATUSES,
-  type StockStatus,
-  type Vehicle,
-} from "@/features/catalog/inventory/types/vehicle";
-import {
-  useVehicles,
-} from "@/features/catalog/inventory/hooks/useVehicles";
+import type { Vehicle } from "@/features/catalog/inventory/types/vehicle";
+import { useVehicles } from "@/features/catalog/inventory/hooks/useVehicles";
 import { useAuth } from "@/shared/auth";
 import { hasPermission } from "@/shared/auth/permissions";
 import { cn } from "@/shared/lib/utils";
@@ -18,18 +12,16 @@ import { MobileVehicleDetailSheet } from "@/features/mobile-app/components/Mobil
 
 export function MobileStockPage() {
   const { user } = useAuth();
-  const [stockStatus, setStockStatus] = useState<StockStatus>("全部");
   const [search, setSearch] = useState("");
   const [selectedVehicle, setSelectedVehicle] = useState<Vehicle | null>(null);
   const showCost = hasPermission(user, "cost.view");
   const filters = useMemo(
     () => ({
       product_type: "整车",
-      stock_status: stockStatus,
       search,
       limit: 80,
     }),
-    [stockStatus, search]
+    [search]
   );
   const vehiclesQuery = useVehicles(filters);
   const vehicles = vehiclesQuery.data?.items ?? [];
@@ -42,24 +34,6 @@ export function MobileStockPage() {
           <div className="mt-1 text-[12px] text-[#64748b]">
             当前列表 {vehiclesQuery.data?.total ?? 0} 个车型
           </div>
-        </div>
-
-        <div className="flex gap-2 overflow-x-auto pb-1">
-          {STOCK_STATUSES.map((item) => (
-            <button
-              key={item}
-              type="button"
-              onClick={() => setStockStatus(item)}
-              className={cn(
-                "h-9 shrink-0 rounded-full border px-4 text-[13px] font-medium",
-                stockStatus === item
-                  ? "border-[#111827] bg-[#111827] text-white"
-                  : "border-[#e5e7eb] bg-white text-[#475569]"
-              )}
-            >
-              {item}
-            </button>
-          ))}
         </div>
 
         <label className="flex h-11 items-center gap-2 rounded-xl border border-[#e5e7eb] bg-white px-3">
@@ -86,6 +60,7 @@ export function MobileStockPage() {
             key={vehicle.id}
             vehicle={vehicle}
             mode="stock"
+            showCost={showCost}
             onOpen={setSelectedVehicle}
           />
         ))}

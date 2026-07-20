@@ -18,7 +18,6 @@ from app.modules.catalog.contracts.vehicle import (
 )
 from app.modules.catalog.application.vehicle_service import (
     ProductTypeFilter,
-    StockFilter,
     VehicleService,
 )
 from app.modules.identity.application.auth_service import ManageInventoryDep, require_any_permission
@@ -63,7 +62,6 @@ async def list_vehicles(
     product_type: ProductTypeFilter = Query("整车", description="商品类型：整车/电池/配件"),
     vehicle_category: str | None = Query(None, description="车辆大类：两轮车/三轮车"),
     vehicle_type: str | None = Query(None),
-    stock_status: StockFilter = Query("全部"),
     search: str | None = Query(None, description="按商品名称、规格或所属车型搜索"),
     skip: int = Query(0, ge=0),
     limit: int = Query(100, ge=1, le=200),
@@ -73,7 +71,6 @@ async def list_vehicles(
         product_type=product_type,
         vehicle_category=vehicle_category,
         vehicle_type=vehicle_type,
-        stock_status=stock_status,
         search=search,
         skip=skip,
         limit=limit,

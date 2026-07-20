@@ -20,6 +20,45 @@
 - 遗留：...
 ```
 
+## 2026-07-20 15:47 +08:00
+
+- 范围：`main` 分支商品档案规则集成。
+- 做了什么：合并电池自由命名、同品牌同名防重、分仓数量展示与整车预警排除，同时保留公司级自定义车型分类和全商品不维护“在售/停售”状态的既有规则；一并纳入品牌资源、导航和库存界面更新。
+- 关键文件：`backend/app/modules/catalog/`、`backend/tests/modules/catalog/`、`frontend/src/features/catalog/inventory/`、`frontend/src/features/inventory/stock/`、`docs/PRODUCT_RULES.md`。
+- 验证：后端全量 `323 passed`；前端全量 `161 passed`；`npx tsc --noEmit`、业务前端与管理端 `npm run lint`、`git diff --cached --check` 均通过。
+- 遗留：生产构建此前已在同一工作区通过；本次集成时为避免覆盖运行中的开发缓存未重复执行，前后端本地开发服务继续运行。
+
+## 2026-07-20 15:20 +08:00
+
+- 范围：本地后端服务恢复。
+- 做了什么：确认 PostgreSQL、Redis 和 MinIO 正常但 8001 端口无后端进程，使用项目 `.venv` 重新启动 FastAPI 开发服务，未修改业务代码或数据。
+- 验证：`/health` 返回 200；登录态页面的认证、品牌、电池商品、整车商品和经营总览接口均返回 200；Chrome 电池页面错误提示消失并正常显示空数据状态。
+- 遗留：前后端开发服务均保持运行；关闭当前开发进程或电脑重启后，需要分别重新启动 3100 前端与 8001 后端。
+
+## 2026-07-20 15:11 +08:00
+
+- 范围：本地前端开发服务样式资源恢复。
+- 做了什么：确认运行中的 `next dev` 与生产构建共用 `.next` 后，开发页面引用的 `/_next/static/css/app/layout.css` 变为 404；重启 3100 端口开发服务恢复资源，未修改业务代码。
+- 验证：CSS 请求恢复为 200，已在登录态 Chrome 中刷新 `/inventory/batteries`，导航、筛选区和页面数据均正常渲染。
+- 遗留：开发服务运行期间如执行 `npm run build`，构建完成后需要重启 `next dev`，避免继续使用已经失效的开发资源清单。
+
+## 2026-07-20 14:49 +08:00
+
+- 范围：电池商品档案与数量库存展示。
+- 做了什么：电池改为直接填写自由名称，不再从规格生成名称；不建立电动车品牌、通用/专用版本关联，隐藏电池状态和预警，同品牌同名校验重复。
+- 库存与链路：电池继续按无车架号 SKU 数量走采购、入库、销售和退货；商品列表不展示库存，库存查看补充各仓库数量。
+- 关键文件：`backend/app/modules/catalog/`、`backend/app/modules/reporting/application/dashboard_service.py`、`frontend/src/features/catalog/inventory/`、`frontend/src/features/inventory/stock/pages/StockOverviewPage.tsx`、`docs/PRODUCT_RULES.md`。
+- 验证：后端全量 `320 passed`；前端全量 `160 passed`，`npx tsc --noEmit`、`npm run lint`、`npm run build`和 `git diff --check` 均通过。
+- 遗留：旧电池记录保留原名称和库存，在下次编辑时按新规则归一；本次不追加数据重写迁移。
+
+## 2026-07-19 01:06 +08:00
+
+- 范围：库存列表金额口径
+- 做了什么：桌面库存表与手机库存卡片改为展示“库存进价总额”，沿用经营总览库存货值口径，按商品档案进价乘当前 SKU 总库存计算；该列仅向具有 `cost.view` 权限的账号展示。
+- 关键文件：`frontend/src/features/catalog/inventory/types/vehicle.ts`、`frontend/src/features/inventory/stock/pages/StockOverviewPage.tsx`、`frontend/src/features/mobile-app/components/MobileVehicleCard.tsx`、`frontend/src/features/mobile-app/pages/MobileStockPage.tsx`、`frontend/src/features/inventory/stock/pages/StockOverviewPage.test.ts`、`docs/PRODUCT_RULES.md`
+- 验证：运行聚焦 Node 测试（3 passed）、完整 `npm test`（154 passed）、完整 `npm run lint` 和 `git diff --check`，均通过。
+- 遗留：当前口径不是按历史入库批次做 FIFO 或加权成本核算；前端开发服务已恢复并保持运行，应用内浏览器仍因本地 URL 策略未完成截图复核。
+
 ## 2026-07-18 13:12 +08:00
 
 - 范围：车型分类自定义与商品销售状态移除
@@ -967,4 +1006,52 @@
 - 做了什么：桌面端和手机端识别公司超级管理员的入库确认权限，新建或已有草稿直接调用确认入库接口并写入库存；普通录入账号继续提交待审核，待审核单审核流保持不变；同步修正操作文案和产品规则。
 - 关键文件：`frontend/src/features/procurement/stock-in/`、`frontend/src/features/mobile/stock-in/pages/MobileStockInPage.tsx`、`docs/PRODUCT_RULES.md`。
 - 验证：`cd frontend && npm run test` 为 154 passed，`npx tsc --noEmit` 和 `npm run lint` 通过；`cd backend && .venv/bin/python -m pytest tests/modules/procurement/test_stock_in.py -q` 为 17 passed；相关 `git diff --check` 通过。
+- 遗留：无。
+
+## 2026-07-18 23:16 +08:00
+
+- 范围：桌面端默认经营总览与工作页签显示逻辑。
+- 做了什么：经营总览继续作为关闭最后一个业务页后的默认落点，但不再占用可见页签；仅有经营总览时整条页签栏不渲染，打开其他业务页面后才显示对应业务页签。
+- 关键文件：`frontend/src/shared/layout/AppShell.tsx`、`frontend/src/shared/layout/workspaceTabs.ts`、`frontend/src/shared/layout/pageTabs.test.ts`、`frontend/src/shared/layout/AppShell.test.ts`。
+- 验证：相关布局与页签测试 11 passed；`npx tsc --noEmit`、`npm run lint` 和 `git diff --check` 通过。
+- 遗留：未改动页签视觉样式；活动页签焦点态的视觉收敛可在后续单独处理。
+
+## 2026-07-18 23:21 +08:00
+
+- 范围：库存查看派生状态能力清理。
+- 做了什么：删除桌面端和移动端库存状态筛选、状态列/卡片、说明弹层、状态着色及对应公共类型、前端请求参数、后端公开查询参数和响应属性；普通车型列表不再关联库存汇总。低库存/缺货经营预警改走内部风险筛选继续保留，未改库存数量、预警值、报表或数据。
+- 关键文件：`frontend/src/features/{inventory/stock,catalog/inventory,mobile-app}/`、`backend/app/modules/catalog/`、`backend/app/modules/assistant/application/business_query_agent_service.py`、`backend/tests/modules/catalog/test_vehicles.py`。
+- 验证：前端 `npm run test` 157 passed、`npx tsc --noEmit`、`npm run lint`、`npm run build` 通过；后端 catalog 16 passed、assistant 只读查询 14 passed；相关运行时代码残留扫描和 `git diff --check` 通过。
+- 遗留：无。
+
+## 2026-07-19 00:25 +08:00
+
+- 范围：桌面端页面层级与工作页签合并。
+- 做了什么：删除应用顶部的面包屑页面层级，将可见业务页签移入原 64px 顶栏，与通知、帮助和用户操作共用一层；移除内容区第二行页签栏，活动页签改用底边和轻底色，焦点提示收进页签内部。经营总览继续作为无业务页签时的默认落点且不显示固定页签。
+- 关键文件：`frontend/src/shared/layout/AppShell.tsx`、`frontend/src/shared/layout/PageTabs.tsx`、`frontend/src/shared/layout/AppShell.test.ts`、`docs/DESIGN.md`。
+- 验证：相关布局与页签测试 11 passed，前端全量测试 157 passed；`npx tsc --noEmit`、`npm run lint` 和 `git diff --check` 通过；开发服务热更新后业务路由编译正常。
+- 遗留：无。
+
+## 2026-07-19 00:39 +08:00
+
+- 范围：桌面端导航最终收敛为页面层级。
+- 做了什么：恢复 64px 顶栏左侧的页面层级，普通业务页显示“父级 > 当前页”，经营总览显示单级标题；删除顶部工作标签、关闭按钮、标签持久化状态及对应组件和测试，不再保留“已打开页面”概念或第二行导航。
+- 关键文件：`frontend/src/shared/layout/AppShell.tsx`、`frontend/src/shared/layout/AppShell.test.ts`、`frontend/src/shared/layout/{PageTabs.tsx,workspaceTabs.ts,pageTabs.test.ts}`、`docs/DESIGN.md`。
+- 验证：相关应用外壳测试 7 passed，前端全量测试 153 passed；前端 TypeScript、lint、运行时代码残留扫描和 `git diff --check` 通过；开发服务热更新后经营总览、库存和商品等业务路由编译正常。
+- 遗留：无。
+
+## 2026-07-19 15:04 +08:00
+
+- 范围：全端品牌 Logo 替换。
+- 做了什么：使用用户提供的 1024×1024 PNG 统一替换业务前端、平台后台、favicon、PWA/Apple 图标、Android 各密度桌面图标和横竖屏启动图；同步更新方形 Logo 的组件尺寸与资源生成脚本，旧静态别名也指向新标识，避免后续重新生成时回退。
+- 关键文件：`frontend/public/brand/`、`admin-frontend/public/brand/`、`frontend/src/shared/ui/ProductLogo.tsx`、`admin-frontend/src/shared/ui/ProductLogo.tsx`、`frontend/src/app/`、`admin-frontend/src/app/`、`mobile-shell/android/app/src/main/res/`、`frontend/scripts/generate-brand-assets.mjs`。
+- 验证：源 PNG 与用户文件 SHA-256 一致；业务前端与平台后台 lint、production build 均通过；Playwright 实页复核两套登录页，Logo 比例正常且无拉伸；`git diff --check` 通过。
+- 遗留：无。
+
+## 2026-07-19
+
+- 范围：应用侧栏色彩层级调整。
+- 做了什么：将主导航侧栏定稿为明确的深海军蓝实底，显著降低明度并保留蓝色色相，当前项保持白底深蓝字，并同步调整普通文字、图标、悬停和分隔线的反色层级；桌面、折叠和移动侧栏共用同一组 token。路由激活态与分组浮层打开态保持分离，悬停其他主导航时仅显示半透明白色反馈，不会产生第二个白色选中态；白色桌面浮层内的当前子项仍使用深蓝底白字，保证可辨识度。
+- 关键文件：`frontend/src/app/globals.css`、`frontend/src/shared/layout/Sidebar.tsx`、`frontend/src/shared/layout/AppShell.test.ts`、`docs/DESIGN.md`。
+- 验证：前端 lint、应用外壳相关测试和 `git diff --check` 通过；浏览器在采购下单页实测侧栏渲染为深海军蓝 `rgb(28, 56, 110)`，当前“采购”保持白底深蓝字。
 - 遗留：无。

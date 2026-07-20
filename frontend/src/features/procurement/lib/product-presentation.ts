@@ -27,7 +27,7 @@ export function requiresFrameTracking(product: ProductPresentationInput): boolea
 export function getProductVariantLabel(product: ProductPresentationInput): string {
   const productType = resolveProcurementProductType(product);
   if (productType === "整车") return product.sku_color || product.color || "未选颜色";
-  if (productType === "电池") return product.battery_spec || "标准款";
+  if (productType === "电池") return "—";
   return product.compatible_model ? `适配 ${product.compatible_model}` : "标准款";
 }
 
