@@ -64,6 +64,28 @@ test("buildVehicleCreatePayload omits blank prices before JSON serialization", (
   assert.deepEqual(serialized.skus, [{ color: "银白" }]);
 });
 
+test("buildVehicleCreatePayload keeps a selected built-in vehicle image", () => {
+  const imageUrl = "/vehicle-image-library/cargo/%E9%94%90%E8%85%BE2%E8%8D%A3%E8%80%80%E7%89%88.avif";
+  const payload = buildVehicleCreatePayload({
+    product_type: "整车",
+    color_group_id: "550e8400-e29b-41d4-a716-446655440000",
+    brand: "金彭",
+    model_name: "锐腾2荣耀版",
+    compatible_model: "",
+    vehicle_category: "三轮车",
+    vehicle_type: "三开",
+    motor_power: "",
+    battery_spec: "",
+    cost_price: "",
+    sale_price: "",
+    wholesale_price: "",
+    image_url: imageUrl,
+    skus: [{ color: "银白" }],
+  });
+
+  assert.equal(payload.image_url, imageUrl);
+});
+
 test("buildVehicleCreatePayload keeps a user-entered battery name", () => {
   const payload = buildVehicleCreatePayload({
     product_type: "电池",

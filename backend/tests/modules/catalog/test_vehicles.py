@@ -3,6 +3,7 @@ import pytest_asyncio
 import uuid
 from datetime import datetime, timezone
 from httpx import AsyncClient, ASGITransport
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 from app.shared.db.database import Base, get_db
@@ -578,6 +579,103 @@ async def test_update_vehicle_allows_keeping_own_model_name(client: AsyncClient)
     )
     assert update_res.status_code == 200
     assert update_res.json()["model_name"] == "保留原名   model y"
+
+
+@pytest.mark.asyncio
+async def test_update_stocked_vehicle_appends_color_without_rebuilding_existing_sku(
+    client: AsyncClient,
+    db_session: AsyncSession,
+):
+    brand = "入库后新增颜色品牌"
+    original_color = "芳草白/冰沙绿"
+    new_color = "鎏金灰/芳草白"
+    color_group = await create_color_group(
+        client,
+        [original_color, new_color],
+        brand=brand,
+    )
+    create_res = await client.post(
+        "/api/v1/vehicles",
+        json={
+            "brand": brand,
+            "model_name": "入库后新增颜色车型",
+            "vehicle_category": "两轮车",
+            "color_group_id": color_group["id"],
+            "skus": [{"color": original_color}],
+        },
+    )
+    assert create_res.status_code == 201
+    vehicle = create_res.json()
+    original_sku = vehicle["skus"][0]
+    frame_number = "L6JAPPCOLOR000001"
+
+    stock_in_res = await client.post(
+        "/api/v1/stock-in-orders/confirm",
+        json={
+            "inbound_at": "2026-07-21T09:00:00Z",
+            "supplier_name": "新增颜色测试供应商",
+            "handler_name": "陈学文",
+            "items": [
+                {
+                    "sku_id": original_sku["id"],
+                    "quantity": 1,
+                    "unit_cost": 7610,
+                    "frame_numbers": [frame_number],
+                }
+            ],
+        },
+    )
+    assert stock_in_res.status_code == 201
+
+    update_res = await client.put(
+        f"/api/v1/vehicles/{vehicle['id']}",
+        json={
+            "skus": [
+                {"color": original_color},
+                {"color": new_color},
+            ]
+        },
+    )
+
+    assert update_res.status_code == 200
+    skus_by_color = {sku["color"]: sku for sku in update_res.json()["skus"]}
+    assert skus_by_color[original_color]["id"] == original_sku["id"]
+    assert skus_by_color[original_color]["stock"] == 1
+    assert skus_by_color[new_color]["id"] != original_sku["id"]
+    assert skus_by_color[new_color]["stock"] == 0
+
+    unit = (
+        await db_session.execute(
+            select(VehicleUnit).where(VehicleUnit.frame_number == frame_number)
+        )
+    ).scalar_one()
+    assert unit.sku_id == uuid.UUID(original_sku["id"])
+
+    original_balance = (
+        await db_session.execute(
+            select(WarehouseStockBalance).where(
+                WarehouseStockBalance.sku_id == uuid.UUID(original_sku["id"])
+            )
+        )
+    ).scalar_one()
+    assert original_balance.quantity == 1
+    new_balance = (
+        await db_session.execute(
+            select(WarehouseStockBalance).where(
+                WarehouseStockBalance.sku_id
+                == uuid.UUID(skus_by_color[new_color]["id"])
+            )
+        )
+    ).scalar_one_or_none()
+    assert new_balance is None
+
+    remove_res = await client.put(
+        f"/api/v1/vehicles/{vehicle['id']}",
+        json={"skus": [{"color": new_color}]},
+    )
+    assert remove_res.status_code == 400
+    assert "已有颜色不能删除或改名，只能新增颜色" in remove_res.json()["detail"]
+    assert original_color in remove_res.json()["detail"]
 
 
 @pytest.mark.asyncio

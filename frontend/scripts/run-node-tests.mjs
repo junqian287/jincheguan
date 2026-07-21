@@ -1,9 +1,9 @@
-import { readdirSync, statSync } from "node:fs";
+import { existsSync, readdirSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
 import { spawnSync } from "node:child_process";
 
 const projectRoot = new URL("..", import.meta.url).pathname;
-const sourceRoot = join(projectRoot, "src");
+const testRoots = [join(projectRoot, "src"), join(projectRoot, "scripts")];
 const testFiles = [];
 
 function walk(directory) {
@@ -16,13 +16,17 @@ function walk(directory) {
       continue;
     }
 
-    if (entry.endsWith(".test.ts") || entry.endsWith(".test.tsx")) {
+    if (entry.endsWith(".test.ts") || entry.endsWith(".test.tsx") || entry.endsWith(".test.mjs")) {
       testFiles.push(relative(projectRoot, fullPath));
     }
   }
 }
 
-walk(sourceRoot);
+for (const root of testRoots) {
+  if (existsSync(root)) {
+    walk(root);
+  }
+}
 testFiles.sort();
 
 if (testFiles.length === 0) {

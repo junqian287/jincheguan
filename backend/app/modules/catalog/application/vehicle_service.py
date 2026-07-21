@@ -674,10 +674,10 @@ class VehicleService:
             await self._ensure_vehicle_profile_mutable(vehicle.id)
 
         sku_payloads: list[dict] | None = None
-        # 传入 skus 或切换商品类型则重建 SKU
+        sku_payloads_to_append: list[dict] = []
+        # 传入 skus 或切换商品类型时校验 SKU。已有入库记录的整车只追加新颜色，
+        # 避免重建 SKU 后破坏历史单据、库存余额和单车台账的关联。
         if should_replace_skus:
-            if data.skus is not None and not product_type_changed:
-                await self._ensure_vehicle_skus_mutable(vehicle.id)
             historical_colors: set[str] = set()
             if prepared_fields["product_type"] == "整车" and not color_group_changed:
                 historical_colors = {
@@ -685,12 +685,52 @@ class VehicleService:
                     for color in (self._normalize_optional_text(sku.color) for sku in vehicle.skus)
                     if color
                 }
-            sku_payloads = await self._build_sku_payloads(
+            requested_sku_payloads = await self._build_sku_payloads(
                 prepared_fields["product_type"],
                 data.skus or [],
                 color_group_id=next_color_group_id,
                 extra_allowed_colors=historical_colors,
             )
+            has_stock_in_records = (
+                data.skus is not None
+                and not product_type_changed
+                and await self._vehicle_has_stock_in_records(vehicle.id)
+            )
+            if has_stock_in_records and prepared_fields["product_type"] == "整车":
+                existing_colors = {
+                    color.casefold(): color
+                    for color in (
+                        ColorGroupService.normalize_color_name(sku.color)
+                        for sku in vehicle.skus
+                    )
+                    if color
+                }
+                requested_color_keys = {
+                    sku_data["color"].casefold()
+                    for sku_data in requested_sku_payloads
+                    if sku_data["color"]
+                }
+                removed_colors = [
+                    color
+                    for key, color in existing_colors.items()
+                    if key not in requested_color_keys
+                ]
+                if removed_colors:
+                    raise BadRequestError(
+                        "该车型已有入库记录，已有颜色不能删除或改名，只能新增颜色："
+                        + "、".join(removed_colors)
+                    )
+                sku_payloads_to_append = [
+                    sku_data
+                    for sku_data in requested_sku_payloads
+                    if sku_data["color"]
+                    and sku_data["color"].casefold() not in existing_colors
+                ]
+            elif has_stock_in_records:
+                # 电池和配件只有一个无颜色 SKU；有历史记录时保留原 SKU 主键。
+                sku_payloads = None
+            else:
+                sku_payloads = requested_sku_payloads
         elif prepared_fields["product_type"] == "整车" and color_group_changed:
             await self._ensure_existing_skus_match_color_group(
                 vehicle.skus,
@@ -720,12 +760,16 @@ class VehicleService:
             for sku_data in sku_payloads:
                 sku = VehicleSKU(vehicle_id=vehicle.id, stock=0, **sku_data)
                 self.db.add(sku)
+        elif sku_payloads_to_append:
+            for sku_data in sku_payloads_to_append:
+                self.db.add(VehicleSKU(vehicle_id=vehicle.id, stock=0, **sku_data))
+            vehicle.updated_at = datetime.now(timezone.utc)
 
         try:
             await self.db.flush()
         except IntegrityError as exc:
             self._raise_integrity_error(exc)
-        if sku_payloads is not None:
+        if sku_payloads is not None or sku_payloads_to_append:
             self.db.expire(vehicle, ["skus"])
         out = self._serialize_vehicle(await self._get_or_404(vehicle.id))
         await log_audit_event(
@@ -991,40 +1035,23 @@ class VehicleService:
                     f"当前车型颜色“{color}”不属于新颜色组，请重新勾选颜色后保存"
                 )
 
-    async def _ensure_vehicle_skus_mutable(self, vehicle_id: uuid.UUID) -> None:
+    async def _vehicle_has_stock_in_records(self, vehicle_id: uuid.UUID) -> bool:
         if not await self._has_stock_in_order_items_table():
-            return
+            return False
 
         result = await self.db.execute(
             select(StockInOrderItem.id)
             .where(StockInOrderItem.vehicle_id == vehicle_id)
             .limit(1)
         )
-        if result.scalar_one_or_none() is not None:
-            raise BadRequestError("该车型已有入库记录，不能直接重建 SKU，请仅修改非 SKU 信息")
+        return result.scalar_one_or_none() is not None
 
     async def _ensure_vehicle_profile_mutable(self, vehicle_id: uuid.UUID) -> None:
-        if not await self._has_stock_in_order_items_table():
-            return
-
-        result = await self.db.execute(
-            select(StockInOrderItem.id)
-            .where(StockInOrderItem.vehicle_id == vehicle_id)
-            .limit(1)
-        )
-        if result.scalar_one_or_none() is not None:
+        if await self._vehicle_has_stock_in_records(vehicle_id):
             raise BadRequestError("该商品已有入库记录，不能切换商品类型")
 
     async def _ensure_vehicle_deletable(self, vehicle_id: uuid.UUID) -> None:
-        if not await self._has_stock_in_order_items_table():
-            return
-
-        result = await self.db.execute(
-            select(StockInOrderItem.id)
-            .where(StockInOrderItem.vehicle_id == vehicle_id)
-            .limit(1)
-        )
-        if result.scalar_one_or_none() is not None:
+        if await self._vehicle_has_stock_in_records(vehicle_id):
             raise BadRequestError("该车型已有入库记录，不能删除")
 
     async def _has_stock_in_order_items_table(self) -> bool:

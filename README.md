@@ -31,6 +31,8 @@ npm install
 npm run dev
 ```
 
+`npm run dev` 会先检查后端健康接口；8001 后端未启动时会停止并给出启动指引，避免出现“页面正常但登录代理返回 500”。
+
 ### 5. 可选：启动平台后台
 ```bash
 cd admin-frontend
@@ -128,6 +130,8 @@ alembic upgrade head
 
 - 如果前端操作时提示 `Network Error`，优先看后端日志和数据库迁移状态，不要先判断成前端断网。
 - 排查与修复手册见：[docs/runbooks/network-error-runbook.md](docs/runbooks/network-error-runbook.md)
+- 如果页面只剩无样式 HTML，检查 Next 静态资源是否为 404；开发与生产构建已使用不同输出目录，详见：[docs/runbooks/frontend-next-assets.md](docs/runbooks/frontend-next-assets.md)
+- 如果登录页提交后提示服务器内部错误，检查 8001 和前端认证代理，详见：[docs/runbooks/local-dev-stack.md](docs/runbooks/local-dev-stack.md)
 - 生产运维与备份/告警配置见：[docs/runbooks/operations-runbook.md](docs/runbooks/operations-runbook.md)
 
 ## 本地开发说明

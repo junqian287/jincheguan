@@ -5,10 +5,11 @@ import { createPortal } from "react-dom";
 import { useForm, Controller, useFieldArray, type UseFormRegisterReturn } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import {
-  X, Upload, Zap, Info, Loader2, Layers, DollarSign, ChevronDown, Check, Plus, Palette,
+  X, Upload, Zap, Info, Loader2, Layers, DollarSign, ChevronDown, Check, Plus, Palette, Images,
 } from "lucide-react";
 import Image from "next/image";
 import { AccessoryVehiclePickerDialog } from "@/features/catalog/inventory/components/AccessoryVehiclePickerDialog";
+import { VehicleImageLibraryDialog } from "@/features/catalog/inventory/components/VehicleImageLibraryDialog";
 import { cn } from "@/shared/lib/utils";
 import { PortalDropdown } from "@/shared/ui";
 import { vehicleFormSchema, type VehicleFormValues } from "@/features/catalog/inventory/schemas/vehicle";
@@ -145,6 +146,7 @@ export function VehicleDrawer({
   const coverInputRef = useRef<HTMLInputElement>(null);
   const [coverPreview, setCoverPreview] = useState<string | null>(null);
   const [accessoryVehiclePickerOpen, setAccessoryVehiclePickerOpen] = useState(false);
+  const [vehicleImageLibraryOpen, setVehicleImageLibraryOpen] = useState(false);
   const [colorGroupDialog, setColorGroupDialog] = useState<ColorGroupQuickDialogState>({
     open: false,
     mode: "create",
@@ -376,6 +378,7 @@ export function VehicleDrawer({
   useEffect(() => {
     if (open) return;
     setAccessoryVehiclePickerOpen(false);
+    setVehicleImageLibraryOpen(false);
     setColorGroupDialog({ open: false, mode: "create" });
   }, [open]);
 
@@ -764,6 +767,8 @@ export function VehicleDrawer({
               inputRef={coverInputRef}
               onChange={handleCoverChange}
               uploading={uploadMutation.isPending}
+              showLibrary={isVehicleProduct}
+              onLibraryOpen={() => setVehicleImageLibraryOpen(true)}
             />
           </Section>
 
@@ -792,6 +797,11 @@ export function VehicleDrawer({
                 <p className="label-caps" style={{ color: "var(--color-ink)" }}>
                   颜色配置
                 </p>
+                {isEdit ? (
+                  <p className="text-[12px]" style={{ color: "var(--color-ink-muted)" }}>
+                    已有入库记录的车型仍可新增颜色；原有颜色、库存和历史记录会保留，旧颜色不能删除或改名。
+                  </p>
+                ) : null}
               </div>
 
               <Field label="颜色组" error={errors.color_group_id?.message}>
@@ -927,6 +937,20 @@ export function VehicleDrawer({
             shouldDirty: true,
             shouldValidate: true,
           });
+        }}
+      />
+      <VehicleImageLibraryDialog
+        open={vehicleImageLibraryOpen}
+        onClose={() => setVehicleImageLibraryOpen(false)}
+        selectedImageUrl={watchedCover || null}
+        initialCategory={watchedCategory === "两轮车" ? "两轮" : "全部"}
+        onSelect={(image) => {
+          setValue("image_url", image.imageUrl, {
+            shouldDirty: true,
+            shouldValidate: true,
+          });
+          setCoverPreview(image.imageUrl);
+          if (coverInputRef.current) coverInputRef.current.value = "";
         }}
       />
       <ColorGroupQuickDialog
@@ -1164,11 +1188,15 @@ function ImageUploader({
   inputRef,
   onChange,
   uploading,
+  showLibrary,
+  onLibraryOpen,
 }: {
   preview: string | null;
   inputRef: React.RefObject<HTMLInputElement | null>;
   onChange: (e: React.ChangeEvent<HTMLInputElement>) => void;
   uploading: boolean;
+  showLibrary: boolean;
+  onLibraryOpen: () => void;
 }) {
   function handlePickerOpen() {
     if (!inputRef.current || uploading) return;
@@ -1187,6 +1215,28 @@ function ImageUploader({
         onChange={onChange}
         disabled={uploading}
       />
+      <div className={cn("mb-3 grid gap-3", showLibrary ? "grid-cols-2" : "grid-cols-1")}>
+        <button
+          type="button"
+          onClick={handlePickerOpen}
+          disabled={uploading}
+          className="btn-outline justify-center disabled:cursor-not-allowed disabled:opacity-60"
+        >
+          {uploading ? <Loader2 size={14} className="animate-spin" /> : <Upload size={14} />}
+          {uploading ? "上传中..." : "上传本地图片"}
+        </button>
+        {showLibrary ? (
+          <button
+            type="button"
+            onClick={onLibraryOpen}
+            disabled={uploading}
+            className="btn-outline justify-center disabled:cursor-not-allowed disabled:opacity-60"
+          >
+            <Images size={14} />
+            从车型图库选择
+          </button>
+        ) : null}
+      </div>
       <div
         onClick={handlePickerOpen}
         className={cn(
@@ -1238,7 +1288,9 @@ function ImageUploader({
             style={{ color: "var(--color-ink-faint)" }}
           >
             {uploading ? <Loader2 size={20} className="animate-spin" /> : <Upload size={20} />}
-            <span className="text-[11.5px]">{uploading ? "上传中..." : "点击或拖拽图片到此区域"}</span>
+            <span className="text-[11.5px]">
+              {uploading ? "上传中..." : showLibrary ? "上传图片或从车型图库选择" : "点击或拖拽图片到此区域"}
+            </span>
           </div>
         )}
       </div>

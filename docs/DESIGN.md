@@ -109,7 +109,7 @@
 - 主按钮：`bg-ink text-white`，高度 32-36px，圆角 4-6px，`font-medium`
 - 强调按钮：同主按钮，但底色使用 `--accent`
 - 次级按钮：`text-ink-muted hover:bg-surface-muted hover:text-ink`
-- 纯图标按钮：32px 正方形，圆角 4-6px
+- 纯图标按钮：点击区至少 36px 正方形、图标 20px，圆角 4-6px；适用于新增、关闭、查看、编辑、删除等只有图标的操作
 - 所有按钮 active 时使用 `scale-[0.98]`，过渡 120ms
 
 ### 卡片

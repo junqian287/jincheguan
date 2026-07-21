@@ -1,4 +1,5 @@
 const DEFAULT_ASSET_BASE_URL = "http://localhost:9002";
+const BUILT_IN_ASSET_PREFIXES = ["/vehicle-image-library/"] as const;
 
 function trimTrailingSlash(value: string) {
   return value.replace(/\/+$/, "");
@@ -14,6 +15,9 @@ export function resolvePublicAssetUrl(input: string | null | undefined): string 
   if (!input?.trim()) return null;
 
   const raw = input.trim();
+  if (BUILT_IN_ASSET_PREFIXES.some((prefix) => raw.startsWith(prefix))) {
+    return raw;
+  }
   const assetBaseUrl = getAssetBaseUrl();
 
   try {

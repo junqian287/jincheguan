@@ -73,7 +73,8 @@ class VehicleUpdate(BaseModel):
     sale_price: Decimal | None = Field(None, ge=0)
     wholesale_price: Decimal | None = Field(None, ge=0)
     image_url: str | None = None
-    skus: list[SKUCreate] | None = None  # 传入则全量替换
+    # 无入库记录时全量替换；已有入库记录时保留原 SKU，仅允许追加整车颜色。
+    skus: list[SKUCreate] | None = None
 
 
 class VehicleOut(VehicleBase):

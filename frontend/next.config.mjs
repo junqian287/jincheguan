@@ -1,3 +1,5 @@
+import { PHASE_DEVELOPMENT_SERVER } from "next/constants.js";
+
 function remotePatternFromUrl(value) {
   if (!value?.trim()) return null;
   try {
@@ -20,7 +22,10 @@ const productionAssetRemotePattern = remotePatternFromUrl(
   process.env.NEXT_PUBLIC_ASSET_BASE_URL
 );
 
-const nextConfig = {
+const nextConfig = (phase) => ({
+  // Keep `next dev` isolated from `next build`; concurrent writes to one `.next`
+  // directory leave the running dev server pointing at CSS/JS files that no longer exist.
+  distDir: phase === PHASE_DEVELOPMENT_SERVER ? ".next-dev" : ".next",
   eslint: {
     ignoreDuringBuilds: true,
   },
@@ -64,6 +69,6 @@ const nextConfig = {
       ...(productionAssetRemotePattern ? [productionAssetRemotePattern] : []),
     ],
   },
-};
+});
 
 export default nextConfig;

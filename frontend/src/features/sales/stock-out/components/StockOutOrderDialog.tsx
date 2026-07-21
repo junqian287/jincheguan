@@ -457,7 +457,7 @@ export function StockOutOrderDialog({
     queries: selectedVehicleIds.map((vehicleId) => ({
       queryKey: [STOCK_OUT_PRODUCT_OPTIONS_KEY, vehicleId],
       queryFn: () => fetchStockOutProductOptions(vehicleId),
-      enabled: open && (readOnly || hasSelectedCustomer),
+      enabled: open && Boolean(vehicleId),
       staleTime: 30_000,
     })),
   });
@@ -1190,10 +1190,14 @@ export function StockOutOrderDialog({
                     const requiresFrameTracking = requiresFrameNumberTracking(product?.vehicle_category);
                     const rowQuantity = getRowQuantity(row, product ?? null);
                     const hasOwnerProfilePanel = plateHandlingEnabled && requiresFrameTracking && row.plateHandling === "agency";
-                    const colorOptions =
-                      (productOptionsByVehicle[row.vehicle_id] ?? []).filter(
-                        (item) => item.available !== false && item.color
-                      ) ?? [];
+                    const productOptionQuery = productOptionQueries[
+                      selectedVehicleIds.indexOf(row.vehicle_id)
+                    ];
+                    const availableSkuOptions = (productOptionsByVehicle[row.vehicle_id] ?? []).filter(
+                      (item) => item.available !== false
+                    );
+                    const colorOptions = availableSkuOptions.filter((item) => item.color);
+                    const noColorSku = availableSkuOptions.find((item) => !item.color);
                     const rowColor = row.selected_color || "无颜色区分";
                     return (
                       <Fragment key={row.tempId}>
@@ -1223,6 +1227,29 @@ export function StockOutOrderDialog({
                               >
                                 {rowColor}
                               </div>
+                            ) : !row.vehicle_id ? (
+                              <div
+                                className="order-line-control order-line-control-color order-line-control-box"
+                                style={{ color: "var(--color-ink-faint)" }}
+                              >
+                                先选择商品
+                              </div>
+                            ) : productOptionQuery?.isLoading ? (
+                              <div
+                                className="order-line-control order-line-control-color order-line-control-box"
+                                style={{ color: "var(--color-ink-faint)" }}
+                              >
+                                颜色加载中…
+                              </div>
+                            ) : productOptionQuery?.isError ? (
+                              <button
+                                type="button"
+                                onClick={() => void productOptionQuery.refetch()}
+                                className="order-line-control order-line-control-color order-line-control-box text-left"
+                                style={{ color: "var(--color-danger)" }}
+                              >
+                                颜色加载失败，点击重试
+                              </button>
                             ) : colorOptions.length > 0 ? (
                               <PortalDropdown
                                 value={row.selected_color}
@@ -1235,6 +1262,13 @@ export function StockOutOrderDialog({
                                 disabled={readOnly || !row.vehicle_id}
                                 className="order-picker-control order-line-control order-line-control-color"
                               />
+                            ) : noColorSku ? (
+                              <div
+                                className="order-line-control order-line-control-color order-line-control-box"
+                                style={{ color: "var(--color-ink-faint)" }}
+                              >
+                                无颜色区分
+                              </div>
                             ) : (
                               <div
                                 className="order-line-control order-line-control-color order-line-control-box"
@@ -1242,7 +1276,7 @@ export function StockOutOrderDialog({
                                   color: "var(--color-ink-faint)",
                                 }}
                               >
-                                {row.vehicle_id ? "无颜色区分" : "先选择商品"}
+                                暂无可出库库存
                               </div>
                             )}
                           </td>

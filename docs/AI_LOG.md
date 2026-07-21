@@ -20,6 +20,15 @@
 - 遗留：...
 ```
 
+## 2026-07-21 14:48 +08:00
+
+- 范围：商品档案内置车型图片库与主图选择交互。
+- 做了什么：内置 81 张金彭车型封面，按两轮、休闲、货运、汽车、快递专用车和叉车分类；车型主图支持“上传本地图片”或“从车型图库选择”，选择图库图片不联动修改其他商品字段。
+- 资源：官网 800×800 封面统一转换为保留透明通道的 AVIF，资源总量由约 34MB 降至约 4.1MB；沿用现有 `image_url`，无需数据库或后端接口迁移。
+- 关键文件：`frontend/public/vehicle-image-library/`、`frontend/src/features/catalog/inventory/components/VehicleImageLibraryDialog.tsx`、`frontend/src/features/catalog/inventory/components/VehicleDrawer.tsx`、`frontend/src/features/catalog/inventory/data/vehicleImageLibrary.ts`。
+- 验证：前端 167 项测试、`npx tsc --noEmit`、`npm run lint`、`npm run build` 和 `git diff --check` 均通过；抽样回转 PNG 检查图片内容与透明背景正常。
+- 遗留：本地前后端服务当前未运行，因此未做登录态页面点击验收；生产使用前仍需确认官网车型图片的长期使用授权和更新机制。
+
 ## 2026-07-20 15:47 +08:00
 
 - 范围：`main` 分支商品档案规则集成。
@@ -1054,4 +1063,47 @@
 - 做了什么：将主导航侧栏定稿为明确的深海军蓝实底，显著降低明度并保留蓝色色相，当前项保持白底深蓝字，并同步调整普通文字、图标、悬停和分隔线的反色层级；桌面、折叠和移动侧栏共用同一组 token。路由激活态与分组浮层打开态保持分离，悬停其他主导航时仅显示半透明白色反馈，不会产生第二个白色选中态；白色桌面浮层内的当前子项仍使用深蓝底白字，保证可辨识度。
 - 关键文件：`frontend/src/app/globals.css`、`frontend/src/shared/layout/Sidebar.tsx`、`frontend/src/shared/layout/AppShell.test.ts`、`docs/DESIGN.md`。
 - 验证：前端 lint、应用外壳相关测试和 `git diff --check` 通过；浏览器在采购下单页实测侧栏渲染为深海军蓝 `rgb(28, 56, 110)`，当前“采购”保持白底深蓝字。
+- 遗留：无。
+
+## 2026-07-21 15:04 +08:00
+
+- 范围：销售出库未选客户时的颜色加载。
+- 做了什么：商品选择后立即按车型加载 SKU，不再依赖客户；颜色栏区分加载中、加载失败、无可出库库存和真实无颜色 SKU，失败时支持点击重试，避免把未加载数据误报为“无颜色区分”。
+- 关键文件：`frontend/src/features/sales/stock-out/components/StockOutOrderDialog.tsx`、`frontend/src/features/sales/stock-out/components/StockOutOrderDialog.test.ts`。
+- 验证：销售出库聚焦测试 9 passed；前端全量测试 168 passed；`npx tsc --noEmit`、`npm run lint` 和相关 `git diff --check` 通过。
+- 遗留：无。
+
+## 2026-07-21 15:11 +08:00
+
+- 范围：全局纯图标操作按钮可见性与点击热区。
+- 做了什么：将带无障碍标签且仅含图标的按钮统一为至少 36×36px 点击区和 20px 图标，覆盖销售出库客户新增、快捷创建弹窗关闭以及系统内同类新增、关闭、查看、编辑和删除入口；同步更新 UI 规范和回归测试。
+- 关键文件：`frontend/src/app/globals.css`、`frontend/src/shared/ui/orderWorkbenchVisual.test.ts`、`docs/DESIGN.md`。
+- 验证：前端全量测试 169 passed；`npm run lint`、`npx tsc --noEmit`、`npm run build` 和 `git diff --check` 通过；生产构建产物保留 36px 点击区与 20px 图标规则。
+- 遗留：无。
+
+## 2026-07-21 15:25 +08:00
+
+- 范围：Next.js 开发服务与生产构建产物隔离。
+- 问题：运行中的 `next dev` 与 `next build` 共用 `.next`，生产构建覆盖开发态 CSS/JS 后，页面引用资源全部 404 并退化为无样式 HTML；这是 2026-07-20 后第二次复现。
+- 做了什么：业务前端和平台后台的开发产物统一改用 `.next-dev`，生产构建继续使用 `.next`；同步补齐 Git/ESLint/TypeScript 配置、回归测试、README 和专项排障手册。
+- 关键文件：`frontend/next.config.mjs`、`admin-frontend/next.config.mjs`、两套 `next-build-isolation.test.ts`、`docs/runbooks/frontend-next-assets.md`。
+- 验证：保持 3100 dev 运行时执行业务前端 production build，构建后页面及 8 个开发态 CSS/JS 资源仍全部为 200；业务前端 170 tests，前后台 lint、TypeScript、构建和平台后台 7 tests 均通过。
+- 遗留：无；3100 业务前端开发服务已恢复并继续运行。
+
+## 2026-07-21 15:44 +08:00
+
+- 范围：本地开发环境登录链路修复与前后端就绪检查。
+- 问题：重启业务前端后只验证了页面和静态资源，没有同步检查后端；当 `8001` 后端未运行时，登录请求经前端代理失败并显示“服务器内部错误”。
+- 做了什么：以 `backend-dev` Docker 服务恢复并持续运行后端；业务前端和平台后台在 `npm run dev` 前强制检查所配置后端的 `/health`，不可用时阻止启动并给出恢复命令；Docker 开发前端产物挂载同步改为 `.next-dev`；新增本地全栈排障手册和回归测试。
+- 关键文件：`frontend/scripts/check-dev-backend.mjs`、`admin-frontend/scripts/check-dev-backend.mjs`、两套 `package.json`、`docker-compose.yml`、`docs/runbooks/local-dev-stack.md`。
+- 验证：`8001/health` 返回 200；`3100/api/v1/auth/me` 未登录返回预期 401；通过 `3100` 代理执行管理员登录及会话查询均返回 200；业务前端 173 tests、平台后台 10 tests，双方 lint、TypeScript、Docker Compose 配置和 `git diff --check` 均通过。
+- 遗留：无；`backend-dev` 当前健康运行且配置为 `restart: unless-stopped`。
+
+## 2026-07-21 17:25 +08:00
+
+- 范围：已有入库记录车型的颜色追加流程。
+- 问题：桌面端编辑车型时提交完整颜色列表，后端按重建 SKU 处理；车型只要存在入库记录就会被整体拦截，导致无法安全新增颜色。
+- 做了什么：有入库历史时改为只追加缺少的颜色 SKU，新 SKU 初始库存为 0；原 SKU 主键、库存余额、车架号台账和历史单据关联全部保留。删除或改名旧颜色仍禁止，并返回具体旧颜色；编辑页同步说明规则。
+- 关键文件：`backend/app/modules/catalog/application/vehicle_service.py`、`backend/tests/modules/catalog/test_vehicles.py`、`frontend/src/features/catalog/inventory/components/VehicleDrawer.tsx`、`docs/PRODUCT_RULES.md`。
+- 验证：车型后端测试 21 passed；新增用例验证旧 SKU、库存、仓库余额和车架号关联不变，新颜色库存为 0，删除旧颜色返回 400；业务前端 173 tests、lint、TypeScript 和相关 `git diff --check` 通过。
 - 遗留：无。
