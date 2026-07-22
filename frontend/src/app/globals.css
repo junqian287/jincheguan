@@ -423,6 +423,18 @@
     color: var(--color-ink);
   }
 
+  /* Keep icon-only actions legible and easy to hit across forms, dialogs and navigation. */
+  button[aria-label]:has(> svg:only-child) {
+    min-width: 36px;
+    min-height: 36px;
+  }
+
+  button[aria-label] > svg:only-child {
+    width: 20px;
+    height: 20px;
+    flex-shrink: 0;
+  }
+
   .btn-outline {
     display: inline-flex;
     align-items: center;

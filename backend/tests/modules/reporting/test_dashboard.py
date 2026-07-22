@@ -35,7 +35,6 @@ async def create_vehicle(
         "wholesale_price": sale_price - 300,
         "stock_warning": stock_warning,
         "image_url": image_url,
-        "status": "在售",
         "skus": [{"color": "白色"}],
     }
     res = await client.post("/api/v1/vehicles", json=await with_color_group(client, payload))

@@ -5,7 +5,7 @@ import test from "node:test";
 
 const sourceRoot = join(process.cwd(), "src");
 
-test("battery catalog uses a user-entered name and hides status controls", () => {
+test("battery catalog uses a user-entered name without product status controls", () => {
   const drawer = readFileSync(
     join(sourceRoot, "features/catalog/inventory/components/VehicleDrawer.tsx"),
     "utf8"
@@ -14,11 +14,16 @@ test("battery catalog uses a user-entered name and hides status controls", () =>
     join(sourceRoot, "features/catalog/inventory/components/ProductManagementPage.tsx"),
     "utf8"
   );
+  const filterBar = readFileSync(
+    join(sourceRoot, "features/catalog/inventory/components/FilterBar.tsx"),
+    "utf8"
+  );
 
   assert.match(drawer, /isBatteryProduct \? "电池名称"/);
   assert.match(drawer, /例如：4812金彭专用/);
-  assert.match(drawer, /\{!isBatteryProduct && \(/);
-  assert.match(page, /hideStatusFilter=\{productType === "电池"\}/);
+  assert.doesNotMatch(drawer, /name="status"/);
+  assert.doesNotMatch(page, /hideStatusFilter/);
+  assert.doesNotMatch(filterBar, /商品状态/);
 });
 
 test("stock overview exposes per-warehouse quantities", () => {

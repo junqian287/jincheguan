@@ -69,7 +69,6 @@ async def create_vehicle_with_sku(client: AsyncClient, model_name: str = "福悦
         "battery_spec": "60V20Ah",
         "cost_price": 3200,
         "sale_price": 3799,
-        "status": "在售",
         "skus": [{"color": "白色"}],
     }
     res = await client.post("/api/v1/vehicles", json=await with_color_group(client, payload))
@@ -87,7 +86,6 @@ async def create_battery_product(client: AsyncClient):
             "model_name": f"4832通用-{uuid.uuid4().hex[:8]}",
             "cost_price": 420,
             "sale_price": 560,
-            "status": "在售",
         },
     )
     assert res.status_code == 201
@@ -105,7 +103,6 @@ async def create_accessory_product(client: AsyncClient):
             "compatible_model": "福悦1",
             "cost_price": 85,
             "sale_price": 128,
-            "status": "在售",
         },
     )
     assert res.status_code == 201

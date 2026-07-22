@@ -7,9 +7,6 @@ from pydantic import BaseModel, ConfigDict, Field
 
 ProductType = Literal["整车", "电池", "配件"]
 VehicleCategory = Literal["两轮车", "三轮车"]
-VehicleType = Literal["休闲", "三开", "半棚", "全棚"]
-VehicleStatus = Literal["在售", "停售"]
-VEHICLE_TYPE_OPTIONS = ("三开", "休闲", "半棚", "全棚")
 
 
 # ─── SKU（颜色 + 库存 + 可选图片）────────────────────────────────────────────────
@@ -47,7 +44,7 @@ class VehicleBase(BaseModel):
     model_name: str | None = Field(None, max_length=100)
     compatible_model: str | None = Field(None, max_length=100)
     vehicle_category: VehicleCategory | None = None
-    vehicle_type: VehicleType | None = Field(None, description="仅三轮车需要填写")
+    vehicle_type: str | None = Field(None, max_length=20, description="仅三轮车需要填写")
     motor_power: int | None = Field(None, ge=0)
     battery_spec: str | None = Field(None, max_length=50)
     stock_warning: int = Field(10, ge=0, description="库存预警值")
@@ -55,7 +52,6 @@ class VehicleBase(BaseModel):
     sale_price: Decimal | None = Field(None, ge=0)
     wholesale_price: Decimal | None = Field(None, ge=0)
     image_url: str | None = None
-    status: VehicleStatus = Field("在售")
 
 
 class VehicleCreate(VehicleBase):
@@ -69,7 +65,7 @@ class VehicleUpdate(BaseModel):
     model_name: str | None = Field(None, max_length=100)
     compatible_model: str | None = Field(None, max_length=100)
     vehicle_category: VehicleCategory | None = None
-    vehicle_type: VehicleType | None = None
+    vehicle_type: str | None = Field(None, max_length=20)
     motor_power: int | None = Field(None, ge=0)
     battery_spec: str | None = Field(None, max_length=50)
     stock_warning: int | None = Field(None, ge=0)
@@ -77,8 +73,8 @@ class VehicleUpdate(BaseModel):
     sale_price: Decimal | None = Field(None, ge=0)
     wholesale_price: Decimal | None = Field(None, ge=0)
     image_url: str | None = None
-    status: VehicleStatus | None = None
-    skus: list[SKUCreate] | None = None  # 传入则全量替换
+    # 无入库记录时全量替换；已有入库记录时保留原 SKU，仅允许追加整车颜色。
+    skus: list[SKUCreate] | None = None
 
 
 class VehicleOut(VehicleBase):
@@ -104,17 +100,6 @@ class VehicleListResponse(BaseModel):
 class PresignedUrlResponse(BaseModel):
     object_key: str
     access_url: str
-
-
-class VehicleTypeOrderItem(BaseModel):
-    key: VehicleType
-    label: str
-    sort_order: int = Field(..., ge=0)
-
-
-class VehicleTypeOrderUpdateItem(BaseModel):
-    key: VehicleType
-    sort_order: int = Field(..., ge=0)
 
 
 class StockStatsOut(BaseModel):
@@ -151,7 +136,7 @@ class VehicleUnitLookupOut(VehicleUnitRecordOut):
     brand: str
     product_type: ProductType
     vehicle_category: VehicleCategory | None = None
-    vehicle_type: VehicleType | None = None
+    vehicle_type: str | None = None
     battery_spec: str | None = None
     needs_plate: bool = False
     needs_inspection: bool = False

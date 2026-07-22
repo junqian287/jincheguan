@@ -2,7 +2,6 @@
 
 import { useMemo } from "react";
 import type { Vehicle, VehicleType } from "@/features/catalog/inventory/types/vehicle";
-import { VEHICLE_TYPES } from "@/features/catalog/inventory/types/vehicle";
 import { VehicleCard } from "./VehicleCard";
 
 interface VehicleGridProps {
@@ -89,7 +88,7 @@ export function VehicleGrid({
   vehicles,
   onEdit,
   onDelete,
-  vehicleTypes = VEHICLE_TYPES,
+  vehicleTypes = [],
 }: VehicleGridProps) {
   const groups = useMemo(
     () => buildGroups(vehicles, vehicleTypes),

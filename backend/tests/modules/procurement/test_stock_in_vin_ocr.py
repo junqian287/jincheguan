@@ -27,7 +27,6 @@ def _add_vehicle_with_sku(db_session, *, owner_user_id: uuid.UUID, model_name: s
             model_name_normalized=model_name.upper(),
             vehicle_category="三轮车",
             vehicle_type="三开",
-            status="在售",
         )
     )
     db_session.add(

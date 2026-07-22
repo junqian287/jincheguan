@@ -22,7 +22,6 @@ async def create_vehicle_with_sku(client: AsyncClient):
         "cost_price": 3600,
         "sale_price": 4399,
         "wholesale_price": 3980,
-        "status": "在售",
         "skus": [{"color": "灰色"}],
     }
     res = await client.post("/api/v1/vehicles", json=await with_color_group(client, payload))
@@ -41,7 +40,6 @@ async def create_battery_product(client: AsyncClient):
             "cost_price": 520,
             "sale_price": 680,
             "wholesale_price": 620,
-            "status": "在售",
         },
     )
     assert res.status_code == 201

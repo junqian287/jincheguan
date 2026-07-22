@@ -7,16 +7,14 @@ import { BrandTabs } from "@/features/catalog/inventory/components/BrandTabs";
 import { FilterBar, SearchBar } from "@/features/catalog/inventory/components/FilterBar";
 import { VehicleGrid } from "@/features/catalog/inventory/components/VehicleGrid";
 import { VehicleDrawer } from "@/features/catalog/inventory/components/VehicleDrawer";
-import { VehicleTypeOrderDialog } from "@/features/catalog/inventory/components/VehicleTypeOrderDialog";
+import { VehicleTypeManagementDialog } from "@/features/catalog/inventory/components/VehicleTypeOrderDialog";
 import {
   useVehicles,
   useDeleteVehicle,
   useBrands,
-  useVehicleTypeOrders,
-  useUpdateVehicleTypeOrders,
+  useVehicleTypes,
 } from "@/features/catalog/inventory/hooks/useVehicles";
-import { VEHICLE_TYPES } from "@/features/catalog/inventory/types/vehicle";
-import type { ProductType, Vehicle, VehicleFilters, VehicleTypeOrderItem } from "@/features/catalog/inventory/types/vehicle";
+import type { ProductType, Vehicle, VehicleFilters } from "@/features/catalog/inventory/types/vehicle";
 import { setAssistantPageContextOverride } from "@/features/assistant/lib/pageContext";
 import { cn } from "@/shared/lib/utils";
 import { usePersistentPageState } from "@/shared/layout/hooks/usePersistentPageState";
@@ -31,7 +29,6 @@ function buildDefaultFilters(productType: ProductType): VehicleFilters {
   return {
     product_type: productType,
     brand: "全部",
-    status: "全部",
     vehicle_category: "全部",
     vehicle_type: "全部",
     search: "",
@@ -63,8 +60,7 @@ export function ProductManagementPage({
 
   const deleteMutation = useDeleteVehicle();
   const { data: brandsData = [] } = useBrands(productType);
-  const { data: vehicleTypeOrders = [] } = useVehicleTypeOrders();
-  const updateVehicleTypeOrdersMutation = useUpdateVehicleTypeOrders();
+  const { data: vehicleTypes = [] } = useVehicleTypes();
 
   const assistantContextVehicle = drawerOpen ? editingVehicle : deletingVehicle;
 
@@ -89,14 +85,11 @@ export function ProductManagementPage({
   const queryFilters = {
     ...filters,
     product_type: productType,
-    status: productType === "电池" ? "全部" : filters.status,
     brand: activeBrand === "全部" ? undefined : activeBrand,
   };
 
   const { data, isLoading, isError } = useVehicles(queryFilters);
-  const orderedVehicleTypes = vehicleTypeOrders.length > 0
-    ? vehicleTypeOrders.map((item) => item.key)
-    : VEHICLE_TYPES;
+  const orderedVehicleTypes = vehicleTypes.map((item) => item.name);
 
   useEffect(() => {
     if (requestedAction !== "new") {
@@ -152,13 +145,6 @@ export function ProductManagementPage({
     setEditingVehicle(null);
   }
 
-  function handleSaveVehicleTypeOrder(items: VehicleTypeOrderItem[]) {
-    updateVehicleTypeOrdersMutation.mutate(
-      items.map((item, index) => ({ key: item.key, sort_order: index })),
-      { onSuccess: () => setOrderDialogOpen(false) }
-    );
-  }
-
   return (
     <div className="flex h-full flex-col" style={{ backgroundColor: "var(--color-canvas)" }}>
       <div className="flex-1 overflow-auto">
@@ -173,7 +159,6 @@ export function ProductManagementPage({
                   onReset={handleReset}
                   vehicleTypes={orderedVehicleTypes}
                   hideProductTypeFilter
-                  hideStatusFilter={productType === "电池"}
                 />
               </div>
               <div className="flex w-full flex-col gap-3 sm:flex-row sm:items-end sm:justify-between xl:w-auto xl:flex-shrink-0 xl:justify-end">
@@ -187,7 +172,7 @@ export function ProductManagementPage({
                   {showVehicleTypeOrder ? (
                     <button onClick={() => setOrderDialogOpen(true)} className="btn-outline">
                       <ArrowUpDown size={14} />
-                      车型分类排序
+                      车型分类管理
                     </button>
                   ) : null}
                   <button onClick={handleAddNew} className="btn-ink">
@@ -237,12 +222,10 @@ export function ProductManagementPage({
       />
 
       {showVehicleTypeOrder ? (
-        <VehicleTypeOrderDialog
+        <VehicleTypeManagementDialog
           open={orderDialogOpen}
-          items={vehicleTypeOrders}
-          isSaving={updateVehicleTypeOrdersMutation.isPending}
+          items={vehicleTypes}
           onClose={() => setOrderDialogOpen(false)}
-          onSave={handleSaveVehicleTypeOrder}
         />
       ) : null}
 

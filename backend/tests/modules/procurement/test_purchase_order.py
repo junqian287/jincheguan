@@ -14,7 +14,6 @@ async def create_vehicle_with_sku(client: AsyncClient):
         "battery_spec": "72V32Ah",
         "cost_price": 5600,
         "sale_price": 6999,
-        "status": "在售",
         "skus": [{"color": "灰银"}],
     }
     res = await client.post("/api/v1/vehicles", json=await with_color_group(client, payload))
@@ -32,7 +31,6 @@ async def create_battery_product(client: AsyncClient):
             "model_name": f"6032通用-{uuid.uuid4().hex[:8]}",
             "cost_price": 800,
             "sale_price": 980,
-            "status": "在售",
             "skus": [],
         },
     )

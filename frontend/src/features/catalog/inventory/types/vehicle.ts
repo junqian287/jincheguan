@@ -1,13 +1,9 @@
 export type ProductType = "整车" | "电池" | "配件";
 export type VehicleCategory = "两轮车" | "三轮车";
-export type VehicleType = "休闲" | "三开" | "半棚" | "全棚";
-export type VehicleStatus = "在售" | "停售";
+export type VehicleType = string;
 
 export const PRODUCT_TYPES: ProductType[] = ["整车", "电池", "配件"];
 export const VEHICLE_CATEGORIES: VehicleCategory[] = ["两轮车", "三轮车"];
-// 统一管理车型分类的展示顺序，列表分组、筛选项、表单选项都复用这里。
-export const VEHICLE_TYPES: VehicleType[] = ["三开", "休闲", "半棚", "全棚"];
-export const VEHICLE_STATUSES: VehicleStatus[] = ["在售", "停售"];
 
 export function getProductTypeLabel(productType: string | null | undefined): string {
   if (!productType) return "";
@@ -45,7 +41,6 @@ export interface Vehicle {
   sale_price: string | null;
   wholesale_price: string | null;
   image_url: string | null;
-  status: VehicleStatus;
   skus: VehicleSKU[];
   warehouse_stocks?: WarehouseStock[];
   created_at: string;
@@ -57,16 +52,17 @@ export interface VehicleListResponse {
   items: Vehicle[];
 }
 
-export interface VehicleTypeOrderItem {
-  key: VehicleType;
-  label: string;
+export interface VehicleTypeDefinition {
+  id: string;
+  name: string;
   sort_order: number;
+  created_at: string;
+  updated_at: string;
 }
 
 export interface VehicleFilters {
   brand?: string;
   product_type?: string;
-  status: string;
   vehicle_category: string;
   vehicle_type: string;
   search: string;

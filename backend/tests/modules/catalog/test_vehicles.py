@@ -3,6 +3,7 @@ import pytest_asyncio
 import uuid
 from datetime import datetime, timezone
 from httpx import AsyncClient, ASGITransport
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 from app.shared.db.database import Base, get_db
@@ -11,10 +12,9 @@ from app.main import app
 from app.modules.catalog.application.vehicle_service import VehicleService
 from app.modules.identity.domain.user import User
 from app.modules.catalog.domain.vehicle import Vehicle, VehicleSKU
-from app.modules.catalog.contracts.vehicle import VEHICLE_TYPE_OPTIONS
 from app.modules.inventory.domain.warehouse import WarehouseStockBalance
 from app.modules.procurement.domain.stock_in import VehicleUnit
-from tests.helpers import create_brand, with_color_group
+from tests.helpers import create_brand, create_color_group, with_color_group
 
 TEST_DB_URL = "sqlite+aiosqlite:///:memory:"
 
@@ -70,7 +70,6 @@ async def test_create_vehicle_requires_active_brand(client: AsyncClient):
             "product_type": "电池",
             "brand": "未建商品品牌",
             "model_name": "4812通用",
-            "status": "在售",
         },
     )
     assert missing_brand_res.status_code == 400
@@ -90,7 +89,6 @@ async def test_create_vehicle_requires_active_brand(client: AsyncClient):
             "product_type": "电池",
             "brand": "停用商品品牌",
             "model_name": "6020通用",
-            "status": "在售",
         },
     )
     assert disabled_brand_res.status_code == 400
@@ -106,7 +104,6 @@ async def test_create_vehicle(client: AsyncClient):
         "vehicle_type": "三开",
         "battery_spec": "60V20Ah",
         "sale_price": 3799,
-        "status": "在售",
         "skus": [{"color": "白色"}],
     }
     res = await client.post("/api/v1/vehicles", json=await with_color_group(client, payload))
@@ -117,6 +114,29 @@ async def test_create_vehicle(client: AsyncClient):
     assert data["skus"][0]["stock"] == 0
     assert data["product_type"] == "整车"
     assert data["color_group_id"] is not None
+    assert "status" not in data
+
+
+@pytest.mark.asyncio
+async def test_create_vehicle_requires_defined_vehicle_type(client: AsyncClient):
+    color_group = await create_color_group(
+        client,
+        ["墨绿"],
+        brand="未定义分类品牌",
+    )
+    res = await client.post(
+        "/api/v1/vehicles",
+        json={
+            "brand": "未定义分类品牌",
+            "model_name": "未定义分类车型",
+            "vehicle_category": "三轮车",
+            "vehicle_type": "数据库中不存在的分类",
+            "color_group_id": color_group["id"],
+            "skus": [{"color": "墨绿"}],
+        },
+    )
+    assert res.status_code == 400
+    assert "车型分类不存在" in res.json()["detail"]
 
 
 @pytest.mark.asyncio
@@ -132,7 +152,6 @@ async def test_create_battery_product(client: AsyncClient, db_session: AsyncSess
         "model_name": "4832金彭专用",
         "sale_price": 699,
         "stock_warning": 12,
-        "status": "停售",
     }
     res = await client.post("/api/v1/vehicles", json=payload)
     assert res.status_code == 201
@@ -140,7 +159,7 @@ async def test_create_battery_product(client: AsyncClient, db_session: AsyncSess
     assert data["product_type"] == "电池"
     assert data["model_name"] == "4832金彭专用"
     assert data["battery_spec"] is None
-    assert data["status"] == "在售"
+    assert "status" not in data
     assert data["stock_warning"] == 0
     assert data["skus"] == [
         {
@@ -226,7 +245,6 @@ async def test_create_accessory_product(client: AsyncClient):
         "model_name": "前保险杠",
         "compatible_model": "福悦1",
         "sale_price": 180,
-        "status": "在售",
     }
     res = await client.post("/api/v1/vehicles", json=payload)
     assert res.status_code == 201
@@ -263,7 +281,6 @@ async def test_list_products_can_include_all_product_types(client: AsyncClient):
         "model_name": "畅行版",
         "vehicle_category": "两轮车",
         "battery_spec": "60V20Ah",
-        "status": "在售",
         "skus": [{"color": "星空灰"}],
     }
     await client.post(
@@ -276,7 +293,6 @@ async def test_list_products_can_include_all_product_types(client: AsyncClient):
             "product_type": "电池",
             "brand": "超威",
             "model_name": "7232通用",
-            "status": "在售",
         },
     )
     await client.post(
@@ -286,7 +302,6 @@ async def test_list_products_can_include_all_product_types(client: AsyncClient):
             "brand": "宗申",
             "model_name": "后视镜",
             "compatible_model": "畅行版",
-            "status": "在售",
         },
     )
 
@@ -312,7 +327,6 @@ async def test_lookup_vehicle_unit_by_frame_number(
                 "vehicle_category": "三轮车",
                 "vehicle_type": "三开",
                 "battery_spec": "60V20Ah",
-                "status": "在售",
                 "skus": [{"color": "测试蓝"}],
             },
         ),
@@ -388,7 +402,6 @@ async def test_vehicle_stats_aggregate_in_sql(client: AsyncClient):
             "vehicle_type": "三开",
             "battery_spec": "60V20Ah",
             "sale_price": 3999,
-            "status": "在售",
             "skus": [{"color": "统计灰"}],
         }),
     )
@@ -418,7 +431,6 @@ async def test_internal_stock_risk_query_remains_available_for_warnings(
         model_name_normalized="内部风险筛选低库存",
         vehicle_category="两轮车",
         stock_warning=2,
-        status="在售",
     )
     out_of_stock_vehicle = Vehicle(
         owner_user_id=owner.id,
@@ -427,7 +439,6 @@ async def test_internal_stock_risk_query_remains_available_for_warnings(
         model_name_normalized="内部风险筛选缺货",
         vehicle_category="两轮车",
         stock_warning=2,
-        status="在售",
     )
     normal_stock_vehicle = Vehicle(
         owner_user_id=owner.id,
@@ -436,7 +447,6 @@ async def test_internal_stock_risk_query_remains_available_for_warnings(
         model_name_normalized="内部风险筛选库存充足",
         vehicle_category="两轮车",
         stock_warning=2,
-        status="在售",
     )
     db_session.add_all(
         [low_stock_vehicle, out_of_stock_vehicle, normal_stock_vehicle]
@@ -475,7 +485,6 @@ async def test_create_vehicle_rejects_duplicate_sku_colors(client: AsyncClient):
         "vehicle_type": "三开",
         "battery_spec": "60V20Ah",
         "sale_price": 3899,
-        "status": "在售",
         "skus": [{"color": "白色"}, {"color": " 白色 "}],
     }
     res = await client.post("/api/v1/vehicles", json=await with_color_group(client, payload))
@@ -490,7 +499,6 @@ async def test_create_vehicle_rejects_duplicate_model_name(client: AsyncClient):
         "model_name": "重复车型 Model X",
         "vehicle_category": "两轮车",
         "battery_spec": "60V20Ah",
-        "status": "在售",
         "skus": [{"color": "浅蓝"}],
     }
     create_res = await client.post(
@@ -504,7 +512,6 @@ async def test_create_vehicle_rejects_duplicate_model_name(client: AsyncClient):
         "model_name": " 重复车型   model x ",
         "vehicle_category": "两轮车",
         "battery_spec": "60V20Ah",
-        "status": "在售",
         "skus": [{"color": "深灰"}],
     }
     duplicate_res = await client.post(
@@ -522,7 +529,6 @@ async def test_update_vehicle_rejects_duplicate_model_name(client: AsyncClient):
         "model_name": "编辑同名来源",
         "vehicle_category": "两轮车",
         "battery_spec": "60V20Ah",
-        "status": "在售",
         "skus": [{"color": "珍珠白"}],
     }
     source_res = await client.post(
@@ -536,7 +542,6 @@ async def test_update_vehicle_rejects_duplicate_model_name(client: AsyncClient):
         "model_name": "编辑同名目标",
         "vehicle_category": "两轮车",
         "battery_spec": "60V20Ah",
-        "status": "在售",
         "skus": [{"color": "曜石黑"}],
     }
     target_res = await client.post(
@@ -560,7 +565,6 @@ async def test_update_vehicle_allows_keeping_own_model_name(client: AsyncClient)
         "model_name": "保留原名 Model Y",
         "vehicle_category": "两轮车",
         "battery_spec": "60V20Ah",
-        "status": "在售",
         "skus": [{"color": "云母灰"}],
     }
     create_res = await client.post(
@@ -578,17 +582,119 @@ async def test_update_vehicle_allows_keeping_own_model_name(client: AsyncClient)
 
 
 @pytest.mark.asyncio
-async def test_vehicle_type_orders_are_isolated_per_user(client: AsyncClient):
-    list_res = await client.get("/api/v1/vehicles/type-orders")
-    assert list_res.status_code == 200
-    items = list_res.json()
-
-    reordered = list(reversed(items))
-    update_res = await client.put(
-        "/api/v1/vehicles/type-orders",
-        json=[{"key": item["key"], "sort_order": index} for index, item in enumerate(reordered)],
+async def test_update_stocked_vehicle_appends_color_without_rebuilding_existing_sku(
+    client: AsyncClient,
+    db_session: AsyncSession,
+):
+    brand = "入库后新增颜色品牌"
+    original_color = "芳草白/冰沙绿"
+    new_color = "鎏金灰/芳草白"
+    color_group = await create_color_group(
+        client,
+        [original_color, new_color],
+        brand=brand,
     )
+    create_res = await client.post(
+        "/api/v1/vehicles",
+        json={
+            "brand": brand,
+            "model_name": "入库后新增颜色车型",
+            "vehicle_category": "两轮车",
+            "color_group_id": color_group["id"],
+            "skus": [{"color": original_color}],
+        },
+    )
+    assert create_res.status_code == 201
+    vehicle = create_res.json()
+    original_sku = vehicle["skus"][0]
+    frame_number = "L6JAPPCOLOR000001"
+
+    stock_in_res = await client.post(
+        "/api/v1/stock-in-orders/confirm",
+        json={
+            "inbound_at": "2026-07-21T09:00:00Z",
+            "supplier_name": "新增颜色测试供应商",
+            "handler_name": "陈学文",
+            "items": [
+                {
+                    "sku_id": original_sku["id"],
+                    "quantity": 1,
+                    "unit_cost": 7610,
+                    "frame_numbers": [frame_number],
+                }
+            ],
+        },
+    )
+    assert stock_in_res.status_code == 201
+
+    update_res = await client.put(
+        f"/api/v1/vehicles/{vehicle['id']}",
+        json={
+            "skus": [
+                {"color": original_color},
+                {"color": new_color},
+            ]
+        },
+    )
+
     assert update_res.status_code == 200
+    skus_by_color = {sku["color"]: sku for sku in update_res.json()["skus"]}
+    assert skus_by_color[original_color]["id"] == original_sku["id"]
+    assert skus_by_color[original_color]["stock"] == 1
+    assert skus_by_color[new_color]["id"] != original_sku["id"]
+    assert skus_by_color[new_color]["stock"] == 0
+
+    unit = (
+        await db_session.execute(
+            select(VehicleUnit).where(VehicleUnit.frame_number == frame_number)
+        )
+    ).scalar_one()
+    assert unit.sku_id == uuid.UUID(original_sku["id"])
+
+    original_balance = (
+        await db_session.execute(
+            select(WarehouseStockBalance).where(
+                WarehouseStockBalance.sku_id == uuid.UUID(original_sku["id"])
+            )
+        )
+    ).scalar_one()
+    assert original_balance.quantity == 1
+    new_balance = (
+        await db_session.execute(
+            select(WarehouseStockBalance).where(
+                WarehouseStockBalance.sku_id
+                == uuid.UUID(skus_by_color[new_color]["id"])
+            )
+        )
+    ).scalar_one_or_none()
+    assert new_balance is None
+
+    remove_res = await client.put(
+        f"/api/v1/vehicles/{vehicle['id']}",
+        json={"skus": [{"color": new_color}]},
+    )
+    assert remove_res.status_code == 400
+    assert "已有颜色不能删除或改名，只能新增颜色" in remove_res.json()["detail"]
+    assert original_color in remove_res.json()["detail"]
+
+
+@pytest.mark.asyncio
+async def test_vehicle_types_are_shared_within_company(
+    client: AsyncClient,
+    db_session: AsyncSession,
+):
+    create_type_res = await client.post(
+        "/api/v1/vehicle-types", json={"name": "工程平板"}
+    )
+    assert create_type_res.status_code == 201
+    created_type = create_type_res.json()
+
+    update_type_res = await client.put(
+        f"/api/v1/vehicle-types/{created_type['id']}",
+        json={"name": "工程平板车"},
+    )
+    assert update_type_res.status_code == 200
+    assert update_type_res.json()["name"] == "工程平板车"
 
     create_user_res = await client.post(
         "/api/v1/users",
@@ -604,8 +710,86 @@ async def test_vehicle_type_orders_are_isolated_per_user(client: AsyncClient):
     created_user = create_user_res.json()
 
     client.headers["Authorization"] = f"Bearer {create_access_token(created_user['id'])}"
-    isolated_res = await client.get("/api/v1/vehicles/type-orders")
-    assert isolated_res.status_code == 200
-    isolated_items = isolated_res.json()
+    shared_res = await client.get("/api/v1/vehicle-types")
+    assert shared_res.status_code == 200
+    assert "工程平板车" in [item["name"] for item in shared_res.json()]
 
-    assert [item["key"] for item in isolated_items] == list(VEHICLE_TYPE_OPTIONS)
+    other_company_user = User(
+        username="vehicle_type_other_company",
+        real_name="其他公司分类测试用户",
+        password_hash=get_password_hash("test123456"),
+        role="超级管理员",
+        status="启用",
+    )
+    db_session.add(other_company_user)
+    await db_session.flush()
+    client.headers["Authorization"] = f"Bearer {create_access_token(str(other_company_user.id))}"
+    isolated_res = await client.get("/api/v1/vehicle-types")
+    assert isolated_res.status_code == 200
+    assert "工程平板车" not in [item["name"] for item in isolated_res.json()]
+
+    client.headers["Authorization"] = (
+        f"Bearer {create_access_token('4d7db27f-1fcb-4a7e-99a8-6a67e3e4c100')}"
+    )
+    delete_res = await client.delete(
+        f"/api/v1/vehicle-types/{created_type['id']}"
+    )
+    assert delete_res.status_code == 204
+
+
+@pytest.mark.asyncio
+async def test_vehicle_types_can_be_reordered(client: AsyncClient):
+    for name in ("排序分类甲", "排序分类乙"):
+        create_res = await client.post("/api/v1/vehicle-types", json={"name": name})
+        assert create_res.status_code == 201
+    list_res = await client.get("/api/v1/vehicle-types")
+    assert list_res.status_code == 200
+    reversed_items = list(reversed(list_res.json()))
+    reorder_res = await client.put(
+        "/api/v1/vehicle-types/reorder",
+        json=[
+            {"id": item["id"], "sort_order": index}
+            for index, item in enumerate(reversed_items)
+        ],
+    )
+    assert reorder_res.status_code == 200
+    assert [item["id"] for item in reorder_res.json()] == [
+        item["id"] for item in reversed_items
+    ]
+
+
+@pytest.mark.asyncio
+async def test_vehicle_type_rename_updates_current_vehicles_and_used_type_cannot_delete(
+    client: AsyncClient,
+):
+    type_res = await client.post("/api/v1/vehicle-types", json={"name": "自定义棚车"})
+    assert type_res.status_code == 201
+    vehicle_res = await client.post(
+        "/api/v1/vehicles",
+        json=await with_color_group(
+            client,
+            {
+                "brand": "分类改名品牌",
+                "model_name": "分类改名车型",
+                "vehicle_category": "三轮车",
+                "vehicle_type": "自定义棚车",
+                "skus": [{"color": "玄青"}],
+            },
+        ),
+    )
+    assert vehicle_res.status_code == 201
+
+    rename_res = await client.put(
+        f"/api/v1/vehicle-types/{type_res.json()['id']}",
+        json={"name": "自定义篷车"},
+    )
+    assert rename_res.status_code == 200
+    get_res = await client.get(f"/api/v1/vehicles/{vehicle_res.json()['id']}")
+    assert get_res.status_code == 200
+    assert get_res.json()["vehicle_type"] == "自定义篷车"
+
+    delete_res = await client.delete(
+        f"/api/v1/vehicle-types/{type_res.json()['id']}"
+    )
+    assert delete_res.status_code == 400
+    assert "已被车辆使用" in delete_res.json()["detail"]

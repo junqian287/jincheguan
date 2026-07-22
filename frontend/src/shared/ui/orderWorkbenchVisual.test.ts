@@ -28,6 +28,16 @@ test("order workbench inputs use B2 flat ERP controls", () => {
   assert.doesNotMatch(pickerBlock, /linear-gradient/);
 });
 
+test("icon-only actions keep a legible glyph and click target", () => {
+  const actionBlock = cssBlock("button[aria-label]:has(> svg:only-child)");
+  const glyphBlock = cssBlock("button[aria-label] > svg:only-child");
+
+  assert.match(actionBlock, /min-width:\s*36px/);
+  assert.match(actionBlock, /min-height:\s*36px/);
+  assert.match(glyphBlock, /width:\s*20px/);
+  assert.match(glyphBlock, /height:\s*20px/);
+});
+
 test("single-column pickers use a compact anchored list while multi-column pickers keep the management table", () => {
   assert.match(portalDropdown, /const compactPicker = picker\.columns\.length === 1/);
   assert.match(portalDropdown, /data-picker-presentation="compact"/);

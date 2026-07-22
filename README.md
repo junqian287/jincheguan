@@ -31,6 +31,8 @@ npm install
 npm run dev
 ```
 
+`npm run dev` 会先检查后端健康接口；8001 后端未启动时会停止并给出启动指引，避免出现“页面正常但登录代理返回 500”。
+
 ### 5. 可选：启动平台后台
 ```bash
 cd admin-frontend
@@ -113,12 +115,12 @@ alembic upgrade head
 
 ## 分支协作
 
-项目当前采用单主干分支策略：
+项目长期保留开发分支和线上稳定分支：
 
-- 本地和远程长期只保留 `main`
-- 小改动直接在 `main` 上完成、验证、提交
-- 大改动可以临时开本地短分支，完成后合回 `main` 并删除
-- 上线前直接在 `main` 上跑完整检查，必要时打版本标签
+- `develop` 是日常开发和集成分支，未发布改动先进入 `develop`。
+- `main` 是线上稳定分支，只接收已验证、准备发布的改动。
+- 正常发布由 `develop` 合入 `main`；`main` 的线上热修复发布后必须立即同步回 `develop`。
+- 两个长期分支都禁止 force push，合并前先拉取远程最新状态并跑必要检查。
 
 详细规则见：[docs/architecture/gitflow-branching.md](docs/architecture/gitflow-branching.md)
 
@@ -128,6 +130,8 @@ alembic upgrade head
 
 - 如果前端操作时提示 `Network Error`，优先看后端日志和数据库迁移状态，不要先判断成前端断网。
 - 排查与修复手册见：[docs/runbooks/network-error-runbook.md](docs/runbooks/network-error-runbook.md)
+- 如果页面只剩无样式 HTML，检查 Next 静态资源是否为 404；开发与生产构建已使用不同输出目录，详见：[docs/runbooks/frontend-next-assets.md](docs/runbooks/frontend-next-assets.md)
+- 如果登录页提交后提示服务器内部错误，检查 8001 和前端认证代理，详见：[docs/runbooks/local-dev-stack.md](docs/runbooks/local-dev-stack.md)
 - 生产运维与备份/告警配置见：[docs/runbooks/operations-runbook.md](docs/runbooks/operations-runbook.md)
 
 ## 本地开发说明

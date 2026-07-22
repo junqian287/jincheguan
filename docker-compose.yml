@@ -170,7 +170,7 @@ services:
     volumes:
       - ./frontend:/app
       - frontend_dev_node_modules:/app/node_modules
-      - frontend_dev_next:/app/.next
+      - frontend_dev_next:/app/.next-dev
     depends_on:
       backend-dev:
         condition: service_healthy

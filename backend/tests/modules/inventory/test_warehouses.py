@@ -14,7 +14,6 @@ async def create_vehicle_with_sku(client: AsyncClient):
         "battery_spec": "72V20Ah",
         "cost_price": 2800,
         "sale_price": 3699,
-        "status": "在售",
         "skus": [{"color": "星光白"}],
     }
     res = await client.post("/api/v1/vehicles", json=await with_color_group(client, payload))

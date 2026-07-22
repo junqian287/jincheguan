@@ -131,6 +131,12 @@ test("stock-out counterparty search dropdown waits for typed search text", () =>
 test("stock-out line item entry stays available before customer selection", () => {
   const source = readFileSync(dialogPath, "utf8");
   const lineItemsBlock = getLineItemsBlock();
+  const productQueriesStart = source.indexOf("const productOptionQueries = useQueries({");
+  assert.notEqual(productQueriesStart, -1, "product option queries should exist");
+  const productQueriesBlock = source.slice(
+    productQueriesStart,
+    source.indexOf("const productOptionsByVehicle", productQueriesStart)
+  );
 
   assert.match(source, /const customerFirstMessage = `请先选择\$\{customerLabel\}`;/);
   assert.match(source, /const requireCustomerFirst = !readOnly && !hasSelectedCustomer;/);
@@ -139,11 +145,26 @@ test("stock-out line item entry stays available before customer selection", () =
   assert.match(lineItemsBlock, /disabled=\{readOnly \|\| !row\.vehicle_id\}/);
   assert.match(lineItemsBlock, /row\.vehicle_label \|\| "选择出库商品"/);
   assert.match(source, /open && !readOnly && Boolean\(vehiclePickerRowId\)/);
+  assert.match(productQueriesBlock, /enabled: open && Boolean\(vehicleId\)/);
   assert.match(source, /enabled: open && !readOnly && Boolean\(selectedWarehouseName\)/);
   assert.doesNotMatch(source, /open && !readOnly && hasSelectedCustomer && Boolean\(vehiclePickerRowId\)/);
+  assert.doesNotMatch(productQueriesBlock, /hasSelectedCustomer/);
   assert.doesNotMatch(source, /enabled: open && !readOnly && hasSelectedCustomer && Boolean\(selectedWarehouseName\)/);
   assert.match(source, /\{vehiclePickerRowId \? \(/);
   assert.doesNotMatch(source, /\{vehiclePickerRowId && !requireCustomerFirst \? \(/);
+});
+
+test("stock-out color field distinguishes loading, failure, no stock, and true no-color SKUs", () => {
+  const lineItemsBlock = getLineItemsBlock();
+
+  assert.match(lineItemsBlock, /const productOptionQuery =/);
+  assert.match(lineItemsBlock, /productOptionQuery\?\.isLoading/);
+  assert.match(lineItemsBlock, /productOptionQuery\?\.isError/);
+  assert.match(lineItemsBlock, /const noColorSku = availableSkuOptions\.find/);
+  assert.match(lineItemsBlock, /颜色加载中/);
+  assert.match(lineItemsBlock, /颜色加载失败，点击重试/);
+  assert.match(lineItemsBlock, /无颜色区分/);
+  assert.match(lineItemsBlock, /暂无可出库库存/);
 });
 
 test("stock-out submit remains customer-gated by validation instead of disabled actions", () => {

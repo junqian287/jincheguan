@@ -4,11 +4,13 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import type {
   VehicleFilters,
-  VehicleTypeOrderItem,
+  VehicleTypeDefinition,
 } from "@/features/catalog/inventory/types/vehicle";
 import type { VehicleFormValues } from "@/features/catalog/inventory/schemas/vehicle";
 import {
   createVehicle,
+  createVehicleType,
+  deleteVehicleType,
   deleteVehicle,
   fetchBrands,
   fetchStockStats,
@@ -16,16 +18,17 @@ import {
   transferVehicleUnits,
   stocktakeVehicleSku,
   fetchVehicleUnits,
-  fetchVehicleTypeOrders,
+  fetchVehicleTypes,
   fetchVehicles,
   uploadVehicleImage,
   updateVehicle,
-  updateVehicleTypeOrders,
+  reorderVehicleTypes,
+  updateVehicleType,
 } from "@/features/catalog/inventory/api/vehicles";
 
 export const VEHICLES_KEY = "vehicles";
 export const BRANDS_KEY = "brands";
-export const VEHICLE_TYPE_ORDERS_KEY = "vehicleTypeOrders";
+export const VEHICLE_TYPES_KEY = "vehicleTypes";
 export const STOCK_STATS_KEY = "stockStats";
 export const VEHICLE_UNITS_KEY = "vehicleUnits";
 export const VEHICLE_UNIT_LOOKUP_KEY = "vehicleUnitLookup";
@@ -59,10 +62,10 @@ export function useVehicleColorSuggestions(
   });
 }
 
-export function useVehicleTypeOrders() {
+export function useVehicleTypes() {
   return useQuery({
-    queryKey: [VEHICLE_TYPE_ORDERS_KEY],
-    queryFn: fetchVehicleTypeOrders,
+    queryKey: [VEHICLE_TYPES_KEY],
+    queryFn: fetchVehicleTypes,
     staleTime: 30_000,
   });
 }
@@ -173,13 +176,54 @@ export function useUploadVehicleImage() {
   });
 }
 
-export function useUpdateVehicleTypeOrders() {
+function invalidateVehicleTypes(qc: ReturnType<typeof useQueryClient>) {
+  qc.invalidateQueries({ queryKey: [VEHICLE_TYPES_KEY] });
+  qc.invalidateQueries({ queryKey: [VEHICLES_KEY] });
+}
+
+export function useCreateVehicleType() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (items: Array<Pick<VehicleTypeOrderItem, "key" | "sort_order">>) =>
-      updateVehicleTypeOrders(items),
+    mutationFn: createVehicleType,
     onSuccess: () => {
-      qc.invalidateQueries({ queryKey: [VEHICLE_TYPE_ORDERS_KEY] });
+      invalidateVehicleTypes(qc);
+      toast.success("车型分类已创建");
+    },
+    onError: (err: Error) => toast.error(err.message),
+  });
+}
+
+export function useUpdateVehicleType() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, name }: { id: string; name: string }) => updateVehicleType(id, name),
+    onSuccess: () => {
+      invalidateVehicleTypes(qc);
+      toast.success("车型分类已更新");
+    },
+    onError: (err: Error) => toast.error(err.message),
+  });
+}
+
+export function useDeleteVehicleType() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: deleteVehicleType,
+    onSuccess: () => {
+      invalidateVehicleTypes(qc);
+      toast.success("车型分类已删除");
+    },
+    onError: (err: Error) => toast.error(err.message),
+  });
+}
+
+export function useReorderVehicleTypes() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (items: Array<Pick<VehicleTypeDefinition, "id" | "sort_order">>) =>
+      reorderVehicleTypes(items),
+    onSuccess: () => {
+      invalidateVehicleTypes(qc);
       toast.success("分类顺序已更新");
     },
     onError: (err: Error) => toast.error(err.message),

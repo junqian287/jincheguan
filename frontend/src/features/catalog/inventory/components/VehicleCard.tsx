@@ -144,18 +144,6 @@ export function VehicleCard({ vehicle, onEdit, onDelete }: VehicleCardProps) {
           )}
         </div>
 
-        {!isBattery && vehicle.status === "停售" && (
-          <div
-            className="absolute bottom-2 left-2 px-2 py-0.5 text-[10px]"
-            style={{
-              borderRadius: "var(--radius-full)",
-              backgroundColor: "var(--color-ink)",
-              color: "var(--color-canvas)",
-            }}
-          >
-            停售
-          </div>
-        )}
       </div>
 
       <div className="p-3">

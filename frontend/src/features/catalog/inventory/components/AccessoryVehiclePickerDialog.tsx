@@ -60,7 +60,6 @@ export function AccessoryVehiclePickerDialog({
         categoryFilter === "三轮车" && vehicleTypeFilter !== ALL_OPTION
           ? vehicleTypeFilter
           : undefined,
-      status: "全部",
       search: deferredSearchInput.trim(),
       limit: 200,
     }),
@@ -206,7 +205,6 @@ export function AccessoryVehiclePickerDialog({
                       <th className={headerCellCls}>品牌</th>
                       <th className={headerCellCls}>车辆大类</th>
                       <th className={headerCellCls}>车型分类</th>
-                      <th className={headerCellCls}>状态</th>
                       <th className={cn(headerCellCls, "text-right")}>操作</th>
                     </tr>
                   </thead>
@@ -245,9 +243,6 @@ export function AccessoryVehiclePickerDialog({
                           <td className={bodyCellCls}>
                             {vehicle.vehicle_type ?? "—"}
                           </td>
-                          <td className={bodyCellCls}>
-                            <StatusBadge status={vehicle.status} />
-                          </td>
                           <td className={cn(bodyCellCls, "text-right")}>
                             <button
                               type="button"
@@ -280,18 +275,6 @@ export function AccessoryVehiclePickerDialog({
       </div>
     </div>,
     document.body
-  );
-}
-
-function StatusBadge({ status }: { status: Vehicle["status"] }) {
-  return (
-    <span className={status === "在售" ? "pill pill-success" : "pill"}>
-      <span
-        className="inline-block h-1.5 w-1.5 rounded-full"
-        style={{ backgroundColor: status === "在售" ? "var(--color-success)" : "var(--color-ink-faint)" }}
-      />
-      {status}
-    </span>
   );
 }
 

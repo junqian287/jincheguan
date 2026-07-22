@@ -25,6 +25,7 @@ import {
 } from "@/features/procurement/stock-in/api/stock-in";
 import { fetchColorGroups, updateColorGroup } from "@/features/catalog/color-groups/api/color-groups";
 import { createVehicle, uploadVehicleImage } from "@/features/catalog/inventory/api/vehicles";
+import { useVehicleTypes } from "@/features/catalog/inventory/hooks/useVehicles";
 import {
   STOCK_IN_META_KEY,
   STOCK_IN_PRODUCT_OPTIONS_KEY,
@@ -48,7 +49,7 @@ import { useAuth } from "@/shared/auth";
 import { hasPermission } from "@/shared/auth/permissions";
 
 type MobileVehicleCategory = "两轮车" | "三轮车";
-type MobileVehicleType = "" | "休闲" | "三开" | "半棚" | "全棚";
+type MobileVehicleType = string;
 
 interface LastRecordedVehicle {
   orderNo: string;
@@ -58,7 +59,6 @@ interface LastRecordedVehicle {
 }
 
 const TRACKED_CATEGORIES = new Set(["两轮车", "三轮车"]);
-const MOBILE_VEHICLE_TYPES: Exclude<MobileVehicleType, "">[] = ["休闲", "三开", "半棚", "全棚"];
 
 interface VehicleEntryForm {
   brand: string;
@@ -201,13 +201,7 @@ function formFromProduct(product: StockInProductOption): VehicleEntryForm {
     brand: product.brand,
     model_name: product.model_name,
     vehicle_category: vehicleCategoryFromValue(product.vehicle_category),
-    vehicle_type:
-      product.vehicle_type === "休闲" ||
-      product.vehicle_type === "三开" ||
-      product.vehicle_type === "半棚" ||
-      product.vehicle_type === "全棚"
-        ? product.vehicle_type
-        : "",
+    vehicle_type: product.vehicle_type ?? "",
     color: product.color ?? "",
     battery_spec: product.battery_spec ?? "",
     motor_power: "",
@@ -289,7 +283,6 @@ function buildCatalogVehicleFormValues(
     sale_price: form.sale_price.trim() || null,
     wholesale_price: form.wholesale_price.trim() || null,
     image_url: imageUrl,
-    status: "在售",
     skus: [{ color: normalizeMobileSkuColor(form.color) }],
   };
 }
@@ -361,6 +354,11 @@ export function MobileStockInPage() {
   const [recognizing, setRecognizing] = useState(false);
   const [creatingVehicle, setCreatingVehicle] = useState(false);
   const [submittingMode, setSubmittingMode] = useState<"vehicle" | null>(null);
+  const { data: vehicleTypeDefinitions = [] } = useVehicleTypes();
+  const vehicleTypes = useMemo(
+    () => vehicleTypeDefinitions.map((item) => item.name),
+    [vehicleTypeDefinitions]
+  );
 
   const canManagePurchases = hasPermission(user, "purchase.manage");
   const canConfirmDirectly = canCompanyAdminConfirmStockInDirectly(user);
@@ -913,7 +911,7 @@ export function MobileStockInPage() {
                   onChange={(value) => updateVehicleForm({ vehicle_type: value as MobileVehicleType })}
                 >
                   <option value="">两轮车可不填</option>
-                  {MOBILE_VEHICLE_TYPES.map((type) => (
+                  {vehicleTypes.map((type) => (
                     <option key={type} value={type}>
                       {type}
                     </option>
@@ -1055,7 +1053,7 @@ export function MobileStockInPage() {
                   }
                 >
                   <option value="">两轮车可不填</option>
-                  {MOBILE_VEHICLE_TYPES.map((type) => (
+                  {vehicleTypes.map((type) => (
                     <option key={type} value={type}>
                       {type}
                     </option>

@@ -7,8 +7,6 @@ import type { VehicleFilters, VehicleType } from "@/features/catalog/inventory/t
 import {
   PRODUCT_TYPES,
   VEHICLE_CATEGORIES,
-  VEHICLE_STATUSES,
-  VEHICLE_TYPES,
   getProductTypeLabel,
 } from "@/features/catalog/inventory/types/vehicle";
 
@@ -18,16 +16,14 @@ interface FilterBarProps {
   onReset: () => void;
   vehicleTypes?: VehicleType[];
   hideProductTypeFilter?: boolean;
-  hideStatusFilter?: boolean;
 }
 
 export function FilterBar({
   filters,
   onChange,
   onReset,
-  vehicleTypes = VEHICLE_TYPES,
+  vehicleTypes = [],
   hideProductTypeFilter = false,
-  hideStatusFilter = false,
 }: FilterBarProps) {
   return (
     <div className="flex flex-wrap items-end gap-3">
@@ -42,14 +38,6 @@ export function FilterBar({
             vehicle_category: v === "整车" ? filters.vehicle_category : "全部",
             vehicle_type: "全部",
           })}
-        />
-      )}
-      {!hideStatusFilter && (
-        <CustomSelect
-          label="商品状态"
-          value={filters.status}
-          options={["全部", ...VEHICLE_STATUSES]}
-          onChange={(v) => onChange({ status: v })}
         />
       )}
       {filters.product_type === "整车" && (

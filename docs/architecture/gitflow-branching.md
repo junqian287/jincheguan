@@ -1,164 +1,97 @@
-# 单主干分支策略
+# `develop` / `main` 双分支策略
 
-> 文件名暂时保留 `gitflow-branching.md`，是为了兼容已有链接；当前项目已经不再采用 Gitflow。
+## 分支定位
 
-## 当前决策
+仓库长期保留两个分支：
 
-当前仓库只长期保留一个分支：
+- `develop`：日常开发和集成分支，允许包含尚未发布的已验证改动。
+- `main`：线上稳定分支，每个提交都应当可发布，推送并通过 CI 后会触发生产部署。
 
-- `main`
+不要把日常功能直接提交到 `main`。`main` 只承担发布和线上紧急修复。
 
-本地和远程都不再长期保留：
+## 同步原则
 
-- `develop`
-- `feature/*`
-- `release/*`
-- `hotfix/*`
+- 正常方向是 `develop` → `main`：开发完成、检查通过后发布。
+- 只要 `main` 产生了 `develop` 没有的提交，必须尽快将 `main` 反向合并到 `develop`。
+- 反向合并使用普通 merge 保留历史，不要用 rebase 改写已推送的长期分支历史。
+- `develop` 和 `main` 都禁止 force push。
+- 合并前必须确认工作区干净，并先 `git fetch origin --prune`。
 
-原因很直接：当前项目主要是单人或小范围协作，Gitflow 会增加分支切换、合并、回同步成本。现在更重要的是让 `main` 始终代表最新可运行状态。
+## 日常开发
 
-## 核心原则
-
-- `main` 是唯一长期主线。
-- 所有正式代码最终都进入 `main`。
-- 每次提交前必须先跑必要检查。
-- 不把半成品长期留在远程分支。
-- 如果临时开分支，完成后立即合回 `main` 并删除。
-
-## 日常开发流程
-
-### 小改动
-
-适合文档、小修、小 UI 调整、配置修正。
+小改动可以直接在 `develop` 完成：
 
 ```bash
-git switch main
-git pull --ff-only origin main
+git switch develop
+git pull --ff-only origin develop
 ```
 
-完成修改后：
+跨模块功能或需要独立评审时，从 `develop` 创建短分支：
+
+```bash
+./scripts/gitflow-branch.sh feature short-description
+```
+
+完成后合回 `develop` 并删除短分支。
+
+## 发布到生产
+
+发布前先确认两个远程分支都是最新状态：
+
+```bash
+git fetch origin --prune
+git switch develop
+git pull --ff-only origin develop
+git switch main
+git pull --ff-only origin main
+git merge --no-ff develop
+```
+
+在 `main` 上运行发布前检查：
 
 ```bash
 python3 scripts/check_docs.py
 python3 scripts/check_boundaries.py
 python3 scripts/generate_docs.py --check
+cd frontend && npm test && npm run lint && npm run build
+cd ../backend && .venv/bin/python -m pytest -q
 ```
 
-如果改到前端：
+检查通过后推送 `main`：
 
 ```bash
-cd frontend
-npm run lint
-npm run build
-```
-
-如果改到后端：
-
-```bash
-cd backend
-source .venv/bin/activate
-pytest -q
-```
-
-检查通过后提交：
-
-```bash
-git add -A
-git commit -m "说明这次改了什么"
 git push origin main
 ```
 
-### 大改动
-
-适合重构、跨模块功能、大量文件调整。
-
-可以临时从 `main` 拉一个本地分支：
-
-```bash
-git switch main
-git pull --ff-only origin main
-git switch -c work/short-description
-```
-
-完成后合回：
-
-```bash
-git switch main
-git merge --ff-only work/short-description
-git branch -d work/short-description
-git push origin main
-```
-
-临时分支只用于保护本地工作过程，不作为长期分支模型。
-
-## 上线前
-
-上线前不再创建 `release/*` 分支。直接在 `main` 上做发布前检查：
-
-```bash
-python3 scripts/check_docs.py
-python3 scripts/check_boundaries.py
-python3 scripts/generate_docs.py --check
-cd frontend && npm run lint && npm run build
-cd ../backend && source .venv/bin/activate && pytest -q
-```
-
-如果需要验证全 Docker：
-
-```bash
-docker compose --profile full up -d --build
-```
-
-发布完成后可以打标签：
-
-```bash
-git tag v1.0.0
-git push origin v1.0.0
-```
+`main` 的 CI 成功后会触发生产部署。推送前应该确认这次操作确实是发布，不要把试验性提交推入 `main`。
 
 ## 线上紧急修复
 
-线上紧急修复也直接基于 `main`。
+热修复从 `main` 创建：
 
 ```bash
-git switch main
-git pull --ff-only origin main
+./scripts/gitflow-branch.sh hotfix short-description
 ```
 
-修复、验证、提交、推送：
+修复验证后先合入 `main` 并发布。发布成功后立即同步回 `develop`：
 
 ```bash
-git add -A
-git commit -m "fix: 修复具体问题"
-git push origin main
+git switch develop
+git pull --ff-only origin develop
+git merge --no-ff main
+git push origin develop
 ```
 
-如果这次修复对应一个发布版本，可以打补丁标签：
+这一步不能省略，否则后续从 `develop` 发布时可能会覆盖线上修复。
 
-```bash
-git tag v1.0.1
-git push origin v1.0.1
-```
+## CI 与部署
 
-## GitHub 设置建议
+- CI 同时检查 `develop` 和 `main` 的 push / pull request。
+- `develop` 的 CI 成功只代表开发基线可用，不触发生产部署。
+- 生产部署工作流只监听 `main` 的 CI 成功事件。
 
-建议只保护 `main`：
+GitHub 建议：
 
-- 禁止 force push
-- 删除分支时不要删除 `main`
-- 如果后续多人协作，再开启 Pull Request 和 CI 必过
-- 默认分支保持 `main`
-
-如果未来团队变大，再重新评估是否恢复 `develop` 或 `release/*`。目前不需要。
-
-## 不再使用的旧流程
-
-以下是旧 Gitflow 流程，不再作为本项目默认工作方式：
-
-- `develop`
-- `feature/*`
-- `release/*`
-- `hotfix/*`
-- `scripts/gitflow-branch.sh`
-
-如果后续确定长期只用 `main`，可以再删除 `scripts/gitflow-branch.sh`，避免误用。
+- 保护 `main`：禁止 force push，要求 CI 通过后才能合并。
+- 保护 `develop`：禁止 force push，至少要求 CI 通过。
+- 日常开发如果经常从 GitHub 创建分支，可将默认分支设为 `develop`，降低误推 `main` 的概率。

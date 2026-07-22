@@ -424,7 +424,7 @@ function ColorGroupDialog({
                 value={name}
                 onChange={(e) => setName(e.target.value)}
                 className="input-ink w-full"
-                placeholder="休闲车颜色组 / 三开颜色组"
+                placeholder="主推车型颜色组 / 常用车型颜色组"
               />
             </Field>
 

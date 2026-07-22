@@ -34,7 +34,6 @@ async def create_vehicle(
                 "cost_price": cost_price,
                 "sale_price": sale_price,
                 "wholesale_price": wholesale_price or sale_price,
-                "status": "在售",
                 "skus": [{"color": "灰色"}],
             },
         ),

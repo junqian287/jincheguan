@@ -20,6 +20,32 @@
 - 遗留：...
 ```
 
+## 2026-07-22 15:24 +08:00
+
+- 范围：`develop` / `main` 长期分支同步与协作规则。
+- 做了什么：将线上稳定分支 `main` 反向合并到开发分支 `develop`，保留双方历史并以已验证的 `main` 内容作为新开发基线；CI 新增 `develop` push / pull request 检查，生产部署仍只由 `main` 触发。
+- 文档：将过期的“单主干”说明更新为 `develop` 日常开发、`main` 线上稳定的双分支流程，明确热修复必须同步回 `develop`。
+- 关键文件：`.github/workflows/ci.yml`、`README.md`、`docs/architecture/gitflow-branching.md`。
+- 验证：业务前端 173 项、管理前端 10 项、后端 324 项测试全部通过，两个前端的 lint 和生产构建通过，生成文档和 `git diff --check` 通过。
+- 遗留：`main` 已有的文档检查会把历史域名误判为旧项目名，边界检查会报告 `AppShell` 对 reporting feature 的既有依赖；这两项未混入本次分支同步修复。GitHub 默认分支和分支保护策略也需在远程设置中另行确认。
+
+## 2026-07-21 14:48 +08:00
+
+- 范围：商品档案内置车型图片库与主图选择交互。
+- 做了什么：内置 81 张金彭车型封面，按两轮、休闲、货运、汽车、快递专用车和叉车分类；车型主图支持“上传本地图片”或“从车型图库选择”，选择图库图片不联动修改其他商品字段。
+- 资源：官网 800×800 封面统一转换为保留透明通道的 AVIF，资源总量由约 34MB 降至约 4.1MB；沿用现有 `image_url`，无需数据库或后端接口迁移。
+- 关键文件：`frontend/public/vehicle-image-library/`、`frontend/src/features/catalog/inventory/components/VehicleImageLibraryDialog.tsx`、`frontend/src/features/catalog/inventory/components/VehicleDrawer.tsx`、`frontend/src/features/catalog/inventory/data/vehicleImageLibrary.ts`。
+- 验证：前端 167 项测试、`npx tsc --noEmit`、`npm run lint`、`npm run build` 和 `git diff --check` 均通过；抽样回转 PNG 检查图片内容与透明背景正常。
+- 遗留：本地前后端服务当前未运行，因此未做登录态页面点击验收；生产使用前仍需确认官网车型图片的长期使用授权和更新机制。
+
+## 2026-07-20 15:47 +08:00
+
+- 范围：`main` 分支商品档案规则集成。
+- 做了什么：合并电池自由命名、同品牌同名防重、分仓数量展示与整车预警排除，同时保留公司级自定义车型分类和全商品不维护“在售/停售”状态的既有规则；一并纳入品牌资源、导航和库存界面更新。
+- 关键文件：`backend/app/modules/catalog/`、`backend/tests/modules/catalog/`、`frontend/src/features/catalog/inventory/`、`frontend/src/features/inventory/stock/`、`docs/PRODUCT_RULES.md`。
+- 验证：后端全量 `323 passed`；前端全量 `161 passed`；`npx tsc --noEmit`、业务前端与管理端 `npm run lint`、`git diff --cached --check` 均通过。
+- 遗留：生产构建此前已在同一工作区通过；本次集成时为避免覆盖运行中的开发缓存未重复执行，前后端本地开发服务继续运行。
+
 ## 2026-07-20 15:20 +08:00
 
 - 范围：本地后端服务恢复。
@@ -50,6 +76,14 @@
 - 关键文件：`frontend/src/features/catalog/inventory/types/vehicle.ts`、`frontend/src/features/inventory/stock/pages/StockOverviewPage.tsx`、`frontend/src/features/mobile-app/components/MobileVehicleCard.tsx`、`frontend/src/features/mobile-app/pages/MobileStockPage.tsx`、`frontend/src/features/inventory/stock/pages/StockOverviewPage.test.ts`、`docs/PRODUCT_RULES.md`
 - 验证：运行聚焦 Node 测试（3 passed）、完整 `npm test`（154 passed）、完整 `npm run lint` 和 `git diff --check`，均通过。
 - 遗留：当前口径不是按历史入库批次做 FIFO 或加权成本核算；前端开发服务已恢复并保持运行，应用内浏览器仍因本地 URL 策略未完成截图复核。
+
+## 2026-07-18 13:12 +08:00
+
+- 范围：车型分类自定义与商品销售状态移除
+- 做了什么：新增公司级车型分类管理，支持创建、改名、删除和排序；现有分类按公司迁移为可编辑数据，分类改名同步当前车型且不改历史单据快照；移除商品“在售/停售”字段、筛选、标记、仪表盘和 AI 查询依赖；保留两轮车/三轮车及车架号规则。
+- 关键文件：`backend/alembic/versions/0081_customize_vehicle_types_and_remove_sale_status.py`、`backend/app/modules/catalog/`、`frontend/src/features/catalog/inventory/`、`frontend/src/features/mobile/stock-in/pages/MobileStockInPage.tsx`、`docs/PRODUCT_RULES.md`
+- 验证：`cd backend && .venv/bin/pytest -q`（319 passed）；Alembic 迁移测试 3 passed；`cd frontend && npm run lint && npm test && npx tsc --noEmit`（146 passed）；`python3 scripts/generate_docs.py --check` 通过。
+- 遗留：`python3 scripts/check_docs.py` 仍被历史 `docs/AI_LOG.md` 中的旧 `ebike-erp` 文本拦截，本次未改写历史日志；未在登录后的真实页面进行点击验收。
 
 ## 2026-07-04 17:31 +08:00
 
@@ -973,7 +1007,7 @@
 - 范围：采购下单与采购入库支持整车、电池、配件。
 - 做了什么：采购下单商品接口放开电池和配件，采购/入库契约补充商品类型和车架号追踪语义；桌面单据行增加商品类型，规格、车架号和数量按商品类型展示；打印导出改为通用商品字段。整车继续按车架号管理，电池和配件按数量入库及作废。
 - 关键文件：`backend/app/modules/procurement/`、`backend/tests/modules/procurement/test_purchase_order.py`、`backend/tests/modules/procurement/test_stock_in.py`、`frontend/src/features/procurement/`、`frontend/src/features/documents/lib/document-output.ts`。
-- 验证：`cd backend && .venv/bin/python -m pytest tests/modules/procurement -q` 为 53 passed；`cd frontend && npm run test` 为 149 passed；前端 TypeScript、lint 和 production build 均通过。
+- 验证：`cd backend && .venv/bin/python -m pytest tests/modules/procurement -q` 为 53 passed；`cd frontend && npm run test` 为 150 passed；前端 TypeScript、lint 和 production build 均通过。
 - 遗留：本轮不实现采购单到入库单的部分入库关联，也不改变采购下单生成应付的现有财务规则；手机拍照入库继续只处理整车。
 
 ## 2026-07-18 16:02 +08:00
@@ -1038,4 +1072,47 @@
 - 做了什么：将主导航侧栏定稿为明确的深海军蓝实底，显著降低明度并保留蓝色色相，当前项保持白底深蓝字，并同步调整普通文字、图标、悬停和分隔线的反色层级；桌面、折叠和移动侧栏共用同一组 token。路由激活态与分组浮层打开态保持分离，悬停其他主导航时仅显示半透明白色反馈，不会产生第二个白色选中态；白色桌面浮层内的当前子项仍使用深蓝底白字，保证可辨识度。
 - 关键文件：`frontend/src/app/globals.css`、`frontend/src/shared/layout/Sidebar.tsx`、`frontend/src/shared/layout/AppShell.test.ts`、`docs/DESIGN.md`。
 - 验证：前端 lint、应用外壳相关测试和 `git diff --check` 通过；浏览器在采购下单页实测侧栏渲染为深海军蓝 `rgb(28, 56, 110)`，当前“采购”保持白底深蓝字。
+- 遗留：无。
+
+## 2026-07-21 15:04 +08:00
+
+- 范围：销售出库未选客户时的颜色加载。
+- 做了什么：商品选择后立即按车型加载 SKU，不再依赖客户；颜色栏区分加载中、加载失败、无可出库库存和真实无颜色 SKU，失败时支持点击重试，避免把未加载数据误报为“无颜色区分”。
+- 关键文件：`frontend/src/features/sales/stock-out/components/StockOutOrderDialog.tsx`、`frontend/src/features/sales/stock-out/components/StockOutOrderDialog.test.ts`。
+- 验证：销售出库聚焦测试 9 passed；前端全量测试 168 passed；`npx tsc --noEmit`、`npm run lint` 和相关 `git diff --check` 通过。
+- 遗留：无。
+
+## 2026-07-21 15:11 +08:00
+
+- 范围：全局纯图标操作按钮可见性与点击热区。
+- 做了什么：将带无障碍标签且仅含图标的按钮统一为至少 36×36px 点击区和 20px 图标，覆盖销售出库客户新增、快捷创建弹窗关闭以及系统内同类新增、关闭、查看、编辑和删除入口；同步更新 UI 规范和回归测试。
+- 关键文件：`frontend/src/app/globals.css`、`frontend/src/shared/ui/orderWorkbenchVisual.test.ts`、`docs/DESIGN.md`。
+- 验证：前端全量测试 169 passed；`npm run lint`、`npx tsc --noEmit`、`npm run build` 和 `git diff --check` 通过；生产构建产物保留 36px 点击区与 20px 图标规则。
+- 遗留：无。
+
+## 2026-07-21 15:25 +08:00
+
+- 范围：Next.js 开发服务与生产构建产物隔离。
+- 问题：运行中的 `next dev` 与 `next build` 共用 `.next`，生产构建覆盖开发态 CSS/JS 后，页面引用资源全部 404 并退化为无样式 HTML；这是 2026-07-20 后第二次复现。
+- 做了什么：业务前端和平台后台的开发产物统一改用 `.next-dev`，生产构建继续使用 `.next`；同步补齐 Git/ESLint/TypeScript 配置、回归测试、README 和专项排障手册。
+- 关键文件：`frontend/next.config.mjs`、`admin-frontend/next.config.mjs`、两套 `next-build-isolation.test.ts`、`docs/runbooks/frontend-next-assets.md`。
+- 验证：保持 3100 dev 运行时执行业务前端 production build，构建后页面及 8 个开发态 CSS/JS 资源仍全部为 200；业务前端 170 tests，前后台 lint、TypeScript、构建和平台后台 7 tests 均通过。
+- 遗留：无；3100 业务前端开发服务已恢复并继续运行。
+
+## 2026-07-21 15:44 +08:00
+
+- 范围：本地开发环境登录链路修复与前后端就绪检查。
+- 问题：重启业务前端后只验证了页面和静态资源，没有同步检查后端；当 `8001` 后端未运行时，登录请求经前端代理失败并显示“服务器内部错误”。
+- 做了什么：以 `backend-dev` Docker 服务恢复并持续运行后端；业务前端和平台后台在 `npm run dev` 前强制检查所配置后端的 `/health`，不可用时阻止启动并给出恢复命令；Docker 开发前端产物挂载同步改为 `.next-dev`；新增本地全栈排障手册和回归测试。
+- 关键文件：`frontend/scripts/check-dev-backend.mjs`、`admin-frontend/scripts/check-dev-backend.mjs`、两套 `package.json`、`docker-compose.yml`、`docs/runbooks/local-dev-stack.md`。
+- 验证：`8001/health` 返回 200；`3100/api/v1/auth/me` 未登录返回预期 401；通过 `3100` 代理执行管理员登录及会话查询均返回 200；业务前端 173 tests、平台后台 10 tests，双方 lint、TypeScript、Docker Compose 配置和 `git diff --check` 均通过。
+- 遗留：无；`backend-dev` 当前健康运行且配置为 `restart: unless-stopped`。
+
+## 2026-07-21 17:25 +08:00
+
+- 范围：已有入库记录车型的颜色追加流程。
+- 问题：桌面端编辑车型时提交完整颜色列表，后端按重建 SKU 处理；车型只要存在入库记录就会被整体拦截，导致无法安全新增颜色。
+- 做了什么：有入库历史时改为只追加缺少的颜色 SKU，新 SKU 初始库存为 0；原 SKU 主键、库存余额、车架号台账和历史单据关联全部保留。删除或改名旧颜色仍禁止，并返回具体旧颜色；编辑页同步说明规则。
+- 关键文件：`backend/app/modules/catalog/application/vehicle_service.py`、`backend/tests/modules/catalog/test_vehicles.py`、`frontend/src/features/catalog/inventory/components/VehicleDrawer.tsx`、`docs/PRODUCT_RULES.md`。
+- 验证：车型后端测试 21 passed；新增用例验证旧 SKU、库存、仓库余额和车架号关联不变，新颜色库存为 0，删除旧颜色返回 400；业务前端 173 tests、lint、TypeScript 和相关 `git diff --check` 通过。
 - 遗留：无。

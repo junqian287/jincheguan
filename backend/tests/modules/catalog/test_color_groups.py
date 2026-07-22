@@ -1,7 +1,7 @@
 import pytest
 from httpx import AsyncClient
 
-from tests.helpers import create_brand
+from tests.helpers import create_brand, create_vehicle_type
 
 
 @pytest.mark.asyncio
@@ -157,6 +157,7 @@ async def test_color_group_crud_and_validation(client: AsyncClient):
 async def test_vehicle_colors_must_come_from_selected_group(client: AsyncClient):
     await create_brand(client, "金彭")
     await create_brand(client, "宗申")
+    await create_vehicle_type(client, "三开")
 
     group_res = await client.post(
         "/api/v1/color-groups",
@@ -180,7 +181,6 @@ async def test_vehicle_colors_must_come_from_selected_group(client: AsyncClient)
             "vehicle_category": "三轮车",
             "vehicle_type": "三开",
             "battery_spec": "60V20Ah",
-            "status": "在售",
             "skus": [{"color": "白色"}],
         },
     )
@@ -196,7 +196,6 @@ async def test_vehicle_colors_must_come_from_selected_group(client: AsyncClient)
             "vehicle_category": "三轮车",
             "vehicle_type": "三开",
             "battery_spec": "60V20Ah",
-            "status": "在售",
             "skus": [{"color": "红色"}],
         },
     )
@@ -212,7 +211,6 @@ async def test_vehicle_colors_must_come_from_selected_group(client: AsyncClient)
             "vehicle_category": "三轮车",
             "vehicle_type": "三开",
             "battery_spec": "60V20Ah",
-            "status": "在售",
             "skus": [{"color": "白色"}],
         },
     )
@@ -228,7 +226,6 @@ async def test_vehicle_colors_must_come_from_selected_group(client: AsyncClient)
             "vehicle_category": "三轮车",
             "vehicle_type": "三开",
             "battery_spec": "60V20Ah",
-            "status": "在售",
             "skus": [{"color": "白色"}],
         },
     )
@@ -274,6 +271,7 @@ async def test_vehicle_colors_must_come_from_selected_group(client: AsyncClient)
 @pytest.mark.asyncio
 async def test_vehicle_sku_accepts_normalized_dual_tone_color(client: AsyncClient):
     await create_brand(client, "金彭")
+    await create_vehicle_type(client, "三开")
 
     group_res = await client.post(
         "/api/v1/color-groups",
@@ -301,6 +299,7 @@ async def test_vehicle_sku_accepts_normalized_dual_tone_color(client: AsyncClien
 @pytest.mark.asyncio
 async def test_vehicle_color_group_change_revalidates_existing_skus(client: AsyncClient):
     await create_brand(client, "金彭")
+    await create_vehicle_type(client, "三开")
 
     group_a_res = await client.post(
         "/api/v1/color-groups",
@@ -325,7 +324,6 @@ async def test_vehicle_color_group_change_revalidates_existing_skus(client: Asyn
             "vehicle_category": "三轮车",
             "vehicle_type": "三开",
             "battery_spec": "60V20Ah",
-            "status": "在售",
             "skus": [{"color": "白色"}],
         },
     )
