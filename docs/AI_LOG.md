@@ -1202,3 +1202,11 @@
 - 关键文件：`frontend/src/app/(public)/download/page.tsx`、`frontend/src/app/(public)/public-routes-static.test.ts`、`design-qa.md`、`docs/audits/download-page-2026-08-02/`。
 - 验证：TypeScript、ESLint、178 项前端测试、production build 和目标文件空白检查通过；桌面 `1440×900`、手机 `390×844` 复验无横向溢出或控制台错误，APK 下载接口与 SHA-256 核验通过。
 - 遗留：未执行生产环境发布；其他客户端入口仅作为发布计划占位，后续需在实际安装包或商店地址确认后启用。
+
+## 2026-08-03 09:00 +08:00
+
+- 范围：本机不可再生项目状态的 GitHub 恢复快照。
+- 做了什么：在用户明确不保留外部备份的前提下，将本地环境配置、Android release keystore 与钥匙串密码、现有及最新 PostgreSQL 逻辑备份、本地 MinIO 数据、Vercel 关联信息和 Android 本机配置收敛为单一恢复归档；排除依赖目录与构建缓存。
+- 关键文件：`recovery/jincheguan-local-recovery-2026-08-03.tar.gz`、`recovery/jincheguan-local-recovery-2026-08-03.tar.gz.sha256`、`docs/runbooks/github-recovery-snapshot.md`。
+- 验证：最新 PostgreSQL 备份生成成功；归档可完整读取且包含 15 个预期成员；归档 SHA-256、嵌套 MinIO 快照、JKS 与钥匙串密码配对将于提交前复核。
+- 遗留：归档内凭据与业务数据没有额外加密，仓库必须保持 Private 并限制协作者权限。
