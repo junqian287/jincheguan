@@ -3,6 +3,7 @@ import test from "node:test";
 import type { User } from "@/shared/auth/types/user";
 import {
   getMobileHomeShortcuts,
+  getVisibleMobileTabs,
   getVisibleMobileModules,
   MOBILE_HOME_SHORTCUTS,
   MOBILE_MODULE_GROUPS,
@@ -16,6 +17,23 @@ function userWith(permissions: User["permissions"]): Pick<User, "permissions" | 
 test("mobile tabs use the approved five-entry information architecture", () => {
   assert.deepEqual(
     MOBILE_TABS.map((item) => item.label),
+    ["首页", "业务", "库存", "报表", "我的"]
+  );
+});
+
+test("mobile tabs hide protected top-level destinations without leaving empty slots", () => {
+  const salesUser = userWith(["sales.manage", "counterparties.manage", "inspection.manage"]);
+  const salesTabs = getVisibleMobileTabs(salesUser).map((item) => item.label);
+  assert.deepEqual(salesTabs, ["首页", "业务", "我的"]);
+
+  const manager = userWith([
+    "inventory.manage",
+    "finance.manage",
+    "profit.view",
+    "sales.manage",
+  ]);
+  assert.deepEqual(
+    getVisibleMobileTabs(manager).map((item) => item.label),
     ["首页", "业务", "库存", "报表", "我的"]
   );
 });

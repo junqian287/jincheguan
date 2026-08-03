@@ -55,7 +55,7 @@ const ROUTE_BREADCRUMBS: Array<{ path: string; items: BreadcrumbItem[] }> = [
   { path: "/wholesale-exchange", items: [{ label: "批发" }, { label: "批发换货" }] },
   { path: "/wholesale-documents", items: [{ label: "批发" }, { label: "批发单据" }] },
   { path: "/vehicle-status", items: [{ label: "车辆状态" }] },
-  { path: "/profit", items: [{ label: "利润" }] },
+  { path: "/profit", items: [{ label: "财务" }, { label: "利润" }] },
   { path: "/inspection", items: [{ label: "验车" }] },
   { path: "/finance", items: [{ label: "财务" }, { label: "经营收支" }] },
   { path: "/accounts", items: [{ label: "财务" }, { label: "资金账户" }] },

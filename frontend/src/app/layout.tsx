@@ -1,5 +1,6 @@
 import type { Metadata, Viewport } from "next";
 import { Geist, Geist_Mono, Instrument_Serif } from "next/font/google";
+import "material-symbols/rounded.css";
 import "./globals.css";
 import { Providers } from "@/shared/layout";
 import { Toaster } from "sonner";

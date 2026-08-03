@@ -6,9 +6,12 @@
   "scripts": {
     "cap": "cap",
     "sync": "cap sync android",
+    "sync:release": "JCG_MOBILE_BUILD_TYPE=release JCG_MOBILE_SERVER_URL=https://comebike-erp.com cap sync android",
     "open:android": "cap open android",
     "doctor": "cap doctor",
     "build:android:debug": "cd android && ./gradlew assembleDebug",
+    "build:android:release": "cd android && ./gradlew assembleRelease",
+    "test:android": "cd android && ./gradlew test lint",
     "clean:android": "cd android && ./gradlew clean"
   },
   "dependencies": {

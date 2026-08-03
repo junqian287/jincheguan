@@ -270,6 +270,20 @@ export function getMobileHomeShortcuts(user: MobileUser): MobileNavItem[] {
   return MOBILE_HOME_SHORTCUTS.filter((item) => canAccessMobileItem(user, item));
 }
 
+export function getVisibleMobileTabs(user: MobileUser): MobileNavItem[] {
+  const hasBusinessModules = getVisibleMobileModules(user).length > 0;
+
+  return MOBILE_TABS.filter((item) => {
+    if (item.key === "home" || item.key === "mine") return true;
+    if (item.key === "business") return hasBusinessModules;
+    if (item.key === "stock") return hasPermission(user, "inventory.manage");
+    if (item.key === "reports") {
+      return hasAnyPermission(user, ["finance.manage", "profit.view"]);
+    }
+    return false;
+  });
+}
+
 export function getMobilePermissionLabels(user: MobileUser): string[] {
   if (!user) return [];
 

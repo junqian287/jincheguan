@@ -29,7 +29,7 @@ test("auth gate preserves the current mobile subroute for login redirect", () =>
 test("mobile app page renders the dedicated mobile client feature", () => {
   const source = readFileSync(join(routeDir, "page.tsx"), "utf8");
 
-  assert.match(source, /MobileHomePage/);
+  assert.match(source, /MobileRootPage/);
   assert.doesNotMatch(source, /MobileStockInPage/);
   assert.doesNotMatch(source, /@\/shared\/layout/);
   assert.doesNotMatch(source, /<AppShell/);

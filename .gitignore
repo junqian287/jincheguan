@@ -26,6 +26,9 @@ frontend/out/
 coverage/
 *.tsbuildinfo
 
+# Local Android release signing material
+mobile-shell/signing/
+
 # Logs
 *.log
 npm-debug.log*

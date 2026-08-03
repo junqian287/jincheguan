@@ -1116,3 +1116,89 @@
 - 关键文件：`backend/app/modules/catalog/application/vehicle_service.py`、`backend/tests/modules/catalog/test_vehicles.py`、`frontend/src/features/catalog/inventory/components/VehicleDrawer.tsx`、`docs/PRODUCT_RULES.md`。
 - 验证：车型后端测试 21 passed；新增用例验证旧 SKU、库存、仓库余额和车架号关联不变，新颜色库存为 0，删除旧颜色返回 400；业务前端 173 tests、lint、TypeScript 和相关 `git diff --check` 通过。
 - 遗留：无。
+
+## 2026-07-24 07:58 +08:00
+
+- 范围：桌面端主导航财务分组调整。
+- 做了什么：将“利润”从一级主菜单移入“财务”子菜单，并把利润页的页面层级同步为“财务 > 利润”；财务分组现在对经营收支、资金账户或利润任一权限可见，保留细分页面权限过滤。
+- 关键文件：`frontend/src/shared/layout/navigationConfig.ts`、`frontend/src/shared/layout/AppShell.tsx`、`frontend/src/shared/auth/permissions.ts`。
+- 验证：前端全量测试 175 passed；`npx tsc --noEmit`、`npm run lint` 通过。
+- 遗留：无。
+
+## 2026-07-24 10:07 +08:00
+
+- 范围：桌面端销售出库上牌交互收敛。
+- 做了什么：将明细行“代办 / 自办”按钮改为单一“上牌”复选框，勾选记录门店代办、未勾选记录客户自办；取消按商品行自动展开车主资料，改为订单级上牌数量与资料状态提示，并通过单个右侧抽屉维护本单所有上牌车辆共用的客户资料。
+- 关键文件：`frontend/src/features/sales/stock-out/components/StockOutOrderDialog.tsx`、`frontend/src/features/sales/stock-out/components/StockOutOrderDialog.test.ts`、`frontend/src/app/globals.css`。
+- 验证：销售出库聚焦测试 9 passed，前端全量测试 175 passed；`npx tsc --noEmit`、`npm run lint`、路由开发编译和相关 `git diff --check` 通过。
+- 遗留：应用内浏览器在本轮前端服务启动前进入了错误页，后续受导航安全策略限制未完成实页截图复核；实现已通过类型、lint、测试和开发路由编译验证。
+
+## 2026-07-26
+
+- 范围：Android 移动端首批试用持续完善计划与基线审计。
+- 做了什么：基于现有 `/mobile-app`、Capacitor Android 壳和历史移动端计划，以首批超级管理员试用场景检查库存车辆查询、零售出库和车辆状态三条核心流程；在 390×844 视口登录并检查首页、库存、出库和车辆状态，保存逐步截图与 UX/无障碍风险，未提交出库单或修改业务数据。
+- 关键文件：`docs/superpowers/plans/2026-07-26-android-mobile-app.md`、`docs/audits/android-mobile-app-first-trial-2026-07-26/`。
+- 验证：后端健康接口返回 200；移动端相关聚焦测试 13 passed；审计截图 8 张均为有效 JPEG；`git diff --check` 通过。
+- 遗留：需确认“车辆状态”的业务范围、不同角色首页的高频入口、出库是否采用二次确认；Android SDK、正式 HTTPS 环境和 release 签名仍待准备。
+
+- 范围：Android 移动端首批外部 UI 草案。
+- 结果：此前生成的外部 UI 草案经用户评审未通过，已从产品需求和实施计划中移除，不作为后续设计或开发基线。
+- 遗留：需在前端 PRD 确认后重新设计手机端 UI。
+
+- 范围：Android 移动端首批试用前端产品需求文档。
+- 做了什么：在不编写代码的前提下，将首批试用目标、核心场景、12 个 MVP 页面、逐页模块结构、手机优先视觉规范、加载/空/错误/成功状态和前端业务约束整理为可评审 PRD；页面范围独立来自业务需求，不采用此前未通过评审的外部 UI 草案。
+- 关键文件：`docs/superpowers/specs/2026-07-26-android-mobile-app-first-trial-frontend-prd.md`、`docs/superpowers/plans/2026-07-26-android-mobile-app.md`。
+- 验证：PRD 已逐项覆盖用户要求的六类内容，并与库存、销售、权限产品规则及 2026-07-26 移动端审计结论交叉核对；`git diff --check` 通过。
+- 遗留：车辆状态范围、其他 ERP 入口、出库确认层级、销售差额、公司切换和车架号扫描仍需产品确认。
+
+- 范围：Stitch Android 移动端 UI 生成上下文。
+- 做了什么：基于现有代码、产品规则、前端 PRD 和移动端实页审计，整理可直接交给 Stitch 的项目背景、MVP 边界、业务真相、12 个页面、设计 token、组件、样例数据、状态矩阵、素材说明、分批提示词和验收清单；明确现有截图只用于理解业务，不复制已知移动端问题。
+- 关键文件：`docs/stitch/android-mobile-app-ui-context.md`。
+- 验证：与库存台账、销售出库、车辆状态、认证权限和 Android 移动端 PRD 交叉核对；Markdown 结构和仓库内引用检查通过，`git diff --check` 通过；`python3 scripts/check_docs.py` 仍被历史 `docs/AI_LOG.md` 中已记录的旧 `ebike-erp` 域名文本拦截。
+- 遗留：车辆库存流转是否并入状态页、“全部功能”入口、额外确认对话框、公司切换、扫码和欠款规则仍需产品确认，文档已采用最小 MVP 默认值并标记。
+
+- 范围：Android 移动端产品定位与权限设计修正。
+- 做了什么：明确产品是面向超级管理员、店长、销售、财务和仓管的通用 Android 移动端，老板仅作为公司超级管理员首批试用；将 Stitch 文档改名并扩充为 16 个页面，补齐权限化底部导航、业务中心、角色预设、15 个权限码、报表字段差异、员工账号与逐项授权、深链无权限和多角色生成提示词；同步修正首批试用 PRD 与实施计划中的单角色专属定位。
+- 关键文件：`docs/stitch/android-mobile-app-ui-context.md`、`docs/superpowers/specs/2026-07-26-android-mobile-app-first-trial-frontend-prd.md`、`docs/superpowers/plans/2026-07-26-android-mobile-app.md`。
+- 验证：已对照 `permissions.ts` 与移动端 `navigation.ts` 核对 5 个角色预设、15 个权限码及导航/模块映射；Stitch 文档包含 16 个主页面和 7 组提示词，Markdown 表格、仓库引用、空白检查与 `git diff --check` 均通过。`python3 scripts/check_docs.py` 仍仅被历史 `docs/AI_LOG.md` 中已记录的旧 `ebike-erp` 文本拦截。
+- 遗留：车辆状态是否合并库存流转、额外确认对话框、公司切换、扫码和欠款规则仍待产品确认。
+
+- 范围：Stitch 核心文档改为可直接上传的设计任务书。
+- 做了什么：删除面向上传者的使用教程、复制提示词、图片上传建议、本地文件路径和仓库来源说明；将开头、生成批次、交付物、验收项和指令优先级全部改为直接下达给 Stitch 的设计指令，并保留 16 个页面、7 个生成批次、5 类角色和 15 个权限码。
+- 关键文件：`docs/stitch/android-mobile-app-ui-context.md`。
+- 验证：标题编号连续；未发现教程性措辞、本地路径或外部链接；16 个页面、7 个生成批次、15 个权限码均完整；Markdown 表格、代码围栏和空白检查通过。
+- 遗留：无。
+
+## 2026-07-30
+
+- 范围：Stitch Android 移动端 UI 功能一致性与页面完整性校准。
+- 做了什么：审查现有 15 个画面，确认缺少车辆状态列表且存在汽车品牌、燃油车业务、虚构权限项和导航层级错误；在 Stitch 中补齐 16 个主页面与 16 个加载/空/错误/成功/权限状态页面，并继续生成 P05–P12 业务内容终版、P13–P16 权限内容终版及精确权限码终版。
+- 关键校准：统一使用电动车门店业务样例；销售出库采用客户、选车、收款与上牌、确认、成功五步链路；员工授权仅允许现有 5 类角色和 15 个权限码；补充无权限、审批、失败、空状态及不同角色差异。
+- 验证：Stitch 画布中 P01–P16、S01–S16 均已生成；P16 精确权限终版逐项核对为 15 个权限码，无虚构权限项；导航终检已要求顶层页无返回键、内页使用返回键、全局移除汉堡菜单。
+- 关键文件：`docs/audits/stitch-mobile-ui-2026-07-30/`。
+- 遗留：Stitch 保留了最早一批旧画面作为生成历史，验收与后续导出应以带“内容终版”“权限内容终版”“权限码精确终版”标记的页面为准。
+
+## 2026-07-31
+
+- 范围：云车管 Android 第一版 UI、权限、原生壳、签名与交付。
+- 做了什么：以 Stitch P01–P16/S01–S16 终版为视觉基线重做手机登录、首页、业务中心、库存与车型详情、五步销售出库、车辆状态、报表、我的和员工角色权限；底部导航与业务入口按现有权限过滤，业务数据继续使用真实后端。完善 Capacitor Android 壳、品牌图标和启动图、Android 返回键、网络状态、相机可选硬件、正式服务连接失败页、release 安全配置与独立签名，并生成桌面安装交付包。
+- 关键文件：`frontend/src/features/mobile-app/`、`frontend/src/app/mobile-app/`、`frontend/src/app/(public)/login/page.tsx`、`mobile-shell/`、`.gitignore`、`design-qa.md`、`docs/android-app-v1.0.0-handoff.md`、`docs/audits/android-app-qa-2026-07-31/`、`scripts/check_docs.py`。
+- 验证：前端 ESLint、176 项测试与 production build 通过；Android Gradle `test lint` 与签名 release build 通过；APK v1/v2/v3/v4 签名、包名、版本、SDK、权限和 release 配置核验通过；API 35 arm64 模拟器完成安装、冷启动、真实本地后端登录、库存与详情、销售出库入口、员工分权和 Android 返回键验证；文档检查与设计 QA 最终通过。
+- 遗留：APK 指向正式 `https://comebike-erp.com/mobile-app`；本次未替用户执行生产分支发布，正式环境展示本轮新 UI 仍取决于现有 main → CI → 生产发布流程。模拟器所在网络直连正式 443 端口被拒绝，发布包已验证会进入内置重试页；电脑侧正式地址返回 200，仍建议在一台实体华为手机上完成最终网络、相机和安装权限复核。
+
+## 2026-08-01
+
+- 范围：官网 Android APK 下载页与安装失败自助排查。
+- 做了什么：新增公开 `/download` 页面、正式域名二维码、华为安装步骤、旧签名冲突/解析失败/外部来源权限说明和文件签名摘要；新增稳定下载接口 `/downloads/android/latest`，以附件方式分发 v1.0.0 正式签名 APK；官网导航增加“下载 App”入口。
+- 关键文件：`frontend/src/app/(public)/download/page.tsx`、`frontend/src/app/downloads/android/latest/route.ts`、`frontend/src/features/downloads/androidRelease.ts`、`frontend/public/downloads/`、`design-qa.md`、`docs/audits/download-page-2026-08-01/`。
+- 验证：前端 ESLint、TypeScript、178 项测试和 production build 通过；桌面与 `390×844` 手机视口实际点击均触发浏览器下载事件；接口返回正确 APK MIME、附件文件名和 `5,754,400` 字节，下载文件 SHA-256 与 release APK 一致；下载页控制台无 error，设计 QA 通过。
+- 遗留：本轮未执行生产环境发布；正式二维码与 `https://comebike-erp.com/download` 的可用性取决于现有发布流程将本次前端改动和 APK 一并上线。
+
+## 2026-08-02 18:04 +08:00
+
+- 范围：官网手机 App 下载页的 Stitch 风格重构与多端入口预留。
+- 做了什么：在独立 Stitch 项目生成桌面/移动设计稿，按参考图重做纯色品牌首屏、Android 下载主动作、版本信息条和六端平台矩阵；iOS、HarmonyOS、Windows、macOS 以不可点击状态预留，Web 管理端保持可登录。
+- 数据与行为：继续使用现有正式 APK、二维码、版本、哈希和稳定下载接口；保留华为安装步骤、常见失败排查和发布文件校验。
+- 关键文件：`frontend/src/app/(public)/download/page.tsx`、`frontend/src/app/(public)/public-routes-static.test.ts`、`design-qa.md`、`docs/audits/download-page-2026-08-02/`。
+- 验证：TypeScript、ESLint、178 项前端测试、production build 和目标文件空白检查通过；桌面 `1440×900`、手机 `390×844` 复验无横向溢出或控制台错误，APK 下载接口与 SHA-256 核验通过。
+- 遗留：未执行生产环境发布；其他客户端入口仅作为发布计划占位，后续需在实际安装包或商店地址确认后启用。

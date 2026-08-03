@@ -102,6 +102,7 @@ export const FINANCE_GROUP = {
   children: [
     { href: "/finance", label: "经营收支", icon: FileText },
     { href: "/accounts", label: "资金账户", icon: Wallet },
+    { href: "/profit", label: "利润", icon: TrendingUp },
   ],
 } as const;
 
@@ -145,7 +146,6 @@ export const DEFAULT_NAV_KEYS = [
   "stock-in",
   "stock-out",
   "vehicle-status",
-  "profit",
   "inspection",
   "finance",
 ] as const;

@@ -57,32 +57,38 @@ test("stock-out date stays editable before customer selection", () => {
   assert.doesNotMatch(dateField, /requireCustomerFirst/);
 });
 
-test("owner profile panel is tied to agency plate handling only", () => {
+test("owner profile is shown once at order level in a drawer", () => {
   const source = readFileSync(dialogPath, "utf8");
-  const panelConditionStart = source.indexOf("const hasOwnerProfilePanel =");
-  assert.notEqual(panelConditionStart, -1, "owner profile panel condition should exist");
-  const panelCondition = source.slice(panelConditionStart, source.indexOf(";", panelConditionStart) + 1);
+  const lineItemsBlock = getLineItemsBlock();
 
-  assert.match(
-    panelCondition,
-    /const hasOwnerProfilePanel = plateHandlingEnabled && requiresFrameTracking && row\.plateHandling === "agency";/
-  );
-  assert.match(source, /if \(agencyFlag\) anyPlateProfileRow = true;/);
-  assert.doesNotMatch(panelCondition, /row\.plateHandling !== "none"/);
-  assert.doesNotMatch(source, /agencyFlag \|\| selfHandledFlag\) anyPlateProfileRow = true/);
+  assert.match(source, /const agencyPlateRows = useMemo\(/);
+  assert.match(source, /ownerProfileOpen && agencyPlateRows\.length > 0/);
+  assert.match(source, /<OwnerProfileDrawer/);
+  assert.match(source, /资料适用于本单所有已勾选上牌的车辆/);
+  assert.match(source, /车主资料：\{ownerProfileHasContent \? "已填写" : "未填写"\}/);
+  assert.doesNotMatch(lineItemsBlock, /OwnerProfileDrawer|OwnerProfilePanel|车主上牌资料/);
 });
 
-test("stock-out plate handling UI follows the general settings preference", () => {
+test("stock-out plate handling uses one 上牌 checkbox and maps unchecked to self handling", () => {
   const source = readFileSync(dialogPath, "utf8");
+  const lineItemsBlock = getLineItemsBlock();
 
   assert.match(source, /useStockOutPlateHandlingPreference/);
   assert.match(source, /const \[plateHandlingEnabled\] = useStockOutPlateHandlingPreference\(user\);/);
-  assert.match(
-    source,
-    /kind === "confirm" && plateHandlingEnabled && requiresFrameTracking && row\.plateHandling === "none"/
-  );
   assert.match(source, /\{plateHandlingEnabled \? \(/);
   assert.match(source, /plateHandlingEnabled && requiresFrameTracking/);
+  assert.match(source, /plateHandling: "self"/);
+  assert.match(source, /<th className="label-caps px-4 py-3 text-center">上牌<\/th>/);
+  assert.match(lineItemsBlock, /type="checkbox"/);
+  assert.match(lineItemsBlock, /checked=\{row\.plateHandling === "agency"\}/);
+  assert.match(lineItemsBlock, /setRowNeedsPlate\(row\.tempId, e\.target\.checked\)/);
+  assert.match(source, /const selfHandledFlag = plateHandlingEnabled && requiresFrameTracking && !agencyFlag;/);
+  assert.match(
+    source,
+    /plate_handling_type: agencyFlag \? "agency" : selfHandledFlag \? "self" : "none"/
+  );
+  assert.doesNotMatch(source, /必须选择上牌方式/);
+  assert.doesNotMatch(lineItemsBlock, /getPlateHandlingLabel|\(\["agency", "self"\]/);
 });
 
 test("stock-out customer field uses compact counterparty search with details", () => {

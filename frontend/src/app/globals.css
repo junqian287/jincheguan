@@ -877,14 +877,6 @@
     box-shadow: inset 0 -1px 0 hsl(220 13% 91% / 0.72);
   }
 
-  .order-line-table .order-line-row.order-line-row-attached > td {
-    box-shadow: none;
-  }
-
-  .order-line-table .order-line-owner-row > td {
-    box-shadow: inset 0 -1px 0 hsl(220 13% 91% / 0.72);
-  }
-
   .order-line-table.table-fixed .order-line-row > td:last-child {
     text-align: center !important;
   }
@@ -1377,4 +1369,82 @@
 @keyframes glow-drift {
   0%, 100% { transform: translate(-25%, -25%) scale(1); }
   50% { transform: translate(-15%, -15%) scale(1.1); }
+}
+
+/* =============================================================================
+   云车管 Android 客户端 — Stitch 终版移动视觉
+   ========================================================================== */
+
+.jcg-mobile-app {
+  --mobile-blue: #244f8f;
+  --mobile-blue-strong: #1d4278;
+  --mobile-blue-soft: #edf3ff;
+  --mobile-canvas: #f7f8fb;
+  --mobile-surface: #ffffff;
+  --mobile-ink: #172033;
+  --mobile-muted: #667085;
+  --mobile-faint: #98a2b3;
+  --mobile-line: #e4e8ef;
+  min-height: 100dvh;
+  overflow-x: clip;
+  background: var(--mobile-canvas);
+  color: var(--mobile-ink);
+  font-family: var(--font-family-sans);
+  -webkit-tap-highlight-color: transparent;
+}
+
+.jcg-mobile-app h1,
+.jcg-mobile-app h2,
+.jcg-mobile-app h3,
+.jcg-mobile-app h4 {
+  font-family: var(--font-family-sans);
+}
+
+.jcg-mobile-app button,
+.jcg-mobile-app a,
+.jcg-mobile-app input,
+.jcg-mobile-app select,
+.jcg-mobile-app textarea {
+  touch-action: manipulation;
+}
+
+.jcg-mobile-app input,
+.jcg-mobile-app select,
+.jcg-mobile-app textarea {
+  font-size: 16px;
+}
+
+.jcg-mobile-app .material-symbols-rounded {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  line-height: 1;
+  letter-spacing: normal;
+  white-space: nowrap;
+}
+
+.jcg-mobile-app .mobile-scrollbar-none {
+  scrollbar-width: none;
+}
+
+.jcg-mobile-app .mobile-scrollbar-none::-webkit-scrollbar {
+  display: none;
+}
+
+.jcg-mobile-app .mobile-safe-top {
+  padding-top: max(12px, env(safe-area-inset-top));
+}
+
+.jcg-mobile-app .mobile-safe-bottom {
+  padding-bottom: max(8px, env(safe-area-inset-bottom));
+}
+
+@media (min-width: 720px) {
+  .jcg-mobile-app {
+    background: #eef1f5;
+  }
+
+  .jcg-mobile-app > .mobile-app-viewport {
+    box-shadow: 0 0 0 1px rgb(23 32 51 / 0.05), 0 18px 50px rgb(23 32 51 / 0.08);
+  }
 }

@@ -1,0 +1,133 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#f7f8fb" />
+    <title>云车管 · 连接失败</title>
+    <style>
+      :root {
+        color-scheme: light;
+        font-family:
+          -apple-system, BlinkMacSystemFont, "HarmonyOS Sans SC", "Noto Sans CJK SC",
+          "Microsoft YaHei", sans-serif;
+        background: #f7f8fb;
+        color: #172033;
+      }
+
+      * {
+        box-sizing: border-box;
+      }
+
+      body {
+        min-height: 100vh;
+        min-height: 100dvh;
+        margin: 0;
+        background: #f7f8fb;
+      }
+
+      main {
+        display: grid;
+        min-height: 100vh;
+        min-height: 100dvh;
+        place-items: center;
+        padding:
+          max(28px, env(safe-area-inset-top))
+          20px
+          max(28px, env(safe-area-inset-bottom));
+      }
+
+      .card {
+        width: min(100%, 390px);
+        border: 1px solid #e4e8ef;
+        border-radius: 20px;
+        background: #fff;
+        padding: 28px 24px 24px;
+        box-shadow: 0 10px 28px rgba(16, 24, 40, 0.06);
+        text-align: center;
+      }
+
+      .brand {
+        color: #285a9f;
+        font-size: 12px;
+        font-weight: 700;
+        letter-spacing: 0.08em;
+      }
+
+      h1 {
+        margin: 20px 0 8px;
+        font-size: 22px;
+        line-height: 1.35;
+        letter-spacing: -0.02em;
+      }
+
+      p {
+        margin: 0;
+        color: #667085;
+        font-size: 14px;
+        line-height: 1.7;
+      }
+
+      .tips {
+        margin: 22px 0;
+        border-radius: 14px;
+        background: #f5f7fa;
+        padding: 14px 16px;
+        color: #596579;
+        font-size: 12px;
+        line-height: 1.7;
+        text-align: left;
+      }
+
+      button {
+        width: 100%;
+        min-height: 48px;
+        border: 0;
+        border-radius: 12px;
+        background: #285a9f;
+        color: #fff;
+        font: inherit;
+        font-size: 15px;
+        font-weight: 700;
+        box-shadow: 0 5px 14px rgba(36, 79, 143, 0.22);
+      }
+
+      button:active {
+        background: #1d4278;
+        transform: translateY(1px);
+      }
+
+      .status {
+        margin-top: 14px;
+        min-height: 18px;
+        color: #8a93a3;
+        font-size: 11px;
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <section class="card" aria-labelledby="offline-title">
+        <div class="brand">云车管 · ANDROID 客户端</div>
+        <h1 id="offline-title">暂时无法连接云车管</h1>
+        <p>应用本身已正常启动，但当前无法访问业务服务。</p>
+        <div class="tips">
+          请确认手机已连接网络，并允许云车管使用 WLAN 或移动数据；如果网络正常，可能是服务正在维护，请稍后重试。
+        </div>
+        <button id="retry" type="button">重新连接</button>
+        <div id="status" class="status" role="status">业务数据不会保存在此错误页面</div>
+      </section>
+    </main>
+    <script>
+      const retryButton = document.getElementById("retry");
+      const status = document.getElementById("status");
+
+      retryButton.addEventListener("click", () => {
+        retryButton.disabled = true;
+        retryButton.textContent = "正在连接…";
+        status.textContent = "正在重新打开云车管";
+        window.location.href = "https://comebike-erp.com/mobile-app";
+      });
+    </script>
+  </body>
+</html>

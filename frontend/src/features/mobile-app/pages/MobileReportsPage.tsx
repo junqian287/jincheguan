@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { AlertTriangle, ArrowRight, Loader2, RefreshCcw } from "lucide-react";
+import { AlertTriangle, ArrowRight } from "lucide-react";
 import { useMemo, useState } from "react";
 import {
   type DashboardRecentDocument,
@@ -17,6 +17,12 @@ import {
 import { useAuth } from "@/shared/auth";
 import { hasAnyPermission, hasPermission } from "@/shared/auth/permissions";
 import { cn, formatPrice } from "@/shared/lib/utils";
+import {
+  MaterialSymbol,
+  MobileButton,
+  MobilePageIntro,
+  MobileState,
+} from "@/features/mobile-app/components/MobileUi";
 
 type TrendView = "monthly" | "weekly";
 
@@ -133,9 +139,11 @@ export function MobileReportsPage() {
   if (!canViewReports) {
     return (
       <div className="flex min-h-[62dvh] items-center justify-center">
-        <Notice
+        <MobileState
+          icon="lock"
           title="暂无报表权限"
           text="请联系管理员开通经营收支或利润查看权限后再使用手机端报表。"
+          tone="warning"
         />
       </div>
     );
@@ -143,22 +151,16 @@ export function MobileReportsPage() {
 
   return (
     <div className="space-y-5">
-      <header className="flex items-start justify-between gap-3 px-1">
-        <div>
-          <h1 className="text-[20px] font-semibold text-[#111827]">经营报表</h1>
-          <div className="mt-1 text-[12px] text-[#64748b]">
-            {dashboard?.generated_at ? `更新 ${formatDateTime(dashboard.generated_at)}` : "手机端经营看板"}
-          </div>
-        </div>
-        <button
-          type="button"
-          onClick={refresh}
-          className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-[#e5e7eb] bg-white px-3 text-[12px] font-medium text-[#334155]"
-        >
-          {isRefreshing ? <Loader2 size={14} className="animate-spin" /> : <RefreshCcw size={14} />}
-          刷新
-        </button>
-      </header>
+      <MobilePageIntro
+        eyebrow="实时经营数据"
+        title="经营报表"
+        description={dashboard?.generated_at ? `更新于 ${formatDateTime(dashboard.generated_at)}` : "销量、待办、风险与利润"}
+        action={
+          <MobileButton type="button" variant="secondary" className="min-h-10 px-3" onClick={refresh}>
+            <MaterialSymbol name="refresh" size={18} className={isRefreshing ? "animate-spin" : ""} />
+          </MobileButton>
+        }
+      />
 
       {canViewDashboard ? (
         <DashboardSection

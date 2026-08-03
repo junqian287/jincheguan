@@ -15,13 +15,16 @@ test("mobile app users route uses the phone-first page", () => {
   assert.doesNotMatch(route, /AppShell|Sidebar/);
 });
 
-test("mobile users page uses real user hook with permission-gated query", () => {
+test("mobile users page uses real permission-gated user hooks and supports role editing", () => {
   const page = source("../../features/mobile-app/pages/MobileUsersPage.tsx");
 
   assert.match(page, /useUsers\(search,\s*canManageUsers\)/);
   assert.match(page, /hasPermission\(user,\s*"users\.manage"\)/);
+  assert.match(page, /useUpdateUser/);
+  assert.match(page, /PERMISSION_OPTIONS/);
+  assert.match(page, /ROLE_PERMISSION_PRESETS/);
   assert.match(page, /permissions/);
   assert.doesNotMatch(page, /SystemUsersPage/);
-  assert.doesNotMatch(page, /useCreateUser|useUpdateUser|useResetUserPassword/);
+  assert.doesNotMatch(page, /useCreateUser|useResetUserPassword/);
   assert.doesNotMatch(page, /<table|overflow-x-auto/);
 });

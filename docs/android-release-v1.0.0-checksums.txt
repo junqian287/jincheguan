@@ -1,0 +1,2 @@
+87d367e13bacc588c19315e9aaa5934722fd608377cd82eb6653cb2e4434bda6  云车管-v1.0.0-release.apk
+f09d58ab3341556bb923264d2934ccc0e2f0e964e92d4ab8e861d96ca8c6a6ee  云车管-v1.0.0-release.apk.idsig

@@ -21,6 +21,7 @@ import { ProductLogo } from "@/shared/ui/ProductLogo";
 
 const EASE_PREMIUM = "cubic-bezier(0.16, 1, 0.3, 1)";
 const PRICING_PATH = "/pricing";
+const DOWNLOAD_PATH = "/download";
 
 /* ========================================================================
    NAVIGATION
@@ -28,6 +29,7 @@ const PRICING_PATH = "/pricing";
 const marketingNavLinks = [
   { label: "产品功能", href: "#features" },
   { label: "解决方案", href: "#pain-points" },
+  { label: "下载 App", href: DOWNLOAD_PATH },
   { label: "价格开通", href: PRICING_PATH },
   { label: "帮助中心", href: "#help-center" },
 ] as const;

@@ -175,7 +175,7 @@ export function canAccessNavKey(
   }
 
   if (key === "finance") {
-    return hasAnyPermission(user, ["finance.manage", "accounts.manage"]);
+    return hasAnyPermission(user, ["finance.manage", "accounts.manage", "profit.view"]);
   }
 
   const requiredPermission = NAV_KEY_PERMISSION_MAP[key];

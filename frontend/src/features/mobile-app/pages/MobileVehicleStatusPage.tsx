@@ -1,6 +1,5 @@
 "use client";
 
-import { AlertTriangle, CheckCircle2, ClipboardCheck, Loader2, Search, UserRound, Wallet } from "lucide-react";
 import { useMemo, useState } from "react";
 import {
   type VehicleStatusFilters,
@@ -13,6 +12,15 @@ import {
 import { useAuth } from "@/shared/auth";
 import { hasPermission } from "@/shared/auth/permissions";
 import { cn, formatPrice } from "@/shared/lib/utils";
+import {
+  MaterialSymbol,
+  MobileButton,
+  MobilePageIntro,
+  MobileSectionHeading,
+  MobileState,
+  MobileStatusPill,
+  MobileSurface,
+} from "@/features/mobile-app/components/MobileUi";
 
 const STEP_OPTIONS: Array<{ value: "全部" | VehicleStatusStepKey; label: string }> = [
   { value: "全部", label: "全部流程" },
@@ -24,11 +32,244 @@ const STEP_OPTIONS: Array<{ value: "全部" | VehicleStatusStepKey; label: strin
   { value: "completion", label: "完成" },
 ];
 
-function toneLabel(tone: VehicleStatusTone) {
-  if (tone === "success") return "正常";
-  if (tone === "warning") return "待处理";
-  if (tone === "danger") return "异常";
-  return "未开始";
+export function MobileVehicleStatusPage() {
+  const { user } = useAuth();
+  const canManageVehicleStatus = hasPermission(user, "sales.manage");
+  const [searchDraft, setSearchDraft] = useState("");
+  const [search, setSearch] = useState("");
+  const [stepFilter, setStepFilter] = useState<"全部" | VehicleStatusStepKey>("全部");
+  const [selectedRow, setSelectedRow] = useState<VehicleStatusRow | null>(null);
+  const vehicleStatusFilters = useMemo<VehicleStatusFilters>(() => ({ search }), [search]);
+  const statusQuery = useVehicleStatus(vehicleStatusFilters, canManageVehicleStatus);
+  const rows = useMemo(() => statusQuery.data?.items ?? [], [statusQuery.data?.items]);
+  const filteredRows = useMemo(
+    () => stepFilter === "全部" ? rows : rows.filter((row) => row.current_step_key === stepFilter),
+    [rows, stepFilter]
+  );
+
+  if (!canManageVehicleStatus) {
+    return (
+      <div className="flex min-h-[62dvh] items-center justify-center">
+        <MobileState
+          icon="lock"
+          title="暂无车辆状态权限"
+          text="请联系管理员开通销售出库权限后再查看车辆状态和上牌进度。"
+          tone="warning"
+        />
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-4">
+      <MobilePageIntro
+        eyebrow="交付进度"
+        title="车辆状态"
+        description="跟进付款、车主资料、验车与上牌。"
+        action={<MobileStatusPill tone="blue">{filteredRows.length} 台</MobileStatusPill>}
+      />
+
+      <MobileSurface className="space-y-3 p-3.5">
+        <form
+          className="flex gap-2"
+          onSubmit={(event) => {
+            event.preventDefault();
+            setSearch(searchDraft.trim());
+          }}
+        >
+          <label className="flex h-11 min-w-0 flex-1 items-center gap-2 rounded-[11px] border border-[#dfe4eb] bg-[#f9fafb] px-3">
+            <MaterialSymbol name="search" size={19} className="text-[#8a93a3]" />
+            <input
+              value={searchDraft}
+              onChange={(event) => setSearchDraft(event.target.value)}
+              placeholder="车架号、车型或客户"
+              className="min-w-0 flex-1 bg-transparent text-[14px] outline-none"
+            />
+          </label>
+          <MobileButton type="submit" className="px-4">搜索</MobileButton>
+        </form>
+        <label className="relative block">
+          <select
+            value={stepFilter}
+            onChange={(event) => setStepFilter(event.target.value as "全部" | VehicleStatusStepKey)}
+            className="h-10 w-full appearance-none rounded-[10px] border border-[#dfe4eb] bg-white px-3 pr-8 text-[12px] text-[#596579] outline-none"
+          >
+            {STEP_OPTIONS.map((item) => <option key={item.value} value={item.value}>{item.label}</option>)}
+          </select>
+          <MaterialSymbol name="expand_more" size={18} className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-[#8a93a3]" />
+        </label>
+      </MobileSurface>
+
+      <section className="space-y-3">
+        <MobileSectionHeading
+          title="交付车辆"
+          meta={statusQuery.isFetching ? "同步中" : "点击查看完整进度"}
+        />
+        {statusQuery.isError ? (
+          <MobileState icon="cloud_off" title="车辆状态加载失败" text="请检查网络或稍后刷新。" tone="danger" />
+        ) : statusQuery.isLoading ? (
+          <MobileState icon="progress_activity" title="正在同步状态" text="请稍候，正在读取最新交付进度。" />
+        ) : filteredRows.length === 0 ? (
+          <MobileState icon="fact_check" title="暂无匹配车辆" text="请调整搜索或流程筛选条件。" />
+        ) : (
+          filteredRows.map((row) => (
+            <VehicleProgressCard key={row.frame_number} row={row} onOpen={() => setSelectedRow(row)} />
+          ))
+        )}
+      </section>
+
+      <VehicleStatusDetailSheet row={selectedRow} onClose={() => setSelectedRow(null)} />
+    </div>
+  );
+}
+
+function VehicleProgressCard({ row, onOpen }: { row: VehicleStatusRow; onOpen: () => void }) {
+  const doneSteps = row.steps.filter((step) => step.tone === "success").length;
+  const progress = row.steps.length > 0 ? Math.round((doneSteps / row.steps.length) * 100) : 0;
+  return (
+    <button
+      type="button"
+      onClick={onOpen}
+      className="w-full rounded-[16px] border border-[#e4e8ef] bg-white p-4 text-left transition hover:border-[#ccd5e2]"
+    >
+      <div className="flex items-start gap-3">
+        <span className="grid h-11 w-11 shrink-0 place-items-center rounded-[12px] bg-[#eef3fb] text-[#315b9a]">
+          <MaterialSymbol name="two_wheeler" size={23} />
+        </span>
+        <div className="min-w-0 flex-1">
+          <div className="flex items-center gap-2">
+            <div className="truncate text-[15px] font-semibold text-[#253147]">{row.vehicle_name || "未记录车型"}</div>
+            <TonePill tone={row.overall_tone} />
+          </div>
+          <div className="mt-1 truncate font-mono text-[10px] text-[#7a8394]">{row.frame_number}</div>
+          <div className="mt-1 truncate text-[11px] text-[#667085]">
+            {[row.sku_color, row.customer_name].filter(Boolean).join(" · ") || "未记录客户"}
+          </div>
+        </div>
+        <MaterialSymbol name="chevron_right" size={21} className="mt-2 text-[#9aa3b1]" />
+      </div>
+      <div className="mt-3 flex items-center gap-3 border-t border-[#edf0f4] pt-3">
+        <span className="text-[11px] font-medium text-[#50617b]">{currentStepLabel(row)}</span>
+        <div className="h-1.5 min-w-0 flex-1 overflow-hidden rounded-full bg-[#e9edf3]">
+          <div className="h-full rounded-full bg-[#5479ae]" style={{ width: `${progress}%` }} />
+        </div>
+        <span className="text-[10px] tabular-nums text-[#7a8394]">{doneSteps}/{row.steps.length}</span>
+      </div>
+    </button>
+  );
+}
+
+function VehicleStatusDetailSheet({
+  row,
+  onClose,
+}: {
+  row: VehicleStatusRow | null;
+  onClose: () => void;
+}) {
+  if (!row) return null;
+  return (
+    <div className="fixed inset-0 z-50 bg-[#101828]/45 backdrop-blur-[2px]" role="presentation" onClick={onClose}>
+      <div
+        className="absolute inset-x-0 bottom-0 mx-auto max-h-[92dvh] w-full max-w-[480px] overflow-y-auto rounded-t-[24px] bg-[#f7f8fb] pb-[calc(env(safe-area-inset-bottom)+24px)]"
+        role="dialog"
+        aria-modal="true"
+        aria-label="车辆状态详情"
+        onClick={(event) => event.stopPropagation()}
+      >
+        <header className="sticky top-0 z-10 flex items-center gap-3 border-b border-[#e4e8ef] bg-white/95 px-4 py-3 backdrop-blur">
+          <button type="button" onClick={onClose} className="grid h-10 w-10 place-items-center rounded-full bg-[#f1f4f8]" aria-label="关闭详情">
+            <MaterialSymbol name="close" size={21} />
+          </button>
+          <div className="min-w-0 flex-1">
+            <div className="truncate text-[16px] font-semibold text-[#253147]">{row.vehicle_name || "车辆状态"}</div>
+            <div className="mt-0.5 truncate font-mono text-[10px] text-[#7a8394]">{row.frame_number}</div>
+          </div>
+          <TonePill tone={row.overall_tone} />
+        </header>
+
+        <div className="space-y-4 p-4">
+          <MobileSurface className="overflow-hidden">
+            <DetailLine label="客户" value={row.customer_name || "未记录"} />
+            <DetailLine label="销售单" value={row.outbound_order_no || "未关联"} mono />
+            <DetailLine label="出库时间" value={formatDate(row.outbound_at)} />
+            <DetailLine label="当前流程" value={currentStepLabel(row)} />
+          </MobileSurface>
+
+          <div className="grid grid-cols-2 gap-2">
+            <StatusBox icon="payments" label="付款" value={row.payment.status} detail={`未结 ¥${formatPrice(row.payment.unsettled_amount)}`} />
+            <StatusBox icon="person" label="车主资料" value={row.profile.owner_name || "未绑定"} detail={row.profile.missing_fields.length ? `缺 ${row.profile.missing_fields.join("、")}` : "资料可用"} />
+            <StatusBox icon="verified" label="验车" value={row.inspection.inspection_status} detail={row.inspection.latest_task_no || formatDate(row.inspection.scheduled_at)} />
+            <StatusBox icon="license" label="上牌" value={row.plate.plate_status} detail={row.plate.plate_number || "未填写牌号"} />
+          </div>
+
+          <section className="space-y-3">
+            <MobileSectionHeading title="交付流程" meta={`${row.steps.length} 步`} />
+            <MobileSurface className="overflow-hidden">
+              {row.steps.map((step) => <StepRow key={step.key} step={step} />)}
+            </MobileSurface>
+          </section>
+
+          {row.completion.blocking_reasons.length > 0 ? (
+            <div className="flex gap-2 rounded-[12px] border border-[#f1c9c5] bg-[#fff5f4] p-3 text-[11px] leading-5 text-[#a83d37]">
+              <MaterialSymbol name="error" size={19} />
+              <span>当前阻塞：{row.completion.blocking_reasons.join("、")}</span>
+            </div>
+          ) : (
+            <div className="flex gap-2 rounded-[12px] border border-[#cfe7d9] bg-[#eef8f2] p-3 text-[11px] text-[#277354]">
+              <MaterialSymbol name="check_circle" size={19} />
+              当前没有阻塞项
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function StatusBox({ icon, label, value, detail }: { icon: string; label: string; value: string; detail: string }) {
+  return (
+    <MobileSurface className="p-3">
+      <div className="flex items-center gap-1.5 text-[10px] text-[#7a8394]">
+        <MaterialSymbol name={icon} size={17} />
+        {label}
+      </div>
+      <div className="mt-1.5 truncate text-[12px] font-semibold text-[#344054]">{value}</div>
+      <div className="mt-0.5 truncate text-[10px] text-[#8a93a3]">{detail}</div>
+    </MobileSurface>
+  );
+}
+
+function StepRow({ step }: { step: VehicleStatusStep }) {
+  const complete = step.tone === "success";
+  return (
+    <div className="flex gap-3 border-t border-[#edf0f4] p-4 first:border-t-0">
+      <span className={cn("grid h-8 w-8 shrink-0 place-items-center rounded-full", complete ? "bg-[#eaf7f0] text-[#277354]" : step.tone === "danger" ? "bg-[#fff0ef] text-[#b54747]" : "bg-[#f2f4f7] text-[#667085]")}>
+        <MaterialSymbol name={complete ? "check" : step.tone === "danger" ? "error" : "more_horiz"} size={17} />
+      </span>
+      <div className="min-w-0 flex-1">
+        <div className="flex items-center justify-between gap-3">
+          <span className="text-[12px] font-semibold text-[#344054]">{step.label}</span>
+          <span className="text-[10px] text-[#667085]">{step.summary}</span>
+        </div>
+        {step.detail ? <div className="mt-1 text-[10px] leading-5 text-[#7a8394]">{step.detail}</div> : null}
+      </div>
+    </div>
+  );
+}
+
+function DetailLine({ label, value, mono = false }: { label: string; value: string; mono?: boolean }) {
+  return (
+    <div className="flex min-h-12 items-center justify-between gap-3 border-t border-[#edf0f4] px-4 first:border-t-0">
+      <span className="text-[11px] text-[#7a8394]">{label}</span>
+      <span className={cn("text-right text-[12px] font-semibold text-[#344054]", mono && "font-mono")}>{value}</span>
+    </div>
+  );
+}
+
+function TonePill({ tone }: { tone: VehicleStatusTone }) {
+  const label = tone === "success" ? "正常" : tone === "warning" ? "待处理" : tone === "danger" ? "异常" : "未开始";
+  const mappedTone = tone === "success" ? "green" : tone === "warning" ? "amber" : tone === "danger" ? "red" : "neutral";
+  return <MobileStatusPill tone={mappedTone}>{label}</MobileStatusPill>;
 }
 
 function currentStepLabel(row: VehicleStatusRow) {
@@ -37,279 +278,14 @@ function currentStepLabel(row: VehicleStatusRow) {
   return current?.label ?? (row.overall_tone === "success" ? "已完成" : "待推进");
 }
 
-export function MobileVehicleStatusPage() {
-  const { user } = useAuth();
-  const canManageVehicleStatus = hasPermission(user, "sales.manage");
-  const [searchDraft, setSearchDraft] = useState("");
-  const [search, setSearch] = useState("");
-  const [stepFilter, setStepFilter] = useState<"全部" | VehicleStatusStepKey>("全部");
-
-  const vehicleStatusFilters = useMemo<VehicleStatusFilters>(
-    () => ({ search }),
-    [search]
-  );
-  const statusQuery = useVehicleStatus(vehicleStatusFilters, canManageVehicleStatus);
-  const rows = useMemo(
-    () => statusQuery.data?.items ?? [],
-    [statusQuery.data?.items]
-  );
-  const filteredRows = useMemo(
-    () =>
-      stepFilter === "全部"
-        ? rows
-        : rows.filter((row) => row.current_step_key === stepFilter),
-    [rows, stepFilter]
-  );
-  function applySearch() {
-    setSearch(searchDraft.trim());
-  }
-
-  if (!canManageVehicleStatus) {
-    return (
-      <div className="flex min-h-[62dvh] items-center justify-center">
-        <Notice
-          title="暂无车辆状态权限"
-          text="请联系管理员开通销售出库权限后再查看车辆状态和上牌进度。"
-        />
-      </div>
-    );
-  }
-
-  return (
-    <div className="space-y-4">
-      <header className="px-1">
-        <h1 className="text-[20px] font-semibold text-[#111827]">车辆状态</h1>
-        <div className="mt-1 text-[12px] text-[#64748b]">跟进付款、车主资料、验车和上牌进度</div>
-      </header>
-
-      <section className="space-y-3 rounded-xl border border-[#e5e7eb] bg-white p-4">
-        <div className="relative">
-          <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#94a3b8]" />
-          <input
-            value={searchDraft}
-            onChange={(event) => setSearchDraft(event.target.value)}
-            onKeyDown={(event) => {
-              if (event.key === "Enter") applySearch();
-            }}
-            className="h-10 w-full rounded-xl border border-[#e5e7eb] bg-[#f8fafc] pl-9 pr-3 text-[13px] outline-none focus:border-[#111827]"
-            placeholder="搜索车架号、车型、客户"
-          />
-        </div>
-        <div className="grid grid-cols-[1fr_auto] gap-2">
-          <button
-            type="button"
-            onClick={applySearch}
-            className="h-10 rounded-xl bg-[#111827] text-[13px] font-medium text-white"
-          >
-            搜索
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              setSearchDraft("");
-              setSearch("");
-              setStepFilter("全部");
-            }}
-            className="h-10 rounded-xl border border-[#e5e7eb] px-3 text-[13px] font-medium text-[#475569]"
-          >
-            重置
-          </button>
-        </div>
-        <label className="block space-y-1">
-          <span className="text-[12px] font-medium text-[#475569]">当前流程</span>
-          <select
-            value={stepFilter}
-            onChange={(event) => setStepFilter(event.target.value as "全部" | VehicleStatusStepKey)}
-            className="h-10 w-full rounded-xl border border-[#e5e7eb] bg-[#f8fafc] px-3 text-[13px] outline-none focus:border-[#111827]"
-          >
-            {STEP_OPTIONS.map((item) => (
-              <option key={item.value} value={item.value}>
-                {item.label}
-              </option>
-            ))}
-          </select>
-        </label>
-      </section>
-
-      <section className="space-y-2">
-        <div className="flex items-center justify-between px-1">
-          <h2 className="text-[16px] font-semibold text-[#111827]">进度列表</h2>
-          <span className="text-[12px] text-[#64748b]">{statusQuery.isFetching ? "同步中" : `${filteredRows.length} 台`}</span>
-        </div>
-        {statusQuery.isError ? (
-          <Notice title="车辆状态加载失败" text="请检查网络或稍后刷新。当前页面没有使用本地假数据。" danger />
-        ) : statusQuery.isLoading ? (
-          <LoadingState />
-        ) : filteredRows.length === 0 ? (
-          <EmptyState text="暂无匹配车辆" />
-        ) : (
-          <div className="space-y-2">
-            {filteredRows.map((row) => (
-              <VehicleProgressCard key={row.frame_number} row={row} />
-            ))}
-          </div>
-        )}
-      </section>
-    </div>
-  );
-}
-
-function VehicleProgressCard({ row }: { row: VehicleStatusRow }) {
-  return (
-    <article className="rounded-xl border border-[#e5e7eb] bg-white p-4">
-      <div className="flex items-start justify-between gap-3">
-        <div className="min-w-0">
-          <div className="truncate text-[15px] font-semibold text-[#111827]">{row.vehicle_name || "未记录车型"}</div>
-          <div className="mt-1 truncate font-mono text-[12px] text-[#64748b]">{row.frame_number}</div>
-          <div className="mt-1 text-[12px] text-[#64748b]">
-            {[row.sku_color, row.customer_name].filter(Boolean).join(" · ") || "未记录客户"}
-          </div>
-        </div>
-        <Pill label={toneLabel(row.overall_tone)} tone={row.overall_tone} />
-      </div>
-
-      <div className="mt-3 grid grid-cols-2 gap-2">
-        <Info label="当前" value={currentStepLabel(row)} />
-        <Info label="销售单" value={row.outbound_order_no || "未关联"} />
-        <Info label="出库时间" value={formatDate(row.outbound_at)} />
-        <Info label="上牌号" value={row.plate.plate_number || "未填写"} />
-      </div>
-
-      <div className="mt-3 grid grid-cols-2 gap-2">
-        <StatusBox
-          icon={<Wallet size={14} />}
-          label="付款"
-          value={row.payment.status}
-          detail={`未结 ¥${formatPrice(row.payment.unsettled_amount)}`}
-        />
-        <StatusBox
-          icon={<UserRound size={14} />}
-          label="资料"
-          value={row.profile.owner_name || "未绑定车主"}
-          detail={row.profile.missing_fields.length > 0 ? `缺 ${row.profile.missing_fields.join("、")}` : "资料可用"}
-        />
-        <StatusBox
-          icon={<ClipboardCheck size={14} />}
-          label="验车"
-          value={row.inspection.inspection_status}
-          detail={row.inspection.latest_task_no || formatDate(row.inspection.scheduled_at)}
-        />
-        <StatusBox
-          icon={<CheckCircle2 size={14} />}
-          label="上牌"
-          value={row.plate.plate_status}
-          detail={row.plate.plate_selection_scheduled_at ? formatDate(row.plate.plate_selection_scheduled_at) : "未预约"}
-        />
-      </div>
-
-      <div className="mt-3 space-y-2">
-        {row.steps.map((step) => (
-          <StepRow key={step.key} step={step} />
-        ))}
-      </div>
-
-      {row.completion.blocking_reasons.length > 0 ? (
-        <div className="mt-3 rounded-xl bg-[#fef2f2] px-3 py-2 text-[12px] leading-5 text-[#b91c1c]">
-          阻塞：{row.completion.blocking_reasons.join("、")}
-        </div>
-      ) : null}
-    </article>
-  );
-}
-
-function StepRow({ step }: { step: VehicleStatusStep }) {
-  return (
-    <div className="rounded-xl bg-[#f8fafc] px-3 py-2">
-      <div className="flex items-center justify-between gap-3">
-        <span className="text-[12px] font-medium text-[#111827]">{step.label}</span>
-        <Pill label={step.summary} tone={step.tone} />
-      </div>
-      {step.detail ? <div className="mt-1 text-[11px] leading-5 text-[#64748b]">{step.detail}</div> : null}
-    </div>
-  );
-}
-
-function StatusBox({
-  icon,
-  label,
-  value,
-  detail,
-}: {
-  icon: React.ReactNode;
-  label: string;
-  value: string;
-  detail: string;
-}) {
-  return (
-    <div className="rounded-xl bg-[#f8fafc] px-3 py-2">
-      <div className="flex items-center gap-1.5 text-[11px] text-[#64748b]">
-        {icon}
-        {label}
-      </div>
-      <div className="mt-1 truncate text-[12px] font-semibold text-[#111827]">{value}</div>
-      <div className="mt-0.5 truncate text-[11px] text-[#64748b]">{detail}</div>
-    </div>
-  );
-}
-
-function Info({ label, value }: { label: string; value: string }) {
-  return (
-    <div className="rounded-lg bg-[#f8fafc] px-2 py-2">
-      <div className="text-[11px] text-[#64748b]">{label}</div>
-      <div className="mt-1 break-words text-[12px] font-medium text-[#111827]">{value}</div>
-    </div>
-  );
-}
-
-function Pill({ label, tone }: { label: string; tone: VehicleStatusTone }) {
-  return (
-    <span
-      className={cn(
-        "shrink-0 rounded-full px-2 py-1 text-[11px] font-medium",
-        tone === "success" && "bg-[#dcfce7] text-[#166534]",
-        tone === "warning" && "bg-[#fef3c7] text-[#92400e]",
-        tone === "danger" && "bg-[#fee2e2] text-[#991b1b]",
-        tone === "muted" && "bg-[#f1f5f9] text-[#475569]"
-      )}
-    >
-      {label}
-    </span>
-  );
-}
-
-function LoadingState() {
-  return (
-    <div className="flex items-center justify-center rounded-xl border border-[#e5e7eb] bg-white px-4 py-8 text-[13px] text-[#64748b]">
-      <Loader2 size={16} className="mr-2 animate-spin" />
-      正在同步车辆状态
-    </div>
-  );
-}
-
-function EmptyState({ text }: { text: string }) {
-  return (
-    <div className="rounded-xl border border-dashed border-[#cbd5e1] bg-white px-4 py-8 text-center text-[13px] text-[#64748b]">
-      {text}
-    </div>
-  );
-}
-
-function Notice({ title, text, danger = false }: { title: string; text: string; danger?: boolean }) {
-  return (
-    <div className={cn("rounded-xl border bg-white p-4 text-center", danger ? "border-[#fecaca]" : "border-[#e5e7eb]")}>
-      <AlertTriangle size={22} className={cn("mx-auto", danger ? "text-[#dc2626]" : "text-[#64748b]")} />
-      <div className="mt-2 text-[14px] font-semibold text-[#111827]">{title}</div>
-      <div className="mx-auto mt-1 max-w-[280px] text-[12px] leading-5 text-[#64748b]">{text}</div>
-    </div>
-  );
-}
-
 function formatDate(value: string | null | undefined) {
   if (!value) return "—";
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return "—";
-  return date.toLocaleDateString("zh-CN", {
+  return date.toLocaleString("zh-CN", {
     month: "2-digit",
     day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
   });
 }

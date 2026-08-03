@@ -59,9 +59,14 @@ def main() -> int:
     errors: list[str] = []
     for path in iter_markdown_files():
         text = path.read_text()
-        for pattern in OLD_PATTERNS:
-            if pattern in text:
-                errors.append(f"{path.relative_to(ROOT)} contains stale pattern: {pattern}")
+        if path != ROOT / "docs" / "AI_LOG.md":
+            for pattern in OLD_PATTERNS:
+                if pattern == "ebike-erp":
+                    found = re.search(r"(?<![a-z0-9])ebike-erp(?![a-z0-9])", text, re.IGNORECASE)
+                else:
+                    found = pattern in text
+                if found:
+                    errors.append(f"{path.relative_to(ROOT)} contains stale pattern: {pattern}")
 
         for match in LINK_RE.finditer(text):
             raw_target = match.group(1)

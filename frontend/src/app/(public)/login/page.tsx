@@ -18,6 +18,7 @@ import {
   DEFAULT_AUTHENTICATED_PATH,
 } from "@/shared/auth";
 import { ProductLogo } from "@/shared/ui/ProductLogo";
+import { MobileLoginPage } from "@/features/mobile-app";
 
 /* ───────────────────────────────────────────────────────────────────────────
    Login Page — 安静、沉浸、品牌氛围
@@ -72,6 +73,10 @@ function LoginPageContent() {
     } finally {
       setBusy(false);
     }
+  }
+
+  if (redirectTo.startsWith("/mobile-app")) {
+    return <MobileLoginPage redirectTo={redirectTo} />;
   }
 
   return (

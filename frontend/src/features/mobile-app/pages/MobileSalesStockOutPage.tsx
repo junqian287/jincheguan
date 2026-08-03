@@ -1,15 +1,7 @@
 "use client";
 
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import {
-  AlertTriangle,
-  CheckCircle2,
-  ChevronDown,
-  Loader2,
-  PackageMinus,
-  Search,
-} from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import {
   confirmNewStockOutOrder,
@@ -35,8 +27,18 @@ import { STOCK_STATS_KEY, VEHICLES_KEY } from "@/features/catalog/inventory/hook
 import { useAuth } from "@/shared/auth";
 import { hasPermission } from "@/shared/auth/permissions";
 import { cn, formatPrice } from "@/shared/lib/utils";
+import {
+  MaterialSymbol,
+  MobileButton,
+  MobilePageIntro,
+  MobileSectionHeading,
+  MobileState,
+  MobileStatusPill,
+  MobileSurface,
+} from "@/features/mobile-app/components/MobileUi";
 
 const BUSINESS_TYPE = "零售" as const;
+const STEP_LABELS = ["客户", "车辆", "收款", "确认"];
 
 export function MobileSalesStockOutPage() {
   const { user } = useAuth();
@@ -44,17 +46,14 @@ export function MobileSalesStockOutPage() {
   const canManageSales = hasPermission(user, "sales.manage");
   const [plateHandlingEnabled] = useStockOutPlateHandlingPreference(user);
   const currentHandlerName = user?.real_name?.trim() || user?.username?.trim() || "";
-
-  const metaQuery = useStockOutMeta(BUSINESS_TYPE);
-  const ordersQuery = useStockOutOrders({
-    outbound_type: BUSINESS_TYPE,
-    limit: 5,
-  });
+  const metaQuery = useStockOutMeta(BUSINESS_TYPE, canManageSales);
+  const ordersQuery = useStockOutOrders({ outbound_type: BUSINESS_TYPE, limit: 3 }, canManageSales);
 
   const customers = metaQuery.data?.customers ?? [];
   const warehouses = useMemo(() => metaQuery.data?.warehouses ?? [], [metaQuery.data?.warehouses]);
   const accounts = useMemo(() => metaQuery.data?.accounts ?? [], [metaQuery.data?.accounts]);
 
+  const [step, setStep] = useState(1);
   const [customerName, setCustomerName] = useState("");
   const [warehouseName, setWarehouseName] = useState("");
   const [accountId, setAccountId] = useState("");
@@ -65,25 +64,25 @@ export function MobileSalesStockOutPage() {
   const [unitPrice, setUnitPrice] = useState("");
   const [receivedAmount, setReceivedAmount] = useState("");
   const [plateHandling, setPlateHandling] = useState<PlateHandlingType>("none");
-  const [lastConfirmed, setLastConfirmed] = useState<StockOutOrderDetail | null>(null);
+  const [formError, setFormError] = useState<string | null>(null);
+  const [confirmed, setConfirmed] = useState<StockOutOrderDetail | null>(null);
 
-  const hasCustomer = Boolean(customerName.trim());
   const vehicleOptionsQuery = useQuery({
     queryKey: [STOCK_OUT_VEHICLE_OPTIONS_KEY, "mobile", vehicleSearch.trim()],
     queryFn: () => fetchStockOutVehicleOptions(vehicleSearch.trim() || undefined, 80),
-    enabled: canManageSales && hasCustomer,
+    enabled: canManageSales && step >= 2 && Boolean(customerName.trim()),
     staleTime: 30_000,
   });
   const productOptionsQuery = useQuery({
     queryKey: [STOCK_OUT_PRODUCT_OPTIONS_KEY, "mobile", vehicleId],
     queryFn: () => fetchStockOutProductOptions(vehicleId),
-    enabled: canManageSales && hasCustomer && Boolean(vehicleId),
+    enabled: canManageSales && Boolean(vehicleId),
     staleTime: 30_000,
   });
   const frameOptionsQuery = useQuery({
     queryKey: [STOCK_OUT_FRAME_OPTIONS_KEY, "mobile", skuId, warehouseName.trim()],
     queryFn: () => fetchStockOutFrameOptions(skuId, warehouseName.trim()),
-    enabled: canManageSales && hasCustomer && Boolean(skuId) && Boolean(warehouseName.trim()),
+    enabled: canManageSales && Boolean(skuId) && Boolean(warehouseName.trim()),
     staleTime: 10_000,
   });
 
@@ -97,6 +96,7 @@ export function MobileSalesStockOutPage() {
   );
   const selectedVehicle = vehicleOptions.find((item) => item.vehicle_id === vehicleId) ?? null;
   const selectedProduct = productOptions.find((item) => item.sku_id === skuId) ?? null;
+  const selectedAccount = accounts.find((item) => item.id === accountId) ?? null;
   const frameOptions = useMemo(
     () => frameOptionsQuery.data?.available_frame_numbers ?? [],
     [frameOptionsQuery.data?.available_frame_numbers]
@@ -107,64 +107,35 @@ export function MobileSalesStockOutPage() {
     receivedAmount.trim() === "" ? parsedUnitPrice : parseMoney(receivedAmount);
 
   useEffect(() => {
-    if (!warehouseName && warehouses.length > 0) {
-      setWarehouseName(warehouses[0]);
-    }
+    if (!warehouseName && warehouses.length === 1) setWarehouseName(warehouses[0]);
   }, [warehouseName, warehouses]);
 
   useEffect(() => {
-    if (!vehicleId && vehicleOptions.length > 0) {
-      setVehicleId(vehicleOptions[0].vehicle_id);
-    }
-  }, [vehicleId, vehicleOptions]);
-
-  useEffect(() => {
-    if (!vehicleId) return;
-    if (selectedVehicle) {
-      setVehicleSearch(selectedVehicle.label);
-    }
-  }, [selectedVehicle, vehicleId]);
-
-  useEffect(() => {
-    if (!skuId && productOptions.length > 0) {
-      const first = productOptions[0];
-      setSkuId(first.sku_id);
-      setUnitPrice(first.default_unit_price ?? "");
-      setFrameNumber("");
-      setPlateHandling("none");
-    }
-  }, [productOptions, skuId]);
-
-  useEffect(() => {
-    if (!selectedProduct) return;
-    if (!unitPrice && selectedProduct.default_unit_price) {
-      setUnitPrice(selectedProduct.default_unit_price);
-    }
-  }, [selectedProduct, unitPrice]);
-
-  useEffect(() => {
     if (!skuId || !frameNumber) return;
-    if (frameOptions.length > 0 && !frameOptions.includes(frameNumber)) {
-      setFrameNumber("");
-    }
+    if (frameOptions.length > 0 && !frameOptions.includes(frameNumber)) setFrameNumber("");
   }, [frameNumber, frameOptions, skuId]);
 
   const confirmMutation = useMutation({
     mutationFn: confirmNewStockOutOrder,
     onSuccess: (detail) => {
-      setLastConfirmed(detail);
-      setFrameNumber("");
-      setReceivedAmount("");
-      void queryClient.invalidateQueries({ queryKey: [STOCK_OUT_ORDERS_KEY] });
-      void queryClient.invalidateQueries({ queryKey: [STOCK_OUT_STATS_KEY] });
-      void queryClient.invalidateQueries({ queryKey: [STOCK_OUT_VEHICLE_OPTIONS_KEY] });
-      void queryClient.invalidateQueries({ queryKey: [STOCK_OUT_PRODUCT_OPTIONS_KEY] });
-      void queryClient.invalidateQueries({ queryKey: [STOCK_OUT_FRAME_OPTIONS_KEY] });
-      void queryClient.invalidateQueries({ queryKey: [VEHICLES_KEY] });
-      void queryClient.invalidateQueries({ queryKey: [STOCK_STATS_KEY] });
+      setConfirmed(detail);
+      setStep(5);
+      setFormError(null);
+      for (const key of [
+        STOCK_OUT_ORDERS_KEY,
+        STOCK_OUT_STATS_KEY,
+        STOCK_OUT_VEHICLE_OPTIONS_KEY,
+        STOCK_OUT_PRODUCT_OPTIONS_KEY,
+        STOCK_OUT_FRAME_OPTIONS_KEY,
+        VEHICLES_KEY,
+        STOCK_STATS_KEY,
+      ]) {
+        void queryClient.invalidateQueries({ queryKey: [key] });
+      }
       toast.success(`出库已确认：${detail.order_no}`);
     },
     onError: (error: Error) => {
+      setFormError(error.message);
       toast.error(error.message);
     },
   });
@@ -174,20 +145,38 @@ export function MobileSalesStockOutPage() {
     setSkuId("");
     setFrameNumber("");
     setUnitPrice("");
+    setReceivedAmount("");
     setPlateHandling("none");
   }
 
-  function handleVehicleSearch(value: string) {
-    setVehicleSearch(value);
-    resetVehicleSelection();
+  function validateStep(targetStep: number) {
+    if (targetStep === 1 && !customerName.trim()) return "请选择客户后继续";
+    if (targetStep === 2) {
+      if (!warehouseName.trim()) return "请选择出库仓库";
+      if (!vehicleId || !selectedVehicle) return "请明确选择一个车型";
+      if (!skuId || !selectedProduct) return "请选择颜色 / SKU";
+      if (requiresFrame && !frameNumber) return "请选择可出库车架号";
+    }
+    if (targetStep === 3) {
+      if (parsedUnitPrice == null || parsedUnitPrice < 0) return "请输入正确售价";
+      if (parsedReceivedAmount == null || parsedReceivedAmount < 0) return "请输入正确实收金额";
+      if (parsedReceivedAmount > parsedUnitPrice) return "实收金额不能大于售价";
+      if (parsedReceivedAmount > 0 && !accountId) return "收款时必须选择收款账户";
+      if (plateHandlingEnabled && requiresFrame && plateHandling === "none") {
+        return "请选择上牌方式";
+      }
+    }
+    return null;
   }
 
-  function handleVehicleSelect(nextVehicleId: string) {
-    setVehicleId(nextVehicleId);
-    setSkuId("");
-    setFrameNumber("");
-    setUnitPrice("");
-    setPlateHandling("none");
+  function goNext() {
+    const error = validateStep(step);
+    if (error) {
+      setFormError(error);
+      return;
+    }
+    setFormError(null);
+    setStep((value) => Math.min(value + 1, 4));
   }
 
   function handleSkuSelect(nextSkuId: string) {
@@ -196,35 +185,18 @@ export function MobileSalesStockOutPage() {
     setFrameNumber("");
     setPlateHandling("none");
     setUnitPrice(product?.default_unit_price ?? "");
-  }
-
-  function validateBeforeConfirm() {
-    if (!canManageSales) return "暂无销售出库权限";
-    if (!customerName.trim()) return "请先选择客户";
-    if (!warehouseName.trim()) return "请选择出库仓库";
-    if (!skuId || !selectedProduct) return "请选择出库车型和颜色";
-    if (requiresFrame && !frameNumber) return "请选择可出库车架号";
-    if (parsedUnitPrice == null || parsedUnitPrice < 0) return "请输入正确售价";
-    if (parsedReceivedAmount == null || parsedReceivedAmount < 0) return "请输入正确实收金额";
-    if (parsedReceivedAmount > parsedUnitPrice) return "实收金额不能大于售价";
-    if (parsedReceivedAmount > 0 && !accountId) return "收款时必须选择收款账户";
-    if (plateHandlingEnabled && requiresFrame && plateHandling === "none") {
-      return "请选择上牌方式：代办或自办";
-    }
-    return null;
+    setReceivedAmount(product?.default_unit_price ?? "");
   }
 
   function handleConfirm() {
-    const error = validateBeforeConfirm();
+    const error = validateStep(1) || validateStep(2) || validateStep(3);
     if (error) {
-      toast.error(error);
+      setFormError(error);
       return;
     }
     if (!selectedProduct || parsedUnitPrice == null || parsedReceivedAmount == null) return;
-
     const agency = plateHandlingEnabled && plateHandling === "agency";
     const self = plateHandlingEnabled && plateHandling === "self";
-
     confirmMutation.mutate({
       outbound_type: "零售",
       outbound_at: new Date().toISOString(),
@@ -241,66 +213,88 @@ export function MobileSalesStockOutPage() {
           unit_price: parsedUnitPrice,
           frame_numbers: requiresFrame ? [frameNumber] : [],
           vehicle_unit_inputs: requiresFrame
-            ? [
-                {
-                  needs_plate: agency,
-                  needs_inspection: agency,
-                  plate_handling_type: agency ? "agency" : self ? "self" : "none",
-                },
-              ]
+            ? [{
+                needs_plate: agency,
+                needs_inspection: agency,
+                plate_handling_type: agency ? "agency" : self ? "self" : "none",
+              }]
             : [],
         },
       ],
     });
   }
 
+  function startNextOrder() {
+    setStep(1);
+    setCustomerName("");
+    setWarehouseName(warehouses.length === 1 ? warehouses[0] : "");
+    setAccountId("");
+    setVehicleSearch("");
+    resetVehicleSelection();
+    setConfirmed(null);
+    setFormError(null);
+  }
+
   if (!canManageSales) {
     return (
       <div className="flex min-h-[62dvh] items-center justify-center">
-        <Notice
-          icon={<AlertTriangle size={22} />}
+        <MobileState
+          icon="lock"
           title="暂无销售出库权限"
           text="请联系管理员开通销售出库权限后再使用手机端出库。"
+          tone="warning"
         />
       </div>
     );
   }
 
+  if (step === 5 && confirmed) {
+    return <StockOutSuccess detail={confirmed} onNext={startNextOrder} />;
+  }
+
   return (
     <div className="space-y-4">
-      <section className="space-y-3">
-        <div className="px-1">
-          <h1 className="text-[20px] font-semibold text-[#111827]">销售出库</h1>
-          <div className="mt-1 text-[12px] text-[#64748b]">客户优先，按仓库选择可出库车架号</div>
+      <MobilePageIntro
+        eyebrow="零售整车"
+        title="销售出库"
+        description="按客户、车辆、收款、确认四步完成出库。"
+      />
+      <StepIndicator step={step} />
+
+      {formError ? (
+        <div role="alert" className="flex gap-2 rounded-[12px] border border-[#f1c9c5] bg-[#fff5f4] p-3 text-[12px] text-[#a83d37]">
+          <MaterialSymbol name="error" size={19} />
+          <span>{formError}</span>
         </div>
+      ) : null}
 
-      </section>
-
-      <section className="space-y-3 rounded-xl border border-[#e5e7eb] bg-white p-4">
-        <SectionTitle icon={<PackageMinus size={17} />} title="快速出库" />
-
-        <MobileSelect
-          label="客户"
-          value={customerName}
-          onChange={(value) => {
-            setCustomerName(value);
-            setAccountId("");
-            resetVehicleSelection();
-          }}
-          placeholder={metaQuery.isLoading ? "加载客户中" : "请选择客户"}
-          options={customers.map((item) => ({ value: item, label: item }))}
-        />
-
-        {!hasCustomer ? (
-          <div className="rounded-xl bg-[#f8fafc] p-3 text-[13px] text-[#64748b]">
-            先选择客户后，再选择仓库、车型、颜色和车架号。
-          </div>
-        ) : null}
-
-        <div className={cn("space-y-3", !hasCustomer && "pointer-events-none opacity-45")}>
-          <div className="grid grid-cols-2 gap-2">
+      {step === 1 ? (
+        <MobileSurface className="space-y-4 p-4">
+          <MobileSectionHeading title="选择客户" meta={`${customers.length} 位往来客户`} />
+          <Field label="客户">
             <MobileSelect
-              label="仓库"
+              value={customerName}
+              onChange={(value) => {
+                setCustomerName(value);
+                setAccountId("");
+                resetVehicleSelection();
+              }}
+              placeholder={metaQuery.isLoading ? "加载客户中" : "请选择客户"}
+              options={customers.map((item) => ({ value: item, label: item }))}
+            />
+          </Field>
+          <div className="rounded-[12px] bg-[#f5f7fa] p-3 text-[11px] leading-5 text-[#667085]">
+            客户来自系统往来对象。需要新增客户时，请先在“业务 → 往来对象”中建立。
+          </div>
+          <RecentOrders query={ordersQuery} />
+        </MobileSurface>
+      ) : null}
+
+      {step === 2 ? (
+        <MobileSurface className="space-y-4 p-4">
+          <MobileSectionHeading title="选择出库车辆" meta={customerName} />
+          <Field label="出库仓库">
+            <MobileSelect
               value={warehouseName}
               onChange={(value) => {
                 setWarehouseName(value);
@@ -309,259 +303,288 @@ export function MobileSalesStockOutPage() {
               placeholder="请选择仓库"
               options={warehouses.map((item) => ({ value: item, label: item }))}
             />
+          </Field>
+          <Field label="搜索车型">
+            <label className="flex h-11 items-center gap-2 rounded-[10px] border border-[#dfe4eb] bg-white px-3">
+              <MaterialSymbol name="search" size={19} className="text-[#8a93a3]" />
+              <input
+                value={vehicleSearch}
+                onChange={(event) => {
+                  setVehicleSearch(event.target.value);
+                  resetVehicleSelection();
+                }}
+                placeholder="品牌、车型或规格"
+                className="min-w-0 flex-1 bg-transparent text-[14px] outline-none"
+              />
+            </label>
+          </Field>
+          <Field label="车型">
             <MobileSelect
-              label="收款账户"
+              value={vehicleId}
+              onChange={(value) => {
+                setVehicleId(value);
+                setSkuId("");
+                setFrameNumber("");
+                setUnitPrice("");
+                setReceivedAmount("");
+              }}
+              placeholder={vehicleOptionsQuery.isLoading ? "加载车型中" : "请明确选择车型"}
+              options={vehicleOptions.map((item) => ({
+                value: item.vehicle_id,
+                label: item.label,
+              }))}
+            />
+          </Field>
+          <Field label="颜色 / SKU">
+            <MobileSelect
+              value={skuId}
+              onChange={handleSkuSelect}
+              placeholder={productOptionsQuery.isLoading ? "加载颜色中" : "请选择颜色"}
+              options={productOptions.map((item) => ({
+                value: item.sku_id,
+                label: `${item.color || "标准款"} · 库存 ${item.current_stock}`,
+              }))}
+            />
+          </Field>
+          {requiresFrame ? (
+            <Field label="车架号">
+              <MobileSelect
+                value={frameNumber}
+                onChange={setFrameNumber}
+                placeholder={frameOptionsQuery.isLoading ? "加载车架号中" : "请选择在库车架号"}
+                options={frameOptions.map((item) => ({ value: item, label: item }))}
+                mono
+              />
+            </Field>
+          ) : null}
+          {selectedProduct ? (
+            <div className="rounded-[12px] border border-[#dce5f2] bg-[#f2f6fc] p-3 text-[11px] leading-5 text-[#52657f]">
+              <div className="font-semibold text-[#344054]">
+                {selectedProduct.brand} {selectedProduct.model_name}
+              </div>
+              <div>
+                {[selectedProduct.vehicle_category, selectedProduct.vehicle_type, selectedProduct.battery_spec]
+                  .filter(Boolean).join(" · ")}
+              </div>
+              <div>{warehouseName || "未选仓库"}可用车架号：{requiresFrame ? frameOptions.length : "无需车架号"}</div>
+            </div>
+          ) : null}
+        </MobileSurface>
+      ) : null}
+
+      {step === 3 ? (
+        <MobileSurface className="space-y-4 p-4">
+          <MobileSectionHeading title="收款与上牌" meta={selectedProduct?.color || "标准款"} />
+          <div className="grid grid-cols-2 gap-3">
+            <MoneyField label="销售价" value={unitPrice} onChange={setUnitPrice} />
+            <MoneyField label="本次实收" value={receivedAmount} onChange={setReceivedAmount} />
+          </div>
+          <Field label="收款账户">
+            <MobileSelect
               value={accountId}
               onChange={setAccountId}
-              placeholder="未收款可不选"
+              placeholder={parsedReceivedAmount === 0 ? "未收款可不选" : "请选择收款账户"}
               options={accounts.map((item) => ({
                 value: item.id,
                 label: `${item.name} · ${item.account_type}`,
               }))}
             />
-          </div>
-
-          <label className="block">
-            <span className="mb-1 block text-[12px] font-medium text-[#64748b]">车型搜索</span>
-            <div className="flex h-11 items-center gap-2 rounded-xl border border-[#e5e7eb] bg-white px-3">
-              <Search size={16} className="text-[#94a3b8]" />
-              <input
-                value={vehicleSearch}
-                onChange={(event) => handleVehicleSearch(event.target.value)}
-                placeholder="输入车型、品牌、规格"
-                className="min-w-0 flex-1 bg-transparent text-[14px] outline-none placeholder:text-[#94a3b8]"
-              />
-            </div>
-          </label>
-
-          <MobileSelect
-            label="车型"
-            value={vehicleId}
-            onChange={handleVehicleSelect}
-            placeholder={vehicleOptionsQuery.isLoading ? "加载车型中" : "请选择车型"}
-            options={vehicleOptions.map((item) => ({
-              value: item.vehicle_id,
-              label: item.label,
-              description: item.default_unit_price ? `默认售价 ¥${formatPrice(item.default_unit_price)}` : undefined,
-            }))}
-          />
-
-          <MobileSelect
-            label="颜色 / SKU"
-            value={skuId}
-            onChange={handleSkuSelect}
-            placeholder={productOptionsQuery.isLoading ? "加载颜色中" : "请选择颜色"}
-            options={productOptions.map((item) => ({
-              value: item.sku_id,
-              label: item.color || "标准款",
-              description: `库存 ${item.current_stock} · 车架号 ${item.tracked_stock}`,
-            }))}
-          />
-
-          {requiresFrame ? (
-            <MobileSelect
-              label="车架号"
-              value={frameNumber}
-              onChange={setFrameNumber}
-              placeholder={frameOptionsQuery.isLoading ? "加载车架号中" : "请选择车架号"}
-              options={frameOptions.map((item) => ({ value: item, label: item }))}
-              mono
-            />
-          ) : null}
-
-          <div className="grid grid-cols-2 gap-2">
-            <MobileMoneyInput
-              label="售价"
-              value={unitPrice}
-              onChange={(value) => {
-                setUnitPrice(value);
-                if (!receivedAmount) setReceivedAmount(value);
-              }}
-            />
-            <MobileMoneyInput
-              label="实收"
-              value={receivedAmount}
-              onChange={setReceivedAmount}
-              placeholder={unitPrice || "0"}
-            />
-          </div>
-
+          </Field>
           {plateHandlingEnabled && requiresFrame ? (
-            <div>
-              <span className="mb-2 block text-[12px] font-medium text-[#64748b]">上牌方式</span>
+            <Field label="上牌方式">
               <div className="grid grid-cols-2 gap-2">
-                <PlateButton
-                  label="代办"
-                  active={plateHandling === "agency"}
-                  onClick={() => setPlateHandling("agency")}
-                />
-                <PlateButton
-                  label="自办"
-                  active={plateHandling === "self"}
-                  onClick={() => setPlateHandling("self")}
-                />
+                <ChoiceButton label="门店代办" active={plateHandling === "agency"} onClick={() => setPlateHandling("agency")} />
+                <ChoiceButton label="客户自办" active={plateHandling === "self"} onClick={() => setPlateHandling("self")} />
               </div>
-            </div>
+            </Field>
           ) : null}
-
-          {selectedProduct ? (
-            <div className="rounded-xl bg-[#f8fafc] p-3 text-[12px] leading-5 text-[#64748b]">
-              <div>{selectedProduct.brand} {selectedProduct.model_name}</div>
-              <div>{[selectedProduct.vehicle_category, selectedProduct.vehicle_type, selectedProduct.battery_spec].filter(Boolean).join(" · ")}</div>
-              <div>当前仓库可出库车架号：{requiresFrame ? frameOptions.length : "无需车架号"}</div>
-            </div>
-          ) : null}
-        </div>
-      </section>
-
-      {lastConfirmed ? (
-        <section className="rounded-xl border border-[#bbf7d0] bg-[#f0fdf4] p-4 text-[13px] text-[#166534]">
-          <div className="flex items-center gap-2 font-semibold">
-            <CheckCircle2 size={17} />
-            最近确认：{lastConfirmed.order_no}
+          <div className="rounded-[12px] bg-[#f5f7fa] p-3 text-[11px] leading-5 text-[#667085]">
+            实收小于售价时，系统会保留未收金额；实收大于 0 必须指定资金账户。
           </div>
-          <div className="mt-2">{lastConfirmed.customer_name || "未记录客户"} · {lastConfirmed.total_quantity} 台 · ¥{formatPrice(lastConfirmed.total_amount)}</div>
-        </section>
+        </MobileSurface>
       ) : null}
 
-      <section className="space-y-3">
-        <h2 className="px-1 text-[16px] font-semibold text-[#111827]">近期出库</h2>
-        {ordersQuery.isLoading ? <ListNotice text="正在加载近期出库..." /> : null}
-        {ordersQuery.error ? <ListNotice text={errorMessage(ordersQuery.error)} tone="danger" /> : null}
-        {!ordersQuery.isLoading && !ordersQuery.error && (ordersQuery.data?.items.length ?? 0) === 0 ? (
-          <ListNotice text="暂无销售出库单" />
-        ) : null}
-        {(ordersQuery.data?.items ?? []).map((order) => (
-          <article key={order.id} className="rounded-xl border border-[#e5e7eb] bg-white p-4">
-            <div className="flex items-start justify-between gap-3">
-              <div className="min-w-0">
-                <div className="font-mono text-[12px] text-[#64748b]">{order.order_no}</div>
-                <div className="mt-1 truncate text-[15px] font-semibold text-[#111827]">
-                  {order.customer_name || "未记录客户"}
-                </div>
-              </div>
-              <span className="rounded-full bg-[#eef2ff] px-2.5 py-1 text-[12px] font-medium text-[#3730a3]">
-                {order.status}
-              </span>
-            </div>
-            <div className="mt-3 grid grid-cols-3 gap-2 text-[12px]">
-              <SmallMetric label="数量" value={`${order.total_quantity} 台`} />
-              <SmallMetric label="金额" value={`¥${formatPrice(order.total_amount)}`} />
-              <SmallMetric label="仓库" value={order.warehouse_name} />
-            </div>
-          </article>
-        ))}
-      </section>
+      {step === 4 ? (
+        <MobileSurface className="overflow-hidden">
+          <div className="border-b border-[#edf0f4] p-4">
+            <MobileSectionHeading title="确认出库信息" meta="提交后扣减库存" />
+          </div>
+          <SummaryLine label="客户" value={customerName} />
+          <SummaryLine label="车型" value={selectedVehicle?.label || "—"} />
+          <SummaryLine label="颜色" value={selectedProduct?.color || "标准款"} />
+          <SummaryLine label="车架号" value={requiresFrame ? frameNumber : "无需车架号"} mono />
+          <SummaryLine label="出库仓库" value={warehouseName} />
+          <SummaryLine label="销售价" value={parsedUnitPrice == null ? "—" : `¥${formatPrice(parsedUnitPrice)}`} />
+          <SummaryLine label="本次实收" value={parsedReceivedAmount == null ? "—" : `¥${formatPrice(parsedReceivedAmount)}`} />
+          <SummaryLine label="收款账户" value={selectedAccount?.name || (parsedReceivedAmount === 0 ? "未收款" : "—")} />
+          {plateHandlingEnabled && requiresFrame ? (
+            <SummaryLine label="上牌方式" value={plateHandling === "agency" ? "门店代办" : "客户自办"} />
+          ) : null}
+          <div className="m-4 flex gap-2 rounded-[12px] border border-[#ecd9b5] bg-[#fff9ed] p-3 text-[11px] leading-5 text-[#8a6428]">
+            <MaterialSymbol name="warning" size={19} />
+            <span>请核对车架号和收款账户。确认后会生成销售出库单并立即扣减库存。</span>
+          </div>
+        </MobileSurface>
+      ) : null}
 
-      <div className="sticky bottom-[calc(env(safe-area-inset-bottom)+74px)] z-10 -mx-4 bg-gradient-to-t from-[#f6f7f9] via-[#f6f7f9] to-transparent px-4 pb-2 pt-6">
-        <button
+      <div className="sticky bottom-[calc(env(safe-area-inset-bottom)+72px)] z-10 -mx-4 flex gap-2 bg-gradient-to-t from-[#f7f8fb] via-[#f7f8fb] to-transparent px-4 pb-2 pt-6">
+        {step > 1 ? (
+          <MobileButton type="button" variant="secondary" className="flex-1" onClick={() => {
+            setFormError(null);
+            setStep((value) => value - 1);
+          }}>
+            上一步
+          </MobileButton>
+        ) : null}
+        <MobileButton
           type="button"
-          onClick={handleConfirm}
+          className={step > 1 ? "flex-[2]" : "w-full"}
           disabled={confirmMutation.isPending}
-          className="flex h-12 w-full items-center justify-center gap-2 rounded-xl bg-[#111827] text-[14px] font-semibold text-white shadow-[0_8px_22px_rgba(17,24,39,0.18)] disabled:cursor-not-allowed disabled:bg-[#94a3b8]"
+          onClick={step === 4 ? handleConfirm : goNext}
         >
-          {confirmMutation.isPending ? <Loader2 size={17} className="animate-spin" /> : <PackageMinus size={17} />}
-          确认出库
-        </button>
+          {confirmMutation.isPending ? (
+            <MaterialSymbol name="progress_activity" size={19} className="animate-spin" />
+          ) : (
+            <MaterialSymbol name={step === 4 ? "local_shipping" : "arrow_forward"} size={19} />
+          )}
+          {confirmMutation.isPending ? "正在确认" : step === 4 ? "确认出库" : "下一步"}
+        </MobileButton>
       </div>
     </div>
   );
 }
 
-function requiresFrameNumberTracking(vehicleCategory: string | null | undefined) {
-  return vehicleCategory === "三轮车" || vehicleCategory === "两轮车";
-}
-
-function parseMoney(value: string) {
-  if (!value.trim()) return null;
-  const parsed = Number(value);
-  return Number.isFinite(parsed) ? parsed : null;
-}
-
-function SmallMetric({ label, value }: { label: string; value: string }) {
+function StepIndicator({ step }: { step: number }) {
   return (
-    <div className="rounded-lg bg-[#f8fafc] px-2.5 py-2">
-      <div className="text-[#94a3b8]">{label}</div>
-      <div className="mt-0.5 truncate font-medium text-[#111827]">{value}</div>
+    <div className="grid grid-cols-4 gap-1">
+      {STEP_LABELS.map((label, index) => {
+        const number = index + 1;
+        const active = number === step;
+        const done = number < step;
+        return (
+          <div key={label} className="text-center">
+            <div className={cn("mx-auto grid h-7 w-7 place-items-center rounded-full text-[11px] font-semibold", active || done ? "bg-[#244f8f] text-white" : "bg-[#e9edf3] text-[#7a8394]")}>
+              {done ? <MaterialSymbol name="check" size={15} /> : number}
+            </div>
+            <div className={cn("mt-1 text-[10px]", active ? "font-semibold text-[#244f8f]" : "text-[#7a8394]")}>{label}</div>
+          </div>
+        );
+      })}
     </div>
   );
 }
 
-function SectionTitle({ icon, title }: { icon: React.ReactNode; title: string }) {
+function StockOutSuccess({ detail, onNext }: { detail: StockOutOrderDetail; onNext: () => void }) {
   return (
-    <div className="flex items-center gap-2 text-[16px] font-semibold text-[#111827]">
-      {icon}
-      {title}
+    <div className="space-y-5 pt-8">
+      <div className="text-center">
+        <span className="mx-auto grid h-16 w-16 place-items-center rounded-full bg-[#eaf7f0] text-[#277354]">
+          <MaterialSymbol name="check_circle" size={36} filled />
+        </span>
+        <h1 className="mt-5 text-[24px] font-semibold text-[#253147]">出库完成</h1>
+        <p className="mt-2 text-[12px] text-[#667085]">库存已扣减，销售出库单已生成。</p>
+      </div>
+      <MobileSurface className="overflow-hidden">
+        <SummaryLine label="出库单号" value={detail.order_no} mono />
+        <SummaryLine label="客户" value={detail.customer_name || "—"} />
+        <SummaryLine label="数量" value={`${detail.total_quantity} 台`} />
+        <SummaryLine label="金额" value={`¥${formatPrice(detail.total_amount)}`} />
+        <SummaryLine label="仓库" value={detail.warehouse_name} />
+        <SummaryLine label="状态" value={detail.status} />
+      </MobileSurface>
+      <MobileButton type="button" className="w-full" onClick={onNext}>
+        <MaterialSymbol name="add" size={19} />
+        继续开单
+      </MobileButton>
     </div>
+  );
+}
+
+function RecentOrders({ query }: { query: ReturnType<typeof useStockOutOrders> }) {
+  if (query.isLoading || query.isError || !query.data?.items.length) return null;
+  return (
+    <div className="space-y-2 border-t border-[#edf0f4] pt-4">
+      <MobileSectionHeading title="最近出库" />
+      {query.data.items.map((order) => (
+        <div key={order.id} className="flex items-center gap-3 rounded-[12px] bg-[#f7f9fb] p-3">
+          <MaterialSymbol name="receipt_long" size={20} className="text-[#50617b]" />
+          <div className="min-w-0 flex-1">
+            <div className="truncate text-[12px] font-semibold text-[#344054]">{order.customer_name || "未记录客户"}</div>
+            <div className="mt-0.5 font-mono text-[10px] text-[#8a93a3]">{order.order_no}</div>
+          </div>
+          <MobileStatusPill tone="green">{order.status}</MobileStatusPill>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function Field({ label, children }: { label: string; children: React.ReactNode }) {
+  return (
+    <label className="block">
+      <span className="mb-1.5 block text-[11px] font-semibold text-[#667085]">{label}</span>
+      {children}
+    </label>
   );
 }
 
 function MobileSelect({
-  label,
   value,
   options,
   placeholder,
   mono = false,
   onChange,
 }: {
-  label: string;
   value: string;
-  options: Array<{ value: string; label: string; description?: string }>;
+  options: Array<{ value: string; label: string }>;
   placeholder: string;
   mono?: boolean;
   onChange: (value: string) => void;
 }) {
   return (
-    <label className="block">
-      <span className="mb-1 block text-[12px] font-medium text-[#64748b]">{label}</span>
-      <div className="relative">
-        <select
-          value={value}
-          onChange={(event) => onChange(event.target.value)}
-          className={cn(
-            "h-11 w-full appearance-none rounded-xl border border-[#e5e7eb] bg-white px-3 pr-9 text-[14px] text-[#111827] outline-none focus:border-[#111827]",
-            mono && "font-mono"
-          )}
-        >
-          <option value="">{placeholder}</option>
-          {options.map((option) => (
-            <option key={option.value} value={option.value}>
-              {option.description ? `${option.label}｜${option.description}` : option.label}
-            </option>
-          ))}
-        </select>
-        <ChevronDown className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-[#94a3b8]" size={16} />
-      </div>
-    </label>
+    <div className="relative">
+      <select
+        value={value}
+        onChange={(event) => onChange(event.target.value)}
+        className={cn(
+          "h-11 w-full appearance-none rounded-[10px] border border-[#dfe4eb] bg-white px-3 pr-9 text-[14px] text-[#344054] outline-none focus:border-[#6f8fbf]",
+          mono && "font-mono text-[12px]"
+        )}
+      >
+        <option value="">{placeholder}</option>
+        {options.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
+      </select>
+      <MaterialSymbol name="expand_more" size={19} className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-[#8a93a3]" />
+    </div>
   );
 }
 
-function MobileMoneyInput({
+function MoneyField({
   label,
   value,
-  placeholder = "0",
   onChange,
 }: {
   label: string;
   value: string;
-  placeholder?: string;
   onChange: (value: string) => void;
 }) {
   return (
-    <label className="block">
-      <span className="mb-1 block text-[12px] font-medium text-[#64748b]">{label}</span>
-      <input
-        value={value}
-        onChange={(event) => onChange(event.target.value)}
-        inputMode="decimal"
-        placeholder={placeholder}
-        className="h-11 w-full rounded-xl border border-[#e5e7eb] bg-white px-3 text-[14px] text-[#111827] outline-none placeholder:text-[#94a3b8] focus:border-[#111827]"
-      />
-    </label>
+    <Field label={label}>
+      <div className="flex h-11 items-center rounded-[10px] border border-[#dfe4eb] bg-white px-3 focus-within:border-[#6f8fbf]">
+        <span className="mr-1 text-[13px] text-[#7a8394]">¥</span>
+        <input
+          value={value}
+          onChange={(event) => onChange(event.target.value)}
+          inputMode="decimal"
+          placeholder="0.00"
+          className="min-w-0 flex-1 bg-transparent text-[14px] outline-none"
+        />
+      </div>
+    </Field>
   );
 }
 
-function PlateButton({
+function ChoiceButton({
   label,
   active,
   onClick,
@@ -575,8 +598,8 @@ function PlateButton({
       type="button"
       onClick={onClick}
       className={cn(
-        "h-10 rounded-xl border text-[13px] font-medium",
-        active ? "border-[#111827] bg-[#111827] text-white" : "border-[#e5e7eb] bg-white text-[#475569]"
+        "h-11 rounded-[10px] border text-[13px] font-semibold",
+        active ? "border-[#244f8f] bg-[#eef3fb] text-[#244f8f]" : "border-[#dfe4eb] bg-white text-[#667085]"
       )}
     >
       {label}
@@ -584,45 +607,29 @@ function PlateButton({
   );
 }
 
-function Notice({
-  icon,
-  title,
-  text,
+function SummaryLine({
+  label,
+  value,
+  mono = false,
 }: {
-  icon: React.ReactNode;
-  title: string;
-  text: string;
+  label: string;
+  value: string;
+  mono?: boolean;
 }) {
   return (
-    <div className="w-full rounded-xl border border-[#fed7aa] bg-[#fff7ed] p-5 text-center text-[#9a3412]">
-      <div className="mx-auto flex justify-center">{icon}</div>
-      <h1 className="mt-3 text-[17px] font-semibold">{title}</h1>
-      <p className="mt-2 text-[13px] leading-6">{text}</p>
+    <div className="flex min-h-12 items-center justify-between gap-4 border-t border-[#edf0f4] px-4 first:border-t-0">
+      <span className="text-[11px] text-[#7a8394]">{label}</span>
+      <span className={cn("max-w-[260px] break-all text-right text-[12px] font-semibold text-[#344054]", mono && "font-mono")}>{value}</span>
     </div>
   );
 }
 
-function ListNotice({
-  text,
-  tone = "muted",
-}: {
-  text: string;
-  tone?: "muted" | "danger";
-}) {
-  return (
-    <div
-      className={cn(
-        "rounded-xl border px-4 py-6 text-center text-[13px]",
-        tone === "danger"
-          ? "border-[#fecaca] bg-[#fef2f2] text-[#b91c1c]"
-          : "border-dashed border-[#cbd5e1] bg-white text-[#64748b]"
-      )}
-    >
-      {text}
-    </div>
-  );
+function requiresFrameNumberTracking(vehicleCategory: string | null | undefined) {
+  return vehicleCategory === "三轮车" || vehicleCategory === "两轮车";
 }
 
-function errorMessage(error: unknown) {
-  return error instanceof Error ? error.message : "加载失败";
+function parseMoney(value: string) {
+  if (!value.trim()) return null;
+  const parsed = Number(value);
+  return Number.isFinite(parsed) ? parsed : null;
 }

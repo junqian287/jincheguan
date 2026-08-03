@@ -1,0 +1,12 @@
+云车管 Android release 签名证书
+
+应用包名：com.jincheguan.mobile
+证书主体：CN=YunCheGuan, OU=Mobile, O=JinCheGuan, L=China, ST=China, C=CN
+SHA-256：18:64:8D:83:46:55:6A:11:F4:89:7E:79:B0:46:BD:E2:67:95:DC:99:DE:0B:FA:C1:6E:C6:77:B9:B1:BA:19:1A
+SHA-1：2A:9D:90:4B:7A:C7:43:80:43:C8:DD:09:C9:82:74:B2:E2:7D:12:8D
+密钥算法：RSA 4096
+
+签名文件：mobile-shell/signing/jincheguan-release.jks（不进入 Git）
+密码保存位置：当前 Mac 的 macOS 钥匙串
+
+后续发布必须使用同一证书，才能覆盖安装已有版本。不要把 keystore 或密码放入安装包交付目录。

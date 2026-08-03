@@ -1,7 +1,7 @@
 "use client";
 
-import { MobileHomePage } from "@/features/mobile-app";
+import { MobileRootPage } from "@/features/mobile-app";
 
 export default function MobileAppRoutePage() {
-  return <MobileHomePage />;
+  return <MobileRootPage />;
 }

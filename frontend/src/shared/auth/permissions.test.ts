@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-import { canAccessPath, getRequiredPermissionForPath } from "./permissions";
+import { canAccessNavKey, canAccessPath, getRequiredPermissionForPath } from "./permissions";
 import type { User } from "./types/user";
 
 function userWithPermissions(permissions: User["permissions"]): Pick<User, "permissions" | "is_platform_admin"> {
@@ -26,4 +26,11 @@ test("users cannot enter pages whose backend APIs require missing permissions", 
   assert.equal(canAccessPath(userWithPermissions(["purchase.approve"]), "/stock-in"), true);
   assert.equal(canAccessPath(userWithPermissions(["sales.manage"]), "/stock-in"), false);
   assert.equal(canAccessPath(userWithPermissions(["audit.view"]), "/assistant/runs"), true);
+});
+
+test("finance navigation is visible for any accessible finance child", () => {
+  assert.equal(canAccessNavKey(userWithPermissions(["finance.manage"]), "finance"), true);
+  assert.equal(canAccessNavKey(userWithPermissions(["accounts.manage"]), "finance"), true);
+  assert.equal(canAccessNavKey(userWithPermissions(["profit.view"]), "finance"), true);
+  assert.equal(canAccessNavKey(userWithPermissions(["sales.manage"]), "finance"), false);
 });

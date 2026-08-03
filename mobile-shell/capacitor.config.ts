@@ -1,8 +1,9 @@
 import type { CapacitorConfig } from "@capacitor/cli";
 
-const defaultServerUrl = "http://localhost:3100";
+const defaultServerUrl = "https://comebike-erp.com";
 const serverUrl = process.env.JCG_MOBILE_SERVER_URL || defaultServerUrl;
 const allowCleartext = serverUrl.startsWith("http://");
+const releaseBuild = process.env.JCG_MOBILE_BUILD_TYPE === "release";
 
 const config: CapacitorConfig = {
   appId: "com.jincheguan.mobile",
@@ -12,16 +13,18 @@ const config: CapacitorConfig = {
     url: `${serverUrl.replace(/\/$/, "")}/mobile-app`,
     cleartext: allowCleartext,
     androidScheme: allowCleartext ? "http" : "https",
+    errorPath: "offline.html",
   },
   android: {
     allowMixedContent: false,
     captureInput: true,
-    webContentsDebuggingEnabled: true,
+    webContentsDebuggingEnabled: !releaseBuild,
   },
   plugins: {
     SplashScreen: {
       launchAutoHide: true,
-      backgroundColor: "#F7F4EE",
+      launchShowDuration: 900,
+      backgroundColor: "#F7F8FB",
       androidSplashResourceName: "splash",
       showSpinner: false,
     },

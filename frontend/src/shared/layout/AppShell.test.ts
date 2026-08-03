@@ -39,6 +39,7 @@ test("breadcrumb hierarchy covers representative business routes", () => {
   assert.match(source, /\{ path: "\/stock", items: \[\{ label: "库存" \}, \{ label: "库存查看" \}\] \}/);
   assert.match(source, /\{ path: "\/purchase-order", items: \[\{ label: "采购" \}, \{ label: "采购下单" \}\] \}/);
   assert.match(source, /\{ path: "\/finance", items: \[\{ label: "财务" \}, \{ label: "经营收支" \}\] \}/);
+  assert.match(source, /\{ path: "\/profit", items: \[\{ label: "财务" \}, \{ label: "利润" \}\] \}/);
 });
 
 test("app shell help button opens WeChat support dropdown", () => {
@@ -90,6 +91,19 @@ test("assistant is not rendered in left navigation", () => {
   assert.equal(navigationSource.includes("assistant: { href: \"/assistant\""), false);
   assert.match(sidebarSource, /\.filter\(\(key\) => key !== "assistant"\)/);
   assert.equal(sidebarSource.includes('return ["assistant"'), false);
+});
+
+test("profit navigation is nested under finance", () => {
+  const navigationSource = readFileSync(navigationConfigPath, "utf8");
+  const defaultNavStart = navigationSource.indexOf("export const DEFAULT_NAV_KEYS");
+  const defaultNavEnd = navigationSource.indexOf("] as const;", defaultNavStart);
+  const defaultNavBlock = navigationSource.slice(defaultNavStart, defaultNavEnd);
+
+  assert.match(
+    navigationSource,
+    /export const FINANCE_GROUP = \{[\s\S]*\{ href: "\/profit", label: "利润", icon: TrendingUp \}/
+  );
+  assert.equal(defaultNavBlock.includes('"profit"'), false);
 });
 
 test("sidebar keeps flyout hover distinct from route selection", () => {
